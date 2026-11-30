@@ -1,0 +1,42 @@
+// Step 2, after `vp run build:desktop`, before packaging: adds the feature host and the features.
+//   node void/apply-dist.mjs <checkout>
+// Adding a feature = adding a folder under void/features with a feature.json. Nothing here changes for it.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const DIST = path.join(path.resolve(process.argv[2] ?? ''), 'apps/server/dist')
+const MARK = 'void code feature host'
+
+const features = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })
+  .filter(e => e.isDirectory())
+  .map(e => ({ id: e.name, ...JSON.parse(fs.readFileSync(path.join(HERE, 'features', e.name, 'feature.json'), 'utf8')) }))
+
+// Server: only the server the desktop window runs starts the features.
+const bin = path.join(DIST, 'bin.mjs')
+const anchor = 'import * as NodeFS from "node:fs";\n'
+const binText = fs.readFileSync(bin, 'utf8')
+if (binText.includes(MARK)) throw new Error('bin.mjs already carries the feature host; build from a clean dist')
+if (!binText.includes(anchor)) throw new Error('bin.mjs changed shape: no "node:fs" import line to anchor on')
+const hook = `// ${MARK}\nif (process.argv.includes("--bootstrap-fd")) import(new URL("./void/host.mjs", import.meta.url).href).catch((e) => console.error("[void]", e));\n`
+
+// Window: one inline loader per feature with a client script; a missing service changes nothing.
+const page = path.join(DIST, 'client/index.html')
+const html = fs.readFileSync(page, 'utf8')
+const end = html.lastIndexOf('</body>')
+if (end < 0) throw new Error('client/index.html changed shape: no </body>')
+const loaders = features.filter(f => f.client).map(f => {
+  const url = JSON.stringify(`http://127.0.0.1:${f.port}${f.client}`)
+  return `(function(){var u=${url};function go(n){fetch(u,{cache:"no-store"}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){var s=document.createElement("script");s.textContent=t;document.body.appendChild(s)}).catch(function(){if(n<40)setTimeout(function(){go(n+1)},3000)})}go(0)})();`
+})
+
+const out = path.join(DIST, 'void')
+fs.rmSync(out, { recursive: true, force: true })
+fs.mkdirSync(out, { recursive: true })
+fs.copyFileSync(path.join(HERE, 'host.mjs'), path.join(out, 'host.mjs'))
+fs.cpSync(path.join(HERE, 'features'), path.join(out, 'features'), { recursive: true })
+fs.writeFileSync(path.join(out, 'features.json'), JSON.stringify(features, null, 2))
+fs.writeFileSync(bin, binText.replace(anchor, () => anchor + hook))
+fs.writeFileSync(page, `${html.slice(0, end)}<script>/* ${MARK} */${loaders.join('')}</script>\n  ${html.slice(end)}`)
+console.log(`Void Code: features added: ${features.map(f => f.id).join(', ')}.`)

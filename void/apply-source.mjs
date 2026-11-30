@@ -1,0 +1,55 @@
+// Step 1, before the build: turns a clean T3 Code checkout into Void Code.
+//   node void/apply-source.mjs <checkout>
+// Every edit names an anchor. A missing anchor stops the build: better no release than a half-branded one.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(process.argv[2] ?? '')
+const brand = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8'))
+if (!fs.existsSync(path.join(ROOT, 'scripts/build-desktop-artifact.ts'))) throw new Error(`Not a T3 Code checkout: ${ROOT}`)
+
+const edits = []
+function edit(file, ...pairs) {
+  const p = path.join(ROOT, file)
+  let text = fs.readFileSync(p, 'utf8')
+  for (const [from, to] of pairs) {
+    const n = text.split(from).length - 1
+    if (n !== 1) throw new Error(`${file}: expected the anchor once, found it ${n} times:\n  ${from}`)
+    text = text.replace(from, () => to)
+  }
+  edits.push([p, text])
+}
+
+edit('apps/desktop/package.json', ['"productName": "T3 Code (Beta)"', `"productName": ${JSON.stringify(brand.name)}`])
+edit('apps/desktop/src/app/DesktopEnvironment.ts',
+  ['const APP_BASE_NAME = "T3 Code";', `const APP_BASE_NAME = ${JSON.stringify(brand.name)};`],
+  ['displayName: `${APP_BASE_NAME} (${stageLabel})`,', 'displayName: stageLabel === "Beta" ? APP_BASE_NAME : `${APP_BASE_NAME} (${stageLabel})`,'])
+edit('apps/web/src/branding.ts', ['?? "T3 Code";', `?? ${JSON.stringify(brand.name)};`])
+edit('apps/web/src/components/sidebar/SidebarChrome.tsx', ['<T3Wordmark aria-label="T3"', `<T3Wordmark aria-label=${JSON.stringify(brand.wordmarkLabel)}`])
+edit('apps/web/src/components/ui/standalone-page.tsx', ['aria-label="T3 Code"', `aria-label=${JSON.stringify(brand.name)}`])
+edit('scripts/build-desktop-artifact.ts',
+  ['artifactName: "T3-Code-${version}-${arch}.${ext}",', `artifactName: "${brand.artifactPrefix}-\${version}-\${arch}.\${ext}",`],
+  ['"T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely."', JSON.stringify(brand.description)],
+  ['author: "T3 Tools",', `author: ${JSON.stringify(brand.author)},`],
+  // x.y.z-void.N must land in latest.yml, not void.yml; the app only ever reads latest.yml.
+  ['buildConfig.publish = [publishConfig];', 'buildConfig.publish = [publishConfig];\n      buildConfig.detectUpdateChannel = false;'])
+
+// Phones and other clients compare this with T3's public releases. 0.1.14-void.2 counts as older than 0.1.14
+// there, so they would offer an update forever; the host therefore reports the T3 version it is based on.
+edit('apps/server/src/environment/ServerEnvironment.ts', ['    serverVersion: packageJson.version,', '    serverVersion: packageJson.version.replace(/-void\\.\\d+$/, ""),'])
+
+// The small "T3" drawing at the top left; "Code" next to it is plain text and stays.
+edits.push([path.join(ROOT, 'apps/web/src/components/T3Wordmark.tsx'), fs.readFileSync(path.join(HERE, 'assets/Wordmark.tsx'), 'utf8')])
+
+// Icons: same file names as upstream, our pictures.
+const icons = path.join(HERE, 'assets/icons')
+for (const name of fs.readdirSync(icons)) {
+  const target = path.join(ROOT, 'assets/prod', name)
+  if (!fs.existsSync(target)) throw new Error(`assets/prod/${name} no longer exists upstream`)
+  edits.push([target, fs.readFileSync(path.join(icons, name))])
+}
+
+for (const [p, content] of edits) fs.writeFileSync(p, content)
+console.log(`Void Code: ${edits.length} files written.`)

@@ -1,0 +1,85 @@
+// Step 1b, after apply-source and `vp install`: renames the app in every text users read, English included.
+//   node void/rename-texts.mjs <checkout>
+// Translations are keyed by a hash of the English text, so renaming the English moves every translation to
+// its new key. `gt generate` (offline) computes the new keys; the checks at the end prove nothing got lost.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(process.argv[2] ?? '')
+const { name } = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8'))
+const OLD = /T3([  -])Code/g
+const rename = s => s.replace(OLD, (_, sep) => name.replace(' ', sep))
+const deep = v => typeof v === 'string' ? rename(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v
+const json = f => JSON.parse(fs.readFileSync(f, 'utf8'))
+const APPS = {
+  'apps/web': ['node_modules/gt/bin/main.js', 'generate'],
+  'apps/desktop': ['scripts/i18n-generate.mjs'],
+}
+
+// English catalogs as the source has them now, before any text changes.
+const generate = app => {
+  const dir = path.join(ROOT, app)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'void-i18n-'))
+  const config = json(path.join(dir, 'gt.config.json'))
+  fs.writeFileSync(path.join(tmp, 'gt.config.json'), JSON.stringify({ ...config, locales: [], files: { gt: { output: `${tmp}/[locale].json` } } }))
+  const r = spawnSync(process.execPath, [...APPS[app], '--config', path.join(tmp, 'gt.config.json')], { cwd: dir, encoding: 'utf8' })
+  if (r.status !== 0) throw new Error(`${app}: gt generate failed\n${r.stdout}${r.stderr}`)
+  const out = json(path.join(tmp, 'en.json'))
+  fs.rmSync(tmp, { recursive: true, force: true })
+  return out
+}
+const before = Object.fromEntries(Object.keys(APPS).map(a => [a, generate(a)]))
+
+// The renderer's own files: everything but comments. Elsewhere only text inside msg()/gt(), because the rest
+// are markers, legacy folder names and agent prompts that must keep working.
+const files = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(path.join(dir, e.name))
+  : /\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : [])
+let touched = 0
+for (const [dir, whole] of [['apps/web/src', true], ['apps/desktop/src', false], ['packages/client-runtime/src', false], ['packages/shared/src', false]]) {
+  for (const f of files(path.join(ROOT, dir))) {
+    const text = fs.readFileSync(f, 'utf8')
+    if (!/T3[  -]Code/.test(text)) continue
+    const next = whole
+      ? text.split('\n').map(l => /^\s*(\/\/|\*|\/\*)/.test(l) ? l : rename(l)).join('\n')
+      : text.replace(/\b(?:msg|gt|m)\(\s*(?:"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*')/g, rename)
+    if (next !== text) { fs.writeFileSync(f, next); touched++ }
+  }
+}
+for (const f of ['apps/web/index.html', 'apps/web/public/manifest.webmanifest']) {
+  const p = path.join(ROOT, f)
+  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replaceAll('T3 Code (Beta)', name).replaceAll('T3 Code', name))
+}
+
+const problems = []
+let moved = 0
+for (const app of Object.keys(APPS)) {
+  const old = before[app]
+  const now = generate(app)
+  // Same text can exist several times with a different context; source order keeps the pairs together.
+  const group = (cat, fn) => Object.entries(cat).reduce((m, [k, v]) => { const t = JSON.stringify(fn(v)); (m[t] ??= []).push(k); return m }, {})
+  const from = group(old, deep), to = group(now, v => v)
+  const map = {}
+  for (const [text, keys] of Object.entries(to)) {
+    const sources = from[text]
+    if (sources?.length !== keys.length) { problems.push(`${app}: ${text} has ${keys.length} keys now, ${sources?.length ?? 0} before`); continue }
+    const kept = keys.filter(k => sources.includes(k))
+    const newKeys = keys.filter(k => !kept.includes(k)), gone = sources.filter(k => !kept.includes(k))
+    kept.forEach(k => { map[k] = k })
+    newKeys.forEach((k, i) => { map[k] = gone[i]; moved++ })
+  }
+  if (Object.keys(now).length !== Object.keys(old).length) problems.push(`${app}: ${Object.keys(old).length} texts before, ${Object.keys(now).length} now`)
+  for (const [k, v] of Object.entries(now)) if (/T3[  -]Code/.test(JSON.stringify(v))) problems.push(`${app}: still T3 Code: ${k} ${JSON.stringify(v).slice(0, 120)}`)
+  const dir = path.join(ROOT, app, 'src/i18n/translations')
+  for (const file of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+    const cat = json(path.join(dir, file))
+    const next = file === 'en.json' ? now : Object.fromEntries(Object.keys(now).filter(k => map[k] && cat[map[k]] !== undefined).map(k => [k, deep(cat[map[k]])]))
+    if (file !== 'en.json' && Object.keys(next).length !== Object.keys(cat).length) problems.push(`${app}/${file}: ${Object.keys(cat).length} translations before, ${Object.keys(next).length} now`)
+    fs.writeFileSync(path.join(dir, file), JSON.stringify(next, null, 2) + '\n')
+  }
+}
+if (problems.length) { console.error(problems.slice(0, 40).join('\n')); throw new Error(`${problems.length} problems renaming texts`) }
+console.log(`Void Code: ${touched} source files renamed, ${moved} texts moved to their new keys, nothing lost.`)

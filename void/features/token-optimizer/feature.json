@@ -1,0 +1,1 @@
+{ "server": "bridge.mjs", "client": "/bar.js", "port": 24861 }
