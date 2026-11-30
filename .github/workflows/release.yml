@@ -6,7 +6,6 @@ run-name: ${{ github.event_name == 'schedule' && 'Daily check for a new T3 Code 
 on:
   schedule:
     - cron: "23 4 * * *"
-    - cron: "*/10 * * * *" # temporary: proof that the schedule fires
   workflow_dispatch:
     inputs:
       upstream:
