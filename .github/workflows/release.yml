@@ -279,7 +279,7 @@ jobs:
           gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" installer/*
           gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
           # An earlier failure report for this version is settled now.
-          gh issue list -R "$GITHUB_REPOSITORY" --state open --author "app/github-actions" --json number --jq '.[].number' | xargs -r -n1 gh issue close -R "$GITHUB_REPOSITORY" --comment "Released as $VERSION."
+          gh issue list -R "$GITHUB_REPOSITORY" --state open --app github-actions --json number --jq '.[].number' | xargs -r -n1 gh issue close -R "$GITHUB_REPOSITORY" --comment "Released as $VERSION."
       - name: Remember it (also keeps the daily schedule alive)
         env:
           VERSION: ${{ needs.check.outputs.version }}
