@@ -120,7 +120,7 @@ try {
   check('version', after === version, `${before} -> ${after}`)
   check('same machine identity (phone link)', fs.readFileSync(path.join(userdata, 'environment-id'), 'utf8') === environmentId)
   check('wordmark is VOID', await until('wordmark', () => app.js(`!!document.querySelector('svg[aria-label="Void"]')`), 20_000).catch(() => false))
-  check('still in German', await until('German texts', () => app.js(`document.body.innerText.includes('Suchen')`), 20_000).catch(() => false))
+  check('still in German', await until('German texts', () => app.js(`[...document.querySelectorAll('input')].some(i => i.placeholder === 'Suchen')`), 20_000).catch(() => false))
   const settingsAfter = settings()
   const lost = Object.keys(settingsBefore).filter(k => JSON.stringify(settingsAfter[k]) !== JSON.stringify(settingsBefore[k]))
   check('no setting changed', Object.keys(settingsBefore).length > 2 && lost.length === 0, `${Object.keys(settingsBefore).length} compared ${lost.join(', ')}`)

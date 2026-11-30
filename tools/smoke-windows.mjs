@@ -65,6 +65,9 @@ try {
   check('the thread opens', opened)
   await new Promise(r => setTimeout(r, 6000))
   check('wordmark is VOID', await js(`!!document.querySelector('svg[aria-label="Void"]')`))
+  // The search field's placeholder; it is not part of innerText.
+  const search = LANG === 'de' ? 'Suchen' : 'Search'
+  check(`interface language ${LANG}`, await js(`[...document.querySelectorAll('input')].some(i => i.placeholder === ${JSON.stringify(search)})`))
   check('no old wordmark', await js(`!document.querySelector('svg[aria-label="T3"]')`))
   await js(`[...document.querySelectorAll('a,button')].find(e => /^(Einstellungen|Settings)$/.test(e.getAttribute('aria-label') ?? e.textContent.trim()))?.click()`)
   await new Promise(r => setTimeout(r, 2500))
