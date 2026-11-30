@@ -71,17 +71,22 @@ jobs:
     timeout-minutes: 30
     steps:
       - run: git config --global core.longpaths true
-      - uses: actions/checkout@v6
-        with:
-          repository: pingdotgg/t3code
-          ref: ${{ needs.check.outputs.sha }}
-          sparse-checkout: native/resource-monitor
-          persist-credentials: false
-      - run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+      # Plain git: actions/checkout fails on the submodule entries inside T3 Code's reference repos.
+      - name: T3 Code source
+        shell: bash
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone '/native/resource-monitor/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+      - run: cargo build --locked --release --manifest-path src/native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@v7
         with:
           name: monitor-win
-          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
+          path: src/native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
           if-no-files-found: error
           retention-days: 3
 
@@ -97,16 +102,16 @@ jobs:
         with:
           path: overlay
           persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: pingdotgg/t3code
-          ref: ${{ needs.check.outputs.sha }}
-          path: src
-          persist-credentials: false
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
+      # Plain git: actions/checkout fails on the submodule entries inside T3 Code's reference repos.
+      - name: T3 Code source
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
       - uses: voidzero-dev/setup-vp@v1
         with:
           node-version-file: src/package.json
@@ -249,6 +254,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      issues: write
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
@@ -267,6 +273,8 @@ jobs:
           gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Void Code $VERSION" --notes-file notes.md
           gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" installer/*
           gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          # An earlier failure report for this version is settled now.
+          gh issue list -R "$GITHUB_REPOSITORY" --state open --author "app/github-actions" --json number --jq '.[].number' | xargs -r -n1 gh issue close -R "$GITHUB_REPOSITORY" --comment "Released as $VERSION."
       - name: Remember it (also keeps the daily schedule alive)
         env:
           VERSION: ${{ needs.check.outputs.version }}
