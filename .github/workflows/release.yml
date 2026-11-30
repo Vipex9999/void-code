@@ -82,11 +82,15 @@ jobs:
           git -C src sparse-checkout set --no-cone 'native/resource-monitor/'
           git -C src checkout -q "$TAG"
           test "$(git -C src rev-parse HEAD)" = "$SHA"
-      - run: cargo build --locked --release --manifest-path src/native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+      # Outside the checkout: cargo cannot read a partial clone.
+      - shell: bash
+        run: |
+          cp -r src/native/resource-monitor rm-src
+          cargo build --locked --release --manifest-path rm-src/Cargo.toml --target x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@v7
         with:
           name: monitor-win
-          path: src/native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
+          path: rm-src/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
           if-no-files-found: error
           retention-days: 3
 
@@ -147,9 +151,10 @@ jobs:
       - name: WSL runtime
         working-directory: src
         run: |
-          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+          cp -r native/resource-monitor "$RUNNER_TEMP/rm-src"
+          cargo build --locked --release --manifest-path "$RUNNER_TEMP/rm-src/Cargo.toml" --target x86_64-unknown-linux-gnu
           mkdir -p "$RUNNER_TEMP/monitor/linux-x64"
-          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/monitor/linux-x64/"
+          cp "$RUNNER_TEMP/rm-src/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor" "$RUNNER_TEMP/monitor/linux-x64/"
           node apps/server/scripts/cli.ts build-exe
           node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --resource-monitor-dir "$RUNNER_TEMP/monitor" --output-dir "$RUNNER_TEMP/cli"
           node scripts/smoke-cli-archive.ts --archive "$RUNNER_TEMP/cli/t3-$VERSION-linux-x64.tar.gz" --expect-version "$VERSION"
