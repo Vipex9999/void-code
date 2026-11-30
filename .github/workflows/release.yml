@@ -79,7 +79,7 @@ jobs:
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
-          git -C src sparse-checkout set --no-cone '/native/resource-monitor/'
+          git -C src sparse-checkout set --no-cone 'native/resource-monitor/'
           git -C src checkout -q "$TAG"
           test "$(git -C src rev-parse HEAD)" = "$SHA"
       - run: cargo build --locked --release --manifest-path src/native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
