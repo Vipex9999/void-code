@@ -73,6 +73,11 @@ try {
   let app = await connect(9401)
   await until('official app shows the thread', () => app.js(hasThread))
   const before = await app.js(`window.desktopBridge.getUpdateState().then(s => s.currentVersion)`)
+  // Something a user would set, so there is more than defaults to lose.
+  await app.js(`(async () => { const s = await window.desktopBridge.getClientSettings(); await window.desktopBridge.setClientSettings({ ...s, wordWrap: false, fontSizeCode: 15, sendShortcut: 'enter' }); return true })()`)
+  await wait(1500)
+  const settings = () => { const d = JSON.parse(fs.readFileSync(path.join(userdata, 'client-settings.json'), 'utf8')); return d.settings ?? d }
+  const settingsBefore = settings()
   const environmentId = fs.readFileSync(path.join(userdata, 'environment-id'), 'utf8')
   await app.shot('1-official.png')
   check('official app runs on the data', true, before)
@@ -115,7 +120,10 @@ try {
   check('version', after === version, `${before} -> ${after}`)
   check('same machine identity (phone link)', fs.readFileSync(path.join(userdata, 'environment-id'), 'utf8') === environmentId)
   check('wordmark is VOID', await until('wordmark', () => app.js(`!!document.querySelector('svg[aria-label="Void"]')`), 20_000).catch(() => false))
-  check('settings kept', await app.js(`document.body.innerText.includes('Suchen')`))
+  check('still in German', await until('German texts', () => app.js(`document.body.innerText.includes('Suchen')`), 20_000).catch(() => false))
+  const settingsAfter = settings()
+  const lost = Object.keys(settingsBefore).filter(k => JSON.stringify(settingsAfter[k]) !== JSON.stringify(settingsBefore[k]))
+  check('no setting changed', Object.keys(settingsBefore).length > 2 && lost.length === 0, `${Object.keys(settingsBefore).length} compared ${lost.join(', ')}`)
   const now = fs.readFileSync(yml, 'utf8')
   check('updates come from our repository from now on', /owner: Vipex9999/.test(now) && /repo: void-code/.test(now) && !/publisherName/.test(now), now.replace(/\r?\n/g, ' | '))
   check('bar service answers', await until('bar', () => fetch('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } }).then(r => r.ok), 30_000).catch(() => false))
