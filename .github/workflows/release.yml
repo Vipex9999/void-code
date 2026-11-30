@@ -1,10 +1,12 @@
-name: Void Code release
+name: T3 Code sync and release
+run-name: ${{ github.event_name == 'schedule' && 'Daily check for a new T3 Code release' || 'Manual run' }}
 
 # Once a day: is there a new stable T3 Code release? If so, apply Void Code to it, build, test, publish.
 # Anything red stops before publishing, and an issue tells the owner. The installed app just stays where it is.
 on:
   schedule:
     - cron: "23 4 * * *"
+    - cron: "*/10 * * * *" # temporary: proof that the schedule fires
   workflow_dispatch:
     inputs:
       upstream:
@@ -41,6 +43,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       sha: ${{ steps.v.outputs.sha }}
       previous: ${{ steps.v.outputs.previous }}
+      installed: ${{ steps.v.outputs.installed }}
       version: ${{ steps.v.outputs.version }}
     steps:
       - id: v
@@ -57,10 +60,267 @@ jobs:
           previous="$(gh api "repos/$UPSTREAM/releases?per_page=100" --jq '.[] | select(.prerelease | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')"
           sha="$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)"
           last="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | grep -E "^${tag//./\\.}-void\.[0-9]+$" | sed 's/.*\.//' | sort -n | tail -1 || true)"
+          installed="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""')"
           build=true
           if [[ -n "$last" && "$FORCE" != "true" ]]; then build=false; fi
           version="${tag#v}-void.$(( ${last:-0} + 1 ))"
-          printf '%s\n' "build=$build" "tag=$tag" "sha=$sha" "previous=$previous" "version=$version" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "build=$build" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
+          echo "T3 Code $tag, previous $previous, Void Code $version, build: $build" >> "$GITHUB_STEP_SUMMARY"
+
+  monitor:
+    name: Resource monitor (Windows)
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.longpaths true
+      # Plain git: actions/checkout fails on the submodule entries inside T3 Code's reference repos.
+      - name: T3 Code source
+        shell: bash
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone 'native/resource-monitor/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+      # Outside the checkout: cargo cannot read a partial clone.
+      - shell: bash
+        run: |
+          cp -r src/native/resource-monitor rm-src
+          cargo build --locked --release --manifest-path rm-src/Cargo.toml --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v7
+        with:
+          name: monitor-win
+          path: rm-src/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  build:
+    name: Build installer
+    needs: [check, monitor]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+      # Plain git: actions/checkout fails on the submodule entries inside T3 Code's reference repos.
+      - name: T3 Code source
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          working-directory: src
+          run-install: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libsecret-1-dev pkg-config patchelf libatomic1 build-essential python3
+      - run: vp install
+        working-directory: src
+      - name: Public T3 Code sign-in and relay ids
+        working-directory: src
+        run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_ENV"
+      - name: Apply Void Code
+        working-directory: src
+        run: |
+          node ../overlay/void/apply-source.mjs .
+          node ../overlay/void/rename-texts.mjs .
+          node scripts/update-release-package-versions.ts "$VERSION"
+      - name: T3 Code's own tests for the parts Void Code touches
+        working-directory: src
+        run: |
+          # These check user texts word for word.
+          grep -rlZ 'T3 Code' packages/client-runtime/src/connection --include='*.test.ts' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
+          vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
+      - name: Build
+        working-directory: src
+        run: |
+          vp run build:desktop
+          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+          node ../overlay/void/apply-dist.mjs .
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: WSL runtime
+        working-directory: src
+        run: |
+          cp -r native/resource-monitor "$RUNNER_TEMP/rm-src"
+          cargo build --locked --release --manifest-path "$RUNNER_TEMP/rm-src/Cargo.toml" --target x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/monitor/linux-x64"
+          cp "$RUNNER_TEMP/rm-src/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor" "$RUNNER_TEMP/monitor/linux-x64/"
+          node apps/server/scripts/cli.ts build-exe
+          node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --resource-monitor-dir "$RUNNER_TEMP/monitor" --output-dir "$RUNNER_TEMP/cli"
+          node scripts/smoke-cli-archive.ts --archive "$RUNNER_TEMP/cli/t3-$VERSION-linux-x64.tar.gz" --expect-version "$VERSION"
+      - uses: actions/download-artifact@v8
+        with:
+          name: monitor-win
+          path: src/native/resource-monitor/target/x86_64-pc-windows-msvc/release
+      - name: Package
+        working-directory: src
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
+        run: |
+          export T3CODE_DESKTOP_UPDATE_REPOSITORY="$(jq -r .updateRepository ../overlay/void/brand.json)"
+          node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --build-version "$VERSION" --skip-build --wsl-runtime "$RUNNER_TEMP/cli/t3-$VERSION-linux-x64.tar.gz" --verbose
+          grep -qx "version: $VERSION" release/latest.yml
+          test -s "release/Void-Code-$VERSION-x64.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: |
+            src/release/*.exe
+            src/release/*.blockmap
+            src/release/latest.yml
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fixture
+          path: src/scripts/fixtures/desktop-launch/statev2.sqlite
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    name: Start the app (${{ matrix.lang }})
+    needs: [check, build]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [de, en]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        with: { name: fixture, path: fixture }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: Unpack and start
+        shell: bash
+        run: |
+          7z x -y -oapp installer/*.exe > /dev/null
+          7z x -y -oapp/win 'app/$PLUGINSDIR/app-64.7z' > /dev/null
+          node tools/smoke-windows.mjs "app/win/Void Code.exe" fixture/statev2.sqlite smoke-out ${{ matrix.lang }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-${{ matrix.lang }}
+          path: smoke-out
+          retention-days: 7
+
+  update:
+    name: Update from ${{ matrix.from }}
+    needs: [check, build]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [the official T3 Code, the previous Void Code]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        with: { name: fixture, path: fixture }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: Earlier release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ matrix.from }}
+          PREVIOUS: ${{ needs.check.outputs.previous }}
+          INSTALLED: ${{ needs.check.outputs.installed }}
+        run: |
+          if [[ "$FROM" == "the official T3 Code" ]]; then
+            gh release download "$PREVIOUS" -R "$UPSTREAM" -p "T3-Code-${PREVIOUS#v}-x64.exe" -D earlier
+          elif [[ -n "$INSTALLED" ]]; then
+            gh release download "$INSTALLED" -R "$GITHUB_REPOSITORY" -p "Void-Code-${INSTALLED#v}-x64.exe" -D earlier
+          else
+            echo "No earlier Void Code release to update from."
+            mkdir earlier
+          fi
+      - name: Install it, switch the source, update from inside the app
+        shell: bash
+        run: |
+          if compgen -G 'earlier/*.exe' > /dev/null; then
+            node tools/update-test-windows.mjs earlier/*.exe installer fixture/statev2.sqlite update-out "${{ needs.check.outputs.version }}"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: update-${{ strategy.job-index }}
+          path: update-out
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish:
+        description: "Publish when everything is green"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: void-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: pingdotgg/t3code
+
+jobs:
+  check:
+    name: Look for a new version
+    if: github.repository == 'Vipex9999/void-code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.v.outputs.build }}
+      tag: ${{ steps.v.outputs.tag }}
+      sha: ${{ steps.v.outputs.sha }}
+      previous: ${{ steps.v.outputs.previous }}
+      installed: ${{ steps.v.outputs.installed }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          if [[ -z "$tag" ]]; then tag="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"; fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a stable tag: $tag" >&2; exit 1; }
+          # The stable release just before this one, for the update test.
+          previous="$(gh api "repos/$UPSTREAM/releases?per_page=100" --jq '.[] | select(.prerelease | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')"
+          sha="$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)"
+          last="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | grep -E "^${tag//./\\.}-void\.[0-9]+$" | sed 's/.*\.//' | sort -n | tail -1 || true)"
+          installed="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""')"
+          build=true
+          if [[ -n "$last" && "$FORCE" != "true" ]]; then build=false; fi
+          version="${tag#v}-void.$(( ${last:-0} + 1 ))"
+          printf '%s\n' "build=$build" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
           echo "T3 Code $tag, previous $previous, Void Code $version, build: $build" >> "$GITHUB_STEP_SUMMARY"
 
   monitor:

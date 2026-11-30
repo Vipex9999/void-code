@@ -1,5 +1,5 @@
-// Plays the real switch on a throwaway Windows machine: installs the official T3 Code, points its update source at
-// our build, updates from inside the app and checks that the data survived. NEVER run this on a machine in use:
+// Plays the real update on a throwaway Windows machine: installs an earlier app (the official T3 Code, or the Void Code
+// release before this one), points its update source at our build, updates from inside the app and checks that the data survived. NEVER run this on a machine in use:
 // it installs into the real program folder. It refuses to run outside GitHub Actions.
 //   node tools/update-test-windows.mjs <official installer> <dir with our installer + latest.yml> <seed db> <out dir> <version>
 import fs from 'node:fs'
@@ -66,8 +66,10 @@ try {
   fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
   fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'de', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
   spawnSync(official, ['/S'], { stdio: 'inherit' })
-  const exe = await until('official install', () => { const n = fs.readdirSync(dir).find(f => /^T3 Code.*\.exe$/.test(f)); return n && path.join(dir, n) })
-  check('official T3 Code installed', true, path.basename(exe))
+  const exe = await until('install', () => { const n = fs.readdirSync(dir).find(f => /^(T3 Code.*|Void Code)\.exe$/.test(f)); return n && path.join(dir, n) })
+  const fromVoid = path.basename(exe) === 'Void Code.exe'
+  const archive = () => { const s = fs.statSync(path.join(dir, 'resources', 'app.asar')); return `${s.size} ${s.mtimeMs}` }
+  check('earlier app installed', true, path.basename(exe))
 
   start(exe, 9401)
   let app = await connect(9401)
@@ -80,7 +82,8 @@ try {
   const settingsBefore = settings()
   const environmentId = fs.readFileSync(path.join(userdata, 'environment-id'), 'utf8')
   await app.shot('1-official.png')
-  check('official app runs on the data', true, before)
+  check('earlier app runs on the data', true, before)
+  if (fromVoid) check('the feature is there before the update', await until('bar', () => fetch('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } }).then(r => r.ok), 30_000).catch(() => false))
   app.close()
   execFileSync('taskkill', ['/IM', path.basename(exe), '/F', '/T'], { stdio: 'ignore' })
   await wait(4000)
@@ -89,7 +92,9 @@ try {
   const yml = path.join(dir, 'resources', 'app-update.yml')
   const original = fs.readFileSync(yml, 'utf8')
   fs.writeFileSync(path.join(out, 'app-update.before.yml'), original)
-  check('official source names a publisher', /publisherName/.test(original))
+  // Only T3's own builds are signed. Between two Void Code releases nothing but the address differs from daily use.
+  check('publisher name only in the official app', /publisherName/.test(original) === !fromVoid)
+  const archiveBefore = archive()
   fs.writeFileSync(yml, `provider: generic\nurl: http://127.0.0.1:8765\nupdaterCacheDirName: t3code-updater\n`)
 
   start(exe, 9402)
@@ -105,8 +110,8 @@ try {
   await app.shot('2-downloaded.png')
   app.js(`window.desktopBridge.installUpdate()`).catch(() => {})
   const voidExe = path.join(dir, 'Void Code.exe')
-  await until('installation', () => fs.existsSync(voidExe) && !fs.existsSync(exe), 240_000)
-  check('Void Code replaced T3 Code in place', true, fs.readdirSync(dir).filter(f => f.endsWith('.exe')).join(', '))
+  await until('installation', () => fs.existsSync(voidExe) && (fromVoid ? archive() !== archiveBefore : !fs.existsSync(exe)), 240_000)
+  check('the new version replaced the old one in place', true, fs.readdirSync(dir).filter(f => f.endsWith('.exe')).join(', '))
   const running = await until('restart by itself', () => execFileSync('tasklist', ['/FI', 'IMAGENAME eq Void Code.exe', '/NH'], { encoding: 'utf8' }).includes('Void Code'), 120_000).catch(() => false)
   check('it restarted by itself', running)
   await wait(15_000)
