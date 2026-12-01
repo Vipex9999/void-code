@@ -1,0 +1,50 @@
+name: Daily clock
+run-name: Waits a day, then looks for a new T3 Code release
+
+# GitHub starts scheduled workflows many hours late or not at all. This one needs no schedule: it waits in the
+# environment "daily" (wait timer, uses no runner), then starts the release workflow and its own next round.
+# release.yml starts it again if it ever stops. To switch it off, disable this workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+# Only one clock: a second one waits behind the first and is replaced by the next round.
+concurrency:
+  group: void-clock
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    name: Next check
+    if: github.repository == 'Vipex9999/void-code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: daily
+      deployment: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Without its wait timer the environment would let this run in circles.
+      - name: Emergency brake
+        run: |
+          since="$(date -u -d '24 hours ago' +%FT%TZ)"
+          count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/clock.yml/runs?created=>=$since&per_page=1" --jq .total_count)"
+          echo "Clock runs in the last 24 hours: $count"
+          if (( count > 15 )); then echo "::error::Too many rounds, is the wait timer of the environment 'daily' missing?"; exit 1; fi
+      - name: Start the next round and the check
+        run: |
+          start() {
+            for pause in 5 20 60 120 0; do
+              if gh workflow run "$1" -R "$GITHUB_REPOSITORY" --ref void; then return 0; fi
+              sleep "$pause"
+            done
+            echo "::error::Could not start $1"
+            return 1
+          }
+          failed=0
+          start clock.yml || failed=1
+          start release.yml || failed=1
+          exit "$failed"

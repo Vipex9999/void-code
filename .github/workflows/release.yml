@@ -1,7 +1,7 @@
 name: T3 Code sync and release
-run-name: ${{ github.event_name == 'schedule' && 'Daily check for a new T3 Code release' || 'Manual run' }}
+run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily check for a new T3 Code release' || 'Manual run' }}
 
-# Once a day: is there a new stable T3 Code release? If so, apply Void Code to it, build, test, publish.
+# Once a day (started by clock.yml; the schedule is only the reserve): is there a new stable T3 Code release? If so, apply Void Code to it, build, test, publish.
 # Anything red stops before publishing, and an issue tells the owner. The installed app just stays where it is.
 on:
   schedule:
@@ -65,6 +65,29 @@ jobs:
           version="${tag#v}-void.$(( ${last:-0} + 1 ))"
           printf '%s\n' "build=$build" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
           echo "T3 Code $tag, previous $previous, Void Code $version, build: $build" >> "$GITHUB_STEP_SUMMARY"
+
+  clock:
+    name: Keep the daily clock running
+    if: github.repository == 'Vipex9999/void-code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # A round that is running right now does not count: it may be the one that failed to start its successor.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          state="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/clock.yml" --jq .state)"
+          if [[ "$state" == "disabled_manually" ]]; then echo "The clock is switched off."; exit 0; fi
+          next="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/clock.yml/runs?per_page=20" --jq '[.workflow_runs[] | select(.status != "completed" and .status != "in_progress")] | length')"
+          if (( next > 0 )); then
+            echo "The next round is waiting."
+          else
+            echo "::notice::The daily clock had stopped, starting it again."
+            gh workflow run clock.yml -R "$GITHUB_REPOSITORY" --ref void
+          fi
 
   monitor:
     name: Resource monitor (Windows)
@@ -316,7 +339,7 @@ jobs:
   keepalive:
     name: Keep the schedule alive
     needs: check
-    if: needs.check.outputs.build == 'false' && github.event_name == 'schedule'
+    if: needs.check.outputs.build == 'false' && (github.event_name == 'schedule' || github.actor == 'github-actions[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
