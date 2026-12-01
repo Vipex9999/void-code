@@ -165,6 +165,8 @@ jobs:
           # These check user texts word for word.
           grep -rlZ 'T3 Code' packages/client-runtime/src/connection --include='*.test.ts' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
+          (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
+          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts)
       - name: Build
         working-directory: src
         run: |

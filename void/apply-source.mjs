@@ -40,6 +40,28 @@ edit('scripts/build-desktop-artifact.ts',
 // there, so they would offer an update forever; the host therefore reports the T3 version it is based on.
 edit('apps/server/src/environment/ServerEnvironment.ts', ['    serverVersion: packageJson.version,', '    serverVersion: packageJson.version.replace(/-void\\.\\d+$/, ""),'])
 
+// Servers that come with a Claude plugin report "needs-auth" until somebody signs in, and T3 Code 0.1.12+ puts one
+// notice per server into every thread (pingdotgg/t3code#40083). Nobody asked for those servers: no new notices, and
+// the ones already stored stay out of the timeline. Servers the user added still ask for their sign-in.
+const adapter = 'apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts'
+// The name T3 Code's own fix (#40085) uses; once it is in a release, only the stored notices are ours to hide.
+if (fs.readFileSync(path.join(ROOT, adapter), 'utf8').includes('isClaudePluginMcpServer')) {
+  console.log('T3 Code skips plugin sign-in notices itself; the adapter edit can go.')
+} else {
+  edit(adapter,
+    ['if (status.status !== "needs-auth" || status.scope === "claudeai") continue;',
+      'if (status.status !== "needs-auth" || status.scope === "claudeai") continue;\n            if (status.source === "plugin" || status.name.startsWith("plugin:")) continue;'],
+    ['!server.name.startsWith("claude.ai "),', '!server.name.startsWith("claude.ai ") &&\n                        !server.name.startsWith("plugin:"),'])
+  // T3's own test for the notices, with plugin servers added: the expected list stays ["linear"].
+  edit('apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts',
+    ['{ name: "claude.ai Gmail", status: "needs-auth", scope: "claudeai" },',
+      '{ name: "claude.ai Gmail", status: "needs-auth", scope: "claudeai" },\n            { name: "plugin:legal:slack", status: "needs-auth", source: "plugin" },\n            { name: "plugin:design:figma", status: "needs-auth" },'])
+}
+edit('apps/web/src/session-logic.ts',
+  ['if (item.type === "checkpoint") continue;',
+    'if (item.type === "checkpoint") continue;\n    if (item.type === "system_notice" && item.mcpSignIn?.server.startsWith("plugin:")) continue;'])
+edits.push([path.join(ROOT, 'apps/web/src/void-plugin-notices.test.ts'), fs.readFileSync(path.join(HERE, 'tests/plugin-notices.test.ts'), 'utf8')])
+
 // The small "T3" drawing at the top left; "Code" next to it is plain text and stays.
 edits.push([path.join(ROOT, 'apps/web/src/components/T3Wordmark.tsx'), fs.readFileSync(path.join(HERE, 'assets/Wordmark.tsx'), 'utf8')])
 
