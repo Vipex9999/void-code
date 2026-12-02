@@ -14,6 +14,7 @@ set -a; eval "$(grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK
 t() { local s=$SECONDS; echo "== $1"; shift; "$@"; echo "   took $((SECONDS - s))s"; }
 t "apply source" node "$HERE/void/apply-source.mjs" .
 t "rename texts" node "$HERE/void/rename-texts.mjs" .
+t "german texts" node "$HERE/void/add-texts.mjs" .
 t "version" node scripts/update-release-package-versions.ts "$VERSION"
 t "build" vp run build:desktop
 t "web icons" node scripts/apply-web-brand-assets.ts production apps/server/dist/client

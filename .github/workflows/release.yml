@@ -158,6 +158,7 @@ jobs:
         run: |
           node ../overlay/void/apply-source.mjs .
           node ../overlay/void/rename-texts.mjs .
+          node ../overlay/void/add-texts.mjs .
           node scripts/update-release-package-versions.ts "$VERSION"
       - name: T3 Code's own tests for the parts Void Code touches
         working-directory: src
@@ -166,13 +167,20 @@ jobs:
           grep -rlZ 'T3 Code' packages/client-runtime/src/connection --include='*.test.ts' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
-          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts)
+          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts)
+          node --test ../overlay/void/tests/extensions.test.mjs
+          # Settings → Extensions follows T3 Code's own lint and format rules.
+          vp lint apps/web/src/components/settings/void apps/web/src/routes/_chat.settings.extensions.tsx
+          vp fmt --check apps/web/src/components/settings/void apps/web/src/routes/_chat.settings.extensions.tsx
       - name: Build
         working-directory: src
         run: |
           vp run build:desktop
           node scripts/apply-web-brand-assets.ts production apps/server/dist/client
           node ../overlay/void/apply-dist.mjs .
+      - name: Typecheck the web app (with Settings → Extensions; the build wrote its route)
+        working-directory: src/apps/web
+        run: vp run typecheck
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu

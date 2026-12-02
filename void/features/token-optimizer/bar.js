@@ -420,7 +420,13 @@
   }
 
   let bar = null
+  // Settings → Extensions switches the bar off; the service then answers { enabled: false }.
+  const switchedOff = () => data?.enabled === false
   function place() {
+    if (switchedOff()) {
+      bar?.remove()
+      return
+    }
     const surface = document.querySelector(COMPOSER)
     if (!surface) return
     // The bar sits just above the prompt box's frame, outside it. The frame is the outermost of the
@@ -465,20 +471,23 @@
     })
   }).observe(document.body, { childList: true, subtree: true, characterData: true })
 
-  async function poll() {
-    try {
-      const r = await fetch(`${BASE}/status`, { cache: 'no-store' })
-      if (r.ok) data = await r.json()
-    } catch {}
-    if (bar) render(bar)
-  }
-  ;(async () => {
+  async function loadPictures() {
     try {
       const r = await fetch(`${BASE}/clawd.json`, { cache: 'no-store' })
       if (r.ok) pictures = await r.json()
     } catch {}
     if (bar) render(bar)
-  })()
+  }
+  async function poll() {
+    try {
+      const r = await fetch(`${BASE}/status`, { cache: 'no-store' })
+      if (r.ok) data = await r.json()
+    } catch {}
+    place()
+    if (bar?.isConnected) render(bar)
+    if (!pictures && !switchedOff()) loadPictures()
+  }
+  loadPictures()
   place()
   poll()
   setInterval(poll, POLL_MS)

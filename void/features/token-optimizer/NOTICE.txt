@@ -1,5 +1,7 @@
 Required Notice: Copyright Alex Greenshpun (https://linkedin.com/in/alexgreensh)
 
-This folder is a modified work based on parts of Token Optimizer (https://github.com/alexgreensh/token-optimizer)
+This folder is a modified work based on Token Optimizer (https://github.com/alexgreensh/token-optimizer)
 and is covered by the PolyForm Noncommercial License 1.0.0 (see LICENSE), not by the MIT license of the rest.
-The pictures are drawn on the user machine from the installed plugin and are not part of this folder.
+plugin/ is a copy of the parts of Token Optimizer that Claude Code loads (upstream commit in plugin/VENDOR.json),
+shipped with Void Code and changed only by Void Code; its own LICENSE and LICENSE-SMALL-BUSINESS.md apply.
+Clawd's pictures are drawn from plugin/ when Void Code is built (gen-clawd.mjs).

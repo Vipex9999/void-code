@@ -1,0 +1,280 @@
+// Void Code's extension host. Runs inside Void Code's own server, starts every extension and answers the
+// Settings → Extensions page over a small local web service (127.0.0.1 only).
+//
+// An extension is a folder under void/features with
+//   feature.json   name, description, author, licence, homepage (texts as { en, de })
+//   extension.mjs  default export:
+//     start(ctx)                once at start, whatever the switch says (cheap: e.g. a local service that answers "off")
+//     defaultEnabled(ctx)       the switch for someone who never touched it
+//     checks(ctx)               what is in place: [{ id, icon, title, description, required, state, detail, action }]
+//                               state: ok | missing | warning | error | skipped; action: id of a step that fixes it
+//     actions: { [id]: { label, title, description, kind, placement, confirm, available(view), run(ctx, op) } }
+//                               placement "check": offered next to the check it fixes; "row": its own settings row
+//     onEnabledChange(ctx, on)  optional
+// The host adds the `setup` step: run the fixing step of every check that is not in place, in order.
+// One failing extension never stops the app or the other extensions.
+//
+// GET  /v1/extensions                      every extension, as the page shows it
+// POST /v1/extensions/:id/check            check again
+// POST /v1/extensions/:id/enabled          { enabled } — on only when every required check is in place
+// POST /v1/extensions/:id/actions/:action  start a step; the page follows it through GET
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as runtime from './runtime.mjs'
+
+export const PORT = 24860
+const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
+const CHECKS_FRESH_MS = 60_000
+const LOG_LINES = 200
+
+// Since T3 Code 0.1.12 its window strips its own Origin header (t3code://app) from http requests, loopback
+// included, and still checks CORS against it. Browsers always send Origin on cross-origin requests, so a
+// request without one is the window or a local program; other web pages get a 403.
+const WINDOW_ORIGIN = 't3code://app'
+export function allowedOrigin(origin) {
+  if (!origin) return null
+  if (/^t3code(-dev)?:\/\//.test(origin)) return origin
+  if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return origin
+  return null
+}
+
+export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
+  const state = runtime.readJson(stateFile, { version: 1, extensions: {} })
+  state.extensions ??= {}
+  const saveState = () => runtime.writeJson(stateFile, state)
+  const entries = new Map()
+
+  const contextFor = (id, folder) => ({
+    id,
+    folder,
+    paths: { ...runtime.paths, data: path.join(runtime.paths.void, id) },
+    enabled: () => state.extensions[id]?.enabled === true,
+    text: runtime.text,
+    run: runtime.run,
+    findPython: runtime.findPython,
+    findClaude: runtime.findClaude,
+    addToPath: runtime.addToPath,
+    readJson: runtime.readJson,
+    writeJson: runtime.writeJson,
+    copyFolder: runtime.copyFolder,
+    compareVersions: runtime.compareVersions,
+  })
+
+  async function load() {
+    for (const meta of features) {
+      if (!meta.extension) continue
+      const folder = path.join(featuresDir, meta.id)
+      const entry = { meta, folder, ctx: contextFor(meta.id, folder), mod: null, checks: null, checkedAt: 0, checking: null, operation: null, loadError: null }
+      entries.set(meta.id, entry)
+      try {
+        entry.mod = (await import(pathToFileURL(path.join(folder, meta.extension)).href)).default
+        if (state.extensions[meta.id]?.enabled === undefined) {
+          state.extensions[meta.id] = { enabled: Boolean(await entry.mod.defaultEnabled?.(entry.ctx)) }
+          saveState()
+        }
+        await entry.mod.start?.(entry.ctx)
+      } catch (error) {
+        entry.loadError = String(error?.message ?? error)
+        console.error(`[void] extension ${meta.id}:`, error)
+      }
+    }
+  }
+
+  async function refreshChecks(entry, force = false) {
+    if (!entry.mod) return []
+    if (!force && entry.checks && Date.now() - entry.checkedAt < CHECKS_FRESH_MS) return entry.checks
+    entry.checking ??= (async () => {
+      try {
+        entry.checks = await entry.mod.checks(entry.ctx)
+      } catch (error) {
+        entry.checks = [{ id: 'host', icon: 'alert', title: runtime.text('Check failed', 'Prüfung fehlgeschlagen'), required: true, state: 'error', detail: String(error?.message ?? error) }]
+      }
+      entry.checkedAt = Date.now()
+      return entry.checks
+    })().finally(() => (entry.checking = null))
+    return entry.checking
+  }
+
+  const isReady = checks => checks.every(c => !c.required || c.state === 'ok' || c.state === 'skipped')
+
+  function view(entry) {
+    const { meta } = entry
+    const checks = entry.checks ?? []
+    const enabled = state.extensions[meta.id]?.enabled === true
+    const ready = entry.mod !== null && entry.checks !== null && isReady(checks)
+    const base = {
+      id: meta.id,
+      name: meta.name,
+      description: meta.description,
+      author: meta.author ?? null,
+      license: meta.license ?? null,
+      homepage: meta.homepage ?? null,
+      version: entry.mod?.version ?? meta.version ?? null,
+      enabled,
+      ready,
+      loadError: entry.loadError,
+      checkedAt: entry.checkedAt || null,
+      checks,
+      operation: entry.operation,
+    }
+    const actions = Object.entries(entry.mod?.actions ?? {})
+      .filter(([, a]) => !a.available || a.available(base))
+      .map(([id, a]) => ({ id, label: a.label, title: a.title ?? null, description: a.description ?? null, kind: a.kind ?? 'secondary', confirm: a.confirm ?? null, placement: a.placement ?? 'row' }))
+    return { ...base, actions }
+  }
+
+  function startOperation(entry, actionId) {
+    if (entry.operation?.phase === 'running') return { error: 'busy' }
+    const steps = actionId === 'setup' ? null : entry.mod?.actions?.[actionId]
+    if (actionId !== 'setup' && !steps) return { error: 'unknown-action' }
+    const op = {
+      action: actionId,
+      phase: 'running',
+      message: null,
+      step: null,
+      log: [],
+      startedAt: Date.now(),
+      finishedAt: null,
+    }
+    entry.operation = op
+    const handle = {
+      log(line) {
+        op.log.push(String(line))
+        if (op.log.length > LOG_LINES) op.log.splice(0, op.log.length - LOG_LINES)
+      },
+      progress(message) {
+        op.message = message
+      },
+    }
+    const runOne = async id => {
+      const action = entry.mod.actions[id]
+      op.step = id
+      handle.log(`> ${action.label?.en ?? id}`)
+      await action.run(entry.ctx, handle)
+    }
+    ;(async () => {
+      try {
+        if (actionId === 'setup') {
+          // Fix one missing check after the other; a fixed step can change what the later ones see.
+          const tried = new Set()
+          for (;;) {
+            const checks = await refreshChecks(entry, true)
+            const next = checks.find(c => c.state !== 'ok' && c.state !== 'skipped' && c.action && !tried.has(c.action) && entry.mod.actions[c.action])
+            if (!next) break
+            tried.add(next.action)
+            await runOne(next.action)
+          }
+        } else {
+          await runOne(actionId)
+        }
+        op.phase = 'done'
+        op.message = null
+      } catch (error) {
+        op.phase = 'failed'
+        op.message = error?.userMessage ?? runtime.text(String(error?.message ?? error))
+        handle.log(`! ${String(error?.message ?? error)}`)
+      } finally {
+        op.finishedAt = Date.now()
+        op.step = null
+        await refreshChecks(entry, true)
+      }
+    })()
+    return { ok: true }
+  }
+
+  async function setEnabled(entry, enabled) {
+    if (enabled) {
+      const checks = await refreshChecks(entry, true)
+      if (!entry.mod || !isReady(checks)) return { error: 'setup-required' }
+    }
+    state.extensions[entry.meta.id] = { ...state.extensions[entry.meta.id], enabled }
+    saveState()
+    try {
+      await entry.mod?.onEnabledChange?.(entry.ctx, enabled)
+    } catch (error) {
+      console.error(`[void] extension ${entry.meta.id}:`, error)
+    }
+    return { ok: true }
+  }
+
+  async function handle(method, url, body) {
+    const parts = url.split('?')[0].split('/').filter(Boolean)
+    if (parts[0] !== 'v1' || parts[1] !== 'extensions') return [404, { ok: false, error: 'not-found' }]
+    if (parts.length === 2 && method === 'GET') {
+      await Promise.all([...entries.values()].map(e => refreshChecks(e)))
+      return [200, { ok: true, extensions: [...entries.values()].map(view) }]
+    }
+    const entry = entries.get(parts[2] ?? '')
+    if (!entry) return [404, { ok: false, error: 'unknown-extension' }]
+    if (method === 'GET' && parts.length === 3) {
+      await refreshChecks(entry)
+      return [200, { ok: true, extension: view(entry) }]
+    }
+    if (method !== 'POST') return [405, { ok: false, error: 'method' }]
+    let result
+    if (parts[3] === 'check' && parts.length === 4) {
+      await refreshChecks(entry, true)
+      result = { ok: true }
+    } else if (parts[3] === 'enabled' && parts.length === 4 && typeof body?.enabled === 'boolean') {
+      result = await setEnabled(entry, body.enabled)
+    } else if (parts[3] === 'actions' && parts.length === 5) {
+      result = startOperation(entry, parts[4])
+    } else {
+      return [404, { ok: false, error: 'not-found' }]
+    }
+    if (result.error) return [409, { ok: false, error: result.error, extension: view(entry) }]
+    return [200, { ok: true, extension: view(entry) }]
+  }
+
+  return { load, handle, entries, state }
+}
+
+export function listen(host, port = PORT) {
+  const server = http.createServer((req, res) => {
+    const origin = allowedOrigin(req.headers.origin)
+    if (req.headers.origin && !origin) return res.writeHead(403).end()
+    const headers = {
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': origin ?? WINDOW_ORIGIN,
+      'Access-Control-Allow-Private-Network': 'true',
+      Vary: 'Origin',
+    }
+    if (req.method === 'OPTIONS') {
+      return res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' }).end()
+    }
+    let raw = ''
+    req.on('data', chunk => {
+      raw += chunk
+      if (raw.length > 64 * 1024) req.destroy()
+    })
+    req.on('end', async () => {
+      let status = 200
+      let payload
+      try {
+        const body = raw ? JSON.parse(raw) : null
+        ;[status, payload] = await host.handle(req.method ?? 'GET', req.url ?? '/', body)
+      } catch (error) {
+        status = 500
+        payload = { ok: false, error: String(error?.message ?? error) }
+      }
+      res.writeHead(status, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify(payload))
+    })
+  })
+  // Another Void Code server already holds the port: that one answers, this one stays quiet.
+  server.on('error', () => {})
+  server.listen(port, '127.0.0.1')
+  server.unref()
+  return server
+}
+
+/** Entry point used by void/host.mjs. */
+export async function startExtensionHost(rootUrl) {
+  const root = fileURLToPath(rootUrl)
+  const features = JSON.parse(fs.readFileSync(path.join(root, 'features.json'), 'utf8'))
+  const host = createHost({ featuresDir: path.join(root, 'features'), features })
+  listen(host)
+  await host.load()
+  return host
+}

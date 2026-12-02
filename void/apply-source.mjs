@@ -62,6 +62,31 @@ edit('apps/web/src/session-logic.ts',
     'if (item.type === "checkpoint") continue;\n    if (item.type === "system_notice" && item.mcpSignIn?.server.startsWith("plugin:")) continue;'])
 edits.push([path.join(ROOT, 'apps/web/src/void-plugin-notices.test.ts'), fs.readFileSync(path.join(HERE, 'tests/plugin-notices.test.ts'), 'utf8')])
 
+// Settings → Extensions: our own page (void/web), one entry in the settings sidebar under Labs' group, and one
+// search entry that also finds each extension by name. The page talks to void/extensions/host.mjs.
+const extensionNames = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })
+  .filter(e => e.isDirectory())
+  .map(e => JSON.parse(fs.readFileSync(path.join(HERE, 'features', e.name, 'feature.json'), 'utf8')).name)
+edit('apps/web/src/components/settings/settingsSearch.ts',
+  ['  | "/settings/labs"\n', '  | "/settings/extensions"\n  | "/settings/labs"\n'],
+  ['  "/settings/labs": msg("Labs"),', '  "/settings/extensions": msg("Extensions"),\n  "/settings/labs": msg("Labs"),'],
+  ['paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],',
+    'paths: [\n      "/settings/maintenance",\n      "/settings/extensions",\n      "/settings/labs",\n      "/settings/about",\n      "/settings/archived",\n    ],'],
+  ['export const SETTINGS_SEARCH_ITEMS = [\n',
+    `export const SETTINGS_SEARCH_ITEMS = [\n  {\n    id: "extensions",\n    title: msg("Extensions"),\n    to: "/settings/extensions",\n    searchTerms: [msg("plugins add-ons features")${extensionNames.map(n => `, msg(${JSON.stringify(n)})`).join('')}],\n  },\n`],
+  ['  "/settings/labs": null,', '  "/settings/extensions": null,\n  "/settings/labs": null,'])
+edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
+  ['  FlaskConicalIcon,\n', '  FlaskConicalIcon,\n  PuzzleIcon,\n'],
+  ['  "/settings/labs": FlaskConicalIcon,', '  "/settings/extensions": PuzzleIcon,\n  "/settings/labs": FlaskConicalIcon,'])
+// Our files keep their paths under void/web; none of them may replace a file of T3 Code.
+const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])
+for (const file of webFiles(path.join(HERE, 'web'))) {
+  const target = path.join(ROOT, path.relative(path.join(HERE, 'web'), file))
+  if (fs.existsSync(target)) throw new Error(`${path.relative(ROOT, target)} exists upstream now; rename ours`)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  edits.push([target, fs.readFileSync(file, 'utf8')])
+}
+
 // The small "T3" drawing at the top left; "Code" next to it is plain text and stays.
 edits.push([path.join(ROOT, 'apps/web/src/components/T3Wordmark.tsx'), fs.readFileSync(path.join(HERE, 'assets/Wordmark.tsx'), 'utf8')])
 

@@ -1,0 +1,57 @@
+// Step 1c, after rename-texts.mjs: German for the texts of our own pages (void/web).
+//   node void/add-texts.mjs <checkout>
+// T3 Code keys translations by a hash of the English text (and its context). rename-texts.mjs has just written
+// apps/web's English catalog with every text, ours included; here each of our texts gets its German from
+// void/i18n/de.json (English → German). Other languages show the English. A text of ours without German, or
+// with other {placeholders} than the English, stops the build.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(process.argv[2] ?? '')
+const dir = path.join(ROOT, 'apps/web/src/i18n/translations')
+const json = f => JSON.parse(fs.readFileSync(f, 'utf8'))
+const en = json(path.join(dir, 'en.json'))
+const de = json(path.join(dir, 'de.json'))
+const german = json(path.join(HERE, 'i18n/de.json'))
+
+// Every literal our page files and search entry hand to gt()/msg(), plus the extension names (brand names).
+const files = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name)])
+const ours = new Set(['Extensions', 'plugins add-ons features'])
+for (const file of files(path.join(HERE, 'web')).filter(f => !/\.test\.tsx?$/.test(f))) {
+  const source = fs.readFileSync(file, 'utf8')
+  for (const m of source.matchAll(/\b(?:gt|msg)\(\s*"((?:[^"\\]|\\.)*)"/g)) ours.add(JSON.parse(`"${m[1]}"`))
+  for (const m of source.matchAll(/<T>([^<{]+)<\/T>/g)) ours.add(m[1].trim())
+}
+const names = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })
+  .filter(e => e.isDirectory())
+  .map(e => json(path.join(HERE, 'features', e.name, 'feature.json')).name)
+for (const name of names) {
+  ours.add(name)
+  german[name] ??= name
+}
+
+const placeholders = s => [...String(s).matchAll(/\{(\w+)/g)].map(m => m[1]).sort().join(',')
+const problems = []
+let added = 0
+const found = new Set()
+for (const [key, text] of Object.entries(en)) {
+  if (typeof text !== 'string' || !ours.has(text)) continue
+  found.add(text)
+  if (de[key] !== undefined) continue // T3 Code already translates this exact text (e.g. "Try again").
+  const value = german[text]
+  if (value === undefined) problems.push(`no German for ${JSON.stringify(text)}`)
+  else if (placeholders(value) !== placeholders(text)) problems.push(`placeholders differ: ${JSON.stringify(text)} -> ${JSON.stringify(value)}`)
+  else {
+    de[key] = value
+    added++
+  }
+}
+for (const text of ours) if (!found.has(text)) problems.push(`not in the English catalog (did gt generate see our files?): ${JSON.stringify(text)}`)
+if (problems.length) {
+  console.error(problems.join('\n'))
+  throw new Error(`${problems.length} problems adding German texts`)
+}
+fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify(de, null, 2) + '\n')
+console.log(`Void Code: ${added} German texts added for our pages (${ours.size} texts of ours, the rest T3 Code already has).`)

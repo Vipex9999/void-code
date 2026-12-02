@@ -1,9 +1,11 @@
-// Step 2, after `vp run build:desktop`, before packaging: adds the feature host and the features.
+// Step 2, after `vp run build:desktop`, before packaging: adds the extension host and the extensions.
 //   node void/apply-dist.mjs <checkout>
-// Adding a feature = adding a folder under void/features with a feature.json. Nothing here changes for it.
+// Adding an extension = adding a folder under void/features with a feature.json (contract: extensions/host.mjs).
+// Nothing here changes for it. A feature.json "build" names a script whose default export runs once on the
+// copy that goes into the app (Token Optimizer draws Clawd's pictures there).
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(path.resolve(process.argv[2] ?? ''), 'apps/server/dist')
@@ -35,7 +37,13 @@ const out = path.join(DIST, 'void')
 fs.rmSync(out, { recursive: true, force: true })
 fs.mkdirSync(out, { recursive: true })
 fs.copyFileSync(path.join(HERE, 'host.mjs'), path.join(out, 'host.mjs'))
+fs.cpSync(path.join(HERE, 'extensions'), path.join(out, 'extensions'), { recursive: true })
 fs.cpSync(path.join(HERE, 'features'), path.join(out, 'features'), { recursive: true })
+for (const f of features.filter(f => f.build)) {
+  const dir = path.join(out, 'features', f.id)
+  const result = await (await import(pathToFileURL(path.join(dir, f.build)).href)).default(dir)
+  console.log(`Void Code: ${f.id}: build step done (${result}).`)
+}
 fs.writeFileSync(path.join(out, 'features.json'), JSON.stringify(features, null, 2))
 fs.writeFileSync(bin, binText.replace(anchor, () => anchor + hook))
 fs.writeFileSync(page, `${html.slice(0, end)}<script>/* ${MARK} */${loaders.join('')}</script>\n  ${html.slice(end)}`)

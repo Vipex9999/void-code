@@ -1,1 +1,14 @@
-{ "server": "bridge.mjs", "client": "/bar.js", "port": 24861 }
+{
+  "extension": "extension.mjs",
+  "build": "gen-clawd.mjs",
+  "client": "/bar.js",
+  "port": 24861,
+  "name": "Token Optimizer",
+  "description": {
+    "en": "A bar above the prompt with Clawd, context, prompt cache, usage limits and the quality score. In Claude threads Token Optimizer also saves tokens and keeps your work across compactions.",
+    "de": "Eine Leiste über dem Eingabefeld mit Clawd, Kontext, Prompt-Cache, Nutzungslimits und Qualitätswert. In Claude-Threads spart Token Optimizer außerdem Tokens und hält deine Arbeit über Kompaktierungen hinweg fest."
+  },
+  "author": { "name": "Alex Greenshpun", "url": "https://linkedin.com/in/alexgreensh" },
+  "license": { "name": "PolyForm Noncommercial 1.0.0", "url": "https://polyformproject.org/licenses/noncommercial/1.0.0" },
+  "homepage": "https://github.com/alexgreensh/token-optimizer"
+}

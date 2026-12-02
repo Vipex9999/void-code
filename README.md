@@ -19,7 +19,8 @@ the same app, plus my own features, rebuilt automatically on every stable T3 Cod
 
 | | Feature | What it does |
 |---|---|---|
-| `[*]` | **Token Optimizer bar** | Quality, context, cache and limits of the open thread, right above the prompt. Works for every provider; the quality score needs the [Token Optimizer](https://github.com/alexgreensh/token-optimizer) plugin. |
+| `[*]` | **Settings → Extensions** | Every feature below has a switch there. Turning one on sets up what it needs, step by step, with a check you can rerun. |
+| `[*]` | **Token Optimizer** | Quality, context, cache and limits of the open thread, right above the prompt, for every provider. In Claude threads [Token Optimizer](https://github.com/alexgreensh/token-optimizer) itself saves tokens and keeps work across compactions; Void Code ships its own frozen copy and installs it into Claude Code (Python is installed for you if it is missing). |
 | `[ ]` | ████████ | classified |
 
 ## `$ ./install`
@@ -43,23 +44,28 @@ Nothing from T3 Code is copied into this branch. A workflow checks once a day fo
 
 ## `$ mkdir void/features/<yours>`
 
-A feature is a folder with a `feature.json`; nothing else has to change.
+An extension is a folder with a `feature.json` and an `extension.mjs`; nothing else has to change. It shows up in
+Settings → Extensions with its own switch and setup.
 
 ```json
-{ "server": "bridge.mjs", "client": "/bar.js", "port": 24861 }
+{ "extension": "extension.mjs", "client": "/bar.js", "port": 24861, "name": "…", "description": { "en": "…", "de": "…" } }
 ```
 
-`server` runs inside the app's own server, `client` is loaded into the window from `127.0.0.1:<port>`.
+`extension.mjs` runs inside the app's own server and reports its checks and setup steps
+(contract at the top of [`void/extensions/host.mjs`](void/extensions/host.mjs)); `client` is loaded into the window
+from `127.0.0.1:<port>`, `build` runs once on the copy that goes into the app.
 
 | Path | Purpose |
 |---|---|
 | `void/brand.json` | name and update source |
 | `void/apply-source.mjs`, `void/rename-texts.mjs` | branding before the build, every translation kept |
-| `void/apply-dist.mjs`, `void/host.mjs` | feature host after the build |
+| `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Settings → Extensions, built from T3 Code's own settings parts, with its German |
+| `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | extension host after the build |
 | `tools/` | local builds, icons, banner and the checks above |
 
 ## `$ cat LICENSE`
 
-Void Code's own code and T3 Code's source are [MIT](LICENSE). `void/features/token-optimizer` is a modified work based on
-Token Optimizer by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE).
+Void Code's own code and T3 Code's source are [MIT](LICENSE). `void/features/token-optimizer` (including its copy of the
+plugin in `plugin/`) is a modified work based on Token Optimizer by Alex Greenshpun under the
+[PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE).
 "T3 Code" and "T3 Connect" are marks of T3 Tools, Inc. and are used here only to say what this project is based on.

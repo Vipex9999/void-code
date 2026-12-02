@@ -1,8 +1,5 @@
-// Runs inside Void Code's own server and starts every feature. One failing feature never stops the app.
-import fs from 'node:fs'
+// Runs inside Void Code's own server and starts the extension host (extensions/host.mjs), which starts
+// every extension. One failing extension never stops the app.
+import { startExtensionHost } from './extensions/host.mjs'
 
-const features = JSON.parse(fs.readFileSync(new URL('./features.json', import.meta.url), 'utf8'))
-for (const f of features) {
-  if (!f.server) continue
-  import(new URL(`./features/${f.id}/${f.server}`, import.meta.url).href).catch(e => console.error(`[void] ${f.id}:`, e))
-}
+startExtensionHost(new URL('.', import.meta.url)).catch(e => console.error('[void] extensions:', e))

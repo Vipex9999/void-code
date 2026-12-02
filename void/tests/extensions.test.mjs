@@ -1,0 +1,159 @@
+// The extension host (void/extensions/host.mjs): switch, checks, setup steps, local service.
+//   node --test void/tests/extensions.test.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createHost, listen, allowedOrigin } from '../extensions/host.mjs'
+
+function fixture(source) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-ext-'))
+  const dir = path.join(root, 'features', 'demo')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'extension.mjs'), source)
+  const host = createHost({
+    featuresDir: path.join(root, 'features'),
+    features: [{ id: 'demo', extension: 'extension.mjs', name: 'Demo', description: { en: 'Demo', de: 'Demo' } }],
+    stateFile: path.join(root, 'state.json'),
+  })
+  return { root, host }
+}
+
+// A demo extension: "tool" is missing until the install step ran; the state lives in a global so the test can see it.
+const DEMO = `
+globalThis.demo = { installed: false, ran: [], enabledCalls: [] }
+export default {
+  version: '1.2.3',
+  defaultEnabled: () => false,
+  async checks() {
+    return [
+      { id: 'tool', required: true, state: globalThis.demo.installed ? 'ok' : 'missing', action: 'install', title: { en: 'Tool' } },
+      { id: 'extra', required: false, state: 'skipped', title: { en: 'Extra' } },
+    ]
+  },
+  onEnabledChange(ctx, on) { globalThis.demo.enabledCalls.push(on) },
+  actions: {
+    install: { label: { en: 'Install' }, async run(ctx, op) { op.log('installing'); globalThis.demo.ran.push('install'); globalThis.demo.installed = true } },
+    broken: { label: { en: 'Broken' }, async run() { throw Object.assign(new Error('nope'), { userMessage: { en: 'It broke', de: 'Kaputt' } }) } },
+    hidden: { label: { en: 'Hidden' }, available: view => view.enabled, async run() {} },
+  },
+}
+`
+
+const settle = async host => {
+  for (let i = 0; i < 100; i++) {
+    const [, body] = await host.handle('GET', '/v1/extensions/demo')
+    if (body.extension.operation?.phase !== 'running') return body.extension
+    await new Promise(r => setTimeout(r, 10))
+  }
+  throw new Error('operation did not finish')
+}
+
+test('lists an extension with its checks and remembers the first switch value', async () => {
+  const { root, host } = fixture(DEMO)
+  await host.load()
+  const [status, body] = await host.handle('GET', '/v1/extensions')
+  assert.equal(status, 200)
+  const ext = body.extensions[0]
+  assert.equal(ext.id, 'demo')
+  assert.equal(ext.version, '1.2.3')
+  assert.equal(ext.enabled, false)
+  assert.equal(ext.ready, false)
+  assert.deepEqual(ext.checks.map(c => c.state), ['missing', 'skipped'])
+  assert.deepEqual(ext.actions.map(a => a.id), ['install', 'broken'])
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')).extensions.demo.enabled, false)
+})
+
+test('refuses to switch on before setup, then setup fixes the missing check and the switch works', async () => {
+  const { host } = fixture(DEMO)
+  await host.load()
+  const [refused, body] = await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: true })
+  assert.equal(refused, 409)
+  assert.equal(body.error, 'setup-required')
+
+  const [started] = await host.handle('POST', '/v1/extensions/demo/actions/setup')
+  assert.equal(started, 200)
+  const done = await settle(host)
+  assert.equal(done.operation.phase, 'done')
+  assert.deepEqual(globalThis.demo.ran, ['install'])
+  assert.ok(done.operation.log.includes('installing'))
+  assert.equal(done.ready, true)
+
+  const [ok, on] = await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: true })
+  assert.equal(ok, 200)
+  assert.equal(on.extension.enabled, true)
+  assert.ok(on.extension.actions.some(a => a.id === 'hidden'))
+  await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: false })
+  assert.deepEqual(globalThis.demo.enabledCalls, [true, false])
+})
+
+test('a failing step reports its message and leaves the switch alone', async () => {
+  const { host } = fixture(DEMO)
+  await host.load()
+  await host.handle('POST', '/v1/extensions/demo/actions/broken')
+  const ext = await settle(host)
+  assert.equal(ext.operation.phase, 'failed')
+  assert.deepEqual(ext.operation.message, { en: 'It broke', de: 'Kaputt' })
+  assert.equal(ext.enabled, false)
+})
+
+test('one step at a time, unknown steps and extensions are refused', async () => {
+  const { host } = fixture(DEMO)
+  await host.load()
+  assert.equal((await host.handle('POST', '/v1/extensions/demo/actions/nope'))[0], 409)
+  assert.equal((await host.handle('GET', '/v1/extensions/other'))[0], 404)
+  const [first] = await host.handle('POST', '/v1/extensions/demo/actions/setup')
+  const [second, body] = await host.handle('POST', '/v1/extensions/demo/actions/setup')
+  assert.equal(first, 200)
+  assert.equal(second, 409)
+  assert.equal(body.error, 'busy')
+  await settle(host)
+})
+
+test('an extension that fails to load is listed with its error and cannot be switched on', async () => {
+  const { host } = fixture('throw new Error("broken on purpose")')
+  await host.load()
+  const [, body] = await host.handle('GET', '/v1/extensions')
+  assert.match(body.extensions[0].loadError, /broken on purpose/)
+  assert.equal((await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: true }))[0], 409)
+})
+
+test('the local service answers the Void Code window and refuses other web pages', async () => {
+  assert.equal(allowedOrigin('t3code://app'), 't3code://app')
+  assert.equal(allowedOrigin('http://127.0.0.1:5173'), 'http://127.0.0.1:5173')
+  assert.equal(allowedOrigin('https://evil.example'), null)
+  const { host } = fixture(DEMO)
+  await host.load()
+  const server = listen(host, 0)
+  await new Promise(r => server.once('listening', r))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const own = await fetch(`${base}/v1/extensions`)
+    assert.equal(own.status, 200)
+    assert.equal(own.headers.get('access-control-allow-origin'), 't3code://app')
+    const foreign = await fetch(`${base}/v1/extensions/demo/actions/setup`, { method: 'POST', headers: { Origin: 'https://evil.example' } })
+    assert.equal(foreign.status, 403)
+    assert.equal(globalThis.demo.ran.length, 0)
+  } finally {
+    server.close()
+  }
+})
+
+test('the Token Optimizer bar service answers "off" while the switch is off and serves no dashboard', async () => {
+  const { startBridge } = await import('../features/token-optimizer/bridge.mjs')
+  let on = false
+  const server = startBridge({ enabled: () => on, port: 0 })
+  await new Promise(r => server.once('listening', r))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    assert.deepEqual(await (await fetch(`${base}/status`)).json(), { ok: true, enabled: false })
+    assert.equal((await fetch(`${base}/dashboard`, { method: 'POST' })).status, 404)
+    const bar = await (await fetch(`${base}/bar.js`)).text()
+    // The bar removes itself when the service says it is off.
+    assert.match(bar, /data\?\.enabled === false/)
+    assert.equal((await fetch(`${base}/status`, { headers: { Origin: 'https://evil.example' } })).status, 403)
+  } finally {
+    server.close()
+  }
+})

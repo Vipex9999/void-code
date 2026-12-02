@@ -132,6 +132,7 @@ try {
   const now = fs.readFileSync(yml, 'utf8')
   check('updates come from our repository from now on', /owner: Vipex9999/.test(now) && /repo: void-code/.test(now) && !/publisherName/.test(now), now.replace(/\r?\n/g, ' | '))
   check('bar service answers', await until('bar', () => fetch('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } }).then(r => r.ok), 30_000).catch(() => false))
+  check('extension host answers', await until('extensions', () => fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).then(b => b.ok && b.extensions.some(e => e.id === 'token-optimizer')), 60_000).catch(() => false))
   const uninstall = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', '/s', '/f', 'DisplayName'], { encoding: 'utf8' }).stdout
   check('listed once in Windows', (uninstall.match(/Void Code/g) ?? []).length === 1 && !/T3 Code/.test(uninstall))
   await wait(4000)

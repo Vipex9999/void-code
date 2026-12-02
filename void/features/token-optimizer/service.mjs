@@ -451,11 +451,14 @@ export async function openDashboard() {
   if (dashboardRunning) return dashboardRunning
   dashboardRunning = (async () => {
     const registry = await attempt(async () => JSON.parse(await fs.readFile(path.join(CLAUDE, 'plugins', 'installed_plugins.json'), 'utf8')), null)
-    const install = registry?.plugins?.['token-optimizer@alexgreensh-token-optimizer']?.[0]?.installPath
+    // The edition that ships with Void Code first, the original from GitHub as a fallback.
+    const install = ['token-optimizer@void-code', 'token-optimizer@alexgreensh-token-optimizer'].map(id => registry?.plugins?.[id]?.[0]?.installPath).find(Boolean)
     const measure = install ? path.join(install, 'skills', 'token-optimizer', 'scripts', 'measure.py') : null
     // Only a script inside the Claude folder runs, as the desktop bar requires.
     if (!measure || !path.resolve(measure).toLowerCase().startsWith(path.resolve(CLAUDE).toLowerCase() + path.sep)) return { ok: false, error: 'Token Optimizer not found' }
-    const env = { ...process.env, TOKEN_OPTIMIZER_RUNTIME: 'claude', PYTHONUTF8: '1' }
+    // cache/<marketplace>/token-optimizer/<version> keeps its data in data/token-optimizer-<marketplace>.
+    const marketplace = path.basename(path.dirname(path.dirname(install)))
+    const env = { ...process.env, TOKEN_OPTIMIZER_RUNTIME: 'claude', PYTHONUTF8: '1', CLAUDE_PLUGIN_ROOT: install, CLAUDE_PLUGIN_DATA: path.join(CLAUDE, 'plugins', 'data', `token-optimizer-${marketplace}`) }
     for (const launcher of [['python'], ['py', '-3'], ['python3']]) {
       const result = await new Promise(resolve =>
         execFile(launcher[0], [...launcher.slice(1), measure, 'dashboard', '--user'], { env, timeout: 300_000, windowsHide: true }, (error, stdout, stderr) =>

@@ -1,5 +1,6 @@
 // Starts a packaged Void Code on Windows against throwaway folders and checks what a user would see:
-// the seeded thread opens, the wordmark and names are ours, and the Token Optimizer bar gets data.
+// the seeded thread opens, the wordmark and names are ours, Settings → Extensions lists Token Optimizer and its
+// switch works, and the Token Optimizer bar gets data.
 //   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir>
 // Nothing of the real installation is used: home, AppData and T3 home are temporary, T3CODE_* is dropped.
 import fs from 'node:fs'
@@ -17,9 +18,6 @@ fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 // Marks first launch as done, so the app never touches the real PATH.
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: LANG, onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
-// Only the plugin list (paths, no credentials), so the bar can draw its pictures.
-const list = path.join(os.homedir(), '.claude', 'plugins', 'installed_plugins.json')
-if (fs.existsSync(list)) fs.copyFileSync(list, path.join(dir('home', '.claude', 'plugins'), 'installed_plugins.json'))
 
 const reg = key => { try { return execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
 const KEYS = ['HKCU\\Software\\Classes\\t3code', 'HKCU\\Environment', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run']
@@ -73,6 +71,48 @@ try {
   await new Promise(r => setTimeout(r, 2500))
   await shot('settings.png')
   const settingsText = await js(`document.body.innerText`) ?? ''
+  // Settings → Extensions: our page, in the sidebar next to Labs.
+  const extensionsLabel = LANG === 'de' ? 'Erweiterungen' : 'Extensions'
+  await js(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === ${JSON.stringify(extensionsLabel)})?.click()`)
+  const listed = await until('opening Settings → Extensions', () => js(`document.body.innerText.includes('Token Optimizer') && document.body.innerText.includes(${JSON.stringify(extensionsLabel)})`), 20_000).catch(() => false)
+  check('Settings → Extensions lists Token Optimizer', listed)
+  const hosted = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(e => ({ error: String(e) }))
+  check('extension host answers', hosted.ok && hosted.extensions?.[0]?.id === 'token-optimizer', JSON.stringify(hosted).slice(0, 200))
+  await new Promise(r => setTimeout(r, 1500))
+  await shot('extensions.png')
+  // The switch: straight on when everything is in place, else the setup dialog opens.
+  const turnOn = LANG === 'de' ? 'Token Optimizer einschalten' : 'Turn on Token Optimizer'
+  const clickSwitch = () => js(`document.querySelector('[aria-label=${JSON.stringify(turnOn)}]')?.click()`)
+  await clickSwitch()
+  await new Promise(r => setTimeout(r, 2500))
+  // Settings is a dialog itself; the setup dialog is the one that lists the checks.
+  const setupDialog = `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes('Python'))`
+  const dialog = await js(`!!${setupDialog}`)
+  await shot(dialog ? 'extension-setup.png' : 'extension-on.png')
+  const button = (...labels) => `[...${setupDialog}.querySelectorAll('button')].find(b => ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
+  const extensionOn = async () => (await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({}))).extensions?.[0]?.enabled
+  if (dialog) {
+    check('the setup dialog opens', true)
+    // Everything happens in this run's own home folder: Claude Code installs the plugin there, not for the user.
+    await js(`${button(LANG === 'de' ? 'Alles einrichten' : 'Set up everything')}?.click()`)
+    const done = LANG === 'de' ? 'Alles ist eingerichtet' : 'Everything is in place'
+    const ready = await until('setting everything up', () => js(`${setupDialog}?.innerText.includes(${JSON.stringify(done)})`), 180_000).catch(() => false)
+    await shot('extension-ready.png')
+    check('"set up everything" gets every step in place', ready)
+    // T3 Code already translates "Turn on" ("Aktivieren"); ours only adds what it lacks.
+    await js(`${button('Turn on', 'Aktivieren', 'Einschalten')}?.click()`)
+    check('"turn on" switches the extension on', await until('switching on', () => extensionOn(), 15_000).catch(() => false))
+  } else {
+    check('the switch turns the extension on', await extensionOn())
+  }
+  await new Promise(r => setTimeout(r, 1500))
+  await shot('extension-on.png')
+  {
+    await clickSwitch()
+    await new Promise(r => setTimeout(r, 2000))
+    const off = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({}))
+    check('and off again', off.extensions?.[0]?.enabled === false)
+  }
   await js('history.back()')
   await new Promise(r => setTimeout(r, 2500))
   const text = settingsText + String.fromCharCode(10) + (await js(`document.body.innerText`) ?? '')
@@ -80,10 +120,25 @@ try {
   const status = await fetch('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(e => ({ error: String(e) }))
   check('bar service answers', status.ok, JSON.stringify(status).slice(0, 160))
   const pics = await fetch('http://127.0.0.1:24861/clawd.json', { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(() => ({}))
-  // Build machines have no Token Optimizer plugin; there the bar must simply work without pictures.
-  if (fs.existsSync(list)) check('pictures were drawn locally', Object.keys(pics).length > 80, `${Object.keys(pics).length}`)
+  check('pictures ship with the app', Object.keys(pics).length > 80, `${Object.keys(pics).length}`)
   check('bar script runs in the window', await js('!!window.__toT3Bar'))
   check('window can read the service', await js(`fetch('http://127.0.0.1:24861/status').then(r => r.ok, () => false)`))
+  // The switch decides whether the bar is there. Only checkable when this app's own service holds the port: a
+  // Void Code already running on this computer (a local run) answers 24861 itself, without knowing the switch.
+  const setSwitch = on => fetch('http://127.0.0.1:24860/v1/extensions/token-optimizer/enabled', { method: 'POST', body: JSON.stringify({ enabled: on }) }).then(r => r.json()).catch(() => ({}))
+  const barShown = () => js(`!!document.getElementById('to-t3-bar')?.isConnected`)
+  if (!('enabled' in status)) {
+    console.log('SKIP the bar follows the switch: port 24861 belongs to another Void Code on this computer')
+  } else {
+    await setSwitch(false)
+    check('the bar is hidden while the switch is off', await until('hiding the bar', async () => !(await barShown()), 15_000).catch(() => false))
+    await shot('window-off.png')
+    if ((await setSwitch(true)).extension?.enabled) {
+      check('the bar comes back with the switch', await until('showing the bar', () => barShown(), 15_000).catch(() => false))
+      await shot('window-on.png')
+      await setSwitch(false)
+    }
+  }
   await shot('window.png')
 } catch (error) {
   check('run', false, String(error?.message ?? error))
