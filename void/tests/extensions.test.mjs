@@ -157,3 +157,25 @@ test('the Token Optimizer bar service answers "off" while the switch is off and 
     server.close()
   }
 })
+
+test('the page sees the new checks the moment a step is done, even with slow checks running alongside', async () => {
+  // Checks take a while (Python, the Claude CLI and the self-test do); the page polls the whole time.
+  const { host } = fixture(DEMO.replace('async checks() {', 'async checks() {\n    await new Promise(r => setTimeout(r, 60))'))
+  await host.load()
+  await host.handle('GET', '/v1/extensions')
+  await host.handle('POST', '/v1/extensions/demo/actions/install')
+  // A poll that starts a check while the step still runs must not leave its old answer behind.
+  void host.handle('POST', '/v1/extensions/demo/check')
+  for (let i = 0; i < 200; i++) {
+    const [, body] = await host.handle('GET', '/v1/extensions')
+    const ext = body.extensions[0]
+    if (ext.operation?.phase !== 'running') {
+      assert.equal(ext.operation.phase, 'done')
+      assert.equal(ext.checks[0].state, 'ok', 'still the checks from before the step')
+      assert.equal(ext.ready, true)
+      return
+    }
+    await new Promise(r => setTimeout(r, 5))
+  }
+  assert.fail('the step did not finish')
+})

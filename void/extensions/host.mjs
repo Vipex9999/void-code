@@ -82,10 +82,15 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
     }
   }
 
+  // A forced check always starts after anything that ran before it, so it sees what a step just changed;
+  // a page asking in the meantime waits for that answer instead of getting the one from before.
   async function refreshChecks(entry, force = false) {
     if (!entry.mod) return []
-    if (!force && entry.checks && Date.now() - entry.checkedAt < CHECKS_FRESH_MS) return entry.checks
-    entry.checking ??= (async () => {
+    if (!force) {
+      if (entry.checking) return entry.checking
+      if (entry.checks && Date.now() - entry.checkedAt < CHECKS_FRESH_MS) return entry.checks
+    }
+    const run = (entry.checking ?? Promise.resolve()).catch(() => {}).then(async () => {
       try {
         entry.checks = await entry.mod.checks(entry.ctx)
       } catch (error) {
@@ -93,8 +98,12 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
       }
       entry.checkedAt = Date.now()
       return entry.checks
-    })().finally(() => (entry.checking = null))
-    return entry.checking
+    })
+    entry.checking = run
+    run.finally(() => {
+      if (entry.checking === run) entry.checking = null
+    })
+    return run
   }
 
   const isReady = checks => checks.every(c => !c.required || c.state === 'ok' || c.state === 'skipped')
@@ -155,6 +164,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
       await action.run(entry.ctx, handle)
     }
     ;(async () => {
+      let failure = null
       try {
         if (actionId === 'setup') {
           // Fix one missing check after the other; a fixed step can change what the later ones see.
@@ -169,16 +179,22 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
         } else {
           await runOne(actionId)
         }
+      } catch (error) {
+        failure = error
+        handle.log(`! ${String(error?.message ?? error)}`)
+      }
+      // The step counts as finished only with the checks that follow it, so the page shows the new state
+      // (green ticks) the moment it sees "done", without a second click.
+      op.step = null
+      op.message = runtime.text('Checking again…', 'Wird erneut geprüft…')
+      await refreshChecks(entry, true)
+      op.finishedAt = Date.now()
+      if (failure) {
+        op.phase = 'failed'
+        op.message = failure?.userMessage ?? runtime.text(String(failure?.message ?? failure))
+      } else {
         op.phase = 'done'
         op.message = null
-      } catch (error) {
-        op.phase = 'failed'
-        op.message = error?.userMessage ?? runtime.text(String(error?.message ?? error))
-        handle.log(`! ${String(error?.message ?? error)}`)
-      } finally {
-        op.finishedAt = Date.now()
-        op.step = null
-        await refreshChecks(entry, true)
       }
     })()
     return { ok: true }
