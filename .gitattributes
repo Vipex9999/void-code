@@ -2,3 +2,6 @@
 *.gif binary
 *.png binary
 *.ico binary
+
+# Frozen third-party copy: keep it out of the language statistics
+void/features/token-optimizer/plugin/** linguist-vendored
