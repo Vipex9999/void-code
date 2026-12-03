@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Void Code does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please check first whether the same happens in the original
+        [T3 Code](https://t3.codes). If it does, the problem comes from T3 Code: report it there, not here.
+  - type: input
+    id: version
+    attributes:
+      label: Void Code version
+      description: The version shown in the app, or the name of the installer you used.
+      placeholder: 0.1.13-void.4
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Installing or updating
+        - Settings → Extensions
+        - Token Optimizer
+        - Somewhere else in the app
+    validations:
+      required: true
+  - type: dropdown
+    id: original
+    attributes:
+      label: Does it also happen in the original T3 Code?
+      options:
+        - "No, only in Void Code"
+        - "Yes, also in T3 Code"
+        - "I have not checked"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you saw instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Optional. Please remove tokens, paths or anything else private first.
+      render: text
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2

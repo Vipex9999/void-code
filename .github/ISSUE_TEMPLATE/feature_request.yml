@@ -1,0 +1,29 @@
+name: Feature or extension idea
+description: Something Void Code should be able to do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Features in Void Code are extensions: each one gets its own switch and a guided setup in
+        Settings → Extensions. Ideas for T3 Code itself are best sent to [T3 Code](https://github.com/pingdotgg/t3code).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would it help with?
+      description: The situation where you miss it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could look or work.
+    validations:
+      required: true
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Building it yourself?
+      options:
+        - label: I would like to build it as an extension myself (see `void/features/` in the README).
