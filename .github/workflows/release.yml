@@ -58,7 +58,9 @@ jobs:
           # The stable release just before this one, for the update test.
           previous="$(gh api "repos/$UPSTREAM/releases?per_page=100" --jq '.[] | select(.prerelease | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')"
           sha="$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)"
-          last="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | grep -E "^${tag//./\\.}-void\.[0-9]+$" | sed 's/.*\.//' | sort -n | tail -1 || true)"
+          # Highest void.N so far, from the releases and from the git tags. Tags survive even if releases are ever lost,
+          # so the number never falls back below a version that is already installed.
+          last="$({ gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name'; gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/${tag}-void." --jq '.[].ref | ltrimstr("refs/tags/")'; } | grep -E "^${tag//./\\.}-void\.[0-9]+$" | sed 's/.*\.//' | sort -n | tail -1 || true)"
           installed="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""')"
           build=true
           if [[ -n "$last" && "$FORCE" != "true" ]]; then build=false; fi
