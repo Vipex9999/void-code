@@ -1,5 +1,6 @@
 """Social preview for GitHub (Settings → General → Social preview): 1280x640 PNG from the README banner.
-Output: assets/social-preview.png. Upload it by hand; GitHub has no API for it.
+Output: assets/social-preview.jpg. Upload it by hand; GitHub has no API for it.
+JPEG, because WhatsApp only shows the large preview card for images well under 300 KB (the PNG had 533 KB).
 """
 import os
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
@@ -41,6 +42,6 @@ d.text((64, y), title, font=f_title, fill=GOLD)
 d.text((64 + f_title.getlength(title) + 28, y + 30), tag, font=f_tag, fill=(220, 220, 220))
 d.text((64, y + 96), line, font=f_line, fill=GREY)
 
-out = os.path.join(ROOT, "assets", "social-preview.png")
-img.save(out, optimize=True)
+out = os.path.join(ROOT, "assets", "social-preview.jpg")
+img.save(out, quality=90, optimize=True, progressive=True)
 print(out, img.size, os.path.getsize(out) // 1024, "KB")
