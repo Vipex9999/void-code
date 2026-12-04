@@ -179,3 +179,17 @@ test('the page sees the new checks the moment a step is done, even with slow che
   }
   assert.fail('the step did not finish')
 })
+
+test('every shipped extension module loads (a syntax error would only show up in the built app)', async () => {
+  const featuresDir = path.join(import.meta.dirname, '..', 'features')
+  const { pathToFileURL } = await import('node:url')
+  for (const id of fs.readdirSync(featuresDir)) {
+    const metaFile = path.join(featuresDir, id, 'feature.json')
+    if (!fs.existsSync(metaFile)) continue
+    const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+    if (!meta.extension) continue
+    const mod = (await import(pathToFileURL(path.join(featuresDir, id, meta.extension)).href)).default
+    assert.equal(typeof mod, 'object', `${id}: no default export`)
+    assert.ok(mod.actions === undefined || typeof mod.actions === 'object', `${id}: actions`)
+  }
+})

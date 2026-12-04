@@ -128,9 +128,7 @@ function readCodex(ctx) {
 function codexState(ctx) {
   const text = readCodex(ctx)
   const match = blockPattern().exec(text)
-  return { present: Boolean(match), current: Boolean(match && match[0].replace(/
-/g, '
-').includes(codexBlock(ctx))), foreign: !match && new RegExp(`^\\[mcp_servers\\.${CODEX_SERVER}\\]`, 'm').test(text) }
+  return { present: Boolean(match), current: Boolean(match && match[0].replace(/\r\n/g, '\n').includes(codexBlock(ctx))), foreign: !match && new RegExp(`^\\[mcp_servers\\.${CODEX_SERVER}\\]`, 'm').test(text) }
 }
 
 function writeCodex(ctx, on) {

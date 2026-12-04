@@ -82,7 +82,7 @@ try {
   check('extension host answers', hosted.ok && byId(hosted, 'token-optimizer'), JSON.stringify(hosted).slice(0, 200))
   // Computer Use: listed and off, its service answers, and its engine builds with the C# compiler of Windows.
   const computerUse = byId(hosted, 'computer-use')
-  check('Computer Use is listed and off by default', computerUse && computerUse.enabled === false, JSON.stringify(computerUse?.checks?.map(c => `${c.id}:${c.state}`) ?? null))
+  check('Computer Use is listed and off by default', computerUse && computerUse.enabled === false && !computerUse.loadError, JSON.stringify({ loadError: computerUse?.loadError ?? null, checks: computerUse?.checks?.map(c => `${c.id}:${c.state}`) ?? null }))
   const cuHealth = await fetch('http://127.0.0.1:24862/v1/health').then(r => r.json()).catch(e => ({ error: String(e) }))
   check('Computer Use service answers', cuHealth.ok && cuHealth.enabled === false && cuHealth.active === false, JSON.stringify(cuHealth))
   const cuView = () => fetch('http://127.0.0.1:24860/v1/extensions/computer-use').then(r => r.json()).then(r => r.extension)
@@ -172,7 +172,8 @@ try {
   if (before[0] && reg(KEYS[0]) !== before[0]) execFileSync('reg', ['import', restore], { stdio: 'ignore' })
   const after = KEYS.map(reg)
   // On a build machine nothing owned t3code:// before, so there is nothing to protect.
-  KEYS.forEach((k, i) => (i > 0 || before[0]) && check(`registry unchanged: ${k}`, before[i] === after[i]))
+  // An empty key that Windows creates on its own (no values) is no change.
+  KEYS.forEach((k, i) => (i > 0 || before[0]) && check(`registry unchanged: ${k}`, before[i].trim() === after[i].trim()))
   fs.writeFileSync(path.join(outDir, 'registry-after.txt'), after.join('\n----\n'))
   // A straggling child can hold a file for a moment; leftovers in Temp never fail the check.
   try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 1000 }) } catch (e) { console.log(`left behind: ${root} (${e.code})`) }
