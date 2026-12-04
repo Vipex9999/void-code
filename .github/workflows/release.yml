@@ -346,7 +346,12 @@ jobs:
           printf '{ "version": "%s", "upstream": "%s", "released": "%s" }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" > release.json
           git add release.json
           git commit -qm "Release $VERSION"
-          git push -q
+          # Someone may have pushed to void while this run was building: put this commit on top and try again.
+          for attempt in 1 2 3; do
+            git push -q && exit 0
+            git pull -q --rebase origin void
+          done
+          exit 1
 
   keepalive:
     name: Keep the schedule alive
