@@ -11,6 +11,9 @@
 //     actions: { [id]: { label, title, description, kind, placement, confirm, available(view), run(ctx, op) } }
 //                               placement "check": offered next to the check it fixes; "row": its own settings row
 //     onEnabledChange(ctx, on)  optional
+// ctx: id, folder, paths, enabled(), text, run, findPython, findClaude, addToPath, readJson, writeJson,
+//      copyFolder, compareVersions, marketplace { name, root(), put(entry), ensureInClaude(claude, onLine) },
+//      claudeJson(claude, args, onLine), claudePlugin(claude, id)
 // The host adds the `setup` step: run the fixing step of every check that is not in place, in order.
 // One failing extension never stops the app or the other extensions.
 //
@@ -60,6 +63,14 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
     writeJson: runtime.writeJson,
     copyFolder: runtime.copyFolder,
     compareVersions: runtime.compareVersions,
+    marketplace: {
+      name: runtime.MARKETPLACE,
+      root: runtime.marketplaceRoot,
+      put: runtime.putMarketplacePlugin,
+      ensureInClaude: runtime.ensureClaudeMarketplace,
+    },
+    claudeJson: runtime.claudeJson,
+    claudePlugin: runtime.claudePlugin,
   })
 
   async function load() {

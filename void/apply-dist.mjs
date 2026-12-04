@@ -47,4 +47,23 @@ for (const f of features.filter(f => f.build)) {
 fs.writeFileSync(path.join(out, 'features.json'), JSON.stringify(features, null, 2))
 fs.writeFileSync(bin, binText.replace(anchor, () => anchor + hook))
 fs.writeFileSync(page, `${html.slice(0, end)}<script>/* ${MARK} */${loaders.join('')}</script>\n  ${html.slice(end)}`)
-console.log(`Void Code: features added: ${features.map(f => f.id).join(', ')}.`)
+
+// Desktop app: a feature.json "desktop" names a CommonJS file for Electron's main process (Computer Use draws
+// its overlay there). It is copied next to boot.cjs and required after the app's own main; a failing one
+// only logs.
+const desktopFeatures = features.filter(f => f.desktop)
+if (desktopFeatures.length) {
+  const electronDir = path.join(path.resolve(process.argv[2] ?? ''), 'apps/desktop/dist-electron')
+  const boot = path.join(electronDir, 'boot.cjs')
+  const bootText = fs.readFileSync(boot, 'utf8')
+  const bootAnchor = /require\(["']\.\/main\.cjs["']\);?/
+  if (bootText.includes(MARK)) throw new Error('boot.cjs already carries the feature host; build from a clean dist')
+  if (!bootAnchor.test(bootText)) throw new Error('boot.cjs changed shape: no require("./main.cjs") to anchor on')
+  const requires = desktopFeatures.map(f => {
+    const name = `void-${f.id}.cjs`
+    fs.copyFileSync(path.join(HERE, 'features', f.id, f.desktop), path.join(electronDir, name))
+    return `try { require("./${name}"); } catch (e) { console.error("[void] ${f.id}:", e); }`
+  })
+  fs.writeFileSync(boot, bootText.replace(bootAnchor, m => `${m}\n// ${MARK}\n${requires.join('\n')}`))
+}
+console.log(`Void Code: features added: ${features.map(f => f.id).join(', ')}${desktopFeatures.length ? ` (desktop: ${desktopFeatures.map(f => f.id).join(', ')})` : ''}.`)

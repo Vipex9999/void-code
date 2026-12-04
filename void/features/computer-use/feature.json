@@ -1,0 +1,13 @@
+{
+  "extension": "extension.mjs",
+  "desktop": "overlay.cjs",
+  "port": 24862,
+  "name": "Computer Use",
+  "description": {
+    "en": "Lets Claude and Codex threads see your screen and use apps with the real mouse and keyboard. You approve every app per thread; apps you did not approve are hidden while it works, a gold frame shows that it is in control, and Esc stops it at once.",
+    "de": "Lässt Claude- und Codex-Threads deinen Bildschirm sehen und Apps mit echter Maus und Tastatur bedienen. Du gibst jede App pro Thread frei; nicht freigegebene Apps werden währenddessen ausgeblendet, ein goldener Rahmen zeigt, dass gesteuert wird, und Esc stoppt sofort."
+  },
+  "author": { "name": "Vpex", "url": "https://github.com/Vipex9999" },
+  "license": { "name": "MIT", "url": "https://github.com/Vipex9999/void-code/blob/void/LICENSE" },
+  "homepage": "https://github.com/Vipex9999/void-code"
+}

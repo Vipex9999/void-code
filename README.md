@@ -29,6 +29,7 @@ the same app, plus my own features, rebuilt automatically on every stable T3 Cod
 |---|---|---|
 | `[*]` | **Settings → Extensions** | Every feature below has a switch there. Turning one on sets up what it needs, step by step, with a check you can rerun. |
 | `[*]` | **Token Optimizer** | Quality, context, cache and limits of the open thread, right above the prompt, for every provider. In Claude threads [Token Optimizer](https://github.com/alexgreensh/token-optimizer) itself saves tokens and keeps work across compactions; Void Code ships its own frozen copy and installs it into Claude Code (Python is installed for you if it is missing). |
+| `[*]` | **Computer Use** | Claude and Codex threads can see your screen and use desktop apps with the real mouse and keyboard. You approve each app per thread in the chat; browsers are view-only, terminals and editors click-only. Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once. Its small Windows engine is built on your PC from source in this repo; nothing is downloaded. |
 | `[ ]` | ████████ | classified |
 
 <p align="center">

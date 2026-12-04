@@ -7,6 +7,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CodeIcon,
+  CpuIcon,
   PlugIcon,
   PuzzleIcon,
   StethoscopeIcon,
@@ -28,6 +29,7 @@ import {
 
 const CHECK_ICONS: Readonly<Record<string, ComponentType<{ className?: string }>>> = {
   python: CodeIcon,
+  cpu: CpuIcon,
   plugin: PlugIcon,
   check: StethoscopeIcon,
 };

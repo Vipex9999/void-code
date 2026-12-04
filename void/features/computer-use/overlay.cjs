@@ -1,0 +1,279 @@
+// Void Code computer use: the overlay, loaded into the desktop app's main process (see apply-dist.mjs).
+//
+// While a thread has the screen, every display gets a transparent window above everything: a gold light
+// running along the edge, a pill "Void Code is controlling your computer · Esc to stop" and a gold cursor
+// that glides to every action with a ring on clicks. The windows let every click through, never take the
+// focus and are left out of screenshots. They exist only while a thread has the screen.
+//
+// It follows the computer-use service (127.0.0.1:24862) over server-sent events and does nothing else.
+'use strict'
+const { app, BrowserWindow, screen } = require('electron')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const http = require('node:http')
+
+const PORT = 24862
+const TITLE = 'Void Code Computer Use'
+const T3_HOME = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(os.homedir(), '.t3')
+const TOKEN_FILE = path.join(T3_HOME, 'void', 'computer-use', 'token')
+
+const windows = new Map() // display id -> BrowserWindow
+let active = false
+let german = false
+
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><title>${TITLE}</title><style>
+:root{--gold:#ffc85a;--gold-soft:rgba(255,200,90,.35)}
+@property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;user-select:none;cursor:none}
+.frame{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .45s ease}
+.on .frame{opacity:1}
+.edge{position:absolute;inset:0;padding:3px;border-radius:2px;
+  background:conic-gradient(from var(--a),transparent 0deg,var(--gold) 40deg,transparent 110deg,transparent 180deg,var(--gold) 220deg,transparent 290deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
+  animation:spin 6s linear infinite}
+.glow{position:absolute;inset:0;box-shadow:inset 0 0 0 1.5px rgba(255,200,90,.55),inset 0 0 38px 8px var(--gold-soft);animation:breathe 2.4s ease-in-out infinite}
+@keyframes spin{to{--a:360deg}}
+@keyframes breathe{0%,100%{opacity:.55}50%{opacity:1}}
+.pill{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.6);opacity:0;display:flex;align-items:center;gap:10px;
+  padding:10px 18px 10px 14px;border-radius:999px;background:rgba(14,13,11,.86);border:1px solid rgba(255,200,90,.45);
+  box-shadow:0 10px 40px rgba(0,0,0,.45),0 0 24px rgba(255,200,90,.18);color:#f6eedd;font-size:13.5px;letter-spacing:.01em;white-space:nowrap;
+  backdrop-filter:blur(14px)}
+.pill b{font-weight:600;color:var(--gold)}
+.pill .sep{opacity:.35}
+.pill .esc{opacity:.75}
+.pill kbd{font:600 11px/1 "Cascadia Mono",Consolas,monospace;padding:3px 6px;border-radius:5px;border:1px solid rgba(255,200,90,.5);color:var(--gold);margin-right:2px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 0 rgba(255,200,90,.6);animation:ping 1.6s ease-out infinite}
+@keyframes ping{0%{box-shadow:0 0 0 0 rgba(255,200,90,.65)}80%,100%{box-shadow:0 0 0 9px rgba(255,200,90,0)}}
+.intro .pill{animation:intro 1.25s cubic-bezier(.2,.8,.2,1) forwards}
+.settled .pill{opacity:1;top:18px;transform:translate(-50%,0) scale(1)}
+@keyframes intro{0%{opacity:0;transform:translate(-50%,-50%) scale(.6)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.06)}45%{top:50%;transform:translate(-50%,-50%) scale(1)}100%{opacity:1;top:18px;transform:translate(-50%,0) scale(1)}}
+.cursor{position:fixed;left:0;top:0;width:26px;height:30px;opacity:0;transition:opacity .25s;filter:drop-shadow(0 0 6px rgba(255,200,90,.75)) drop-shadow(0 2px 3px rgba(0,0,0,.5));will-change:transform}
+.cursor.show{opacity:1}
+.ring{position:fixed;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid var(--gold);pointer-events:none;animation:ring .55s ease-out forwards}
+.ring.right{border-style:dashed}
+@keyframes ring{0%{transform:scale(.4);opacity:1}100%{transform:scale(3.2);opacity:0}}
+.burst{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:radial-gradient(circle,rgba(255,200,90,.55),rgba(255,200,90,0) 65%);animation:burst .45s ease-out forwards}
+@keyframes burst{0%{transform:scale(.3);opacity:1}100%{transform:scale(1.4);opacity:0}}
+.tag{position:fixed;padding:4px 9px;border-radius:7px;background:rgba(14,13,11,.88);border:1px solid rgba(255,200,90,.4);color:#f6eedd;font-size:12px;white-space:nowrap;
+  max-width:340px;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(3px);transition:opacity .18s,transform .18s}
+.tag.show{opacity:1;transform:none}
+.tag kbd{font:600 11px "Cascadia Mono",Consolas,monospace;color:var(--gold)}
+.flash{position:fixed;inset:0;background:radial-gradient(ellipse at center,rgba(255,200,90,0) 55%,rgba(255,200,90,.16));opacity:0;pointer-events:none}
+.flash.go{animation:flash .5s ease-out}
+@keyframes flash{0%{opacity:1}100%{opacity:0}}
+.leaving .frame,.leaving .pill,.leaving .cursor{transition:opacity .35s;opacity:0!important}
+@media (prefers-reduced-motion:reduce){.edge,.glow,.dot{animation:none}.intro .pill{animation:none;opacity:1;top:18px;transform:translate(-50%,0)}}
+</style></head><body>
+<div class="frame"><div class="glow"></div><div class="edge"></div></div>
+<div class="flash"></div>
+<div class="pill" hidden><span class="dot"></span><span class="msg"></span></div>
+<svg class="cursor" viewBox="0 0 26 30"><path d="M3 2 L3 24 L9 18.5 L13 27.5 L17 25.8 L13 17 L21 17 Z" fill="#ffc85a" stroke="#1a1408" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.5 7 L5.5 19" stroke="rgba(255,255,255,.55)" stroke-width="1.2" stroke-linecap="round"/></svg>
+<div class="tag"></div>
+<script>
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const $ = s => document.querySelector(s)
+const cur = $('.cursor'), tag = $('.tag')
+let pos = null, anim = 0, tagTimer = 0
+const ease = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2
+function place(x, y) { cur.style.transform = 'translate(' + (x - 3) + 'px,' + (y - 2) + 'px)'; tag.style.left = (x + 22) + 'px'; tag.style.top = (y + 20) + 'px' }
+function glide(x, y) {
+  return new Promise(done => {
+    cancelAnimationFrame(anim)
+    cur.classList.add('show')
+    if (!pos || reduce) { pos = { x, y }; place(x, y); return done() }
+    const from = { ...pos }, dx = x - from.x, dy = y - from.y, dist = Math.hypot(dx, dy)
+    if (dist < 2) { place(x, y); return done() }
+    // A gentle arc: the control point sits off the straight line, on one side.
+    const bend = Math.min(80, dist * .18), nx = -dy / dist, ny = dx / dist
+    const cx = from.x + dx / 2 + nx * bend, cy = from.y + dy / 2 + ny * bend
+    const ms = Math.max(140, Math.min(320, dist * .32)), t0 = performance.now()
+    const step = now => {
+      const t = Math.min(1, (now - t0) / ms), e = ease(t), u = 1 - e
+      const px = u*u*from.x + 2*u*e*cx + e*e*x, py = u*u*from.y + 2*u*e*cy + e*e*y
+      pos = { x: px, y: py }; place(px, py)
+      if (t < 1) anim = requestAnimationFrame(step); else done()
+    }
+    anim = requestAnimationFrame(step)
+  })
+}
+function ring(x, y, n, cls) {
+  for (let i = 0; i < n; i++) setTimeout(() => {
+    const r = document.createElement('div'); r.className = 'ring ' + (cls || ''); r.style.left = x + 'px'; r.style.top = y + 'px'
+    document.body.appendChild(r); setTimeout(() => r.remove(), 600)
+    if (i === 0) { const b = document.createElement('div'); b.className = 'burst'; b.style.left = x + 'px'; b.style.top = y + 'px'; document.body.appendChild(b); setTimeout(() => b.remove(), 500) }
+  }, i * 110)
+}
+function say(html) { clearTimeout(tagTimer); tag.innerHTML = html; tag.classList.add('show'); tagTimer = setTimeout(() => tag.classList.remove('show'), 1300) }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+window.voidOverlay = async e => {
+  const L = e.texts
+  if (e.type === 'start') {
+    document.body.classList.remove('leaving')
+    document.body.classList.add('on')
+    if (e.pill) {
+      $('.msg').innerHTML = '<b>Void Code</b> ' + esc(L.controls) + ' <span class="sep">·</span> <span class="esc"><kbd>Esc</kbd> ' + esc(L.stop) + '</span>'
+      $('.pill').hidden = false
+      document.body.classList.add('intro')
+      setTimeout(() => { document.body.classList.remove('intro'); document.body.classList.add('settled') }, 1300)
+    }
+    return
+  }
+  if (e.type === 'stop') { document.body.classList.add('leaving'); return }
+  if (e.type === 'hide-cursor') { cur.classList.remove('show'); tag.classList.remove('show'); pos = null; return }
+  if (e.type !== 'action') return
+  if (e.kind === 'screenshot') { const f = $('.flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); return }
+  if (e.x == null) { if (e.label) { if (pos) say(e.label) } return }
+  await glide(e.x, e.y)
+  if (e.label) say(e.label)
+  const clicks = { left_click: 1, double_click: 2, triple_click: 3, right_click: 1, middle_click: 1, down: 1 }
+  if (clicks[e.kind]) ring(e.x, e.y, clicks[e.kind], e.kind === 'right_click' ? 'right' : '')
+  if (e.kind === 'drag' && e.x2 != null) { ring(e.x, e.y, 1); await glide(e.x2, e.y2); ring(e.x2, e.y2, 1) }
+}
+</script></body></html>`
+
+const PAGE_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(PAGE)
+
+function texts() {
+  return german
+    ? { controls: 'steuert deinen Computer', stop: 'zum Stoppen' }
+    : { controls: 'is controlling your computer', stop: 'to stop' }
+}
+
+function label(e) {
+  const de = german
+  const keys = s => `<kbd>${String(s).replace(/[&<>]/g, '')}</kbd>`
+  switch (e.kind) {
+    case 'left_click': return de ? 'Klick' : 'Click'
+    case 'double_click': return de ? 'Doppelklick' : 'Double click'
+    case 'triple_click': return de ? 'Dreifachklick' : 'Triple click'
+    case 'right_click': return de ? 'Rechtsklick' : 'Right click'
+    case 'middle_click': return de ? 'Mittelklick' : 'Middle click'
+    case 'drag': return de ? 'Ziehen' : 'Drag'
+    case 'scroll': return (de ? 'Scrollen ' : 'Scroll ') + ({ up: '↑', down: '↓', left: '←', right: '→' }[e.direction] ?? '')
+    case 'type': return (de ? 'Tippt ' : 'Typing ') + '„' + String(e.text ?? '').replace(/[&<>]/g, '').slice(0, 28) + (String(e.text ?? '').length > 28 ? '…' : '') + '“'
+    case 'key': return keys(e.text)
+    case 'open': return (de ? 'Öffnet ' : 'Opening ') + String(e.text ?? '').replace(/[&<>]/g, '')
+    case 'zoom': return de ? 'Schaut genauer hin' : 'Zooming in'
+    default: return ''
+  }
+}
+
+function makeWindow(display, primary) {
+  const b = display.bounds
+  const win = new BrowserWindow({
+    x: b.x, y: b.y, width: b.width, height: b.height,
+    title: TITLE,
+    show: false, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+    resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    focusable: false, skipTaskbar: true, alwaysOnTop: true,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false },
+  })
+  win.setIgnoreMouseEvents(true)
+  win.setAlwaysOnTop(true, 'screen-saver')
+  win.setContentProtection(true) // never in screenshots, so the model sees the screen without it
+  win.setVisibleOnAllWorkspaces?.(true)
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', e => e.preventDefault())
+  win.once('ready-to-show', () => {
+    win.setBounds(b)
+    win.showInactive()
+    deliver(win, { type: 'start', pill: primary })
+  })
+  win.on('closed', () => {
+    for (const [id, w] of windows) if (w === win) windows.delete(id)
+  })
+  void win.loadURL(PAGE_URL)
+  return win
+}
+
+function deliver(win, event) {
+  if (win.isDestroyed() || win.webContents.isLoading()) return
+  win.webContents.executeJavaScript(`window.voidOverlay(${JSON.stringify({ ...event, texts: texts() })})`, false).catch(() => {})
+}
+
+function start() {
+  if (active) return
+  active = true
+  german = /^de\b/i.test(app.getLocale?.() ?? '')
+  const primary = screen.getPrimaryDisplay()
+  for (const d of screen.getAllDisplays()) windows.set(d.id, makeWindow(d, d.id === primary.id))
+}
+
+function stop() {
+  if (!active) return
+  active = false
+  for (const win of windows.values()) deliver(win, { type: 'stop' })
+  const closing = [...windows.values()]
+  windows.clear()
+  setTimeout(() => closing.forEach(w => !w.isDestroyed() && w.destroy()), 420)
+}
+
+/** An action at a point in physical screen pixels: the display under it shows the cursor, the others hide theirs. */
+function action(event) {
+  if (!active) return
+  let target = null
+  let local = null
+  if (event.x != null) {
+    const dip = process.platform === 'win32' ? screen.screenToDipPoint({ x: event.x, y: event.y }) : { x: event.x, y: event.y }
+    target = screen.getDisplayNearestPoint(dip)
+    local = { x: dip.x - target.bounds.x, y: dip.y - target.bounds.y }
+    if (event.x2 != null) {
+      const dip2 = process.platform === 'win32' ? screen.screenToDipPoint({ x: event.x2, y: event.y2 }) : { x: event.x2, y: event.y2 }
+      local.x2 = dip2.x - target.bounds.x
+      local.y2 = dip2.y - target.bounds.y
+    }
+  }
+  for (const [id, win] of windows) {
+    if (event.kind === 'screenshot') deliver(win, { type: 'action', kind: 'screenshot' })
+    else if (!target) deliver(win, { type: 'action', kind: event.kind, label: label(event) })
+    else if (id === target.id) deliver(win, { type: 'action', kind: event.kind, x: local.x, y: local.y, x2: local.x2, y2: local.y2, label: label(event) })
+    else deliver(win, { type: 'hide-cursor' })
+  }
+}
+
+function onEvent(event) {
+  if (event.type === 'start') start()
+  else if (event.type === 'stop' || event.type === 'idle') stop()
+  else if (event.type === 'action') action(event)
+}
+
+// ---- following the service ----
+
+function connect() {
+  let token = ''
+  try {
+    token = fs.readFileSync(TOKEN_FILE, 'utf8').trim()
+  } catch {}
+  if (!token) return void setTimeout(connect, 5000)
+  const req = http.get({ host: '127.0.0.1', port: PORT, path: '/v1/overlay', headers: { 'x-void-token': token } }, res => {
+    if (res.statusCode !== 200) {
+      res.resume()
+      return void setTimeout(connect, 5000)
+    }
+    res.setEncoding('utf8')
+    let buffer = ''
+    res.on('data', chunk => {
+      buffer += chunk
+      let i
+      while ((i = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, i)
+        buffer = buffer.slice(i + 2)
+        const data = block.split('\n').filter(l => l.startsWith('data: ')).map(l => l.slice(6)).join('\n')
+        if (!data) continue
+        try {
+          onEvent(JSON.parse(data))
+        } catch (error) {
+          console.error('[void] computer-use overlay:', error)
+        }
+      }
+    })
+    res.on('end', () => {
+      stop()
+      setTimeout(connect, 2000)
+    })
+  })
+  req.on('error', () => setTimeout(connect, 5000))
+}
+
+if (process.platform === 'win32') app.whenReady().then(() => setTimeout(connect, 1500))

@@ -170,7 +170,7 @@ jobs:
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
           (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts)
-          node --test ../overlay/void/tests/extensions.test.mjs
+          node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs
           # Settings → Extensions follows T3 Code's own lint and format rules.
           vp lint apps/web/src/components/settings/void apps/web/src/routes/_chat.settings.extensions.tsx
           vp fmt --check apps/web/src/components/settings/void apps/web/src/routes/_chat.settings.extensions.tsx

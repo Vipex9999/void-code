@@ -1,0 +1,161 @@
+// Computer Use: the rules (policy.mjs), the MCP server's protocol (mcp.mjs) and the shared marketplace.
+// Runs on any OS; the native engine itself is checked by the extension's self-test on Windows.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import * as policy from '../features/computer-use/policy.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const MCP = path.join(HERE, '..', 'features', 'computer-use', 'mcp.mjs')
+
+test('tiers: Void Code itself, password managers and streaming are blocked; browsers read; terminals and editors click', () => {
+  assert.equal(policy.tierOf({ exe: 'Void Code.exe' }), 'deny')
+  assert.equal(policy.tierOf({ exe: 'KeePassXC.exe' }), 'deny')
+  assert.equal(policy.tierOf({ exe: 'whatever.exe', description: 'Netflix' }), 'deny')
+  assert.equal(policy.tierOf({ exe: 'osk.exe' }), 'deny')
+  assert.equal(policy.tierOf({ exe: 'brave.exe', description: 'Brave Browser' }), 'read')
+  assert.equal(policy.tierOf({ exe: 'mstsc.exe' }), 'read')
+  assert.equal(policy.tierOf({ exe: 'Code.exe', description: 'Visual Studio Code' }), 'click')
+  assert.equal(policy.tierOf({ exe: 'WindowsTerminal.exe' }), 'click')
+  assert.equal(policy.tierOf({ exe: 'python.exe', cls: 'ConsoleWindowClass' }), 'click')
+  assert.equal(policy.tierOf({ exe: 'explorer.exe' }), 'click')
+  assert.equal(policy.tierOf({ exe: 'Notepad.exe', description: 'Notepad' }), 'full')
+  assert.equal(policy.tierOf({ exe: 'EXCEL.EXE', description: 'Microsoft Excel' }), 'full')
+  // A window title shows content, not the app: a browser tab named Netflix stays a browser.
+  assert.equal(policy.tierOf({ exe: 'brave.exe', description: 'Brave Browser', title: 'Netflix - Brave' }), 'read')
+})
+
+test('what each tier allows', () => {
+  assert.ok(policy.allows('full', 'keys'))
+  assert.ok(policy.allows('click', 'click'))
+  assert.ok(policy.allows('click', 'scroll'))
+  assert.ok(!policy.allows('click', 'keys'))
+  assert.ok(!policy.allows('click', 'click-other'))
+  assert.ok(!policy.allows('click', 'drag'))
+  assert.ok(policy.allows('read', 'move'))
+  assert.ok(!policy.allows('read', 'click'))
+  assert.ok(!policy.allows('deny', 'move'))
+})
+
+test('system key combos need their own grant; ordinary shortcuts do not', () => {
+  for (const combo of ['win+r', 'super', 'alt+tab', 'Alt+F4', 'ctrl+esc', 'ctrl+shift+escape', 'ctrl+alt+delete', 'cmd+d']) assert.ok(policy.isSystemCombo(combo), combo)
+  for (const combo of ['ctrl+s', 'ctrl+shift+t', 'Return', 'escape', 'alt+f', 'shift+tab', 'F5', '+']) assert.ok(!policy.isSystemCombo(combo), combo)
+  assert.ok(policy.pressesEscape('Escape'))
+  assert.ok(!policy.pressesEscape('ctrl+s'))
+})
+
+test('screenshots are scaled like Claude does: long side and tile budget', () => {
+  const full = policy.screenshotSize(1920, 1080)
+  assert.ok(full.width <= 1568 && Math.ceil(full.width / 28) * Math.ceil(full.height / 28) <= 1568, JSON.stringify(full))
+  assert.ok(full.width >= 1400, 'not smaller than needed')
+  assert.ok(Math.abs(full.width / full.height - 1920 / 1080) < 0.01)
+  const big = policy.screenshotSize(3840, 2160)
+  assert.ok(Math.ceil(big.width / 28) * Math.ceil(big.height / 28) <= 1568)
+  assert.deepEqual(policy.screenshotSize(800, 600), { width: 800, height: 600 })
+})
+
+test('app names the model writes find the app', () => {
+  assert.equal(policy.nameScore('Notepad', { name: 'Notepad', exe: 'Notepad.exe' }), 3)
+  assert.equal(policy.nameScore('notepad.exe', { exe: 'Notepad.exe' }), 3)
+  assert.equal(policy.nameScore('Excel', { name: 'Microsoft Excel', exe: 'EXCEL.EXE' }), 3)
+  assert.equal(policy.nameScore('Calc', { name: 'Calculator' }), 2)
+  assert.equal(policy.nameScore('Photoshop', { name: 'Notepad', exe: 'Notepad.exe' }), 0)
+})
+
+test('desktop and taskbar count as Windows itself', () => {
+  assert.ok(policy.isShellWindow({ class: 'Shell_TrayWnd' }))
+  assert.ok(policy.isShellWindow({ cls: 'Progman' }))
+  assert.ok(!policy.isShellWindow({ class: 'Notepad' }))
+})
+
+// ---- the MCP server ----
+
+function startMcp(env) {
+  const child = spawn(process.execPath, [MCP], { env: { ...process.env, T3CODE_THREAD_ID: '', ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
+  let buffer = ''
+  const waiting = new Map()
+  const requests = []
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', chunk => {
+    buffer += chunk
+    let i
+    while ((i = buffer.indexOf('\n')) >= 0) {
+      const m = JSON.parse(buffer.slice(0, i))
+      buffer = buffer.slice(i + 1)
+      if (m.method) requests.push(m)
+      else waiting.get(m.id)?.(m)
+    }
+  })
+  let n = 0
+  const call = (method, params) =>
+    new Promise(resolve => {
+      const id = ++n
+      waiting.set(id, resolve)
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
+  return { child, call, requests, stop: () => child.kill() }
+}
+
+test('MCP: outside a Void Code thread it offers no tools', async () => {
+  const mcp = startMcp({})
+  try {
+    const init = await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'test', version: '1' } })
+    assert.equal(init.result.serverInfo.name, 'void-computer')
+    assert.equal(init.result.protocolVersion, '2025-06-18')
+    const list = await mcp.call('tools/list', {})
+    assert.deepEqual(list.result.tools, [])
+    const call = await mcp.call('tools/call', { name: 'screenshot', arguments: {} })
+    assert.equal(call.result.isError, true)
+  } finally {
+    mcp.stop()
+  }
+})
+
+test('MCP: in a thread it offers the full tool set with valid schemas, and unknown methods get an error', async () => {
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-test', T3CODE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-')) })
+  try {
+    const init = await mcp.call('initialize', { protocolVersion: '2099-01-01', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
+    assert.match(init.result.instructions, /request_access/)
+    const { tools } = (await mcp.call('tools/list', {})).result
+    const names = tools.map(t => t.name)
+    for (const name of ['request_access', 'screenshot', 'zoom', 'left_click', 'double_click', 'type', 'key', 'scroll', 'left_click_drag', 'open_application', 'list_apps', 'computer_batch', 'wait']) {
+      assert.ok(names.includes(name), name)
+    }
+    for (const t of tools) {
+      assert.equal(t.inputSchema.type, 'object', t.name)
+      for (const r of t.inputSchema.required ?? []) assert.ok(r in t.inputSchema.properties, `${t.name}.${r}`)
+    }
+    const bad = await mcp.call('nope/nothing', {})
+    assert.equal(bad.error.code, -32601)
+    // No Void Code running here: the answer says so instead of hanging.
+    const shot = await mcp.call('tools/call', { name: 'screenshot', arguments: {} })
+    assert.equal(shot.result.isError, true)
+  } finally {
+    mcp.stop()
+  }
+})
+
+// ---- the shared marketplace ----
+
+test('extensions share the marketplace: each one replaces only its own entry', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'void-mp-'))
+  const previous = process.env.T3CODE_HOME
+  process.env.T3CODE_HOME = home
+  try {
+    const runtime = await import(`../extensions/runtime.mjs?home=${encodeURIComponent(home)}`)
+    runtime.putMarketplacePlugin({ name: 'token-optimizer', source: './plugins/token-optimizer', version: '1' })
+    runtime.putMarketplacePlugin({ name: 'void-computer', source: './plugins/void-computer', version: '1.0.0-a' })
+    runtime.putMarketplacePlugin({ name: 'token-optimizer', source: './plugins/token-optimizer', version: '2' })
+    const file = path.join(home, 'void', 'marketplace', '.claude-plugin', 'marketplace.json')
+    const m = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(m.name, 'void-code')
+    assert.deepEqual(m.plugins.map(p => `${p.name}@${p.version}`), ['token-optimizer@2', 'void-computer@1.0.0-a'])
+  } finally {
+    if (previous === undefined) delete process.env.T3CODE_HOME
+    else process.env.T3CODE_HOME = previous
+  }
+})

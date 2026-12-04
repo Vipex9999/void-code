@@ -58,9 +58,9 @@ async function claudeJson(ctx, op, claude, args) {
   return out
 }
 
-/** ~/.t3/void/marketplace: a Claude Code marketplace with our copy, refreshed when Void Code brings a new one. */
+/** ~/.t3/void/marketplace: Void Code's Claude Code marketplace with our copy, refreshed when Void Code brings a new one. */
 function prepareMarketplace(ctx) {
-  const root = path.join(ctx.paths.void, 'marketplace')
+  const root = ctx.marketplace.root()
   const target = path.join(root, 'plugins', 'token-optimizer')
   const stamp = path.join(target, 'VENDOR.json')
   const current = ctx.readJson(stamp)
@@ -68,23 +68,16 @@ function prepareMarketplace(ctx) {
     fs.rmSync(target, { recursive: true, force: true })
     ctx.copyFolder(PLUGIN, target)
   }
-  ctx.writeJson(path.join(root, '.claude-plugin', 'marketplace.json'), {
-    name: MARKETPLACE,
-    owner: { name: 'Void Code' },
-    metadata: { description: 'Extensions that ship with Void Code' },
-    plugins: [
-      {
-        name: 'token-optimizer',
-        source: './plugins/token-optimizer',
-        version: MANIFEST.version,
-        description: MANIFEST.description,
-        author: MANIFEST.author,
-        homepage: MANIFEST.homepage,
-        license: MANIFEST.license,
-      },
-    ],
+  // Other extensions keep their own entries in the same marketplace.
+  return ctx.marketplace.put({
+    name: 'token-optimizer',
+    source: './plugins/token-optimizer',
+    version: MANIFEST.version,
+    description: MANIFEST.description,
+    author: MANIFEST.author,
+    homepage: MANIFEST.homepage,
+    license: MANIFEST.license,
   })
-  return root
 }
 
 /** Copies the original's history (quality scores, trends, checkpoints) so nothing is lost on the switch. */
@@ -321,22 +314,9 @@ export default {
         const claude = ctx.findClaude()
         if (!claude) throw userError('The Claude CLI was not found.', 'Die Claude-CLI wurde nicht gefunden.')
         op.progress({ en: 'Preparing the Void edition…', de: 'Die Void-Fassung wird vorbereitet…' })
-        const root = prepareMarketplace(ctx)
-        const marketplaces = await ctx.run(claude, ['plugin', 'marketplace', 'list', '--json'], { timeoutMs: 60_000 })
-        let known = []
-        try {
-          known = JSON.parse(marketplaces.stdout)
-        } catch {}
-        const ours = Array.isArray(known) ? known.find(m => m?.name === MARKETPLACE) : null
+        prepareMarketplace(ctx)
         op.progress({ en: 'Adding it to the Claude CLI…', de: 'Sie wird in der Claude-CLI eingetragen…' })
-        if (ours && path.resolve(ours.path ?? ours.installLocation ?? '') !== path.resolve(root)) {
-          await claudeJson(ctx, op, claude, ['plugin', 'marketplace', 'remove', MARKETPLACE])
-          await claudeJson(ctx, op, claude, ['plugin', 'marketplace', 'add', root])
-        } else if (ours) {
-          await claudeJson(ctx, op, claude, ['plugin', 'marketplace', 'update', MARKETPLACE])
-        } else {
-          await claudeJson(ctx, op, claude, ['plugin', 'marketplace', 'add', root])
-        }
+        await ctx.marketplace.ensureInClaude(claude, line => op.log(line))
         carryOverData(ctx, op)
         op.progress({ en: 'Installing Token Optimizer…', de: 'Token Optimizer wird installiert…' })
         const before = await claudePlugins(ctx, claude)

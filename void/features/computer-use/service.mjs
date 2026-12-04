@@ -1,0 +1,797 @@
+// Computer use, the part inside Void Code's server: one local service (127.0.0.1:24862) between the threads'
+// MCP servers (mcp.mjs), the native engine (engine/VoidComputer.cs) and the overlay in the desktop window
+// (overlay.cjs).
+//
+// It owns everything that decides: which apps each thread may use (granted per thread, kept in memory
+// only), which thread has the screen (one at a time), hiding the apps that are not granted while a thread
+// has the screen and bringing them back afterwards, the tier check before every action, and the end of a
+// takeover (the turn ended, Esc, the thread's MCP server went away, or nothing happened for a while).
+//
+// Every request needs the token from <data>/token, and requests that carry an Origin header (web pages)
+// are refused, so only local programs started by Void Code can drive the computer.
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { spawn } from 'node:child_process'
+import * as policy from './policy.mjs'
+
+export const PORT = 24862
+const IDLE_RELEASE_MS = 3 * 60_000
+const WATCH_EVERY_MS = 1000
+const HIDE_SETTLE_MS = 260 // Windows' minimise animation; a screenshot right after would still show it
+const START_MENU_FRESH_MS = 5 * 60_000
+
+class ToolError extends Error {}
+const fail = message => {
+  throw new ToolError(message)
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+// ---- the engine process ----
+
+class Engine {
+  constructor(exe, onEvent) {
+    this.exe = exe
+    this.onEvent = onEvent
+    this.proc = null
+    this.ready = null
+    this.pending = new Map()
+    this.next = 0
+  }
+
+  start() {
+    if (this.ready) return this.ready
+    const exe = this.exe()
+    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.'))
+    this.ready = new Promise((resolve, reject) => {
+      const proc = spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+      this.proc = proc
+      let buffer = ''
+      let started = false
+      proc.stdout.setEncoding('utf8')
+      proc.stdout.on('data', chunk => {
+        buffer += chunk
+        let i
+        while ((i = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, i).trim()
+          buffer = buffer.slice(i + 1)
+          if (!line) continue
+          let message
+          try {
+            message = JSON.parse(line)
+          } catch {
+            continue
+          }
+          if (message.ready) {
+            started = true
+            resolve(message)
+          } else if (message.event) this.onEvent?.(message)
+          else {
+            const waiter = this.pending.get(message.id)
+            if (!waiter) continue
+            this.pending.delete(message.id)
+            clearTimeout(waiter.timer)
+            if (message.ok) waiter.resolve(message)
+            else waiter.reject(new ToolError(message.error ?? 'engine error'))
+          }
+        }
+      })
+      proc.stderr.on('data', () => {})
+      const gone = error => {
+        if (this.proc !== proc) return
+        this.proc = null
+        this.ready = null
+        for (const waiter of this.pending.values()) {
+          clearTimeout(waiter.timer)
+          waiter.reject(new ToolError('The computer-use engine stopped. Try again.'))
+        }
+        this.pending.clear()
+        if (!started) reject(error ?? new ToolError('The computer-use engine did not start.'))
+        this.onEvent?.({ event: 'exit' })
+      }
+      proc.on('error', gone)
+      proc.on('exit', () => gone())
+    })
+    return this.ready
+  }
+
+  async call(cmd, args = {}, timeoutMs = 20_000) {
+    await this.start()
+    const id = ++this.next
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new ToolError(`The computer-use engine did not answer (${cmd}).`))
+      }, timeoutMs)
+      this.pending.set(id, { resolve, reject, timer })
+      this.proc.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n')
+    })
+  }
+
+  /** Ends the engine; it gives back the windows it put aside on its own. */
+  stop() {
+    const proc = this.proc
+    if (!proc) return
+    try {
+      proc.stdin.end()
+    } catch {}
+    setTimeout(() => {
+      if (proc.exitCode === null) proc.kill()
+    }, 3000).unref()
+  }
+}
+
+// ---- the service ----
+
+export function createService({ engineExe, enabled, dataDir, t3Db }) {
+  const engine = new Engine(engineExe, event => {
+    if (event.event === 'escape') void release('escape')
+    if (event.event === 'exit' && holder) {
+      // The engine gave the windows back as it ended; nothing is hidden any more.
+      hidden = []
+      saveHidden()
+      void release('engine')
+    }
+  })
+  const sessions = new Map()
+  let holder = null
+  let hidden = []
+  let lastActivity = 0
+  let watchTimer = null
+  let cursor = null
+  const overlays = new Set()
+  const attached = new Map()
+  const hiddenFile = path.join(dataDir, 'hidden.json')
+  const tokenFile = path.join(dataDir, 'token')
+
+  fs.mkdirSync(dataDir, { recursive: true })
+  const token = crypto.randomBytes(24).toString('hex')
+  fs.writeFileSync(tokenFile, token, { mode: 0o600 })
+
+  const saveHidden = () => {
+    try {
+      fs.writeFileSync(hiddenFile, JSON.stringify({ hwnds: hidden }))
+    } catch {}
+  }
+
+  // One action at a time, from every thread: input from two places at once would mix.
+  let chain = Promise.resolve()
+  const serial = work => {
+    const run = chain.then(work, work)
+    chain = run.catch(() => {})
+    return run
+  }
+
+  function session(thread) {
+    let s = sessions.get(thread)
+    if (!s) {
+      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, stoppedAt: 0 }
+      sessions.set(thread, s)
+    }
+    return s
+  }
+
+  // ---- T3's database: is the thread's turn still running? ----
+
+  let db = null
+  let dbFailed = false
+  async function latestTurn(thread) {
+    if (dbFailed || !t3Db || !fs.existsSync(t3Db)) return null
+    try {
+      if (!db) {
+        const { DatabaseSync } = await import('node:sqlite')
+        db = new DatabaseSync(t3Db, { readOnly: true })
+      }
+      const row = db
+        .prepare(`select status, started_at from orchestration_v2_projection_nodes where thread_id = ? and kind = 'root_turn' order by started_at desc limit 1`)
+        .get(thread)
+      return row ? { running: /^(running|pending|waiting)$/.test(String(row.status)), startedAt: Date.parse(row.started_at) || 0 } : null
+    } catch {
+      dbFailed = true
+      return null
+    }
+  }
+
+  async function stoppedStill(s) {
+    if (!s.stoppedAt) return false
+    const turn = await latestTurn(s.thread)
+    const over = turn ? turn.startedAt > s.stoppedAt : Date.now() - s.stoppedAt > 60_000
+    if (over) s.stoppedAt = 0
+    return !over
+  }
+
+  function watch() {
+    if (watchTimer) return
+    watchTimer = setInterval(async () => {
+      if (!holder) return
+      const thread = holder
+      if (Date.now() - lastActivity > IDLE_RELEASE_MS) return void serial(() => holder === thread && release('idle'))
+      const turn = await latestTurn(thread)
+      if (turn && !turn.running) void serial(() => holder === thread && release('turn-end'))
+    }, WATCH_EVERY_MS)
+    watchTimer.unref?.()
+  }
+
+  // ---- overlay ----
+
+  function broadcast(event) {
+    const line = `data: ${JSON.stringify(event)}\n\n`
+    for (const res of overlays) res.write(line)
+  }
+
+  /** Shows the action in the overlay and gives its cursor a moment to glide there. */
+  async function show(kind, point, extra = {}) {
+    if (!overlays.size) return
+    broadcast({ type: 'action', kind, x: point?.x, y: point?.y, ...extra })
+    if (!point) return
+    const distance = cursor ? Math.hypot(point.x - cursor.x, point.y - cursor.y) : 400
+    cursor = { x: point.x, y: point.y }
+    await sleep(Math.max(90, Math.min(260, distance * 0.3)))
+  }
+
+  // ---- apps, windows, grants ----
+
+  let startMenu = { at: 0, apps: [] }
+  async function installedApps() {
+    if (Date.now() - startMenu.at < START_MENU_FRESH_MS) return startMenu.apps
+    const r = await engine.call('apps', {}, 30_000)
+    startMenu = { at: Date.now(), apps: (r.apps ?? []).filter(a => a.name && !a.error).map(a => ({ ...a, alias: policy.appAlias(a.id) })) }
+    return startMenu.apps
+  }
+
+  const windows = async () => (await engine.call('windows')).windows ?? []
+  const lower = s => String(s ?? '').toLowerCase()
+  // The program's own description ("Microsoft Excel"), else its file name without .exe.
+  const appName = w => String(w?.description ?? '').trim() || String(w?.exe ?? '').replace(/\.exe$/i, '')
+  const label = w => appName(w) || w?.title || 'an unknown window'
+
+  function grantFor(s, w) {
+    if (!w) return null
+    const exe = lower(w.exe)
+    return (
+      s.apps.find(a => a.exes.includes(exe)) ??
+      s.apps.find(a => !a.exes.length && [a.name, a.alias].some(n => n && policy.nameScore(n, { name: w.description, exe: w.exe }) >= 2)) ??
+      null
+    )
+  }
+
+  const tierOfWindow = (w, grant) => policy.tierOf({ exe: w.exe, name: grant?.name, description: w.description, cls: w.class })
+
+  /** The tier the thread has at a window; null when the window's app is not granted. */
+  function accessAt(s, w) {
+    if (!w) return { tier: null, why: 'Nothing is there.' }
+    if (policy.isShellWindow(w)) {
+      const explorer = s.apps.find(a => a.exes.includes('explorer.exe'))
+      return explorer
+        ? { tier: 'click', grant: explorer }
+        : { tier: null, why: 'That spot is the Windows desktop or taskbar. Use open_application to start or switch apps, or ask for "File Explorer" with request_access.' }
+    }
+    const grant = grantFor(s, w)
+    if (!grant) return { tier: null, why: `At that spot is "${label(w)}", which is not granted in this thread. Ask for it with request_access first.` }
+    return { tier: tierOfWindow(w, grant), grant }
+  }
+
+  function demand(s, w, kind) {
+    const access = accessAt(s, w)
+    if (!access.tier) fail(access.why)
+    if (!policy.allows(access.tier, kind)) fail(`"${label(w)}" is granted at tier "${access.tier}". ${policy.tierHint(access.tier)}`)
+    if (w.elevated) fail(`"${label(w)}" runs as administrator; Windows does not let other programs control it. Ask the user to do this step.`)
+    return access
+  }
+
+  async function resolveApps(names) {
+    const [running, installed] = await Promise.all([windows(), installedApps()])
+    return names.map(query => {
+      let best = null
+      for (const w of running) {
+        const score = policy.nameScore(query, { name: w.description, exe: w.exe })
+        if (score && (!best || score > best.score)) best = { score, name: appName(w), exes: [lower(w.exe)], launch: w.path, running: true }
+      }
+      for (const a of installed) {
+        const score = policy.nameScore(query, { name: a.name, alias: a.alias, exe: a.exe })
+        if (score && (!best || score > best.score)) {
+          // A Store app's exe is unknown until it runs; a running window of the same name tells it.
+          const window = running.find(w => [a.name, a.alias].some(n => n && policy.nameScore(n, { name: w.description, exe: w.exe }) >= 2))
+          best = { score, name: a.name, alias: a.alias, exes: a.exe ? [lower(a.exe)] : window ? [lower(window.exe)] : [], launch: a.launch, running: Boolean(window) }
+        }
+      }
+      if (!best || best.score < 1) return { query, found: false }
+      const tier = policy.tierOf({ exe: best.exes[0], name: best.name, alias: best.alias })
+      return { query, found: true, name: best.name, alias: best.alias ?? null, exes: best.exes, launch: best.launch, running: best.running, tier }
+    })
+  }
+
+  function grant(s, apps, flags) {
+    for (const app of apps) {
+      if (!app?.found || app.tier === 'deny') continue
+      const existing = s.apps.find(a => a.name === app.name)
+      if (existing) existing.exes = [...new Set([...existing.exes, ...app.exes])]
+      else s.apps.push({ name: app.name, alias: app.alias ?? null, exes: [...app.exes], launch: app.launch ?? null, tier: app.tier })
+    }
+    if (flags?.clipboardRead) s.clipboardRead = true
+    if (flags?.clipboardWrite) s.clipboardWrite = true
+    if (flags?.systemKeys) s.systemKeys = true
+  }
+
+  // ---- taking and giving back the screen ----
+
+  async function takeover(s) {
+    if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
+    if (!s.apps.length) fail('No app is granted in this thread yet. Call request_access with the apps you need first.')
+    if (holder && holder !== s.thread) fail('Another Void Code thread is using the computer right now. Wait until it is done, or tell the user.')
+    if (await stoppedStill(s)) fail('The user stopped computer use with Esc. Do not continue with the computer; tell the user where you stopped and wait for their answer.')
+    lastActivity = Date.now()
+    if (holder !== s.thread) {
+      holder = s.thread
+      await engine.call('arm', { on: true })
+      broadcast({ type: 'start' })
+      watch()
+    }
+    // Apps that are not granted step aside, also ones that opened since the last action.
+    const toHide = (await windows())
+      .filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && !grantFor(s, w))
+      .map(w => w.hwnd)
+    if (toHide.length) {
+      const r = await engine.call('hide', { hwnds: toHide })
+      hidden = [...new Set([...hidden, ...(r.hidden ?? [])])]
+      saveHidden()
+      await sleep(HIDE_SETTLE_MS)
+    }
+  }
+
+  async function release(reason) {
+    if (!holder) return
+    const thread = holder
+    holder = null
+    cursor = null
+    if (reason === 'escape') session(thread).stoppedAt = Date.now()
+    broadcast({ type: 'stop', reason })
+    try {
+      if (hidden.length) await engine.call('restore', { hwnds: hidden })
+    } catch {}
+    hidden = []
+    saveHidden()
+    try {
+      await engine.call('arm', { on: false })
+    } catch {}
+  }
+
+  // ---- coordinates ----
+
+  function toScreen(s, coordinate, name = 'coordinate') {
+    const shot = s.shot ?? fail('Take a screenshot first; coordinates refer to the last screenshot.')
+    if (!Array.isArray(coordinate) || coordinate.length !== 2 || !coordinate.every(Number.isFinite)) fail(`${name} must be [x, y] in pixels of the last screenshot.`)
+    const [x, y] = coordinate
+    if (x < 0 || y < 0 || x >= shot.w || y >= shot.h) fail(`${name} [${x}, ${y}] is outside the last screenshot (${shot.w}×${shot.h}).`)
+    return { x: shot.x + Math.round((x * shot.sw) / shot.w), y: shot.y + Math.round((y * shot.sh) / shot.h) }
+  }
+
+  function fromScreen(s, p) {
+    const shot = s.shot
+    if (!shot) return [p.x, p.y]
+    return [Math.round(((p.x - shot.x) * shot.w) / shot.sw), Math.round(((p.y - shot.y) * shot.h) / shot.sh)]
+  }
+
+  async function windowAt(p) {
+    return (await engine.call('at', { x: p.x, y: p.y })).window
+  }
+
+  async function unchanged(s, p) {
+    const r = await engine.call('patch', { x: p.x, y: p.y, display: s.shot.display })
+    if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.')
+  }
+
+  // ---- tools ----
+
+  const text = t => ({ type: 'text', text: t })
+
+  async function screenshot(s) {
+    await takeover(s)
+    const screens = (await engine.call('screens')).screens
+    const d = screens[s.display] ?? screens[0]
+    const size = policy.screenshotSize(d.w, d.h)
+    await show('screenshot', null)
+    const cap = await engine.call('capture', { display: d.index, width: size.width, height: size.height, quality: 75 })
+    s.shot = { display: d.index, x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
+    return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`Display ${d.index + 1} of ${screens.length}, ${cap.width}×${cap.height}. Apps that are not granted are hidden.`)]
+  }
+
+  const MOUSE = { left_click: ['left', 1], double_click: ['left', 2], triple_click: ['left', 3], right_click: ['right', 1], middle_click: ['middle', 1] }
+
+  async function click(s, name, a) {
+    await takeover(s)
+    const p = toScreen(s, a.coordinate)
+    const [button, count] = MOUSE[name]
+    const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
+    const kind = button === 'left' && !modifiers ? 'click' : 'click-other'
+    demand(s, await windowAt(p), kind)
+    if (modifiers && policy.isSystemCombo(`${modifiers}+a`) && !s.systemKeys) fail(`Holding ${modifiers} while clicking needs the system-keys grant (request_access with systemKeyCombos).`)
+    await unchanged(s, p)
+    await show(name, p)
+    await engine.call('click', { x: p.x, y: p.y, button, count, modifiers })
+    return [text(`${name.replace('_', ' ')} at [${a.coordinate.join(', ')}]`)]
+  }
+
+  async function keysTarget(s) {
+    const w = (await engine.call('foreground')).window
+    if (!w || policy.isShellWindow(w)) fail('No granted app is in front. Use open_application, or click into the app first.')
+    demand(s, w, 'keys')
+    return w
+  }
+
+  const tools = {
+    async screenshot(s) {
+      return screenshot(s)
+    },
+
+    async zoom(s, a) {
+      await takeover(s)
+      const r = a.region
+      if (!Array.isArray(r) || r.length !== 4) fail('region must be [x0, y0, x1, y1] in pixels of the last screenshot.')
+      const p0 = toScreen(s, [Math.min(r[0], r[2]), Math.min(r[1], r[3])], 'region')
+      const p1 = toScreen(s, [Math.min(Math.max(r[0], r[2]), s.shot.w - 1), Math.min(Math.max(r[1], r[3]), s.shot.h - 1)], 'region')
+      const w = Math.max(1, p1.x - p0.x)
+      const h = Math.max(1, p1.y - p0.y)
+      const size = policy.screenshotSize(w, h)
+      await show('zoom', { x: Math.round((p0.x + p1.x) / 2), y: Math.round((p0.y + p1.y) / 2) })
+      const z = await engine.call('zoom', { x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, width: size.width, height: size.height })
+      return [{ type: 'image', data: z.data, mimeType: 'image/jpeg' }, text(`Region [${r.join(', ')}] of the last screenshot, ${z.width}×${z.height}. Coordinates for clicks still refer to the full screenshot.`)]
+    },
+
+    left_click: (s, a) => click(s, 'left_click', a),
+    double_click: (s, a) => click(s, 'double_click', a),
+    triple_click: (s, a) => click(s, 'triple_click', a),
+    right_click: (s, a) => click(s, 'right_click', a),
+    middle_click: (s, a) => click(s, 'middle_click', a),
+
+    async mouse_move(s, a) {
+      await takeover(s)
+      const p = toScreen(s, a.coordinate)
+      demand(s, await windowAt(p), 'move')
+      await show('move', p)
+      await engine.call('move', p)
+      return [text(`pointer at [${a.coordinate.join(', ')}]`)]
+    },
+
+    async left_click_drag(s, a) {
+      await takeover(s)
+      const from = toScreen(s, a.start_coordinate, 'start_coordinate')
+      const to = toScreen(s, a.coordinate)
+      demand(s, await windowAt(from), 'drag')
+      demand(s, await windowAt(to), 'drag')
+      await unchanged(s, from)
+      await show('drag', from, { x2: to.x, y2: to.y })
+      await engine.call('drag', { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y })
+      cursor = to
+      return [text(`dragged from [${a.start_coordinate.join(', ')}] to [${a.coordinate.join(', ')}]`)]
+    },
+
+    async left_mouse_down(s) {
+      await takeover(s)
+      const c = await engine.call('cursor')
+      demand(s, await windowAt(c), 'press')
+      await show('down', c)
+      await engine.call('button', { button: 'left', action: 'down' })
+      return [text('left button down')]
+    },
+
+    async left_mouse_up(s) {
+      await takeover(s)
+      const c = await engine.call('cursor')
+      demand(s, await windowAt(c), 'press')
+      await show('up', c)
+      await engine.call('button', { button: 'left', action: 'up' })
+      return [text('left button up')]
+    },
+
+    async scroll(s, a) {
+      await takeover(s)
+      const p = toScreen(s, a.coordinate)
+      const direction = a.scroll_direction
+      if (!['up', 'down', 'left', 'right'].includes(direction)) fail('scroll_direction must be up, down, left or right.')
+      const amount = Math.max(1, Math.min(50, Math.round(Number(a.scroll_amount ?? 3)) || 3))
+      const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
+      demand(s, await windowAt(p), modifiers ? 'click-other' : 'scroll')
+      await show('scroll', p, { direction })
+      await engine.call('scroll', { x: p.x, y: p.y, direction, amount, modifiers })
+      return [text(`scrolled ${direction} ${amount} at [${a.coordinate.join(', ')}]`)]
+    },
+
+    async type(s, a) {
+      await takeover(s)
+      if (typeof a.text !== 'string' || !a.text) fail('text is required.')
+      await keysTarget(s)
+      await show('type', cursor, { text: a.text.slice(0, 40) })
+      await engine.call('type', { text: a.text }, 120_000)
+      return [text(`typed ${a.text.length} characters`)]
+    },
+
+    async key(s, a) {
+      await takeover(s)
+      const combo = String(a.text ?? '').trim()
+      if (!combo) fail('text is required, e.g. "ctrl+s" or "Return".')
+      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} acts on Windows itself and needs the system-keys grant (request_access with systemKeyCombos: true).`)
+      await keysTarget(s)
+      const repeat = Math.max(1, Math.min(100, Math.round(Number(a.repeat ?? 1)) || 1))
+      await show('key', cursor, { text: combo })
+      await engine.call('key', { combo, repeat })
+      return [text(`pressed ${combo}${repeat > 1 ? ` ×${repeat}` : ''}`)]
+    },
+
+    async hold_key(s, a) {
+      await takeover(s)
+      const combo = String(a.text ?? '').trim()
+      if (!combo) fail('text is required.')
+      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} needs the system-keys grant.`)
+      await keysTarget(s)
+      const seconds = Math.max(0.05, Math.min(10, Number(a.duration ?? 1) || 1))
+      await show('key', cursor, { text: combo })
+      await engine.call('key', { combo, holdMs: Math.round(seconds * 1000) }, 20_000)
+      return [text(`held ${combo} for ${seconds}s`)]
+    },
+
+    async cursor_position(s) {
+      const c = await engine.call('cursor')
+      const [x, y] = fromScreen(s, c)
+      return [text(s.shot ? `[${x}, ${y}] in the last screenshot` : `[${c.x}, ${c.y}] on the screen (no screenshot yet)`)]
+    },
+
+    async read_clipboard(s) {
+      if (!s.clipboardRead) fail('Reading the clipboard needs its own grant (request_access with clipboardRead: true).')
+      const r = await engine.call('clipboard-get')
+      return [text(r.text ? r.text : '(the clipboard holds no text)')]
+    },
+
+    async write_clipboard(s, a) {
+      if (!s.clipboardWrite) fail('Writing the clipboard needs its own grant (request_access with clipboardWrite: true).')
+      await engine.call('clipboard-set', { text: String(a.text ?? '') })
+      return [text('clipboard written')]
+    },
+
+    async wait(s, a) {
+      const seconds = Math.max(0, Math.min(30, Number(a.duration ?? 1) || 0))
+      if (holder === s.thread) lastActivity = Date.now()
+      await sleep(seconds * 1000)
+      if (holder === s.thread) lastActivity = Date.now()
+      return [text(`waited ${seconds}s`)]
+    },
+
+    async switch_display(s, a) {
+      const screens = (await engine.call('screens')).screens
+      const wanted = a.display
+      const index =
+        typeof wanted === 'number' ? wanted - 1 : screens.findIndex(d => lower(d.name).includes(lower(wanted)) || String(d.index + 1) === String(wanted))
+      if (!screens[index]) fail(`There are ${screens.length} displays; use a number from 1 to ${screens.length}.`)
+      s.display = index
+      s.shot = null
+      return [text(`Display ${index + 1} selected. Take a screenshot to see it.`)]
+    },
+
+    async list_granted_applications(s) {
+      if (!s.apps.length) return [text('Nothing is granted in this thread yet.')]
+      const lines = s.apps.map(a => `- ${a.name} (${a.tier})`)
+      const extras = [s.clipboardRead && 'read clipboard', s.clipboardWrite && 'write clipboard', s.systemKeys && 'system key combos'].filter(Boolean)
+      return [text(`${lines.join('\n')}${extras.length ? `\nAlso granted: ${extras.join(', ')}.` : ''}`)]
+    },
+
+    async list_apps(s, a) {
+      const [running, installed] = await Promise.all([windows(), installedApps()])
+      const query = typeof a.query === 'string' ? a.query : ''
+      const keep = app => policy.tierOf(app) !== 'deny' && (!query || policy.nameScore(query, app) >= 1)
+      const open = new Map()
+      for (const w of running) {
+        const app = { name: appName(w), exe: w.exe, description: w.description }
+        if (keep(app) && !open.has(lower(w.exe))) open.set(lower(w.exe), `- ${app.name} (${w.exe}, ${policy.tierOf(app)})`)
+      }
+      const names = installed.filter(i => keep({ name: i.name, alias: i.alias, exe: i.exe })).map(i => i.name)
+      const limit = 150
+      return [
+        text(
+          `Open now:\n${[...open.values()].join('\n') || '(none)'}\n\nInstalled (${names.length}${names.length > limit ? `, first ${limit}; pass query to narrow` : ''}):\n${names.slice(0, limit).join(', ')}`,
+        ),
+      ]
+    },
+
+    async open_application(s, a) {
+      const wanted = String(a.app ?? '').trim()
+      if (!wanted) fail('app is required.')
+      const score = g => policy.nameScore(wanted, { name: g.name, alias: g.alias, exe: g.exes[0] })
+      const app = s.apps.filter(g => score(g) >= 1).sort((x, y) => score(y) - score(x))[0]
+      if (!app) fail(`"${wanted}" is not granted in this thread. Ask for it with request_access first.`)
+      await takeover(s)
+      await show('open', null, { text: app.name })
+      const mine = list => list.filter(w => grantFor(s, w) === app && !w.minimized)
+      const before = await windows()
+      const open = before.filter(w => grantFor(s, w) === app)
+      if (open.length) {
+        await engine.call('activate', { hwnd: open[0].hwnd })
+        return [text(`${app.name} is in front. Take a screenshot to see it.`)]
+      }
+      if (!app.launch) fail(`Void Code does not know how to start ${app.name}. Ask the user to open it.`)
+      const known = new Set(before.map(w => w.hwnd))
+      await engine.call('launch', { target: app.launch })
+      for (let i = 0; i < 40; i++) {
+        await sleep(250)
+        const now = await windows()
+        let fresh = mine(now).filter(w => !known.has(w.hwnd))
+        if (!fresh.length && !app.exes.length) {
+          // A Store app: its exe is only known once its window is there.
+          const fg = (await engine.call('foreground')).window
+          if (fg && !known.has(fg.hwnd) && !policy.isShellWindow(fg) && policy.tierOf({ exe: fg.exe, description: fg.description }) !== 'deny') {
+            app.exes.push(lower(fg.exe))
+            fresh = [fg]
+          }
+        }
+        if (fresh.length) {
+          await engine.call('activate', { hwnd: fresh[0].hwnd })
+          lastActivity = Date.now()
+          return [text(`${app.name} is open. Take a screenshot to see it.`)]
+        }
+      }
+      return [text(`${app.name} was started but no window showed up yet. Wait a moment and take a screenshot.`)]
+    },
+
+    async computer_batch(s, a) {
+      const actions = Array.isArray(a.actions) ? a.actions : fail('actions must be a list of { action, ...arguments }.')
+      if (!actions.length || actions.length > 50) fail('A batch holds 1 to 50 actions.')
+      const done = []
+      let last = []
+      for (const [i, step] of actions.entries()) {
+        const name = step?.action
+        if (!BATCHABLE.has(name)) fail(`Action ${i + 1}: "${name}" cannot run in a batch.${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}`)
+        try {
+          last = await tools[name](s, step)
+        } catch (error) {
+          if (!(error instanceof ToolError)) throw error
+          fail(`Action ${i + 1} (${name}) failed: ${error.message}${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}\nThe rest of the batch did not run.`)
+        }
+        done.push(`${i + 1}. ${last.filter(c => c.type === 'text').map(c => c.text).join(' ')}`)
+      }
+      const images = last.filter(c => c.type === 'image')
+      return [...images, text(done.join('\n'))]
+    },
+  }
+  const BATCHABLE = new Set(['screenshot', 'zoom', 'left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'cursor_position', 'wait'])
+
+  async function runTool(thread, name, args) {
+    const s = session(thread)
+    const tool = tools[name]
+    if (!tool) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
+    try {
+      if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
+      const content = await serial(() => tool(s, args ?? {}))
+      if (holder === thread) lastActivity = Date.now()
+      return { content }
+    } catch (error) {
+      return { isError: true, content: [text(error instanceof ToolError ? error.message : `Computer use failed: ${String(error?.message ?? error)}`)] }
+    }
+  }
+
+  // ---- HTTP ----
+
+  async function handle(req, res, url, body) {
+    const json = (status, value) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value))
+    if (url.pathname === '/v1/health') return json(200, { ok: true, enabled: enabled(), active: Boolean(holder) })
+    if (req.headers['x-void-token'] !== token) return json(401, { ok: false, error: 'token' })
+
+    if (req.method === 'GET' && url.pathname === '/v1/overlay') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
+      res.write(`data: ${JSON.stringify({ type: holder ? 'start' : 'idle' })}\n\n`)
+      overlays.add(res)
+      const ping = setInterval(() => res.write(': ping\n\n'), 20_000)
+      res.on('close', () => {
+        clearInterval(ping)
+        overlays.delete(res)
+      })
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/attach') {
+      // A thread's MCP server stays connected here for as long as it lives.
+      const thread = url.searchParams.get('thread') ?? ''
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+      res.write(': attached\n\n')
+      attached.set(thread, (attached.get(thread) ?? 0) + 1)
+      const ping = setInterval(() => res.write(': ping\n\n'), 20_000)
+      res.on('close', () => {
+        clearInterval(ping)
+        const left = (attached.get(thread) ?? 1) - 1
+        if (left > 0) attached.set(thread, left)
+        else {
+          attached.delete(thread)
+          if (holder === thread) void serial(() => release('detached'))
+        }
+      })
+      return
+    }
+    if (req.method !== 'POST') return json(405, { ok: false })
+    const thread = typeof body?.thread === 'string' && body.thread ? body.thread : null
+    if (url.pathname === '/v1/stop') {
+      await release('escape')
+      return json(200, { ok: true })
+    }
+    if (!thread) return json(400, { ok: false, error: 'thread' })
+    if (url.pathname === '/v1/tool') return json(200, await runTool(thread, String(body.name ?? ''), body.args))
+    if (url.pathname === '/v1/resolve') {
+      if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
+      try {
+        const names = (Array.isArray(body.apps) ? body.apps : []).map(String).filter(Boolean).slice(0, 20)
+        // The approval card shows in Void Code's window, which is hidden while a thread has the screen.
+        if (holder === thread) await serial(() => release('asking'))
+        return json(200, { ok: true, apps: await serial(() => resolveApps(names)), granted: session(thread).apps.map(a => a.name) })
+      } catch (error) {
+        return json(200, { ok: false, error: String(error?.message ?? error) })
+      }
+    }
+    if (url.pathname === '/v1/grant') {
+      grant(session(thread), Array.isArray(body.apps) ? body.apps : [], body)
+      return json(200, { ok: true, granted: session(thread).apps.map(a => ({ name: a.name, tier: a.tier })) })
+    }
+    return json(404, { ok: false })
+  }
+
+  function listen(port = PORT) {
+    const server = http.createServer((req, res) => {
+      // Web pages always send Origin; local programs never do.
+      if (req.headers.origin) return res.writeHead(403).end()
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      let raw = ''
+      req.on('data', chunk => {
+        raw += chunk
+        if (raw.length > 2 * 1024 * 1024) req.destroy()
+      })
+      req.on('end', async () => {
+        let body = null
+        try {
+          body = raw ? JSON.parse(raw) : null
+        } catch {
+          return res.writeHead(400).end()
+        }
+        try {
+          await handle(req, res, url, body)
+        } catch (error) {
+          if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false, error: String(error?.message ?? error) }))
+        }
+      })
+    })
+    server.on('error', () => {})
+    server.listen(port, '127.0.0.1')
+    server.unref()
+    return server
+  }
+
+  /** Windows a previous run put aside and could not give back (it was killed): give them back now. */
+  async function restoreLeftovers() {
+    let leftover = []
+    try {
+      leftover = JSON.parse(fs.readFileSync(hiddenFile, 'utf8')).hwnds ?? []
+    } catch {}
+    if (!leftover.length) return
+    try {
+      await engine.call('restore', { hwnds: leftover })
+    } catch {}
+    hidden = []
+    saveHidden()
+  }
+
+  async function selfTest() {
+    const screens = (await engine.call('screens')).screens
+    const shot = await engine.call('capture', { display: 0, width: 64, height: 36, quality: 50 })
+    return { screens: screens.length, capture: Boolean(shot.data) }
+  }
+
+  return {
+    listen,
+    runTool,
+    resolveApps: names => serial(() => resolveApps(names)),
+    grant: (thread, apps, flags) => grant(session(thread), apps, flags),
+    release: reason => serial(() => release(reason)),
+    restoreLeftovers,
+    selfTest,
+    stopEngine: () => engine.stop(),
+    get holder() {
+      return holder
+    },
+    token,
+  }
+}

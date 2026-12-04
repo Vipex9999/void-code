@@ -170,3 +170,77 @@ export function copyFolder(from, to) {
     else fs.writeFileSync(b, fs.readFileSync(a))
   }
 }
+
+// ---- Void Code's own Claude Code marketplace ----
+// ~/.t3/void/marketplace holds the Claude Code plugins that ship with Void Code. Several extensions add to
+// it, so each one replaces only its own entry in marketplace.json.
+
+export const MARKETPLACE = 'void-code'
+export const marketplaceRoot = () => path.join(paths.void, 'marketplace')
+
+/** Adds or replaces one plugin entry; the plugin's files go to `<root>/plugins/<name>` (the caller writes them). */
+export function putMarketplacePlugin(entry) {
+  const root = marketplaceRoot()
+  const file = path.join(root, '.claude-plugin', 'marketplace.json')
+  const current = readJson(file, null)
+  const plugins = Array.isArray(current?.plugins) ? current.plugins.filter(p => p?.name !== entry.name) : []
+  writeJson(file, {
+    name: MARKETPLACE,
+    owner: { name: 'Void Code' },
+    metadata: { description: 'Extensions that ship with Void Code' },
+    plugins: [...plugins, entry].sort((a, b) => String(a.name).localeCompare(String(b.name))),
+  })
+  return root
+}
+
+const userError = (en, de) => Object.assign(new Error(en), { userMessage: { en, de } })
+
+/** Runs `claude <args> --json`; throws a message for the window when it fails. */
+export async function claudeJson(claude, args, onLine) {
+  const r = await run(claude, [...args, '--json'], { timeoutMs: 180_000, onLine })
+  let out = null
+  for (const line of r.stdout.trim().split(/\r?\n/).reverse()) {
+    try {
+      out = JSON.parse(line)
+      break
+    } catch {}
+  }
+  if (r.code !== 0 || (out && out.outcome && out.outcome !== 'ok')) {
+    const why = out?.message ?? (r.stderr.trim() || `exit ${r.code}`)
+    throw userError(`claude ${args.join(' ')} failed: ${why}`, `claude ${args.join(' ')} ist fehlgeschlagen: ${why}`)
+  }
+  return out
+}
+
+/** Makes sure the Claude CLI knows the marketplace at its current folder and has read its newest list. */
+export async function ensureClaudeMarketplace(claude, onLine) {
+  const root = marketplaceRoot()
+  const listed = await run(claude, ['plugin', 'marketplace', 'list', '--json'], { timeoutMs: 60_000 })
+  let known = []
+  try {
+    known = JSON.parse(listed.stdout)
+  } catch {}
+  const ours = Array.isArray(known) ? known.find(m => m?.name === MARKETPLACE) : null
+  if (ours && path.resolve(ours.path ?? ours.installLocation ?? '') !== path.resolve(root)) {
+    await claudeJson(claude, ['plugin', 'marketplace', 'remove', MARKETPLACE], onLine)
+    await claudeJson(claude, ['plugin', 'marketplace', 'add', root], onLine)
+  } else if (ours) {
+    await claudeJson(claude, ['plugin', 'marketplace', 'update', MARKETPLACE], onLine)
+  } else {
+    await claudeJson(claude, ['plugin', 'marketplace', 'add', root], onLine)
+  }
+  return root
+}
+
+/** One plugin from `claude plugin list --json`, or from the registry files if that fails. */
+export async function claudePlugin(claude, id) {
+  const r = await run(claude, ['plugin', 'list', '--json'], { timeoutMs: 60_000 })
+  try {
+    const list = JSON.parse(r.stdout)
+    if (Array.isArray(list)) return list.find(p => p?.id === id) ?? null
+  } catch {}
+  const registry = readJson(path.join(paths.claude, 'plugins', 'installed_plugins.json'), {})
+  const settings = readJson(path.join(paths.claude, 'settings.json'), {})
+  const e = registry?.plugins?.[id]?.[0]
+  return e ? { id, version: e.version, installPath: e.installPath, enabled: settings?.enabledPlugins?.[id] !== false } : null
+}
