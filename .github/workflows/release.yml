@@ -171,7 +171,7 @@ jobs:
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
           (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts src/components/chat/voidComputerCard.test.ts src/components/void/voidWhatsNew.test.ts)
-          node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs
+          node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs
           # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules.
           vp lint apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
           vp fmt --check apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
@@ -360,6 +360,19 @@ jobs:
             git pull -q --rebase origin void
           done
           exit 1
+      - name: Take down the releases before the licence change
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Up to 0.1.13-void.9 Void Code was MIT; once three newer releases are out, those releases go.
+          # Their git tags stay: the version check above numbers the next release from them.
+          gh release list -R "$GITHUB_REPOSITORY" -L 200 --json tagName --jq '.[].tagName' \
+            | node tools/retire-releases.mjs v0.1.13-void.9 3 \
+            | while read -r tag; do
+                echo "Taking down release $tag"
+                gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes
+              done
 
   keepalive:
     name: Keep the schedule alive

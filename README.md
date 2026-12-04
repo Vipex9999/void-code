@@ -175,7 +175,6 @@ it, also commercially, as long as the files of Void Code you change stay open un
   by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE).
 - **T3 Code** is not part of this repository. The app built from it contains T3 Code © 2026 T3 Tools Inc. under the
   [MIT License](LICENSE-T3-CODE).
-- **Earlier versions:** up to and including 0.1.13-void.9, Void Code's own work was published under MIT.
 
 No licence here covers names or logos. "Void Code" and its logo are VpexZ's. "T3 Code" and "T3 Connect" are marks of
 T3 Tools, Inc. and are used here only to say what this project is based on.
