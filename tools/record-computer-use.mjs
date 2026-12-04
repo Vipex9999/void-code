@@ -87,8 +87,11 @@ public static class VoidDemoWindow {
   }
 }
 "@
-# The build machine's own notice about its paging file ("System Properties") is no part of the demo.
+# The build machine's own notice about its paging file ("System Properties" over "Performance Options") is no part
+# of the demo.
+Get-Process SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 [VoidDemoWindow]::CloseTitled('System Properties')
+[VoidDemoWindow]::CloseTitled('Performance Options')
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Milliseconds 600
 $p = Get-Process -Id ${child.pid}
