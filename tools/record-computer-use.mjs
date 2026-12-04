@@ -72,6 +72,8 @@ ${script}`, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore'
 
 // The window where a person would have it, in front, and nothing else open on the desktop.
 const placeWindow = () => powershell(`
+# The build machine's own notice about its paging file is no part of the demo.
+Get-Process | Where-Object { $_.MainWindowTitle -eq 'System Properties' } | Stop-Process -Force -ErrorAction SilentlyContinue
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Milliseconds 600
 Add-Type -TypeDefinition @"
