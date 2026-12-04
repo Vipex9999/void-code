@@ -112,8 +112,8 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
             <span
               className={
                 card.tier === "full"
-                  ? "shrink-0 rounded-md bg-[#ffc85a]/15 px-1.5 py-0.5 font-semibold text-[#b8860b] text-[11px] dark:text-[#ffc85a]"
-                  : "shrink-0 rounded-md bg-sky-500/15 px-1.5 py-0.5 font-semibold text-sky-700 text-[11px] dark:text-sky-300"
+                  ? "shrink-0 rounded-md bg-warning/15 px-1.5 py-0.5 font-semibold text-2xs text-warning-foreground"
+                  : "shrink-0 rounded-md bg-info/15 px-1.5 py-0.5 font-semibold text-2xs text-info-foreground"
               }
             >
               {badge}
@@ -126,7 +126,7 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
             <div className="min-w-0 space-y-1">
               <div>{gt("Can open, change or delete any file and run apps and scripts.")}</div>
               {card.path ? (
-                <div className="select-text font-mono text-[11px] text-muted-foreground wrap-anywhere">
+                <div className="select-text font-mono text-2xs text-muted-foreground wrap-anywhere">
                   {card.path.toLowerCase()}
                 </div>
               ) : null}

@@ -102,7 +102,7 @@ export function ExtensionSetupDialog({
               {extension.checks.length > 0 ? (
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
                   <div
-                    className="h-full rounded-full bg-[#ffc85a] transition-[width] duration-500 ease-out"
+                    className="h-full rounded-full bg-warning transition-[width] duration-500 ease-out"
                     style={{ width: `${Math.round((doneCount / extension.checks.length) * 100)}%` }}
                   />
                 </div>
@@ -207,7 +207,7 @@ function CheckRow({
           check.state === "ok"
             ? "grid size-8 shrink-0 place-items-center rounded-lg bg-success/12 text-success"
             : check.required && (check.state === "missing" || check.state === "error")
-              ? "grid size-8 shrink-0 place-items-center rounded-lg bg-[#ffc85a]/15 text-[#b8860b] dark:text-[#ffc85a]"
+              ? "grid size-8 shrink-0 place-items-center rounded-lg bg-warning/15 text-warning-foreground"
               : "grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"
         }
       >

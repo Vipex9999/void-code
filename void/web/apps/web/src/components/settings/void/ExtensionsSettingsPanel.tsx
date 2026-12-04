@@ -170,7 +170,7 @@ function ExtensionRows({
       title={
         <button
           type="button"
-          className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           aria-expanded={open}
           aria-controls={detailsId}
           onClick={() => setOpen((current) => !current)}
