@@ -77,7 +77,24 @@ try {
   const listed = await until('opening Settings → Extensions', () => js(`document.body.innerText.includes('Token Optimizer') && document.body.innerText.includes(${JSON.stringify(extensionsLabel)})`), 20_000).catch(() => false)
   check('Settings → Extensions lists Token Optimizer', listed)
   const hosted = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(e => ({ error: String(e) }))
-  check('extension host answers', hosted.ok && hosted.extensions?.[0]?.id === 'token-optimizer', JSON.stringify(hosted).slice(0, 200))
+  // Found by id: the list is sorted by folder name, and more extensions come along.
+  const byId = (list, id) => list?.extensions?.find(e => e.id === id)
+  check('extension host answers', hosted.ok && byId(hosted, 'token-optimizer'), JSON.stringify(hosted).slice(0, 200))
+  // Computer Use: listed and off, its service answers, and its engine builds with the C# compiler of Windows.
+  const computerUse = byId(hosted, 'computer-use')
+  check('Computer Use is listed and off by default', computerUse && computerUse.enabled === false, JSON.stringify(computerUse?.checks?.map(c => `${c.id}:${c.state}`) ?? null))
+  const cuHealth = await fetch('http://127.0.0.1:24862/v1/health').then(r => r.json()).catch(e => ({ error: String(e) }))
+  check('Computer Use service answers', cuHealth.ok && cuHealth.enabled === false && cuHealth.active === false, JSON.stringify(cuHealth))
+  const cuView = () => fetch('http://127.0.0.1:24860/v1/extensions/computer-use').then(r => r.json()).then(r => r.extension)
+  await fetch('http://127.0.0.1:24860/v1/extensions/computer-use/actions/build-engine', { method: 'POST' }).catch(() => null)
+  const cuBuilt = await until('building the Computer Use engine', async () => {
+    const v = await cuView()
+    return v?.operation?.phase && v.operation.phase !== 'running' ? v : null
+  }, 180_000).catch(() => null)
+  const engineCheck = cuBuilt?.checks?.find(c => c.id === 'engine')
+  check('the Computer Use engine builds on Windows', engineCheck?.state === 'ok', `${cuBuilt?.operation?.phase} ${(cuBuilt?.operation?.log ?? []).slice(-3).join(' / ')}`)
+  const selftest = cuBuilt?.checks?.find(c => c.id === 'selftest')
+  console.log(`INFO Computer Use self-test: ${selftest?.state} ${JSON.stringify(selftest?.detail ?? null)} ${JSON.stringify(selftest?.notes ?? [])}`)
   await new Promise(r => setTimeout(r, 1500))
   await shot('extensions.png')
   // The switch: straight on when everything is in place, else the setup dialog opens.
@@ -90,7 +107,7 @@ try {
   const dialog = await js(`!!${setupDialog}`)
   await shot(dialog ? 'extension-setup.png' : 'extension-on.png')
   const button = (...labels) => `[...${setupDialog}.querySelectorAll('button')].find(b => ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
-  const extensionOn = async () => (await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({}))).extensions?.[0]?.enabled
+  const extensionOn = async () => byId(await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({})), 'token-optimizer')?.enabled
   if (dialog) {
     check('the setup dialog opens', true)
     // Everything happens in this run's own home folder: Claude Code installs the plugin there, not for the user.
@@ -111,7 +128,7 @@ try {
     await clickSwitch()
     await new Promise(r => setTimeout(r, 2000))
     const off = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({}))
-    check('and off again', off.extensions?.[0]?.enabled === false)
+    check('and off again', byId(off, 'token-optimizer')?.enabled === false)
   }
   await js('history.back()')
   await new Promise(r => setTimeout(r, 2500))
