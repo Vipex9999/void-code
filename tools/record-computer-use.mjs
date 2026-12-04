@@ -72,18 +72,25 @@ ${script}`, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore'
 
 // The window where a person would have it, in front, and nothing else open on the desktop.
 const placeWindow = () => powershell(`
-# The build machine's own notice about its paging file is no part of the demo.
-Get-Process | Where-Object { $_.MainWindowTitle -eq 'System Properties' } | Stop-Process -Force -ErrorAction SilentlyContinue
-(New-Object -ComObject Shell.Application).MinimizeAll()
-Start-Sleep -Milliseconds 600
 Add-Type -TypeDefinition @"
-using System; using System.Runtime.InteropServices;
+using System; using System.Text; using System.Runtime.InteropServices;
 public static class VoidDemoWindow {
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static void CloseTitled(string title) {
+    EnumWindows((h, l) => { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString() == title) PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero);
+  }
 }
 "@
+# The build machine's own notice about its paging file ("System Properties") is no part of the demo.
+[VoidDemoWindow]::CloseTitled('System Properties')
+(New-Object -ComObject Shell.Application).MinimizeAll()
+Start-Sleep -Milliseconds 600
 $p = Get-Process -Id ${child.pid}
 [VoidDemoWindow]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
 [VoidDemoWindow]::MoveWindow($p.MainWindowHandle, ${WINDOW.x}, ${WINDOW.y}, ${WINDOW.width}, ${WINDOW.height}, $true) | Out-Null
