@@ -1,5 +1,17 @@
 {
-  "next": [],
+  "next": [
+    {
+      "title": {
+        "en": "Computer Use: visible when sharing the screen",
+        "de": "Computer Use: sichtbar beim Bildschirm teilen"
+      },
+      "text": {
+        "en": "A new setting shows the gold frame and the small chat window in Discord, Teams or OBS, so others can follow along. Off by default, because the agent then sees them too.",
+        "de": "Eine neue Einstellung zeigt den goldenen Rahmen und das kleine Chatfenster in Discord, Teams oder OBS, damit andere mitschauen können. Standardmäßig aus, weil der Agent sie dann auch sieht."
+      },
+      "extension": "computer-use"
+    }
+  ],
   "released": [
     {
       "version": "0.1.13-void.10",

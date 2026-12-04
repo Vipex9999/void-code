@@ -155,9 +155,9 @@ function label(e) {
 }
 
 // The frame and the small chat window are left out of every screen capture, so the model sees the screen without
-// them. VOID_COMPUTER_SHOW_IN_RECORDINGS=1 lets them be filmed (and seen by the model), for demos such as the
-// README's video (tools/record-computer-use.mjs).
-const HIDDEN_FROM_CAPTURE = process.env.VOID_COMPUTER_SHOW_IN_RECORDINGS !== '1'
+// them. "Show when sharing the screen" (Settings → Extensions) lets screen sharing and recordings show them; the
+// model then sees them too.
+let hiddenFromCapture = true
 
 function makeWindow(display, primary) {
   const b = display.bounds
@@ -171,7 +171,7 @@ function makeWindow(display, primary) {
   })
   win.setIgnoreMouseEvents(true)
   win.setAlwaysOnTop(true, 'screen-saver')
-  win.setContentProtection(HIDDEN_FROM_CAPTURE)
+  win.setContentProtection(hiddenFromCapture)
   win.setVisibleOnAllWorkspaces?.(true)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', e => e.preventDefault())
@@ -216,7 +216,7 @@ function compactMain() {
   if (compacted.maximized) win.unmaximize()
   win.setBounds({ x: wa.x + wa.width - width - COMPACT.margin, y: wa.y + COMPACT.margin, width, height }, true)
   win.setAlwaysOnTop(true, 'floating')
-  win.setContentProtection(HIDDEN_FROM_CAPTURE)
+  win.setContentProtection(hiddenFromCapture)
 }
 
 function restoreMain() {
@@ -230,7 +230,8 @@ function restoreMain() {
   if (c.fullScreen) c.win.setFullScreen(true)
 }
 
-function start(compact) {
+function start(compact, shared) {
+  hiddenFromCapture = !shared
   if (compact) compactMain()
   if (active) return
   active = true
@@ -272,7 +273,7 @@ function action(event) {
 }
 
 function onEvent(event) {
-  if (event.type === 'start') start(event.compact === true)
+  if (event.type === 'start') start(event.compact === true, event.shared === true)
   else if (event.type === 'stop' || event.type === 'idle') stop()
   else if (event.type === 'action') action(event)
 }

@@ -50,7 +50,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T
 Object.assign(env, {
   // The build machine's own profile, unlike the tour: Windows lists the Start menu apps (Notepad) only for it, and
   // nothing of a person is on that machine.
-  T3CODE_HOME: t3, VOID_COMPUTER_SHOW_IN_RECORDINGS: '1', T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true',
+  T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true',
   CLAUDE_CODE_OAUTH_TOKEN: TOKEN, DISABLE_AUTOUPDATER: '1',
 })
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -198,6 +198,8 @@ try {
   for (const variant of VARIANTS) {
     console.log(`--- ${variant.id}`)
     await host('/v1/extensions/computer-use/options', { id: 'compactWindow', value: variant.compact })
+    // The frame and the small window are left out of screen captures unless this is on, and the film is one.
+    await host('/v1/extensions/computer-use/options', { id: 'showWhenSharing', value: true })
     await js(`document.querySelector('button[aria-label="New thread in Launch Check"]')?.click()`)
     await until('a new thread', () => js(`!!${editor}`), 20_000)
     await sleep(1500)

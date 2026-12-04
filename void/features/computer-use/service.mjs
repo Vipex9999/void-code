@@ -148,8 +148,9 @@ export function parseSelection(raw) {
 
 // ---- the service ----
 
-export function createService({ engineExe, building = () => null, enabled, compact = () => false, dataDir, t3Db }) {
+export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db }) {
   let compactNow = false
+  let sharedNow = false
   const engine = new Engine(engineExe, event => {
     if (event.event === 'escape') void release('escape')
     if (event.event === 'exit' && holder) {
@@ -369,7 +370,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await engine.call('arm', { on: true })
       // "Keep the chat in view": Void Code's window shrinks to the edge (overlay.cjs) instead of being hidden.
       compactNow = compact() === true
-      broadcast({ type: 'start', compact: compactNow })
+      // "Show when sharing the screen": the frame and the small window can be seen in screen sharing (overlay.cjs).
+      sharedNow = shared() === true
+      broadcast({ type: 'start', compact: compactNow, shared: sharedNow })
       watch()
     }
     // Apps that are not granted step aside, also ones that opened since the last action.
@@ -734,7 +737,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     if (req.method === 'GET' && url.pathname === '/v1/overlay') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
-      res.write(`data: ${JSON.stringify({ type: holder ? 'start' : 'idle', compact: compactNow })}\n\n`)
+      res.write(`data: ${JSON.stringify({ type: holder ? 'start' : 'idle', compact: compactNow, shared: sharedNow })}\n\n`)
       overlays.add(res)
       const ping = setInterval(() => res.write(': ping\n\n'), 20_000)
       res.on('close', () => {

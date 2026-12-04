@@ -216,6 +216,7 @@ export default {
       building: () => building,
       enabled: ctx.enabled,
       compact: () => ctx.option('compactWindow'),
+      shared: () => ctx.option('showWhenSharing'),
       dataDir: dataDir(ctx),
       t3Db: path.join(ctx.paths.t3, 'userdata', 'statev2.sqlite'),
     })
@@ -239,6 +240,15 @@ export default {
       description: {
         en: 'While a thread controls the computer, Void Code shrinks to a small window at the edge of the screen instead of hiding, so you can follow along. It is left out of the screenshots.',
         de: 'Während ein Thread den Computer steuert, wird Void Code zu einem kleinen Fenster am Bildschirmrand, statt ausgeblendet zu werden, damit du mitlesen kannst. In den Screenshots ist es nicht zu sehen.',
+      },
+      default: false,
+    },
+    {
+      id: 'showWhenSharing',
+      label: { en: 'Show when sharing the screen', de: 'Beim Bildschirm teilen sichtbar' },
+      description: {
+        en: 'The gold frame and the small chat window show up when you share or record the screen (Discord, Teams, OBS). The agent then sees them in its screenshots too.',
+        de: 'Der goldene Rahmen und das kleine Chatfenster sind zu sehen, wenn du den Bildschirm teilst oder aufnimmst (Discord, Teams, OBS). Der Agent sieht sie dann auch in seinen Screenshots.',
       },
       default: false,
     },
