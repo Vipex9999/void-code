@@ -8,11 +8,11 @@
     "de": "Lässt Claude- und Codex-Threads deinen Bildschirm sehen und Apps mit echter Maus und Tastatur bedienen. Du gibst jede App pro Thread frei; nicht freigegebene Apps werden währenddessen ausgeblendet, ein goldener Rahmen zeigt, dass gesteuert wird, und Esc stoppt sofort."
   },
   "author": {
-    "name": "Vpex",
+    "name": "VpexZ",
     "url": "https://github.com/Vipex9999"
   },
   "license": {
-    "name": "MIT",
+    "name": "MPL-2.0",
     "url": "https://github.com/Vipex9999/void-code/blob/void/LICENSE"
   },
   "homepage": "https://github.com/Vipex9999/void-code",
