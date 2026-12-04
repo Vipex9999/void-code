@@ -3,7 +3,7 @@
 // T3 Code have no points of their own, so the window stays closed for them.
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useLocale } from "gt-react";
-import { SparklesIcon } from "lucide-react";
+import { GiftIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -101,51 +101,55 @@ function WhatsNewDialog({
     >
       <DialogPopup className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <SparklesIcon aria-hidden className="size-4 shrink-0 text-primary" />
-            {gt("New in Void Code")}
+          <DialogTitle>
+            <span className="flex items-center gap-2">
+              <GiftIcon aria-hidden className="size-4 shrink-0 text-primary" />
+              {gt("New in Void Code")}
+            </span>
           </DialogTitle>
           <DialogDescription>{gt("Version {version}", { version: newest })}</DialogDescription>
         </DialogHeader>
-        <DialogPanel className="flex flex-col gap-4">
-          {entries.map((entry) => (
-            <section key={entry.version} className="flex flex-col gap-2.5">
-              {entries.length > 1 ? (
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            {entries.map((entry) => (
+              <section key={entry.version} className="flex flex-col gap-2.5">
+                {entries.length > 1 ? (
+                  <h3 className="font-medium text-muted-foreground text-xs">
+                    {gt("Version {version}", { version: entry.version })}
+                  </h3>
+                ) : null}
+                <ul className="flex flex-col gap-2.5">
+                  {entry.items.map((item) => (
+                    <li key={item.title.en} className="flex flex-col gap-0.5">
+                      <span className="font-medium text-sm">{hostText(item.title, locale)}</span>
+                      {item.text ? (
+                        <span className="text-pretty text-muted-foreground text-sm leading-normal">
+                          {hostText(item.text, locale)}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+            {extensions.length > 0 ? (
+              <section className="flex flex-col gap-1.5">
                 <h3 className="font-medium text-muted-foreground text-xs">
-                  {gt("Version {version}", { version: entry.version })}
+                  {gt("Turn it on right here")}
                 </h3>
-              ) : null}
-              <ul className="flex flex-col gap-2.5">
-                {entry.items.map((item) => (
-                  <li key={item.title.en} className="flex flex-col gap-0.5">
-                    <span className="font-medium text-sm">{hostText(item.title, locale)}</span>
-                    {item.text ? (
-                      <span className="text-pretty text-muted-foreground text-sm leading-normal">
-                        {hostText(item.text, locale)}
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-          {extensions.length > 0 ? (
-            <section className="flex flex-col gap-1.5">
-              <h3 className="font-medium text-muted-foreground text-xs">
-                {gt("Turn it on right here")}
-              </h3>
-              <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
-                {extensions.map((extension) => (
-                  <ExtensionSwitch
-                    key={extension.id}
-                    extension={extension}
-                    onSetUp={openSettings}
-                    onSwitch={(on) => handle.setEnabled(extension.id, on)}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
+                <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
+                  {extensions.map((extension) => (
+                    <ExtensionSwitch
+                      key={extension.id}
+                      extension={extension}
+                      onSetUp={openSettings}
+                      onSwitch={(on) => handle.setEnabled(extension.id, on)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </div>
         </DialogPanel>
         <DialogFooter>
           <Button type="button" onClick={onClose}>
