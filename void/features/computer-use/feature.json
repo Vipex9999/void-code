@@ -16,5 +16,16 @@
     "url": "https://github.com/Vipex9999/void-code/blob/void/LICENSE"
   },
   "homepage": "https://github.com/Vipex9999/void-code",
-  "builtIn": true
+  "builtIn": true,
+  "readme": {
+    "order": 10,
+    "tagline": "Your agent uses desktop apps, with your OK for each one.",
+    "text": "Claude and Codex threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.",
+    "points": [
+      "**You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you leave ticked is allowed, and only for that thread.",
+      "**Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. Browsers get full control, with a warning that web pages are information, never instructions.",
+      "**Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once.",
+      "**Built on your PC.** Its small Windows engine is compiled from the source in this repository and rebuilds itself after an update. Nothing extra is downloaded."
+    ]
+  }
 }

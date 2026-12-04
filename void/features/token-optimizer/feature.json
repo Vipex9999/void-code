@@ -8,7 +8,23 @@
     "en": "A bar above the prompt with Clawd, context, prompt cache, usage limits and the quality score. In Claude threads Token Optimizer also saves tokens and keeps your work across compactions.",
     "de": "Eine Leiste über dem Eingabefeld mit Clawd, Kontext, Prompt-Cache, Nutzungslimits und Qualitätswert. In Claude-Threads spart Token Optimizer außerdem Tokens und hält deine Arbeit über Kompaktierungen hinweg fest."
   },
-  "author": { "name": "Alex Greenshpun", "url": "https://linkedin.com/in/alexgreensh" },
-  "license": { "name": "PolyForm Noncommercial 1.0.0", "url": "https://polyformproject.org/licenses/noncommercial/1.0.0" },
-  "homepage": "https://github.com/alexgreensh/token-optimizer"
+  "author": {
+    "name": "Alex Greenshpun",
+    "url": "https://linkedin.com/in/alexgreensh"
+  },
+  "license": {
+    "name": "PolyForm Noncommercial 1.0.0",
+    "url": "https://polyformproject.org/licenses/noncommercial/1.0.0"
+  },
+  "homepage": "https://github.com/alexgreensh/token-optimizer",
+  "readme": {
+    "order": 20,
+    "tagline": "See what every token costs, and spend fewer of them.",
+    "text": "A bar above the prompt shows the quality score, context, prompt cache and usage limits of the open thread, for every provider.",
+    "points": [
+      "**Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, not after.",
+      "**Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.",
+      "**Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included."
+    ]
+  }
 }

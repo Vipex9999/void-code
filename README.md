@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>T3 Code, plus computer use, token insight and extensions.</strong><br />
-  Rebuilt from T3 Code's source on every stable release, and tested before it reaches you.
+  <strong>Your coding agents, with the tools they were missing.</strong><br />
+  Let them work in your desktop apps, see what every token costs, and switch on more as it arrives.
 </p>
 
 <p align="center">
@@ -16,6 +16,10 @@
 </p>
 
 <p align="center">
+  <img src="assets/features.gif" alt="Void Code's extensions switch on one by one, and more are on the way" width="100%" />
+</p>
+
+<p align="center">
   <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Vipex9999/void-code?style=flat-square&label=release&color=ffc85a&labelColor=111111" alt="Latest release" /></a>
   <a href="https://github.com/pingdotgg/t3code/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FVipex9999%2Fvoid-code%2Fvoid%2Frelease.json&query=%24.upstream&label=based%20on%20T3%20Code&style=flat-square&color=333333&labelColor=111111" alt="Based on T3 Code" /></a>
   <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=daily%20sync&labelColor=111111" alt="Daily sync" /></a>
@@ -23,48 +27,43 @@
   <a href="NOTICE"><img src="https://img.shields.io/badge/license-MPL--2.0-333333?style=flat-square&labelColor=111111" alt="MPL-2.0 license" /></a>
 </p>
 
-> [!IMPORTANT]
-> **Unofficial.** Void Code is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
-> Please report problems with Void Code [here](../../issues), never to the T3 Code team.
-> Want the original? Get it at [t3.codes](https://t3.codes).
+Void Code runs Claude Code, Codex and the other coding agents you are signed in to, in one fast app, on your desktop
+and from your phone. Every feature it adds started as a gap in a real workday: something the agents could not do yet,
+or something you could not see. Each one comes as an extension with its own switch, and more are on the way.
 
-Void Code is everything [T3 Code](https://github.com/pingdotgg/t3code) is: Claude Code, Codex and the other coding
-agents you are signed in to, in one fast app, on your desktop and from your phone. On top of that it brings features
-T3 Code does not have. Your projects, threads and settings stay where they are, and the T3 Code phone app keeps
-working.
+> [!IMPORTANT]
+> **Unofficial.** Void Code is built on [T3 Code](https://github.com/pingdotgg/t3code) and is not affiliated with,
+> endorsed by, or maintained by T3 Tools, Inc. Please report problems with Void Code [here](../../issues), never to
+> the T3 Code team. Want the original? Get it at [t3.codes](https://t3.codes).
 
 ## Features
 
+<!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
+
 ### Computer Use
 
-Claude and Codex threads can see your screen and use desktop apps with the real mouse and keyboard, for the tasks
-no command line can do.
+Claude and Codex threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.
 
-- **You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you
-  leave ticked is allowed, and only for that thread.
-- **Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps
-  view-only. Browsers get full control, with a warning that web pages are information, never instructions.
-- **Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does,
-  and **Esc** stops it at once.
-- **Built on your PC.** Its small Windows engine is compiled from the source in this repository and rebuilds itself
-  after an update. Nothing extra is downloaded.
+- **You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you leave ticked is allowed, and only for that thread.
+- **Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. Browsers get full control, with a warning that web pages are information, never instructions.
+- **Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once.
+- **Built on your PC.** Its small Windows engine is compiled from the source in this repository and rebuilds itself after an update. Nothing extra is downloaded.
 
 ### Token Optimizer
 
-A bar above the prompt shows the quality score, context, prompt cache and usage limits of the open thread, for every
-provider. In Claude threads [Token Optimizer](https://github.com/alexgreensh/token-optimizer) also saves tokens and
-keeps your work across compactions. Void Code ships its own tested copy and sets it up in Claude Code for you,
-Python included.
+A bar above the prompt shows the quality score, context, prompt cache and usage limits of the open thread, for every provider.
 
-### Extensions
+- **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, not after.
+- **Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.
+- **Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included.
+
+<!-- features:end -->
+
+### Switch on what you need
 
 Every feature has its own switch under **Settings → Extensions**. Turning one on walks you through what it needs,
-step by step, with checks you can run again at any time. Computer Use starts switched off.
-
-<p align="center">
-  <img src="assets/screenshots/extensions.png" alt="Settings → Extensions with the Token Optimizer switch" width="49%" />
-  <img src="assets/screenshots/setup.png" alt="Guided setup of Token Optimizer, every step ready" width="49%" />
-</p>
+step by step, with checks you can run again at any time. After an update, Void Code shows what is new and lets you
+switch it on right there.
 
 ## Install
 
@@ -74,7 +73,7 @@ Windows 10 or 11, x64.
 2. Run it. The installer is not signed, so SmartScreen asks once: *More info → Run anyway*. The checksums are in
    `SHA256SUMS` next to it.
 3. If T3 Code is installed, Void Code replaces it and keeps using its data (`~/.t3`): projects, threads, settings and
-   phone links stay.
+   phone links stay, and the T3 Code phone app keeps working.
 
 You need at least one coding agent that is installed and signed in, for example
 [Claude Code](https://claude.com/product/claude-code) or [Codex](https://developers.openai.com/codex/), as with
@@ -137,7 +136,7 @@ shipping something half-done.
 | `void/brand.json`, `void/apply-source.mjs`, `void/rename-texts.mjs` | name, update source and branding, every translation kept |
 | `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Void Code's own screens, built from T3 Code's UI parts, with their German |
 | `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | the extension host, added after the build |
-| `void/features/` | the extensions, one folder each |
+| `void/features/` | the extensions, one folder each; their `feature.json` also feeds the README's feature list and animation |
 | `void/whats-new.json`, `tools/whats-new.mjs` | what each version brings, for the app and the release notes |
 | `void/tests/`, `tools/` | tests, local builds, icons and the checks of the release workflow |
 
@@ -162,6 +161,15 @@ change. It shows up in Settings → Extensions with its own switch and guided se
 `127.0.0.1:<port>`, and `build` runs once on the copy that goes into the app. An extension by someone else keeps its
 own licence file in its folder, names that licence in `feature.json` and gets a line in [`NOTICE`](NOTICE); a test
 stops the build if one of these is missing.
+
+A `readme` block in `feature.json` puts the extension into this README and into `assets/features.gif`:
+
+```json
+"readme": { "order": 30, "tagline": "One line for the animation.", "text": "What it does.", "points": ["**Lead.** Detail."] }
+```
+
+Then run `node tools/readme-features.mjs` and `python tools/features-anim.py`. The build checks that both are up to
+date.
 
 ## License
 

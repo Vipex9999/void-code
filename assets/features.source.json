@@ -1,0 +1,13 @@
+{
+  "sha256": "4b5ee1236b3dc2d4c6b713ef28b063954865ca4dcb8fce5ab03f603c0a51b867",
+  "features": [
+    {
+      "name": "Computer Use",
+      "tagline": "Your agent uses desktop apps, with your OK for each one."
+    },
+    {
+      "name": "Token Optimizer",
+      "tagline": "See what every token costs, and spend fewer of them."
+    }
+  ]
+}
