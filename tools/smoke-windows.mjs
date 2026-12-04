@@ -58,6 +58,23 @@ try {
   const thread = `[...document.querySelectorAll('li[data-thread-item]')].find(e => e.textContent.includes('Release launch check'))`
   await until('finding the seeded thread', () => js(`!!${thread}`))
   check('app starts and migrates an older database', true)
+  // "New in Void Code": once after the start with what this version brings, gone for good after "Got it".
+  // Its texts may name T3 Code (what changed there), so it is closed before the check for visible "T3 Code".
+  const newTitle = LANG === 'de' ? 'Neu in Void Code' : 'New in Void Code'
+  const newDialog = `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(newTitle)}))`
+  const expected = await until('asking the extension host what is new', () => fetch('http://127.0.0.1:24860/v1/whats-new').then(r => r.json()).then(j => (j.ok ? j : null)), 60_000).catch(() => ({}))
+  check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 120))
+  if (expected.entries?.length) {
+    const shown = await until('waiting for "New in Void Code"', () => js(`!!${newDialog}`), 45_000).catch(() => false)
+    await shot('whats-new.png')
+    check('"New in Void Code" shows what this version brings', shown, expected.current)
+    await js(`[...${newDialog}.querySelectorAll('button')].find(b => ['Got it', 'Verstanden'].includes(b.textContent.trim()))?.click()`)
+    const closed = await until('closing "New in Void Code"', () => js(`!${newDialog}`), 10_000).catch(() => false)
+    const after = await fetch('http://127.0.0.1:24860/v1/whats-new').then(r => r.json()).catch(() => ({}))
+    check('and stays closed once seen', closed && after.ok && after.entries.length === 0, JSON.stringify(after).slice(0, 120))
+  } else {
+    console.log(`INFO "New in Void Code" has nothing to show: ${JSON.stringify(expected).slice(0, 160)}`)
+  }
   await js(`${thread}.querySelector('a,button,[role=button]')?.click() ?? ${thread}.click()`)
   const opened = await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000).catch(() => false)
   check('the thread opens', opened)
