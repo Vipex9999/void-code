@@ -1,0 +1,72 @@
+// Void Code: "New in Void Code". The extension host (void/extensions/whats-new.mjs) knows what each version
+// brings and what this user has seen; the window shows the rest once after an update.
+import type { HostText } from "../settings/void/extensions.logic";
+
+export const WHATS_NEW_URL = "http://127.0.0.1:24860/v1/whats-new";
+
+export interface WhatsNewItem {
+  readonly title: HostText;
+  readonly text: HostText | null;
+  /** An extension this point is about: the window offers its switch. */
+  readonly extension: string | null;
+}
+
+export interface WhatsNewEntry {
+  readonly version: string;
+  readonly items: readonly WhatsNewItem[];
+}
+
+function hostTextOf(value: unknown): HostText | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { en, de } = value as { en?: unknown; de?: unknown };
+  if (typeof en !== "string" || en.trim() === "") return null;
+  return typeof de === "string" ? { en, de } : { en };
+}
+
+function itemOf(value: unknown): WhatsNewItem | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as { title?: unknown; text?: unknown; extension?: unknown };
+  const title = hostTextOf(raw.title);
+  if (!title) return null;
+  return {
+    title,
+    text: hostTextOf(raw.text),
+    extension: typeof raw.extension === "string" && raw.extension !== "" ? raw.extension : null,
+  };
+}
+
+/** The host's answer, newest version first; anything malformed is left out. */
+export function parseWhatsNew(value: unknown): WhatsNewEntry[] {
+  if (typeof value !== "object" || value === null) return [];
+  const entries = (value as { entries?: unknown }).entries;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const raw = entry as { version?: unknown; items?: unknown };
+    if (typeof raw.version !== "string" || !Array.isArray(raw.items)) return [];
+    const items = raw.items.map(itemOf).filter((item) => item !== null);
+    return items.length > 0 ? [{ version: raw.version, items }] : [];
+  });
+}
+
+/** Each extension the update is about, once, in the order the points name them. */
+export function whatsNewExtensionIds(entries: readonly WhatsNewEntry[]): string[] {
+  return [
+    ...new Set(entries.flatMap((entry) => entry.items.flatMap((item) => item.extension ?? []))),
+  ];
+}
+
+export async function fetchWhatsNew(): Promise<WhatsNewEntry[]> {
+  const response = await fetch(WHATS_NEW_URL, { cache: "no-store" });
+  if (!response.ok) return [];
+  return parseWhatsNew(await response.json());
+}
+
+export async function markWhatsNewSeen(): Promise<void> {
+  // text/plain keeps the request "simple", so the window sends it without a CORS preflight.
+  await fetch(`${WHATS_NEW_URL}/seen`, {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "text/plain" },
+  });
+}

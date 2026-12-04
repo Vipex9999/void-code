@@ -65,5 +65,11 @@
   "Websites can try to slip Void Code false instructions. It never enters passwords, never pays and does not change account settings.": "Webseiten können versuchen, Void Code falsche Anweisungen unterzuschieben. Void Code gibt nie Passwörter ein, bezahlt nichts und ändert keine Kontoeinstellungen.",
   "Allow all for this thread": "Alle für diesen Thread erlauben",
   "Allow {count} for this thread": "{count} für diesen Thread erlauben",
-  "Computer Use did not answer, so nothing was allowed. Try again.": "Computer Use hat nicht geantwortet, daher wurde nichts erlaubt. Versuch es noch einmal."
+  "Computer Use did not answer, so nothing was allowed. Try again.": "Computer Use hat nicht geantwortet, daher wurde nichts erlaubt. Versuch es noch einmal.",
+  "New in Void Code": "Neu in Void Code",
+  "Turn it on right here": "Gleich hier einschalten",
+  "Got it": "Verstanden",
+  "On": "An",
+  "Off": "Aus",
+  "Needs a quick setup first": "Braucht zuerst eine kurze Einrichtung"
 }

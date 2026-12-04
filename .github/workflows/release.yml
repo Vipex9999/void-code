@@ -129,6 +129,7 @@ jobs:
     timeout-minutes: 75
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ needs.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -169,16 +170,18 @@ jobs:
           grep -rlZ 'T3 Code' packages/client-runtime/src/connection --include='*.test.ts' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
-          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts src/components/chat/voidComputerCard.test.ts)
-          node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs
+          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts src/components/chat/voidComputerCard.test.ts src/components/void/voidWhatsNew.test.ts)
+          node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs
           # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules.
-          vp lint apps/web/src/components/settings/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
-          vp fmt --check apps/web/src/components/settings/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
+          vp lint apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
+          vp fmt --check apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
       - name: Build
         working-directory: src
         run: |
           vp run build:desktop
           node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+          # "New in Void Code": the texts under "next" belong to this version from now on.
+          node ../overlay/tools/whats-new.mjs stamp ../overlay/void/whats-new.json "$VERSION" "$TAG"
           node ../overlay/void/apply-dist.mjs .
       - name: Typecheck the web app (with Settings → Extensions; the build wrote its route)
         working-directory: src/apps/web
@@ -328,8 +331,13 @@ jobs:
         run: |
           set -euo pipefail
           (cd installer && sha256sum * > SHA256SUMS)
-          printf '%s\n' "Void Code $VERSION, based on [T3 Code $TAG](https://github.com/$UPSTREAM/releases/tag/$TAG)." "" \
-            "Unofficial fork. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The installer is not signed." > notes.md
+          # What is new: Void Code's own points from void/whats-new.json, and when this release moves to another
+          # T3 Code version, T3 Code's notes word for word. release.json still names the T3 Code of the last release.
+          previous="$(jq -r '.upstream // ""' release.json)"
+          gh api "repos/$UPSTREAM/releases/tags/$TAG" --jq .body > t3-notes.md || : > t3-notes.md
+          node tools/whats-new.mjs stamp void/whats-new.json "$VERSION" "$TAG"
+          node tools/whats-new.mjs notes void/whats-new.json "$VERSION" "$TAG" "$previous" t3-notes.md > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
           # Draft first: the updater must never see a release whose files are still uploading.
           gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Void Code $VERSION" --notes-file notes.md
           gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" installer/*
@@ -344,7 +352,7 @@ jobs:
           git config user.name VpexZ
           git config user.email 72997808+Vipex9999@users.noreply.github.com
           printf '{ "version": "%s", "upstream": "%s", "released": "%s" }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" > release.json
-          git add release.json
+          git add release.json void/whats-new.json
           git commit -qm "Release $VERSION"
           # Someone may have pushed to void while this run was building: put this commit on top and try again.
           for attempt in 1 2 3; do

@@ -84,6 +84,11 @@ edit('apps/web/src/components/chat/TimelinePendingApprovalRow.tsx',
     'import { WorkLogRow } from "./WorkLog";\nimport { VoidComputerAccessCard } from "./VoidComputerAccessCard";\nimport { parseVoidComputerCard } from "./voidComputerCard";\n'],
   ['  const canRespond = approval.responseCapability === "live";\n  return (',
     '  const canRespond = approval.responseCapability === "live";\n  const voidCard = approval.requestKind === "mcp-elicitation" ? parseVoidComputerCard(approval.detail) : null;\n  if (voidCard) return <VoidComputerAccessCard approval={approval} card={voidCard} />;\n  return ('])
+// "New in Void Code": once after an update, next to T3 Code's own dialog hosts.
+edit('apps/web/src/routes/__root.tsx',
+  ['import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";\n',
+    'import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";\nimport { VoidWhatsNew } from "../components/void/VoidWhatsNew";\n'],
+  ['      <UseInAnotherAppDialogHost />\n', '      <UseInAnotherAppDialogHost />\n      <VoidWhatsNew />\n'])
 
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.
 const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])

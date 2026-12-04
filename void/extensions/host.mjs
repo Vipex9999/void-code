@@ -24,11 +24,14 @@
 // POST /v1/extensions/:id/enabled          { enabled } — on only when every required check is in place
 // POST /v1/extensions/:id/options          { id, value } — one of the extension's on/off settings
 // POST /v1/extensions/:id/actions/:action  start a step; the page follows it through GET
+// GET  /v1/whats-new                       what this version brings that the user has not seen (whats-new.mjs)
+// POST /v1/whats-new/seen                  the window was closed
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as runtime from './runtime.mjs'
+import { createWhatsNew } from './whats-new.mjs'
 
 export const PORT = 24860
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
@@ -46,7 +49,7 @@ export function allowedOrigin(origin) {
   return null
 }
 
-export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
+export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null }) {
   const state = runtime.readJson(stateFile, { version: 1, extensions: {} })
   state.extensions ??= {}
   const saveState = () => runtime.writeJson(stateFile, state)
@@ -258,6 +261,11 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
 
   async function handle(method, url, body) {
     const parts = url.split('?')[0].split('/').filter(Boolean)
+    if (parts[0] === 'v1' && parts[1] === 'whats-new' && whatsNew) {
+      if (parts.length === 2 && method === 'GET') return [200, whatsNew.view()]
+      if (parts.length === 3 && parts[2] === 'seen' && method === 'POST') return [200, whatsNew.markSeen()]
+      return [404, { ok: false, error: 'not-found' }]
+    }
     if (parts[0] !== 'v1' || parts[1] !== 'extensions') return [404, { ok: false, error: 'not-found' }]
     if (parts.length === 2 && method === 'GET') {
       await Promise.all([...entries.values()].map(e => refreshChecks(e)))
@@ -332,7 +340,8 @@ export function listen(host, port = PORT) {
 export async function startExtensionHost(rootUrl) {
   const root = fileURLToPath(rootUrl)
   const features = JSON.parse(fs.readFileSync(path.join(root, 'features.json'), 'utf8'))
-  const host = createHost({ featuresDir: path.join(root, 'features'), features })
+  const whatsNew = createWhatsNew({ file: path.join(root, 'whats-new.json'), seenFile: path.join(runtime.paths.void, 'whats-new-seen.json') })
+  const host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew })
   listen(host)
   await host.load()
   return host

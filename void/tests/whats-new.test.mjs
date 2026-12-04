@@ -1,0 +1,122 @@
+// "New in Void Code": the host side (void/extensions/whats-new.mjs) and the release notes (tools/whats-new.mjs).
+//   node --test void/tests/whats-new.test.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { compareVersions, createWhatsNew, unseenEntries } from '../extensions/whats-new.mjs'
+import { createHost } from '../extensions/host.mjs'
+import { notes, splitT3Notes, stamp } from '../../tools/whats-new.mjs'
+
+const item = (en, extension) => ({ title: { en, de: `${en} (de)` }, text: { en: `${en} text` }, ...(extension ? { extension } : {}) })
+
+test('versions: void.N counts as a number, plain T3 versions come before void.1', () => {
+  assert.ok(compareVersions('0.1.13-void.10', '0.1.13-void.9') > 0)
+  assert.ok(compareVersions('0.1.14-void.1', '0.1.13-void.12') > 0)
+  assert.ok(compareVersions('0.1.13', '0.1.13-void.1') < 0)
+  assert.equal(compareVersions('v0.1.13-void.4', '0.1.13-void.4'), 0)
+})
+
+test('stamp: the texts under next belong to the version being built, once', () => {
+  const data = { next: [item('A')], released: [{ version: '0.1.13-void.9', upstream: 'v0.1.13', items: [item('old')] }] }
+  const once = stamp(data, '0.1.13-void.10', 'v0.1.13')
+  assert.deepEqual(once.next, [])
+  assert.equal(once.current, '0.1.13-void.10')
+  assert.deepEqual(once.released.map(e => e.version), ['0.1.13-void.10', '0.1.13-void.9'])
+  assert.deepEqual(once.released[0].items, [item('A')])
+  // The build job and the publish job both stamp: the second time adds nothing.
+  assert.deepEqual(stamp(once, '0.1.13-void.10', 'v0.1.13'), once)
+})
+
+test('unseen: after an update everything since the last seen version; a first start only the current one', () => {
+  const data = {
+    current: '0.1.13-void.11',
+    released: [
+      { version: '0.1.13-void.12', items: [item('future')] },
+      { version: '0.1.13-void.11', items: [item('C')] },
+      { version: '0.1.13-void.10', items: [] },
+      { version: '0.1.13-void.9', items: [item('B', 'computer-use')] },
+      { version: '0.1.13-void.8', items: [item('A')] },
+    ],
+  }
+  assert.deepEqual(unseenEntries(data, '0.1.13-void.8').map(e => e.version), ['0.1.13-void.11', '0.1.13-void.9'])
+  assert.deepEqual(unseenEntries(data, null).map(e => e.version), ['0.1.13-void.11'])
+  assert.deepEqual(unseenEntries(data, '0.1.13-void.11'), [])
+  assert.equal(unseenEntries(data, '0.1.13-void.8')[1].items[0].extension, 'computer-use')
+  // An update that only brings a new T3 Code has no points of its own: no window.
+  assert.deepEqual(unseenEntries({ ...data, current: '0.1.13-void.10' }, '0.1.13-void.9'), [])
+})
+
+test('host: GET /v1/whats-new answers until the window was closed', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-new-'))
+  const file = path.join(root, 'whats-new.json')
+  fs.writeFileSync(file, JSON.stringify({ current: '0.1.13-void.10', released: [{ version: '0.1.13-void.10', items: [item('A', 'computer-use')] }] }))
+  const whatsNew = createWhatsNew({ file, seenFile: path.join(root, 'state', 'seen.json') })
+  const host = createHost({ featuresDir: path.join(root, 'features'), features: [], stateFile: path.join(root, 'state.json'), whatsNew })
+  const [status, first] = await host.handle('GET', '/v1/whats-new', null)
+  assert.equal(status, 200)
+  assert.deepEqual(first.entries.map(e => e.version), ['0.1.13-void.10'])
+  assert.equal((await host.handle('POST', '/v1/whats-new/seen', null))[0], 200)
+  assert.deepEqual((await host.handle('GET', '/v1/whats-new', null))[1].entries, [])
+  assert.equal((await host.handle('GET', '/v1/whats-new/other', null))[0], 404)
+  // A host without the texts (tests, older builds) still answers extensions only.
+  const bare = createHost({ featuresDir: path.join(root, 'features'), features: [], stateFile: path.join(root, 'state2.json') })
+  assert.equal((await bare.handle('GET', '/v1/whats-new', null))[0], 404)
+})
+
+const T3_BODY = [
+  '**v0.1.14** · 120 changes from 30 contributors',
+  '',
+  '- **Workflow subjects.** Link workflow runs to an issue.',
+  '- **Copy file paths.** Copy a file’s full path.',
+  '',
+  '### Plus 110 more bug fixes and performance improvements.',
+  '',
+  '<details>',
+  '<summary>Full changelog</summary>',
+  '',
+  "## What's Changed",
+  '* fix(web): something by @someone in https://github.com/pingdotgg/t3code/pull/1',
+  '</details>',
+  '',
+].join('\n')
+
+test('notes: T3 Code\'s own notes word for word when the release moves to a new T3 Code', () => {
+  const t3 = splitT3Notes(T3_BODY)
+  assert.equal(t3.stats, '120 changes from 30 contributors')
+  assert.deepEqual(t3.bullets, ['- **Workflow subjects.** Link workflow runs to an issue.', '- **Copy file paths.** Copy a file’s full path.'])
+  assert.equal(t3.footer, '### Plus 110 more bug fixes and performance improvements.')
+
+  const data = stamp({ next: [item('Ticks', 'computer-use')], released: [] }, '0.1.14-void.1', 'v0.1.14')
+  const text = notes({ data, version: '0.1.14-void.1', upstream: 'v0.1.14', previousUpstream: 'v0.1.13', t3Body: T3_BODY })
+  const lines = text.split('\n')
+  assert.equal(lines[0], '**v0.1.14-void.1** · 1 change in Void Code · T3 Code v0.1.14: 120 changes from 30 contributors')
+  assert.ok(text.includes('- **Ticks.** Ticks text'))
+  for (const bullet of t3.bullets) assert.ok(text.includes(bullet))
+  assert.ok(text.includes(t3.footer))
+  assert.ok(text.includes("## What's Changed\n* fix(web): something by @someone in https://github.com/pingdotgg/t3code/pull/1\n\n</details>"))
+  assert.ok(text.indexOf('- **Ticks.**') < text.indexOf('- **Workflow subjects.**'))
+  assert.ok(text.trimEnd().endsWith('The installer is not signed.'))
+})
+
+test('notes: the same T3 Code says so and leaves its notes out', () => {
+  const data = stamp({ next: [item('Ticks')], released: [] }, '0.1.13-void.10', 'v0.1.13')
+  const text = notes({ data, version: '0.1.13-void.10', upstream: 'v0.1.13', previousUpstream: 'v0.1.13', t3Body: T3_BODY })
+  assert.ok(text.startsWith('**v0.1.13-void.10** · 1 change in Void Code · same T3 Code v0.1.13\n'))
+  assert.ok(!text.includes('Workflow subjects'))
+  assert.ok(!text.includes('<details>'))
+  // A new T3 Code alone: only T3 Code's notes.
+  const t3only = notes({ data: stamp({ next: [], released: [] }, '0.1.14-void.1', 'v0.1.14'), version: '0.1.14-void.1', upstream: 'v0.1.14', previousUpstream: 'v0.1.13', t3Body: T3_BODY })
+  assert.ok(t3only.startsWith('**v0.1.14-void.1** · T3 Code v0.1.14: 120 changes from 30 contributors\n'))
+  assert.ok(!t3only.includes('### Void Code'))
+})
+
+test('the texts in the repo are well formed', () => {
+  const data = JSON.parse(fs.readFileSync(new URL('../whats-new.json', import.meta.url), 'utf8'))
+  for (const entry of [...data.next, ...data.released.flatMap(e => e.items)]) {
+    assert.equal(typeof entry.title.en, 'string')
+    assert.equal(typeof entry.title.de, 'string')
+    if (entry.text) assert.equal(typeof entry.text.de, 'string')
+  }
+})

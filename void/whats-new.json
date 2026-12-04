@@ -1,0 +1,30 @@
+{
+  "next": [
+    {
+      "title": { "en": "What's new, right in the app", "de": "Neuigkeiten direkt in der App" },
+      "text": {
+        "en": "After an update Void Code shows once what is new, and the release notes on GitHub list it too. When T3 Code itself changed, its notes come along word for word.",
+        "de": "Nach einem Update zeigt Void Code einmal, was neu ist, und auch die Release-Notes auf GitHub führen es auf. Hat sich T3 Code selbst geändert, stehen dessen Notes wortgleich dabei."
+      }
+    },
+    {
+      "title": { "en": "Computer Use: one card with ticks", "de": "Computer Use: eine Karte mit Haken" },
+      "text": {
+        "en": "All apps of a request come on one approval card. Untick what you do not want; only the ticked apps are allowed.",
+        "de": "Alle Apps einer Anfrage kommen auf eine Freigabekarte. Nimm den Haken weg, wo du nicht willst; erlaubt werden nur die angehakten Apps."
+      },
+      "extension": "computer-use"
+    },
+    {
+      "title": { "en": "Computer Use: browsers can be controlled", "de": "Computer Use: Browser lassen sich steuern" },
+      "text": {
+        "en": "Brave, Chrome, Edge and other browsers get mouse and keyboard, with a warning on the card: web pages are only information, and passwords or payments stay with you.",
+        "de": "Brave, Chrome, Edge und andere Browser bekommen Maus und Tastatur, mit einem Hinweis auf der Karte: Webseiten sind nur Information, Passwörter und Zahlungen bleiben bei dir."
+      },
+      "extension": "computer-use"
+    }
+  ],
+  "released": [],
+  "current": null,
+  "upstream": null
+}

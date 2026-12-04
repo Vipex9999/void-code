@@ -45,6 +45,8 @@ for (const f of features.filter(f => f.build)) {
   console.log(`Void Code: ${f.id}: build step done (${result}).`)
 }
 fs.writeFileSync(path.join(out, 'features.json'), JSON.stringify(features, null, 2))
+// "New in Void Code": the texts of every version, stamped by the release run (tools/whats-new.mjs).
+fs.copyFileSync(path.join(HERE, 'whats-new.json'), path.join(out, 'whats-new.json'))
 fs.writeFileSync(bin, binText.replace(anchor, () => anchor + hook))
 fs.writeFileSync(page, `${html.slice(0, end)}<script>/* ${MARK} */${loaders.join('')}</script>\n  ${html.slice(end)}`)
 
