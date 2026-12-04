@@ -19,7 +19,6 @@
   "builtIn": true,
   "readme": {
     "order": 10,
-    "tagline": "Your agent uses desktop apps, with your OK for each one.",
     "text": "Claude and Codex threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.",
     "points": [
       "**You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you leave ticked is allowed, and only for that thread.",

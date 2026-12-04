@@ -35,7 +35,7 @@ or something you could not see. Each one comes as an extension with its own swit
 ## Features
 
 <p align="center">
-  <img src="assets/features.gif" alt="Void Code's extensions switch on one by one, and more are on the way" width="100%" />
+  <img src="assets/tour.gif" alt="A short tour of Void Code: what is new after an update, a thread with the Token Optimizer bar, the extensions in Settings and the guided setup of Computer Use" width="100%" />
 </p>
 
 <!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
@@ -136,9 +136,9 @@ shipping something half-done.
 | `void/brand.json`, `void/apply-source.mjs`, `void/rename-texts.mjs` | name, update source and branding, every translation kept |
 | `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Void Code's own screens, built from T3 Code's UI parts, with their German |
 | `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | the extension host, added after the build |
-| `void/features/` | the extensions, one folder each; their `feature.json` also feeds the README's feature list and animation |
+| `void/features/` | the extensions, one folder each; their `feature.json` also feeds the README's feature list |
 | `void/whats-new.json`, `tools/whats-new.mjs` | what each version brings, for the app and the release notes |
-| `void/tests/`, `tools/` | tests, local builds, icons and the checks of the release workflow |
+| `void/tests/`, `tools/` | tests, local builds, icons, the README tour and the checks of the release workflow |
 
 ### Writing an extension
 
@@ -162,14 +162,16 @@ change. It shows up in Settings → Extensions with its own switch and guided se
 own licence file in its folder, names that licence in `feature.json` and gets a line in [`NOTICE`](NOTICE); a test
 stops the build if one of these is missing.
 
-A `readme` block in `feature.json` puts the extension into this README and into `assets/features.gif`:
+A `readme` block in `feature.json` puts the extension into this README:
 
 ```json
-"readme": { "order": 30, "tagline": "One line for the animation.", "text": "What it does.", "points": ["**Lead.** Detail."] }
+"readme": { "order": 30, "text": "What it does.", "points": ["**Lead.** Detail."] }
 ```
 
-Then run `node tools/readme-features.mjs` and `python tools/features-anim.py`. The build checks that both are up to
-date.
+Then run `node tools/readme-features.mjs`; the build checks that the list is up to date. The tour at the top of
+Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with the demo
+database, and `node tools/tour-to-gif.mjs` turns its frames into `assets/tour.gif`. A new extension shows up in it
+by itself, on the Extensions page.
 
 ## License
 

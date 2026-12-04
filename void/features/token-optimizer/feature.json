@@ -19,7 +19,6 @@
   "homepage": "https://github.com/alexgreensh/token-optimizer",
   "readme": {
     "order": 20,
-    "tagline": "See what every token costs, and spend fewer of them.",
     "text": "A bar above the prompt shows the quality score, context, prompt cache and usage limits of the open thread, for every provider.",
     "points": [
       "**Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, not after.",
