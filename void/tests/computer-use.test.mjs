@@ -300,6 +300,11 @@ test('service: only Void Code window sends the ticks of a card, and they are tak
     assert.equal(ok.headers.get('access-control-allow-origin'), 't3code://app')
     assert.deepEqual(await take(), { apps: ['Brave'], extras: [] })
     assert.equal(await take(), null)
+    // Void Code's window leaves out its Origin on loopback requests (T3 Code 0.1.12 and later).
+    const bare = await send(null)
+    assert.equal(bare.status, 200)
+    assert.equal(bare.headers.get('access-control-allow-origin'), 't3code://app')
+    assert.deepEqual(await take(), { apps: ['Brave'], extras: [] })
   } finally {
     server.close()
     svc.stopEngine()

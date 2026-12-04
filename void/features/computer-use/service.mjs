@@ -808,9 +808,11 @@ export function createService({ engineExe, building = () => null, enabled, compa
       }
       // The approval card in Void Code's own window says which of the asked apps the user ticked. Only that window may
       // send it, and it can only narrow what the request asked for: the MCP server grants the ticked apps of its own
-      // request and nothing else. Plain text, so the browser sends it without a preflight.
-      if (url.pathname === '/v1/selection' && req.method === 'POST' && req.headers.origin && windowOrigin(req.headers.origin)) {
-        const headers = { 'Access-Control-Allow-Origin': req.headers.origin, 'Cache-Control': 'no-store', Vary: 'Origin' }
+      // request and nothing else. Plain text, so the browser sends it without a preflight. Since T3 Code 0.1.12 the
+      // window leaves out its own Origin on loopback requests (see extensions/host.mjs); web pages always send one.
+      if (url.pathname === '/v1/selection' && (req.method === 'POST' || req.method === 'OPTIONS') && (!req.headers.origin || windowOrigin(req.headers.origin))) {
+        const headers = { 'Access-Control-Allow-Origin': req.headers.origin ?? 't3code://app', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-store', Vary: 'Origin' }
+        if (req.method === 'OPTIONS') return res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' }).end()
         let raw = ''
         req.on('data', chunk => {
           raw += chunk
