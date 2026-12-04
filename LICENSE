@@ -1,7 +1,8 @@
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
-Copyright (c) 2026 VpexZ (Void Code: everything under void/, tools/ and .github/)
+Copyright (c) 2026 VpexZ (Void Code's own code under void/, tools/ and .github/;
+not void/features/token-optimizer, which has its own licence)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
