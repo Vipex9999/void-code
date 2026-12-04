@@ -58,7 +58,8 @@ for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const until = async (what, fn, ms = 60_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(400)) {
-    const v = await Promise.resolve().then(fn).catch(() => null)
+    let v = null
+    try { v = await fn() } catch (error) { if (String(error?.message).startsWith('Claude: ')) throw error }
     if (v) return v
     if (child.exitCode !== null) throw new Error(`the app exited (${child.exitCode}) while ${what}`)
   }
@@ -214,7 +215,12 @@ try {
     await click(sendButton, 400)
 
     // Claude asks for Notepad: one card, ticked off like a person would.
-    await until('the approval card', () => js(`!!${allowButton}`), 180_000)
+    await until('the approval card', async () => {
+      // A failing provider (key, credit) ends the run at once instead of after the wait.
+      const problem = await js(`document.body.innerText.match(/Provider error\\n+([^\\n]+)/)?.[1] ?? null`)
+      if (problem) throw new Error(`Claude: ${problem}`)
+      return js(`!!${allowButton}`)
+    }, 180_000)
     await sleep(2200)
     await pointAt(allowButton, 1400)
     await ring()
