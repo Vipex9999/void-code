@@ -148,6 +148,9 @@ export function parseSelection(raw) {
 
 // ---- the service ----
 
+// With "Show when sharing the screen" on, the screenshots show Void Code's own marks too; the model is told what they are.
+const OWN_MARKS = " The gold frame around the screen, the bar at its top, the gold cursor and a small Void Code window at the top right (when shown) are Void Code's own: ignore them and do not click them."
+
 export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db }) {
   let compactNow = false
   let sharedNow = false
@@ -442,7 +445,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     // No effect on screen for a screenshot: to the user, Void Code simply sees the screen live.
     const cap = await engine.call('capture', { display: d.index, width: size.width, height: size.height, quality: 75 })
     s.shot = { display: d.index, x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
-    return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`Display ${d.index + 1} of ${screens.length}, ${cap.width}×${cap.height}. Apps that are not granted are hidden.`)]
+    return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`Display ${d.index + 1} of ${screens.length}, ${cap.width}×${cap.height}. Apps that are not granted are hidden.${sharedNow ? OWN_MARKS : ''}`)]
   }
 
   const MOUSE = { left_click: ['left', 1], double_click: ['left', 2], triple_click: ['left', 3], right_click: ['right', 1], middle_click: ['middle', 1] }

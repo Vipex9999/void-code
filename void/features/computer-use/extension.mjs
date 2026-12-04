@@ -247,8 +247,8 @@ export default {
       id: 'showWhenSharing',
       label: { en: 'Show when sharing the screen', de: 'Beim Bildschirm teilen sichtbar' },
       description: {
-        en: 'The gold frame and the small chat window show up when you share or record the screen (Discord, Teams, OBS). The agent then sees them in its screenshots too.',
-        de: 'Der goldene Rahmen und das kleine Chatfenster sind zu sehen, wenn du den Bildschirm teilst oder aufnimmst (Discord, Teams, OBS). Der Agent sieht sie dann auch in seinen Screenshots.',
+        en: 'The gold frame and the small chat window show up when you share or record the screen (Discord, Teams, OBS). The agent then sees them in its screenshots too and is told to leave them alone.',
+        de: 'Der goldene Rahmen und das kleine Chatfenster sind zu sehen, wenn du den Bildschirm teilst oder aufnimmst (Discord, Teams, OBS). Der Agent sieht sie dann auch in seinen Screenshots und weiß, dass er sie ignorieren soll.',
       },
       default: false,
     },
