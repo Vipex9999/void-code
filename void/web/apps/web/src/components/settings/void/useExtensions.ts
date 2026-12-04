@@ -36,6 +36,7 @@ export interface ExtensionsHandle {
   readonly check: (id: string) => Promise<HostAnswer>;
   readonly setEnabled: (id: string, enabled: boolean) => Promise<HostAnswer>;
   readonly runAction: (id: string, action: string) => Promise<HostAnswer>;
+  readonly setOption: (id: string, option: string, value: boolean) => Promise<HostAnswer>;
 }
 
 export function useExtensions(active: boolean): ExtensionsHandle {
@@ -106,5 +107,7 @@ export function useExtensions(active: boolean): ExtensionsHandle {
     setEnabled: (id, enabled) => send(`/${encodeURIComponent(id)}/enabled`, { enabled }),
     runAction: (id, action) =>
       send(`/${encodeURIComponent(id)}/actions/${encodeURIComponent(action)}`),
+    setOption: (id, option, value) =>
+      send(`/${encodeURIComponent(id)}/options`, { id: option, value }),
   };
 }

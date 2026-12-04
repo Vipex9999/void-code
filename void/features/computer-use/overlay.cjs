@@ -59,14 +59,10 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
   max-width:340px;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(3px);transition:opacity .18s,transform .18s}
 .tag.show{opacity:1;transform:none}
 .tag kbd{font:600 11px "Cascadia Mono",Consolas,monospace;color:var(--gold)}
-.flash{position:fixed;inset:0;background:radial-gradient(ellipse at center,rgba(255,200,90,0) 55%,rgba(255,200,90,.16));opacity:0;pointer-events:none}
-.flash.go{animation:flash .5s ease-out}
-@keyframes flash{0%{opacity:1}100%{opacity:0}}
 .leaving .frame,.leaving .pill,.leaving .cursor{transition:opacity .35s;opacity:0!important}
 @media (prefers-reduced-motion:reduce){.edge,.glow,.dot{animation:none}.intro .pill{animation:none;opacity:1;top:18px;transform:translate(-50%,0)}}
 </style></head><body>
 <div class="frame"><div class="glow"></div><div class="edge"></div></div>
-<div class="flash"></div>
 <div class="pill" hidden><span class="dot"></span><span class="msg"></span></div>
 <svg class="cursor" viewBox="0 0 26 30"><path d="M3 2 L3 24 L9 18.5 L13 27.5 L17 25.8 L13 17 L21 17 Z" fill="#ffc85a" stroke="#1a1408" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.5 7 L5.5 19" stroke="rgba(255,255,255,.55)" stroke-width="1.2" stroke-linecap="round"/></svg>
 <div class="tag"></div>
@@ -122,7 +118,6 @@ window.voidOverlay = async e => {
   if (e.type === 'stop') { document.body.classList.add('leaving'); return }
   if (e.type === 'hide-cursor') { cur.classList.remove('show'); tag.classList.remove('show'); pos = null; return }
   if (e.type !== 'action') return
-  if (e.kind === 'screenshot') { const f = $('.flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); return }
   if (e.x == null) { if (e.label) { if (pos) say(e.label) } return }
   await glide(e.x, e.y)
   if (e.label) say(e.label)
@@ -192,7 +187,46 @@ function deliver(win, event) {
   win.webContents.executeJavaScript(`window.voidOverlay(${JSON.stringify({ ...event, texts: texts() })})`, false).catch(() => {})
 }
 
-function start() {
+// "Keep the chat in view" (Settings → Extensions): Void Code's own window becomes a small window at the top right
+// instead of being hidden, stays on top and is left out of screenshots; afterwards it goes back exactly as it was.
+let compacted = null
+const COMPACT = { width: 440, height: 760, margin: 16 }
+
+function mainWindow() {
+  const candidates = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() && w.getTitle() !== TITLE && w.isVisible() && !w.isMinimized())
+  const focused = BrowserWindow.getFocusedWindow()
+  if (focused && candidates.includes(focused)) return focused
+  return candidates.sort((a, b) => b.getBounds().width * b.getBounds().height - a.getBounds().width * a.getBounds().height)[0] ?? null
+}
+
+function compactMain() {
+  if (compacted) return
+  const win = mainWindow()
+  if (!win) return
+  compacted = { win, bounds: win.getNormalBounds?.() ?? win.getBounds(), maximized: win.isMaximized(), fullScreen: win.isFullScreen(), onTop: win.isAlwaysOnTop() }
+  const wa = screen.getDisplayMatching(win.getBounds()).workArea
+  const width = Math.min(COMPACT.width, wa.width - 2 * COMPACT.margin)
+  const height = Math.min(COMPACT.height, wa.height - 2 * COMPACT.margin)
+  if (compacted.fullScreen) win.setFullScreen(false)
+  if (compacted.maximized) win.unmaximize()
+  win.setBounds({ x: wa.x + wa.width - width - COMPACT.margin, y: wa.y + COMPACT.margin, width, height }, true)
+  win.setAlwaysOnTop(true, 'floating')
+  win.setContentProtection(true)
+}
+
+function restoreMain() {
+  const c = compacted
+  compacted = null
+  if (!c || c.win.isDestroyed()) return
+  c.win.setContentProtection(false)
+  c.win.setAlwaysOnTop(c.onTop)
+  c.win.setBounds(c.bounds, true)
+  if (c.maximized) c.win.maximize()
+  if (c.fullScreen) c.win.setFullScreen(true)
+}
+
+function start(compact) {
+  if (compact) compactMain()
   if (active) return
   active = true
   german = /^de\b/i.test(app.getLocale?.() ?? '')
@@ -201,6 +235,7 @@ function start() {
 }
 
 function stop() {
+  restoreMain()
   if (!active) return
   active = false
   for (const win of windows.values()) deliver(win, { type: 'stop' })
@@ -225,15 +260,14 @@ function action(event) {
     }
   }
   for (const [id, win] of windows) {
-    if (event.kind === 'screenshot') deliver(win, { type: 'action', kind: 'screenshot' })
-    else if (!target) deliver(win, { type: 'action', kind: event.kind, label: label(event) })
+    if (!target) deliver(win, { type: 'action', kind: event.kind, label: label(event) })
     else if (id === target.id) deliver(win, { type: 'action', kind: event.kind, x: local.x, y: local.y, x2: local.x2, y2: local.y2, label: label(event) })
     else deliver(win, { type: 'hide-cursor' })
   }
 }
 
 function onEvent(event) {
-  if (event.type === 'start') start()
+  if (event.type === 'start') start(event.compact === true)
   else if (event.type === 'stop' || event.type === 'idle') stop()
   else if (event.type === 'action') action(event)
 }

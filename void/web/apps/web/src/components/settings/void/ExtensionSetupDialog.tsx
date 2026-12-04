@@ -57,6 +57,9 @@ export function ExtensionSetupDialog({
   const notes = extension.checks.flatMap((check) =>
     (check.notes ?? []).map((note) => `${hostText(check.title, locale)}: ${note}`),
   );
+  const doneCount = extension.checks.filter(
+    (check) => check.state === "ok" || check.state === "skipped",
+  ).length;
   const title = extension.ready
     ? gt("Everything is in place")
     : busy
@@ -85,7 +88,25 @@ export function ExtensionSetupDialog({
         <WizardPanel>
           <div className="space-y-4 text-sm">
             <div className="space-y-2" aria-live="polite">
-              <h3 className="flex items-center gap-2 font-medium">{title}</h3>
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="flex items-center gap-2 font-medium">{title}</h3>
+                {extension.checks.length > 0 ? (
+                  <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                    {gt("{done} of {total} ready", {
+                      done: doneCount,
+                      total: extension.checks.length,
+                    })}
+                  </span>
+                ) : null}
+              </div>
+              {extension.checks.length > 0 ? (
+                <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <div
+                    className="h-full rounded-full bg-[#ffc85a] transition-[width] duration-500 ease-out"
+                    style={{ width: `${Math.round((doneCount / extension.checks.length) * 100)}%` }}
+                  />
+                </div>
+              ) : null}
               <DialogDescription>{description}</DialogDescription>
             </div>
             <div className="space-y-2">
@@ -174,8 +195,22 @@ function CheckRow({
     extension.operation.step === check.action;
   const detail = hostText(check.detail, locale);
   return (
-    <div className="flex items-center gap-3 rounded-lg border px-3 py-2">
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+    <div
+      className={
+        check.state === "ok"
+          ? "flex items-center gap-3 rounded-lg border border-success/25 bg-success/[0.03] px-3 py-2 transition-colors"
+          : "flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors"
+      }
+    >
+      <span
+        className={
+          check.state === "ok"
+            ? "grid size-8 shrink-0 place-items-center rounded-lg bg-success/12 text-success"
+            : check.required && (check.state === "missing" || check.state === "error")
+              ? "grid size-8 shrink-0 place-items-center rounded-lg bg-[#ffc85a]/15 text-[#b8860b] dark:text-[#ffc85a]"
+              : "grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"
+        }
+      >
         <Icon className="size-4" />
       </span>
       <div className="min-w-0 flex-1">

@@ -43,8 +43,20 @@ export interface ExtensionOperation {
   readonly finishedAt: number | null;
 }
 
+/** An on/off setting of an extension (e.g. Computer Use's "Keep the chat in view"). */
+export interface ExtensionOption {
+  readonly id: string;
+  readonly label: HostText;
+  readonly description: HostText | null;
+  readonly value: boolean;
+}
+
 export interface ExtensionView {
   readonly id: string;
+  /** Made for Void Code and part of it: no separate source or author to show. Older hosts leave it out. */
+  readonly builtIn?: boolean;
+  /** Older hosts leave it out. */
+  readonly options?: readonly ExtensionOption[];
   readonly name: string;
   readonly description: HostText;
   readonly author: { readonly name: string; readonly url?: string } | null;

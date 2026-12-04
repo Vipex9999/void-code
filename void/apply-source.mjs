@@ -78,6 +78,13 @@ edit('apps/web/src/components/settings/settingsSearch.ts',
 edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
   ['  FlaskConicalIcon,\n', '  FlaskConicalIcon,\n  PuzzleIcon,\n'],
   ['  "/settings/labs": FlaskConicalIcon,', '  "/settings/extensions": PuzzleIcon,\n  "/settings/labs": FlaskConicalIcon,'])
+// Computer Use asks for apps with an MCP elicitation; Void Code draws its own card for those (app icon, tier, warning).
+edit('apps/web/src/components/chat/TimelinePendingApprovalRow.tsx',
+  ['import { WorkLogRow } from "./WorkLog";\n',
+    'import { WorkLogRow } from "./WorkLog";\nimport { VoidComputerAccessCard } from "./VoidComputerAccessCard";\nimport { parseVoidComputerCard } from "./voidComputerCard";\n'],
+  ['  const canRespond = approval.responseCapability === "live";\n  return (',
+    '  const canRespond = approval.responseCapability === "live";\n  const voidCard = approval.requestKind === "mcp-elicitation" ? parseVoidComputerCard(approval.detail) : null;\n  if (voidCard) return <VoidComputerAccessCard approval={approval} card={voidCard} />;\n  return ('])
+
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.
 const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])
 for (const file of webFiles(path.join(HERE, 'web'))) {

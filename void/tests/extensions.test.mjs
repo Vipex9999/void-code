@@ -193,3 +193,26 @@ test('every shipped extension module loads (a syntax error would only show up in
     assert.ok(mod.actions === undefined || typeof mod.actions === 'object', `${id}: actions`)
   }
 })
+
+test("an extension's on/off options: listed with their default, changed through the host, read through ctx", async () => {
+  const { root, host } = fixture(`
+globalThis.optionDemo = { changes: [], ctx: null }
+export default {
+  start(ctx) { globalThis.optionDemo.ctx = ctx },
+  options: [{ id: 'compact', label: { en: 'Compact' }, default: false }, { id: 'loud', label: { en: 'Loud' }, default: true }],
+  onOptionChange(ctx, id, value) { globalThis.optionDemo.changes.push([id, value]) },
+}
+`)
+  await host.load()
+  const list = async () => (await host.handle('GET', '/v1/extensions'))[1].extensions[0].options
+  assert.deepEqual((await list()).map(o => [o.id, o.value]), [['compact', false], ['loud', true]])
+  assert.equal(globalThis.optionDemo.ctx.option('compact'), false)
+  const [status] = await host.handle('POST', '/v1/extensions/demo/options', { id: 'compact', value: true })
+  assert.equal(status, 200)
+  assert.equal(globalThis.optionDemo.ctx.option('compact'), true)
+  assert.deepEqual(globalThis.optionDemo.changes, [['compact', true]])
+  assert.deepEqual((await list()).map(o => [o.id, o.value]), [['compact', true], ['loud', true]])
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')).extensions.demo.options.compact, true)
+  const [refused] = await host.handle('POST', '/v1/extensions/demo/options', { id: 'nope', value: true })
+  assert.equal(refused, 409)
+})

@@ -117,6 +117,18 @@ namespace VoidCode.ComputerUse
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
         public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
         public const int SW_SHOWMINNOACTIVE = 7, SW_RESTORE = 9, SW_SHOWNOACTIVATE = 4, SW_SHOW = 5;
+
+        // App icons as the shell draws them (classic programs and Store apps alike).
+        [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx; public int cy; }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAP { public int bmType, bmWidth, bmHeight, bmWidthBytes; public ushort bmPlanes, bmBitsPixel; public IntPtr bmBits; }
+        [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IShellItemImageFactory { [PreserveSig] int GetImage(SIZE size, int flags, out IntPtr phbm); }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        public static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory factory);
+        [DllImport("gdi32.dll")] public static extern int GetObject(IntPtr h, int size, out BITMAP bm);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
+        public const int SIIGBF_ICONONLY = 0x4;
     }
 
     class WindowInfo
@@ -309,6 +321,7 @@ namespace VoidCode.ComputerUse
                 case "activate": return Obj("activated", Activate(new IntPtr(Convert.ToInt64(Num(r, "hwnd", 0)))));
                 case "launch": return Obj("pid", Launch(Str(r, "target", ""), Str(r, "args", "")));
                 case "apps": return Obj("apps", StartMenuApps());
+                case "icon": return Obj("data", OnSta(() => IconPng(Str(r, "target", ""), Math.Max(16, Math.Min(256, Int(r, "size", 64))))));
                 case "clipboard-get": return Obj("text", ClipboardGet());
                 case "clipboard-set": ClipboardSet(Str(r, "text", "")); return Obj();
                 default: throw new Exception("unknown command: " + cmd);
@@ -921,6 +934,52 @@ namespace VoidCode.ComputerUse
             }
             catch (Exception e) { list.Add(Obj("error", e.Message)); }
             return list;
+        }
+
+        // An app's icon as PNG (base64): target is a file path or "shell:AppsFolder\<app id>". Null when there is none.
+        static string IconPng(string target, int size)
+        {
+            if (string.IsNullOrEmpty(target)) return null;
+            Native.IShellItemImageFactory factory;
+            try { Native.SHCreateItemFromParsingName(target, IntPtr.Zero, typeof(Native.IShellItemImageFactory).GUID, out factory); }
+            catch { return null; }
+            IntPtr hbm = IntPtr.Zero;
+            try
+            {
+                var want = new Native.SIZE { cx = size, cy = size };
+                if (factory.GetImage(want, Native.SIIGBF_ICONONLY, out hbm) != 0 || hbm == IntPtr.Zero) return null;
+                Native.BITMAP bm;
+                if (Native.GetObject(hbm, Marshal.SizeOf(typeof(Native.BITMAP)), out bm) == 0) return null;
+                using (var copy = new Bitmap(bm.bmWidth, bm.bmHeight, PixelFormat.Format32bppArgb))
+                {
+                    if (bm.bmBitsPixel == 32 && bm.bmBits != IntPtr.Zero)
+                    {
+                        // The shell hands out a bottom-up DIB with straight alpha; copy it row by row, flipped.
+                        var data = copy.LockBits(new Rectangle(0, 0, bm.bmWidth, bm.bmHeight), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                        var row = new byte[bm.bmWidthBytes];
+                        for (int y = 0; y < bm.bmHeight; y++)
+                        {
+                            Marshal.Copy(new IntPtr(bm.bmBits.ToInt64() + (long)(bm.bmHeight - 1 - y) * bm.bmWidthBytes), row, 0, bm.bmWidthBytes);
+                            Marshal.Copy(row, 0, new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), Math.Min(row.Length, data.Stride));
+                        }
+                        copy.UnlockBits(data);
+                    }
+                    else
+                    {
+                        using (var plain = Image.FromHbitmap(hbm)) using (var g = Graphics.FromImage(copy)) g.DrawImage(plain, 0, 0);
+                    }
+                    using (var ms = new MemoryStream())
+                    {
+                        copy.Save(ms, ImageFormat.Png);
+                        return Convert.ToBase64String(ms.ToArray());
+                    }
+                }
+            }
+            finally
+            {
+                if (hbm != IntPtr.Zero) Native.DeleteObject(hbm);
+                Marshal.ReleaseComObject(factory);
+            }
         }
 
         // Classic apps in AppsFolder are "{known folder}\\dir\\app.exe" or a full path; Store apps have no exe here.

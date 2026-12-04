@@ -1,10 +1,11 @@
 // Void Code: Settings → Extensions. Features that come with Void Code, each with a switch, built like the
 // SnapShots page: the switch row says what is missing and opens the setup dialog; once on, more rows follow.
 import { useGT, useLocale } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
-import { useState } from "react";
+import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "../../../localApi";
 import { Button } from "../../ui/button";
 import { Spinner } from "../../ui/spinner";
@@ -23,6 +24,7 @@ import {
   hostText,
   rowActions,
   type ExtensionAction,
+  type ExtensionOption,
   type ExtensionView,
 } from "./extensions.logic";
 import { useExtensions, type ExtensionsHandle } from "./useExtensions";
@@ -122,6 +124,10 @@ function useStatusLine(extension: ExtensionView): string | undefined {
   }
 }
 
+/**
+ * One extension: a slim row with its name and switch. A click on the name opens what else there is to it
+ * (description, settings, steps, setup, version and source), so the page stays one switch per extension.
+ */
 function ExtensionRows({
   extension,
   handle,
@@ -139,7 +145,9 @@ function ExtensionRows({
   const statusLine = useStatusLine(extension);
   const busy = extensionBusy(extension);
   const [switching, setSwitching] = useState(false);
+  const [open, setOpen] = useState(false);
   const needsSetup = status.kind === "setup" || status.kind === "failed";
+  const detailsId = `extension-${extension.id}-details`;
 
   const turn = async (on: boolean) => {
     if (on && !extension.ready) {
@@ -158,48 +166,81 @@ function ExtensionRows({
   };
 
   return (
-    <>
-      <SettingsRow
-        title={extension.name}
-        description={hostText(extension.description, locale)}
-        status={
-          busy ? (
-            <span className="flex items-center gap-1.5">
-              <Spinner size="xs" tone="muted" />
-              {statusLine}
-            </span>
-          ) : (
-            statusLine
-          )
-        }
-        control={
-          <>
-            {needsSetup && !extension.loadError ? (
-              <Button size="xs" variant="outline" disabled={switching} onClick={onOpenSetup}>
-                {busy ? gt("Show progress") : gt("Set up")}
-              </Button>
-            ) : null}
-            <Switch
-              checked={extension.enabled || wizardOpen}
-              disabled={switching || busy || extension.loadError !== null}
-              aria-label={gt("Turn on {name}", { name: extension.name })}
-              onCheckedChange={(checked) => void turn(Boolean(checked))}
-            />
-          </>
-        }
-      />
-      {extension.enabled ? (
+    <SettingsRow
+      title={
+        <button
+          type="button"
+          className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          aria-expanded={open}
+          aria-controls={detailsId}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              open && "rotate-90",
+            )}
+          />
+          {extension.name}
+        </button>
+      }
+      status={
+        busy ? (
+          <span className="flex items-center gap-1.5">
+            <Spinner size="xs" tone="muted" />
+            {statusLine}
+          </span>
+        ) : (
+          statusLine
+        )
+      }
+      control={
         <>
-          {rowActions(extension)
-            .filter((action) => action.kind !== "danger")
-            .map((action) => (
-              <ActionRow key={action.id} extension={extension} action={action} handle={handle} />
-            ))}
-          <SettingsRow
+          {needsSetup && !extension.loadError ? (
+            <Button size="xs" variant="outline" disabled={switching} onClick={onOpenSetup}>
+              {busy ? gt("Show progress") : gt("Set up")}
+            </Button>
+          ) : null}
+          <Switch
+            checked={extension.enabled || wizardOpen}
+            disabled={switching || busy || extension.loadError !== null}
+            aria-label={gt("Turn on {name}", { name: extension.name })}
+            onCheckedChange={(checked) => void turn(Boolean(checked))}
+          />
+        </>
+      }
+    >
+      {open ? (
+        <div
+          id={detailsId}
+          className="mt-3 mb-2 divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70 bg-background/40"
+        >
+          <p className="px-3 py-2.5 text-pretty text-muted-foreground text-xs leading-normal">
+            {hostText(extension.description, locale)}
+          </p>
+          {(extension.options ?? []).map((option) => (
+            <OptionRow key={option.id} extension={extension} option={option} handle={handle} />
+          ))}
+          {extension.enabled
+            ? rowActions(extension)
+                .filter((action) => action.kind !== "danger")
+                .map((action) => (
+                  <ActionRow
+                    key={action.id}
+                    extension={extension}
+                    action={action}
+                    handle={handle}
+                  />
+                ))
+            : null}
+          <InnerRow
             title={gt("Setup")}
-            description={gt("What {name} needs on this computer.", { name: extension.name })}
-            status={
-              status.kind === "ready" ? gt("Everything is in place.") : (statusLine ?? undefined)
+            description={
+              status.kind === "ready"
+                ? gt("Everything is in place.")
+                : (statusLine ??
+                  gt("What {name} needs on this computer.", { name: extension.name }))
             }
             control={
               <Button size="xs" variant="outline" disabled={busy} onClick={onOpenSetup}>
@@ -207,10 +248,78 @@ function ExtensionRows({
               </Button>
             }
           />
-        </>
+          <AboutRow extension={extension} handle={handle} />
+        </div>
       ) : null}
-      <AboutRow extension={extension} handle={handle} />
-    </>
+    </SettingsRow>
+  );
+}
+
+/** A row inside an extension's details. */
+function InnerRow({
+  title,
+  description,
+  control,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  control?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-3 py-2.5">
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="font-medium text-foreground text-xs">{title}</div>
+        {description ? (
+          <div className="text-pretty text-muted-foreground text-xs leading-normal">
+            {description}
+          </div>
+        ) : null}
+      </div>
+      {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
+    </div>
+  );
+}
+
+function OptionRow({
+  extension,
+  option,
+  handle,
+}: {
+  extension: ExtensionView;
+  option: ExtensionOption;
+  handle: ExtensionsHandle;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [saving, setSaving] = useState(false);
+  return (
+    <InnerRow
+      title={hostText(option.label, locale)}
+      description={option.description ? hostText(option.description, locale) : undefined}
+      control={
+        <Switch
+          checked={option.value}
+          disabled={saving}
+          aria-label={hostText(option.label, locale)}
+          onCheckedChange={(checked) => {
+            setSaving(true);
+            void handle
+              .setOption(extension.id, option.id, Boolean(checked))
+              .then((answer) => {
+                if (!answer.ok)
+                  toastManager.add({
+                    type: "error",
+                    title: gt("Couldn't change {setting}", {
+                      setting: hostText(option.label, locale),
+                    }),
+                    description: answer.error ?? "",
+                  });
+              })
+              .finally(() => setSaving(false));
+          }}
+        />
+      }
+    />
   );
 }
 
@@ -227,7 +336,7 @@ function ActionRow({
   const running =
     extension.operation?.phase === "running" && extension.operation.action === action.id;
   return (
-    <SettingsRow
+    <InnerRow
       title={hostText(action.title ?? action.label, locale)}
       description={action.description ? hostText(action.description, locale) : undefined}
       control={
@@ -260,15 +369,22 @@ async function runRowAction(
   await handle.runAction(extension.id, action.id);
 }
 
-/** Who made it, under which license, and the one step that takes it out again. */
+/**
+ * Version, and for extensions by someone else who made it, under which license and where it comes from.
+ * Built-in ones are part of Void Code, so there is no separate source. Plus the step that takes it out again.
+ */
 function AboutRow({ extension, handle }: { extension: ExtensionView; handle: ExtensionsHandle }) {
   const gt = useGT();
   const locale = useLocale();
   const danger = rowActions(extension).filter((action) => action.kind === "danger");
+  const builtIn = extension.builtIn === true;
   const facts = [
     extension.version ? gt("Version {version}", { version: extension.version }) : null,
-    extension.author ? gt("By {author}", { author: extension.author.name }) : null,
-    extension.license ? gt("License: {license}", { license: extension.license.name }) : null,
+    builtIn ? gt("Part of Void Code") : null,
+    !builtIn && extension.author ? gt("By {author}", { author: extension.author.name }) : null,
+    !builtIn && extension.license
+      ? gt("License: {license}", { license: extension.license.name })
+      : null,
   ].filter((fact): fact is string => fact !== null);
   const failed =
     extension.operation?.phase === "failed" &&
@@ -276,34 +392,40 @@ function AboutRow({ extension, handle }: { extension: ExtensionView; handle: Ext
       ? hostText(extension.operation.message, locale)
       : undefined;
   return (
-    <SettingsRow
+    <InnerRow
       title={gt("About {name}", { name: extension.name })}
-      description={facts.join(" · ")}
-      status={failed}
-      control={
+      description={
         <>
-          {danger.map((action) => (
-            <Button
-              key={action.id}
-              size="xs"
-              variant="ghost-destructive"
-              disabled={extensionBusy(extension)}
-              onClick={() => void runRowAction(extension, action, handle, locale)}
-            >
-              {hostText(action.label, locale)}
-            </Button>
-          ))}
-          {extension.homepage ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => void ensureLocalApi().shell.openExternal(extension.homepage ?? "")}
-            >
-              {gt("Source")}
-              <ExternalLinkIcon />
-            </Button>
-          ) : null}
+          {facts.join(" · ")}
+          {failed ? <span className="block text-destructive">{failed}</span> : null}
         </>
+      }
+      control={
+        danger.length || (!builtIn && extension.homepage) ? (
+          <>
+            {danger.map((action) => (
+              <Button
+                key={action.id}
+                size="xs"
+                variant="ghost-destructive"
+                disabled={extensionBusy(extension)}
+                onClick={() => void runRowAction(extension, action, handle, locale)}
+              >
+                {hostText(action.label, locale)}
+              </Button>
+            ))}
+            {!builtIn && extension.homepage ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => void ensureLocalApi().shell.openExternal(extension.homepage ?? "")}
+              >
+                {gt("Source")}
+                <ExternalLinkIcon />
+              </Button>
+            ) : null}
+          </>
+        ) : undefined
       }
     />
   );

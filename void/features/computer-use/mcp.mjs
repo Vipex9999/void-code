@@ -168,6 +168,11 @@ const TIER_TEXT = {
   read: t('look only', 'nur ansehen'),
 }
 
+// The last line of a request is for Void Code's window, which draws its own card from it (icon, tier, warning);
+// any other client shows the sentence above it.
+const CARD_PREFIX = '[void-computer] '
+const cardLine = card => `\n${CARD_PREFIX}${JSON.stringify({ v: 1, ...card })}`
+
 async function ask(message) {
   if (!clientCanAsk) return false
   try {
@@ -202,7 +207,8 @@ async function requestAccess(args) {
       lines.push(`- ${app.name}: already granted (${app.tier}).`)
       continue
     }
-    const ok = await ask(t(`Void Code wants to use “${app.name}”: ${TIER_TEXT[app.tier]}.`, `Void Code möchte „${app.name}“ verwenden: ${TIER_TEXT[app.tier]}.`) + because + footer)
+    const card = { kind: 'app', app: app.name, tier: app.tier, risk: app.warning ?? null, icon: app.icon ?? null, path: app.path ?? null, reason }
+    const ok = await ask(t(`Void Code wants to use “${app.name}”: ${TIER_TEXT[app.tier]}.`, `Void Code möchte „${app.name}“ verwenden: ${TIER_TEXT[app.tier]}.`) + because + footer + cardLine(card))
     if (ok) approved.push(app)
     lines.push(`- ${app.name}: ${ok ? `granted, tier ${app.tier}` : 'declined by the user'}.`)
   }
@@ -214,7 +220,7 @@ async function requestAccess(args) {
   ]
   for (const [flag, what, arg = flag] of extra) {
     if (!args[arg]) continue
-    flags[flag] = await ask(t(`Void Code wants to ${what}.`, `Void Code möchte ${what}.`) + because + footer)
+    flags[flag] = await ask(t(`Void Code wants to ${what}.`, `Void Code möchte ${what}.`) + because + footer + cardLine({ kind: flag, reason }))
     lines.push(`- ${arg}: ${flags[flag] ? 'granted' : 'declined by the user'}.`)
   }
   if (approved.length || Object.values(flags).some(Boolean)) await service('/v1/grant', { apps: approved, ...flags })

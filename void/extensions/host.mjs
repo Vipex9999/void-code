@@ -11,7 +11,9 @@
 //     actions: { [id]: { label, title, description, kind, placement, confirm, available(view), run(ctx, op) } }
 //                               placement "check": offered next to the check it fixes; "row": its own settings row
 //     onEnabledChange(ctx, on)  optional
-// ctx: id, folder, paths, enabled(), text, run, findPython, findClaude, addToPath, readJson, writeJson,
+//     options: [{ id, label, description, default }]   on/off settings shown with the extension (texts { en, de })
+//     onOptionChange(ctx, id, value)                    optional
+// ctx: id, folder, paths, enabled(), option(id), text, run, findPython, findClaude, addToPath, readJson, writeJson,
 //      copyFolder, compareVersions, marketplace { name, root(), put(entry), ensureInClaude(claude, onLine) },
 //      claudeJson(claude, args, onLine), claudePlugin(claude, id)
 // The host adds the `setup` step: run the fixing step of every check that is not in place, in order.
@@ -20,6 +22,7 @@
 // GET  /v1/extensions                      every extension, as the page shows it
 // POST /v1/extensions/:id/check            check again
 // POST /v1/extensions/:id/enabled          { enabled } — on only when every required check is in place
+// POST /v1/extensions/:id/options          { id, value } — one of the extension's on/off settings
 // POST /v1/extensions/:id/actions/:action  start a step; the page follows it through GET
 import http from 'node:http'
 import fs from 'node:fs'
@@ -54,6 +57,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
     folder,
     paths: { ...runtime.paths, data: path.join(runtime.paths.void, id) },
     enabled: () => state.extensions[id]?.enabled === true,
+    option: optionId => optionValue(id, optionId),
     text: runtime.text,
     run: runtime.run,
     findPython: runtime.findPython,
@@ -119,6 +123,25 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
 
   const isReady = checks => checks.every(c => !c.required || c.state === 'ok' || c.state === 'skipped')
 
+  const optionsOf = id => (Array.isArray(entries.get(id)?.mod?.options) ? entries.get(id).mod.options : [])
+  function optionValue(id, optionId) {
+    const stored = state.extensions[id]?.options?.[optionId]
+    if (typeof stored === 'boolean') return stored
+    return optionsOf(id).find(o => o.id === optionId)?.default === true
+  }
+  async function setOption(entry, optionId, value) {
+    if (!optionsOf(entry.meta.id).some(o => o.id === optionId)) return { error: 'unknown-option' }
+    const current = state.extensions[entry.meta.id] ?? {}
+    state.extensions[entry.meta.id] = { ...current, options: { ...current.options, [optionId]: value } }
+    saveState()
+    try {
+      await entry.mod?.onOptionChange?.(entry.ctx, optionId, value)
+    } catch (error) {
+      console.error(`[void] extension ${entry.meta.id}:`, error)
+    }
+    return { ok: true }
+  }
+
   function view(entry) {
     const { meta } = entry
     const checks = entry.checks ?? []
@@ -138,6 +161,13 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
       checkedAt: entry.checkedAt || null,
       checks,
       operation: entry.operation,
+      builtIn: meta.builtIn === true,
+      options: optionsOf(meta.id).map(o => ({
+        id: o.id,
+        label: o.label,
+        description: o.description ?? null,
+        value: optionValue(meta.id, o.id),
+      })),
     }
     const actions = Object.entries(entry.mod?.actions ?? {})
       .filter(([, a]) => !a.available || a.available(base))
@@ -246,6 +276,8 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE }) {
       result = { ok: true }
     } else if (parts[3] === 'enabled' && parts.length === 4 && typeof body?.enabled === 'boolean') {
       result = await setEnabled(entry, body.enabled)
+    } else if (parts[3] === 'options' && parts.length === 4 && typeof body?.id === 'string' && typeof body?.value === 'boolean') {
+      result = await setOption(entry, body.id, body.value)
     } else if (parts[3] === 'actions' && parts.length === 5) {
       result = startOperation(entry, parts[4])
     } else {

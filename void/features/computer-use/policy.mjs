@@ -68,6 +68,24 @@ export function tierOf(app) {
   return 'full'
 }
 
+// Start menu entries that are a part of Windows rather than a file: their app id names the program.
+const APP_ID_EXE = { 'microsoft.windows.explorer': 'explorer.exe', 'microsoft.windowsterminal_8wekyb3d8bbwe!app': 'windowsterminal.exe' }
+
+/** The program behind a Start menu app id, when the id itself does not say it. */
+export function exeForAppId(id) {
+  return APP_ID_EXE[String(id ?? '').toLowerCase()] ?? null
+}
+
+/**
+ * Why an app is risky to hand over, for the approval card: apps that can open, change or delete any file or run
+ * other programs (Explorer, terminals, editors, system tools). Null for everything else.
+ */
+export function riskOf(app) {
+  const exe = String(app?.exe ?? '').toLowerCase()
+  if (app?.cls && CLICK_CLASS.has(String(app.cls).toLowerCase())) return 'runs-anything'
+  return CLICK_EXE.has(exe) ? 'runs-anything' : null
+}
+
 /** What each action needs at least. */
 export const NEEDS = {
   move: 'read', // pointer only

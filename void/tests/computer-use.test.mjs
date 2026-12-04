@@ -159,3 +159,13 @@ test('extensions share the marketplace: each one replaces only its own entry', a
     else process.env.T3CODE_HOME = previous
   }
 })
+
+test('Explorer from the Start menu has no file, but is still Explorer: click tier with a warning on the card', () => {
+  const exe = policy.exeForAppId('Microsoft.Windows.Explorer')
+  assert.equal(exe, 'explorer.exe')
+  assert.equal(policy.tierOf({ exe, name: 'Explorer' }), 'click')
+  assert.equal(policy.riskOf({ exe }), 'runs-anything')
+  assert.equal(policy.riskOf({ exe: 'WindowsTerminal.exe' }), 'runs-anything')
+  assert.equal(policy.riskOf({ exe: 'notepad.exe' }), null)
+  assert.equal(policy.exeForAppId('Microsoft.WindowsNotepad_8wekyb3d8bbwe!App'), null)
+})

@@ -27,6 +27,8 @@ const fail = message => {
   throw new ToolError(message)
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+// Void Code's own window (same rule as the extension host).
+export const windowOrigin = origin => /^t3code(-dev)?:\/\//.test(origin) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
 
 // ---- the engine process ----
 
@@ -124,7 +126,8 @@ class Engine {
 
 // ---- the service ----
 
-export function createService({ engineExe, enabled, dataDir, t3Db }) {
+export function createService({ engineExe, enabled, compact = () => false, dataDir, t3Db }) {
+  let compactNow = false
   const engine = new Engine(engineExe, event => {
     if (event.event === 'escape') void release('escape')
     if (event.event === 'exit' && holder) {
@@ -240,6 +243,18 @@ export function createService({ engineExe, enabled, dataDir, t3Db }) {
     return startMenu.apps
   }
 
+  // Icons the approval card shows: a program file or a Start menu app id, nothing else.
+  const icons = new Map()
+  async function appIcon(target) {
+    const ok = /^[a-z]:\\[^<>"|?*]+\.exe$/i.test(target) || /^shell:AppsFolder\\[^<>"|?*]+$/i.test(target)
+    if (!ok || !engineExe() || !fs.existsSync(engineExe())) return null
+    if (icons.has(target)) return icons.get(target)
+    const png = await engine.call('icon', { target, size: 64 }).then(r => (r.data ? Buffer.from(r.data, 'base64') : null), () => null)
+    if (icons.size > 200) icons.clear()
+    icons.set(target, png)
+    return png
+  }
+
   const windows = async () => (await engine.call('windows')).windows ?? []
   const lower = s => String(s ?? '').toLowerCase()
   // The program's own description ("Microsoft Excel"), else its file name without .exe.
@@ -267,6 +282,9 @@ export function createService({ engineExe, enabled, dataDir, t3Db }) {
         ? { tier: 'click', grant: explorer }
         : { tier: null, why: 'That spot is the Windows desktop or taskbar. Use open_application to start or switch apps, or ask for "File Explorer" with request_access.' }
     }
+    if (compactNow && lower(w.path) === lower(process.execPath)) {
+      return { tier: null, why: "Void Code's small chat window covers that spot (it stays at the top right and is left out of screenshots). Move or scroll the app so the target is somewhere else." }
+    }
     const grant = grantFor(s, w)
     if (!grant) return { tier: null, why: `At that spot is "${label(w)}", which is not granted in this thread. Ask for it with request_access first.` }
     return { tier: tierOfWindow(w, grant), grant }
@@ -286,19 +304,21 @@ export function createService({ engineExe, enabled, dataDir, t3Db }) {
       let best = null
       for (const w of running) {
         const score = policy.nameScore(query, { name: w.description, exe: w.exe })
-        if (score && (!best || score > best.score)) best = { score, name: appName(w), exes: [lower(w.exe)], launch: w.path, running: true }
+        if (score && (!best || score > best.score)) best = { score, name: appName(w), exes: [lower(w.exe)], launch: w.path, icon: w.path, path: w.path, running: true }
       }
       for (const a of installed) {
         const score = policy.nameScore(query, { name: a.name, alias: a.alias, exe: a.exe })
         if (score && (!best || score > best.score)) {
           // A Store app's exe is unknown until it runs; a running window of the same name tells it.
           const window = running.find(w => [a.name, a.alias].some(n => n && policy.nameScore(n, { name: w.description, exe: w.exe }) >= 2))
-          best = { score, name: a.name, alias: a.alias, exes: a.exe ? [lower(a.exe)] : window ? [lower(window.exe)] : [], launch: a.launch, running: Boolean(window) }
+          // Some Windows parts are Start menu entries without a file ("Explorer"); policy knows which program they are.
+          const exe = a.exe ?? window?.exe ?? policy.exeForAppId(a.id)
+          best = { score, name: a.name, alias: a.alias, exes: exe ? [lower(exe)] : [], launch: a.launch, icon: a.launch, path: window?.path ?? null, running: Boolean(window) }
         }
       }
       if (!best || best.score < 1) return { query, found: false }
       const tier = policy.tierOf({ exe: best.exes[0], name: best.name, alias: best.alias })
-      return { query, found: true, name: best.name, alias: best.alias ?? null, exes: best.exes, launch: best.launch, running: best.running, tier }
+      return { query, found: true, name: best.name, alias: best.alias ?? null, exes: best.exes, launch: best.launch, icon: best.icon ?? null, path: best.path ?? null, running: best.running, tier, warning: policy.riskOf({ exe: best.exes[0] }) }
     })
   }
 
@@ -325,12 +345,15 @@ export function createService({ engineExe, enabled, dataDir, t3Db }) {
     if (holder !== s.thread) {
       holder = s.thread
       await engine.call('arm', { on: true })
-      broadcast({ type: 'start' })
+      // "Keep the chat in view": Void Code's window shrinks to the edge (overlay.cjs) instead of being hidden.
+      compactNow = compact() === true
+      broadcast({ type: 'start', compact: compactNow })
       watch()
     }
     // Apps that are not granted step aside, also ones that opened since the last action.
+    const ownWindow = w => compactNow && lower(w.path) === lower(process.execPath)
     const toHide = (await windows())
-      .filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && !grantFor(s, w))
+      .filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && !grantFor(s, w) && !ownWindow(w))
       .map(w => w.hwnd)
     if (toHide.length) {
       const r = await engine.call('hide', { hwnds: toHide })
@@ -391,7 +414,7 @@ export function createService({ engineExe, enabled, dataDir, t3Db }) {
     const screens = (await engine.call('screens')).screens
     const d = screens[s.display] ?? screens[0]
     const size = policy.screenshotSize(d.w, d.h)
-    await show('screenshot', null)
+    // No effect on screen for a screenshot: to the user, Void Code simply sees the screen live.
     const cap = await engine.call('capture', { display: d.index, width: size.width, height: size.height, quality: 75 })
     s.shot = { display: d.index, x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
     return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`Display ${d.index + 1} of ${screens.length}, ${cap.width}×${cap.height}. Apps that are not granted are hidden.`)]
@@ -677,7 +700,7 @@ export function createService({ engineExe, enabled, dataDir, t3Db }) {
 
     if (req.method === 'GET' && url.pathname === '/v1/overlay') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
-      res.write(`data: ${JSON.stringify({ type: holder ? 'start' : 'idle' })}\n\n`)
+      res.write(`data: ${JSON.stringify({ type: holder ? 'start' : 'idle', compact: compactNow })}\n\n`)
       overlays.add(res)
       const ping = setInterval(() => res.write(': ping\n\n'), 20_000)
       res.on('close', () => {
@@ -732,9 +755,18 @@ export function createService({ engineExe, enabled, dataDir, t3Db }) {
 
   function listen(port = PORT) {
     const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      // App icons for the approval card in Void Code's own window: nothing secret, so no token, but only that window.
+      if (url.pathname === '/v1/icon' && req.method === 'GET' && (!req.headers.origin || windowOrigin(req.headers.origin))) {
+        void appIcon(url.searchParams.get('target') ?? '').then(png => {
+          const headers = { 'Access-Control-Allow-Origin': req.headers.origin ?? '*', 'Cache-Control': 'max-age=3600', Vary: 'Origin' }
+          if (!png) return res.writeHead(404, headers).end()
+          res.writeHead(200, { ...headers, 'Content-Type': 'image/png' }).end(png)
+        })
+        return
+      }
       // Web pages always send Origin; local programs never do.
       if (req.headers.origin) return res.writeHead(403).end()
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       let raw = ''
       req.on('data', chunk => {
         raw += chunk

@@ -176,6 +176,7 @@ export default {
     service = createService({
       engineExe: () => engineExe(ctx),
       enabled: ctx.enabled,
+      compact: () => ctx.option('compactWindow'),
       dataDir: dataDir(ctx),
       t3Db: path.join(ctx.paths.t3, 'userdata', 'statev2.sqlite'),
     })
@@ -186,6 +187,18 @@ export default {
   defaultEnabled() {
     return false
   },
+
+  options: [
+    {
+      id: 'compactWindow',
+      label: { en: 'Keep the chat in view', de: 'Chat im Blick behalten' },
+      description: {
+        en: 'While a thread controls the computer, Void Code shrinks to a small window at the edge of the screen instead of hiding, so you can follow along. It is left out of the screenshots.',
+        de: 'Während ein Thread den Computer steuert, wird Void Code zu einem kleinen Fenster am Bildschirmrand, statt ausgeblendet zu werden, damit du mitlesen kannst. In den Screenshots ist es nicht zu sehen.',
+      },
+      default: false,
+    },
+  ],
 
   async onEnabledChange(ctx, on) {
     if (!on) await service?.release('switched-off')
