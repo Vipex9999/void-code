@@ -36,7 +36,7 @@ fs.mkdirSync(outDir, { recursive: true })
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-demo-'))
 const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recursive: true }); return d }
-const home = dir('home'), t3 = dir('t3'), userdata = dir('t3', 'userdata'), workspace = dir('home', 'Notes')
+const t3 = dir('t3'), userdata = dir('t3', 'userdata'), workspace = dir('Notes')
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'en', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
@@ -48,8 +48,9 @@ db.close()
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
 Object.assign(env, {
-  USERPROFILE: home, HOME: home, APPDATA: dir('home', 'AppData', 'Roaming'), LOCALAPPDATA: dir('home', 'AppData', 'Local'),
-  T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true',
+  // The build machine's own profile, unlike the tour: Windows lists the Start menu apps (Notepad) only for it, and
+  // nothing of a person is on that machine.
+  T3CODE_HOME: t3, VOID_COMPUTER_SHOW_IN_RECORDINGS: '1', T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true',
   CLAUDE_CODE_OAUTH_TOKEN: TOKEN, DISABLE_AUTOUPDATER: '1',
 })
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })

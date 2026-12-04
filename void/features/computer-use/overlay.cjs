@@ -154,6 +154,11 @@ function label(e) {
   }
 }
 
+// The frame and the small chat window are left out of every screen capture, so the model sees the screen without
+// them. VOID_COMPUTER_SHOW_IN_RECORDINGS=1 lets them be filmed (and seen by the model), for demos such as the
+// README's video (tools/record-computer-use.mjs).
+const HIDDEN_FROM_CAPTURE = process.env.VOID_COMPUTER_SHOW_IN_RECORDINGS !== '1'
+
 function makeWindow(display, primary) {
   const b = display.bounds
   const win = new BrowserWindow({
@@ -166,7 +171,7 @@ function makeWindow(display, primary) {
   })
   win.setIgnoreMouseEvents(true)
   win.setAlwaysOnTop(true, 'screen-saver')
-  win.setContentProtection(true) // never in screenshots, so the model sees the screen without it
+  win.setContentProtection(HIDDEN_FROM_CAPTURE)
   win.setVisibleOnAllWorkspaces?.(true)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', e => e.preventDefault())
@@ -211,7 +216,7 @@ function compactMain() {
   if (compacted.maximized) win.unmaximize()
   win.setBounds({ x: wa.x + wa.width - width - COMPACT.margin, y: wa.y + COMPACT.margin, width, height }, true)
   win.setAlwaysOnTop(true, 'floating')
-  win.setContentProtection(true)
+  win.setContentProtection(HIDDEN_FROM_CAPTURE)
 }
 
 function restoreMain() {
