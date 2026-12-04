@@ -1,17 +1,19 @@
 // Void Code: the approval card for Computer Use. All apps (and extra rights) of one request on one card, each with
-// the app's own icon, its tier as a badge and a warning where it is risky, and two plain buttons.
+// the app's own icon, its tier as a badge, a warning where it is risky and a tick to leave it out.
 import { useGT } from "gt-react";
 import { AppWindowIcon, ClipboardIcon, KeyboardIcon, TriangleAlertIcon } from "lucide-react";
-import { memo, use, useState } from "react";
+import { memo, type ReactNode, use, useState } from "react";
 
 import { type PendingApproval } from "../../session-logic";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { TimelineRowCtx } from "./timelineRowContext";
 import {
   type VoidComputerApp,
   type VoidComputerCard,
   type VoidComputerExtra,
   type VoidComputerTier,
+  sendVoidComputerSelection,
   voidComputerIconUrl,
 } from "./voidComputerCard";
 
@@ -57,53 +59,73 @@ function TierBadge({ tier }: { tier: VoidComputerTier }) {
   );
 }
 
-function AppRow({ app }: { app: VoidComputerApp }) {
-  const gt = useGT();
+/** One line of the card; with more than one line, a tick in front lets the user leave it out. */
+function Row({
+  tick,
+  children,
+  below,
+}: {
+  tick: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void } | null;
+  children: ReactNode;
+  below?: ReactNode;
+}) {
+  const head = <div className="flex min-w-0 flex-1 items-center gap-3">{children}</div>;
   return (
     <div className="px-3 py-2.5">
-      <div className="flex items-center gap-3">
-        <AppIcon icon={app.icon} />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
-          {app.app}
-        </span>
-        <TierBadge tier={app.tier} />
-      </div>
-      {app.risk ? (
-        <div className="mt-2 flex gap-2 text-destructive text-xs">
-          <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
-          <div className="min-w-0 space-y-1">
-            <div>
-              {app.risk === "web"
-                ? gt(
-                    "Websites can try to slip Void Code false instructions. It never enters passwords, never pays and does not change account settings.",
-                  )
-                : gt("Can open, change or delete any file and run apps and scripts.")}
-            </div>
-            {app.path && app.risk === "runs-anything" ? (
-              <div className="select-text font-mono text-2xs text-muted-foreground wrap-anywhere">
-                {app.path.toLowerCase()}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {tick ? (
+        <label className="flex cursor-pointer items-center gap-3 has-disabled:cursor-not-allowed">
+          <Checkbox
+            checked={tick.checked}
+            disabled={tick.disabled}
+            onCheckedChange={(checked) => tick.onChange(checked === true)}
+          />
+          {head}
+        </label>
+      ) : (
+        head
+      )}
+      {below ? <div className={tick ? "mt-2 ps-7" : "mt-2"}>{below}</div> : null}
     </div>
   );
 }
 
-function ExtraRow({ extra }: { extra: VoidComputerExtra }) {
+function AppWarning({ app }: { app: VoidComputerApp }) {
   const gt = useGT();
-  const name =
-    extra === "clipboardRead"
-      ? gt("Read clipboard")
-      : extra === "clipboardWrite"
-        ? gt("Write clipboard")
-        : gt("Win key, Alt+Tab, Alt+F4");
+  if (!app.risk) return null;
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5">
-      <FallbackIcon Icon={extra === "systemKeys" ? KeyboardIcon : ClipboardIcon} />
-      <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">{name}</span>
+    <div className="flex gap-2 text-destructive text-xs">
+      <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <div className="min-w-0 space-y-1">
+        <div>
+          {app.risk === "web"
+            ? gt(
+                "Websites can try to slip Void Code false instructions. It never enters passwords, never pays and does not change account settings.",
+              )
+            : gt("Can open, change or delete any file and run apps and scripts.")}
+        </div>
+        {app.path && app.risk === "runs-anything" ? (
+          <div className="select-text font-mono text-2xs text-muted-foreground wrap-anywhere">
+            {app.path.toLowerCase()}
+          </div>
+        ) : null}
+      </div>
     </div>
+  );
+}
+
+function ExtraName({ extra }: { extra: VoidComputerExtra }) {
+  const gt = useGT();
+  return (
+    <>
+      <FallbackIcon Icon={extra === "systemKeys" ? KeyboardIcon : ClipboardIcon} />
+      <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
+        {extra === "clipboardRead"
+          ? gt("Read clipboard")
+          : extra === "clipboardWrite"
+            ? gt("Write clipboard")
+            : gt("Win key, Alt+Tab, Alt+F4")}
+      </span>
+    </>
   );
 }
 
@@ -116,14 +138,53 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
 }) {
   const gt = useGT();
   const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(() => new Set());
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const live = approval.responseCapability === "live";
-  const busy = respondingRequestIds.includes(approval.requestId);
+  const busy = sending || respondingRequestIds.includes(approval.requestId);
   const disabled = !live || busy || !canOperateThread || !onRespondToApproval;
-  const answer = (decision: "accept" | "decline") => {
-    if (!disabled) void onRespondToApproval?.(approval.requestId, decision);
+
+  const keys = [
+    ...card.apps.map((app) => `app:${app.app}`),
+    ...card.extras.map((extra) => `extra:${extra}`),
+  ];
+  const count = keys.length;
+  const chosen = keys.filter((key) => !leftOut.has(key)).length;
+  const tick = (key: string) =>
+    count > 1
+      ? {
+          checked: !leftOut.has(key),
+          disabled,
+          onChange: (checked: boolean) =>
+            setLeftOut((current) => {
+              const next = new Set(current);
+              if (checked) next.delete(key);
+              else next.add(key);
+              return next;
+            }),
+        }
+      : null;
+
+  const decline = () => {
+    if (!disabled) void onRespondToApproval?.(approval.requestId, "decline");
+  };
+  const accept = async () => {
+    if (disabled || chosen === 0) return;
+    setSending(true);
+    setFailed(false);
+    const apps = card.apps.filter((app) => !leftOut.has(`app:${app.app}`)).map((app) => app.app);
+    const extras = card.extras.filter((extra) => !leftOut.has(`extra:${extra}`));
+    // The ticks go to the Computer Use service first; only then does the card say yes.
+    const delivered = await sendVoidComputerSelection(card.id, apps, extras);
+    setSending(false);
+    if (!delivered) {
+      setFailed(true);
+      return;
+    }
+    void onRespondToApproval?.(approval.requestId, "accept");
   };
 
-  const count = card.apps.length + card.extras.length;
   const onlyExtra = card.apps.length === 0 && card.extras.length === 1 ? card.extras[0] : null;
   const title =
     card.apps.length === 1
@@ -153,6 +214,12 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
       ? gt("View only: Void Code can see the app in screenshots, but not click or type in it.")
       : null,
   ].filter((line): line is string => line !== null);
+  const allowLabel =
+    count === 1
+      ? gt("Allow for this thread")
+      : chosen === count
+        ? gt("Allow all for this thread")
+        : gt("Allow {count} for this thread", { count: chosen });
 
   return (
     <div
@@ -172,10 +239,22 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
       <div className="mx-3 overflow-hidden rounded-lg border border-border bg-background/60">
         <div className="divide-y divide-border">
           {card.apps.map((app) => (
-            <AppRow key={`app:${app.app}`} app={app} />
+            <Row
+              key={`app:${app.app}`}
+              tick={tick(`app:${app.app}`)}
+              below={app.risk ? <AppWarning app={app} /> : null}
+            >
+              <AppIcon icon={app.icon} />
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
+                {app.app}
+              </span>
+              <TierBadge tier={app.tier} />
+            </Row>
           ))}
           {card.extras.map((extra) => (
-            <ExtraRow key={`extra:${extra}`} extra={extra} />
+            <Row key={`extra:${extra}`} tick={tick(`extra:${extra}`)}>
+              <ExtraName extra={extra} />
+            </Row>
           ))}
         </div>
         <div className="space-y-1.5 border-border border-t px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
@@ -189,19 +268,19 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
           </div>
         </div>
       </div>
+      {failed ? (
+        <div className="px-4 pt-3 text-destructive text-xs">
+          {gt("Computer Use did not answer, so nothing was allowed. Try again.")}
+        </div>
+      ) : null}
       <div className="flex items-center justify-between gap-2 px-3 py-3">
         {live ? (
           <>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => answer("decline")}
-            >
+            <Button size="sm" variant="outline" disabled={disabled} onClick={decline}>
               {gt("Decline")}
             </Button>
-            <Button size="sm" disabled={disabled} onClick={() => answer("accept")}>
-              {count > 1 ? gt("Allow all for this thread") : gt("Allow for this thread")}
+            <Button size="sm" disabled={disabled || chosen === 0} onClick={() => void accept()}>
+              {allowLabel}
             </Button>
           </>
         ) : (

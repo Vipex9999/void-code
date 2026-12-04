@@ -63,5 +63,7 @@
   "Void Code wants to use these apps on your computer": "Void Code möchte diese Apps auf deinem Computer verwenden",
   "Void Code wants these rights on your computer": "Void Code möchte diese Rechte auf deinem Computer",
   "Websites can try to slip Void Code false instructions. It never enters passwords, never pays and does not change account settings.": "Webseiten können versuchen, Void Code falsche Anweisungen unterzuschieben. Void Code gibt nie Passwörter ein, bezahlt nichts und ändert keine Kontoeinstellungen.",
-  "Allow all for this thread": "Alle für diesen Thread erlauben"
+  "Allow all for this thread": "Alle für diesen Thread erlauben",
+  "Allow {count} for this thread": "{count} für diesen Thread erlauben",
+  "Computer Use did not answer, so nothing was allowed. Try again.": "Computer Use hat nicht geantwortet, daher wurde nichts erlaubt. Versuch es noch einmal."
 }

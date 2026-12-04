@@ -4,6 +4,7 @@
 // asked here, as MCP elicitations, which Void Code shows as an approval card in the thread.
 //
 // Outside a Void Code thread (no T3CODE_THREAD_ID, e.g. the Claude CLI in a terminal) it offers no tools.
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -206,22 +207,32 @@ async function requestAccess(args) {
     ['clipboardWrite', 'clipboardWrite', t('write to your clipboard', 'in deine Zwischenablage schreiben')],
     ['systemKeys', 'systemKeyCombos', t('press system key combos (Win key, Alt+Tab, Alt+F4)', 'System-Tastenkürzel drücken (Windows-Taste, Alt+Tab, Alt+F4)')],
   ].filter(([, arg]) => args[arg])
-  // One card for the whole request: the user answers once instead of once per app.
+  // One card for the whole request, with a tick per app: the user answers once instead of once per app.
   const items = [
     ...asking.map(app => `- ${app.name}: ${TIER_TEXT[app.tier]}`),
     ...EXTRAS.map(([, , what]) => `- ${what}`),
   ]
+  const id = crypto.randomUUID()
   const card = {
     kind: 'access',
+    id,
     apps: asking.map(app => ({ app: app.name, tier: app.tier, risk: app.warning ?? null, icon: app.icon ?? null, path: app.path ?? null })),
     extras: EXTRAS.map(([flag]) => flag),
     reason,
   }
   const ok = items.length > 0 && (await ask(t('Void Code wants to use:\n', 'Void Code möchte verwenden:\n') + items.join('\n') + because + footer + cardLine(card)))
-  const approved = ok ? asking : []
-  const flags = Object.fromEntries(EXTRAS.map(([flag]) => [flag, ok]))
-  for (const app of asking) lines.push(`- ${app.name}: ${ok ? `granted, tier ${app.tier}` : 'declined by the user'}.`)
-  for (const [, arg] of EXTRAS) lines.push(`- ${arg}: ${ok ? 'granted' : 'declined by the user'}.`)
+  // The answer that comes back through the provider is only yes or no. The ticks reach the service on their own way,
+  // from the card in Void Code's window; without them nothing is granted, so a lost message never grants too much.
+  let picked = null
+  if (ok) {
+    const taken = await service('/v1/selection/take', { id })
+    picked = taken.ok ? taken.selection : null
+  }
+  const approved = picked ? asking.filter(app => picked.apps.includes(app.name)) : []
+  const flags = Object.fromEntries(EXTRAS.map(([flag]) => [flag, Boolean(picked?.extras.includes(flag))]))
+  const outcome = granted => (granted ? null : !ok ? 'declined by the user' : picked ? 'declined by the user (unticked on the card)' : 'not granted: the card sent no selection, ask again')
+  for (const app of asking) lines.push(`- ${app.name}: ${outcome(approved.includes(app)) ?? `granted, tier ${app.tier}`}.`)
+  for (const [flag, arg] of EXTRAS) lines.push(`- ${arg}: ${outcome(flags[flag]) ?? 'granted'}.`)
   if (approved.length || Object.values(flags).some(Boolean)) await service('/v1/grant', { apps: approved, ...flags })
   if (!clientCanAsk) lines.push('This client cannot show approval cards, so nothing could be granted. Computer use works in Void Code threads.')
   const anyDeclined = lines.some(l => l.includes('declined'))

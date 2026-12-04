@@ -128,6 +128,24 @@ class Engine {
   }
 }
 
+const SELECTION_EXTRAS = new Set(['clipboardRead', 'clipboardWrite', 'systemKeys'])
+
+/** The ticks the approval card sends: { id, apps: [names], extras: [rights] }, or null when it is not that. */
+export function parseSelection(raw) {
+  let value
+  try {
+    value = JSON.parse(String(raw ?? ''))
+  } catch {
+    return null
+  }
+  if (!value || typeof value !== 'object') return null
+  const id = typeof value.id === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(value.id) ? value.id : null
+  if (!id || !Array.isArray(value.apps) || !Array.isArray(value.extras ?? [])) return null
+  const apps = value.apps.filter(name => typeof name === 'string' && name.length > 0 && name.length <= 200).slice(0, 50)
+  const extras = (value.extras ?? []).filter(extra => SELECTION_EXTRAS.has(extra))
+  return { id, apps, extras }
+}
+
 // ---- the service ----
 
 export function createService({ engineExe, building = () => null, enabled, compact = () => false, dataDir, t3Db }) {
@@ -695,6 +713,18 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
   }
 
+  // ---- approval card selections ----
+
+  const selections = new Map()
+  const SELECTION_TTL = 10 * 60_000
+
+  function rememberSelection(picked) {
+    const now = Date.now()
+    for (const [id, entry] of selections) if (now - entry.at > SELECTION_TTL) selections.delete(id)
+    while (selections.size >= 200) selections.delete(selections.keys().next().value)
+    selections.set(picked.id, { apps: picked.apps, extras: picked.extras, at: now })
+  }
+
   // ---- HTTP ----
 
   async function handle(req, res, url, body) {
@@ -750,6 +780,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
         return json(200, { ok: false, error: String(error?.message ?? error) })
       }
     }
+    if (url.pathname === '/v1/selection/take') {
+      // What the user ticked on the approval card with this id; read once.
+      const id = String(body.id ?? '')
+      const picked = selections.get(id) ?? null
+      selections.delete(id)
+      return json(200, { ok: true, selection: picked ? { apps: picked.apps, extras: picked.extras } : null })
+    }
     if (url.pathname === '/v1/grant') {
       grant(session(thread), Array.isArray(body.apps) ? body.apps : [], body)
       return json(200, { ok: true, granted: session(thread).apps.map(a => ({ name: a.name, tier: a.tier })) })
@@ -766,6 +803,24 @@ export function createService({ engineExe, building = () => null, enabled, compa
           const headers = { 'Access-Control-Allow-Origin': req.headers.origin ?? '*', 'Cache-Control': 'max-age=3600', Vary: 'Origin' }
           if (!png) return res.writeHead(404, headers).end()
           res.writeHead(200, { ...headers, 'Content-Type': 'image/png' }).end(png)
+        })
+        return
+      }
+      // The approval card in Void Code's own window says which of the asked apps the user ticked. Only that window may
+      // send it, and it can only narrow what the request asked for: the MCP server grants the ticked apps of its own
+      // request and nothing else. Plain text, so the browser sends it without a preflight.
+      if (url.pathname === '/v1/selection' && req.method === 'POST' && req.headers.origin && windowOrigin(req.headers.origin)) {
+        const headers = { 'Access-Control-Allow-Origin': req.headers.origin, 'Cache-Control': 'no-store', Vary: 'Origin' }
+        let raw = ''
+        req.on('data', chunk => {
+          raw += chunk
+          if (raw.length > 16 * 1024) req.destroy()
+        })
+        req.on('end', () => {
+          const picked = parseSelection(raw)
+          if (!picked) return res.writeHead(400, headers).end()
+          rememberSelection(picked)
+          res.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
         })
         return
       }

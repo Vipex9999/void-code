@@ -193,6 +193,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
   fs.mkdirSync(path.join(home, 'void', 'computer-use'), { recursive: true })
   fs.writeFileSync(path.join(home, 'void', 'computer-use', 'token'), 'test-token')
   const grants = []
+  const selections = new Map()
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', chunk => (body += chunk))
@@ -210,6 +211,12 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
             { query: 'Netflix', found: true, name: 'Netflix', tier: 'deny' },
           ],
         })
+      }
+      if (req.url === '/v1/selection/take') {
+        const { id } = JSON.parse(body)
+        const selection = selections.get(id) ?? null
+        selections.delete(id)
+        return json({ ok: true, selection })
       }
       if (req.url === '/v1/grant') {
         grants.push(JSON.parse(body))
@@ -237,18 +244,65 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     assert.equal(card.kind, 'access')
     assert.deepEqual(card.apps.map(a => [a.app, a.tier, a.risk]), [['Windows-Explorer', 'click', 'runs-anything'], ['Brave', 'full', 'web']])
     assert.deepEqual(card.extras, ['clipboardWrite'])
+    assert.match(card.id, /^[0-9a-f-]{36}$/)
+    // The user unticks Explorer: the card sends its ticks to the service, then answers yes.
+    selections.set(card.id, { apps: ['Brave'], extras: ['clipboardWrite'] })
     mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: asks[0].id, result: { action: 'accept' } }) + '\n')
     const text = (await answer).result.content[0].text
-    assert.match(text, /Windows-Explorer: granted, tier click/)
+    assert.match(text, /Windows-Explorer: declined by the user \(unticked on the card\)/)
     assert.match(text, /Brave: granted, tier full/)
     assert.match(text, /Editor: already granted/)
     assert.match(text, /Netflix: blocked/)
     assert.match(text, /clipboardWrite: granted/)
     assert.equal(mcp.requests.filter(m => m.method === 'elicitation/create').length, 1)
-    assert.deepEqual(grants.map(g => [g.apps.map(a => a.name), g.clipboardWrite]), [[['Windows-Explorer', 'Brave'], true]])
+    assert.deepEqual(grants.map(g => [g.apps.map(a => a.name), g.clipboardWrite]), [[['Brave'], true]])
+
+    // A yes without ticks (the card's message was lost) grants nothing.
+    const second = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer'], reason: 'Ordner ansehen' } })
+    let next = []
+    for (let i = 0; i < 100 && next.length === 0; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      next = mcp.requests.filter(m => m.method === 'elicitation/create').slice(1)
+    }
+    mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: next[0].id, result: { action: 'accept' } }) + '\n')
+    assert.match((await second).result.content[0].text, /Windows-Explorer: not granted: the card sent no selection/)
+    assert.equal(grants.length, 1)
   } finally {
     mcp.stop()
     server.close()
     fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('service: only Void Code window sends the ticks of a card, and they are taken once', async () => {
+  const { createService, parseSelection } = await import('../features/computer-use/service.mjs')
+  assert.equal(parseSelection('{"id":"short","apps":[]}'), null)
+  assert.equal(parseSelection('not json'), null)
+  assert.deepEqual(parseSelection(JSON.stringify({ id: 'a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d', apps: ['Brave', 7], extras: ['clipboardRead', 'everything'] })), {
+    id: 'a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d',
+    apps: ['Brave'],
+    extras: ['clipboardRead'],
+  })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-sel-'))
+  const svc = createService({ engineExe: () => path.join(dir, 'none.exe'), enabled: () => true, dataDir: dir, t3Db: null })
+  const server = svc.listen(0)
+  await new Promise(resolve => server.once('listening', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const token = fs.readFileSync(path.join(dir, 'token'), 'utf8').trim()
+  const id = 'a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d'
+  const send = origin => fetch(`${base}/v1/selection`, { method: 'POST', headers: { 'Content-Type': 'text/plain', ...(origin ? { Origin: origin } : {}) }, body: JSON.stringify({ id, apps: ['Brave'], extras: [] }) })
+  const take = async () => (await (await fetch(`${base}/v1/selection/take`, { method: 'POST', headers: { 'x-void-token': token }, body: JSON.stringify({ thread: 't', id }) })).json()).selection
+  try {
+    assert.equal((await send('https://evil.example')).status, 403)
+    assert.equal(await take(), null)
+    const ok = await send('t3code://app')
+    assert.equal(ok.status, 200)
+    assert.equal(ok.headers.get('access-control-allow-origin'), 't3code://app')
+    assert.deepEqual(await take(), { apps: ['Brave'], extras: [] })
+    assert.equal(await take(), null)
+  } finally {
+    server.close()
+    svc.stopEngine()
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
