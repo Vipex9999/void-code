@@ -1,7 +1,8 @@
 // The README's feature list comes from the extensions themselves: every
 // void/features/<id>/feature.json with a "readme" block is one feature, so a new extension shows up by itself.
 //
-//   "readme": { "order": 10, "text": "what it does", "points": ["**Lead.** …"] }
+//   "readme": { "order": 10, "text": "what it does", "points": ["**Lead.** …"],
+//               "media": [{ "src": "assets/x.gif", "alt": "what it shows", "caption": "one line under it" }] }
 //
 //   node tools/readme-features.mjs          rewrites the part of README.md between the feature markers
 //   node tools/readme-features.mjs --check  only checks it (void/tests/readme.test.mjs does the same in the build)
@@ -30,6 +31,10 @@ export function section(features) {
     feature.readme.text,
     '',
     ...feature.readme.points.map(point => `- ${point}`),
+    ...(feature.readme.media ?? []).flatMap(item => [
+      '',
+      `<p align="center"><img src="${item.src}" alt="${item.alt.replace(/"/g, '&quot;')}" width="100%" /><br /><sub>${item.caption}</sub></p>`,
+    ]),
   ].join('\n'))
   return [START, '', parts.join('\n\n'), '', END].join('\n')
 }

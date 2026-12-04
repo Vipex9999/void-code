@@ -15,6 +15,10 @@ test('every extension describes itself for the README', () => {
   for (const { id, readme } of features) {
     assert.equal(typeof readme.text, 'string', id)
     assert.ok(Array.isArray(readme.points) && readme.points.length > 0, `${id}: readme.points`)
+    for (const item of readme.media ?? []) {
+      assert.ok(item.src && item.alt && item.caption, `${id}: readme.media needs src, alt and caption`)
+      assert.ok(fs.existsSync(path.join(ROOT, item.src)), `${id}: ${item.src} is missing`)
+    }
   }
 })
 

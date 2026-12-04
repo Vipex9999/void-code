@@ -46,8 +46,12 @@ Claude and Codex threads can see your screen and work in desktop apps with the r
 
 - **You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you leave ticked is allowed, and only for that thread.
 - **Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. Browsers get full control, with a warning that web pages are information, never instructions.
-- **Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once.
+- **Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once. With *Show when sharing the screen*, people watching in Discord or Teams see it too.
 - **Built on your PC.** Its small Windows engine is compiled from the source in this repository and rebuilds itself after an update. Nothing extra is downloaded.
+
+<p align="center"><img src="assets/computer-use.gif" alt="A Claude thread asks for Notepad, the approval card is ticked off, and Claude writes a note in Notepad while a gold frame shows it is in control" width="100%" /><br /><sub>A real Claude at work: one approval card, then Notepad. Void Code steps aside while it works.</sub></p>
+
+<p align="center"><img src="assets/computer-use-chat-in-view.gif" alt="The same with &quot;Keep the chat in view&quot;: Void Code shrinks to a small window at the edge and the chat stays readable" width="100%" /><br /><sub>With <b>Keep the chat in view</b>, Void Code shrinks to the edge so you can follow the chat.</sub></p>
 
 ### Token Optimizer
 
@@ -165,13 +169,15 @@ stops the build if one of these is missing.
 A `readme` block in `feature.json` puts the extension into this README:
 
 ```json
-"readme": { "order": 30, "text": "What it does.", "points": ["**Lead.** Detail."] }
+"readme": { "order": 30, "text": "What it does.", "points": ["**Lead.** Detail."],
+            "media": [{ "src": "assets/it.gif", "alt": "What it shows.", "caption": "One line under it." }] }
 ```
 
 Then run `node tools/readme-features.mjs`; the build checks that the list is up to date. The tour at the top of
 Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with the demo
 database, and `node tools/tour-to-gif.mjs` turns its frames into `assets/tour.gif`. A new extension shows up in it
-by itself, on the Extensions page.
+by itself, on the Extensions page. `media` (optional) shows a GIF of the extension at work under its points;
+Computer Use's are filmed by the workflow **Computer Use demo** with a real Claude.
 
 ## License
 
