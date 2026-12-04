@@ -1,18 +1,23 @@
 {
-  "next": [
-    {
-      "title": {
-        "en": "Computer Use: visible when sharing the screen",
-        "de": "Computer Use: sichtbar beim Bildschirm teilen"
-      },
-      "text": {
-        "en": "A new setting shows the gold frame and the small chat window in Discord, Teams or OBS, so others can follow along. The agent sees them too and knows to leave them alone.",
-        "de": "Eine neue Einstellung zeigt den goldenen Rahmen und das kleine Chatfenster in Discord, Teams oder OBS, damit andere mitschauen können. Der Agent sieht sie dann auch und weiß, dass er sie ignorieren soll."
-      },
-      "extension": "computer-use"
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.13-void.11",
+      "upstream": "v0.1.13",
+      "items": [
+        {
+          "title": {
+            "en": "Computer Use: visible when sharing the screen",
+            "de": "Computer Use: sichtbar beim Bildschirm teilen"
+          },
+          "text": {
+            "en": "A new setting shows the gold frame and the small chat window in Discord, Teams or OBS, so others can follow along. The agent sees them too and knows to leave them alone.",
+            "de": "Eine neue Einstellung zeigt den goldenen Rahmen und das kleine Chatfenster in Discord, Teams oder OBS, damit andere mitschauen können. Der Agent sieht sie dann auch und weiß, dass er sie ignorieren soll."
+          },
+          "extension": "computer-use"
+        }
+      ]
+    },
     {
       "version": "0.1.13-void.10",
       "upstream": "v0.1.13",
@@ -52,6 +57,6 @@
       ]
     }
   ],
-  "current": "0.1.13-void.10",
+  "current": "0.1.13-void.11",
   "upstream": "v0.1.13"
 }
