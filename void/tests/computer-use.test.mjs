@@ -12,12 +12,13 @@ import * as policy from '../features/computer-use/policy.mjs'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const MCP = path.join(HERE, '..', 'features', 'computer-use', 'mcp.mjs')
 
-test('tiers: Void Code itself, password managers and streaming are blocked; browsers read; terminals and editors click', () => {
+test('tiers: Void Code itself, password managers and streaming are blocked; remote desktops read; browsers full; terminals and editors click', () => {
   assert.equal(policy.tierOf({ exe: 'Void Code.exe' }), 'deny')
   assert.equal(policy.tierOf({ exe: 'KeePassXC.exe' }), 'deny')
   assert.equal(policy.tierOf({ exe: 'whatever.exe', description: 'Netflix' }), 'deny')
   assert.equal(policy.tierOf({ exe: 'osk.exe' }), 'deny')
-  assert.equal(policy.tierOf({ exe: 'brave.exe', description: 'Brave Browser' }), 'read')
+  assert.equal(policy.tierOf({ exe: 'brave.exe', description: 'Brave Browser' }), 'full')
+  assert.equal(policy.tierOf({ exe: 'chrome.exe', description: 'Google Chrome' }), 'full')
   assert.equal(policy.tierOf({ exe: 'mstsc.exe' }), 'read')
   assert.equal(policy.tierOf({ exe: 'Code.exe', description: 'Visual Studio Code' }), 'click')
   assert.equal(policy.tierOf({ exe: 'WindowsTerminal.exe' }), 'click')
@@ -26,7 +27,7 @@ test('tiers: Void Code itself, password managers and streaming are blocked; brow
   assert.equal(policy.tierOf({ exe: 'Notepad.exe', description: 'Notepad' }), 'full')
   assert.equal(policy.tierOf({ exe: 'EXCEL.EXE', description: 'Microsoft Excel' }), 'full')
   // A window title shows content, not the app: a browser tab named Netflix stays a browser.
-  assert.equal(policy.tierOf({ exe: 'brave.exe', description: 'Brave Browser', title: 'Netflix - Brave' }), 'read')
+  assert.equal(policy.tierOf({ exe: 'brave.exe', description: 'Brave Browser', title: 'Netflix - Brave' }), 'full')
 })
 
 test('what each tier allows', () => {
@@ -167,6 +168,7 @@ test('Explorer from the Start menu has no file, but is still Explorer: click tie
   assert.equal(policy.riskOf({ exe }), 'runs-anything')
   assert.equal(policy.riskOf({ exe: 'WindowsTerminal.exe' }), 'runs-anything')
   assert.equal(policy.riskOf({ exe: 'notepad.exe' }), null)
+  assert.equal(policy.riskOf({ exe: 'brave.exe' }), 'web')
   assert.equal(policy.exeForAppId('Microsoft.WindowsNotepad_8wekyb3d8bbwe!App'), null)
 })
 
@@ -183,4 +185,70 @@ test('after an update the service waits for the engine that is still being built
   const idle = createService({ engineExe: () => missing, enabled: () => true, dataDir: path.join(dir, 'data2'), t3Db: null })
   await assert.rejects(idle.selfTest(), /not built yet/)
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('MCP: all apps and extra rights of one request go on one approval card', async () => {
+  const http = await import('node:http')
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-ask-'))
+  fs.mkdirSync(path.join(home, 'void', 'computer-use'), { recursive: true })
+  fs.writeFileSync(path.join(home, 'void', 'computer-use', 'token'), 'test-token')
+  const grants = []
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', chunk => (body += chunk))
+    req.on('end', () => {
+      const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
+      if (req.headers['x-void-token'] !== 'test-token') return res.writeHead(401).end()
+      if (req.url === '/v1/resolve') {
+        return json({
+          ok: true,
+          granted: ['Editor'],
+          apps: [
+            { query: 'Explorer', found: true, name: 'Windows-Explorer', tier: 'click', warning: 'runs-anything', icon: 'explorer-icon', path: 'C:/Windows/explorer.exe' },
+            { query: 'Brave', found: true, name: 'Brave', tier: 'full', warning: 'web', icon: 'brave-icon', path: null },
+            { query: 'Editor', found: true, name: 'Editor', tier: 'full' },
+            { query: 'Netflix', found: true, name: 'Netflix', tier: 'deny' },
+          ],
+        })
+      }
+      if (req.url === '/v1/grant') {
+        grants.push(JSON.parse(body))
+        return json({ ok: true })
+      }
+      if (req.url.startsWith('/v1/attach')) return res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      json({ ok: true })
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-ask', T3CODE_HOME: home, VOID_COMPUTER_PORT: String(server.address().port) })
+  try {
+    await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'test', version: '1' } })
+    const answer = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer', 'Brave', 'Editor', 'Netflix'], reason: 'Ordner und Seiten ansehen', clipboardWrite: true } })
+    let asks = []
+    for (let i = 0; i < 100 && asks.length === 0; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      asks = mcp.requests.filter(m => m.method === 'elicitation/create')
+    }
+    assert.equal(asks.length, 1)
+    const message = asks[0].params.message
+    const line = message.split('\n').at(-1)
+    assert.ok(line.startsWith('[void-computer] '))
+    const card = JSON.parse(line.slice('[void-computer] '.length))
+    assert.equal(card.kind, 'access')
+    assert.deepEqual(card.apps.map(a => [a.app, a.tier, a.risk]), [['Windows-Explorer', 'click', 'runs-anything'], ['Brave', 'full', 'web']])
+    assert.deepEqual(card.extras, ['clipboardWrite'])
+    mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: asks[0].id, result: { action: 'accept' } }) + '\n')
+    const text = (await answer).result.content[0].text
+    assert.match(text, /Windows-Explorer: granted, tier click/)
+    assert.match(text, /Brave: granted, tier full/)
+    assert.match(text, /Editor: already granted/)
+    assert.match(text, /Netflix: blocked/)
+    assert.match(text, /clipboardWrite: granted/)
+    assert.equal(mcp.requests.filter(m => m.method === 'elicitation/create').length, 1)
+    assert.deepEqual(grants.map(g => [g.apps.map(a => a.name), g.clipboardWrite]), [[['Windows-Explorer', 'Brave'], true]])
+  } finally {
+    mcp.stop()
+    server.close()
+    fs.rmSync(home, { recursive: true, force: true })
+  }
 })

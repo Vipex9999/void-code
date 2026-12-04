@@ -3,11 +3,12 @@
 // Every app gets one tier:
 //   deny   never usable (Void Code itself, sign-in and UAC prompts, on-screen keyboards, password managers,
 //          streaming, music, e-book and torrent apps)
-//   read   only seen in screenshots (browsers, remote desktops and virtual machines, trading and crypto apps,
-//          other AI agents): there are better tools for browsers, and the rest is too risky to click in
+//   read   only seen in screenshots (remote desktops and virtual machines, trading and crypto apps, other AI
+//          agents): too risky to click in
 //   click  seen, scrolled and left-clicked, nothing typed (terminals, code editors, Explorer, Task Manager):
 //          typing there would run commands outside the agent's own, reviewed shell
-//   full   everything else
+//   full   everything else, browsers included (the user wants to be guided through websites; the approval card
+//          warns that pages can carry false instructions, and the model never types passwords or pays)
 // The check runs before every action, against the app in front and the app under the target point.
 
 const set = list => new Set(list.map(s => s.toLowerCase()))
@@ -22,10 +23,12 @@ const DENY_EXE = set([
 ])
 const DENY_NAME = /\b(netflix|disney\+|prime video|apple (music|tv)|spotify|deezer|tidal|kindle|audible|crunchyroll|torrent|1password|bitwarden|keepass|lastpass|dashlane|password manager|on-screen keyboard|bildschirmtastatur)\b/i
 
-const READ_EXE = set([
-  // browsers
+const BROWSER_EXE = set([
   'chrome.exe', 'msedge.exe', 'brave.exe', 'firefox.exe', 'opera.exe', 'vivaldi.exe', 'arc.exe', 'iexplore.exe',
   'waterfox.exe', 'librewolf.exe', 'zen.exe', 'thorium.exe', 'chromium.exe', 'floorp.exe', 'comet.exe', 'dia.exe', 'browser.exe',
+])
+
+const READ_EXE = set([
   // remote desktops and virtual machines
   'mstsc.exe', 'msrdc.exe', 'vmconnect.exe', 'virtualboxvm.exe', 'virtualbox.exe', 'vmware.exe', 'vmplayer.exe',
   'anydesk.exe', 'teamviewer.exe', 'parsecd.exe', 'rustdesk.exe', 'remotedesktopmanager.exe', 'windowssandboxclient.exe', 'remoting_desktop.exe',
@@ -35,7 +38,7 @@ const READ_EXE = set([
   // other AI agents
   'claude.exe', 'chatgpt.exe', 'codex.exe', 'perplexity.exe', 'opencode.exe', 'copilot.exe',
 ])
-const READ_NAME = /\b(browser|trading|trader|broker|crypto|wallet|remote desktop|teamviewer|anydesk|virtual ?box|vmware|virtual machine|hyper-v)\b/i
+const READ_NAME = /\b(trading|trader|broker|crypto|wallet|remote desktop|teamviewer|anydesk|virtual ?box|vmware|virtual machine|hyper-v)\b/i
 
 const CLICK_EXE = set([
   // terminals
@@ -64,6 +67,7 @@ export function tierOf(app) {
   if (app?.cls && CLICK_CLASS.has(String(app.cls).toLowerCase())) return 'click'
   if (READ_EXE.has(exe)) return 'read'
   if (CLICK_EXE.has(exe)) return 'click'
+  if (BROWSER_EXE.has(exe)) return 'full'
   if (names && READ_NAME.test(names)) return 'read'
   return 'full'
 }
@@ -77,13 +81,15 @@ export function exeForAppId(id) {
 }
 
 /**
- * Why an app is risky to hand over, for the approval card: apps that can open, change or delete any file or run
- * other programs (Explorer, terminals, editors, system tools). Null for everything else.
+ * Why an app is risky to hand over, for the approval card: 'runs-anything' for apps that can open, change or delete
+ * any file or run other programs (Explorer, terminals, editors, system tools), 'web' for browsers (pages can carry
+ * false instructions). Null for everything else.
  */
 export function riskOf(app) {
   const exe = String(app?.exe ?? '').toLowerCase()
   if (app?.cls && CLICK_CLASS.has(String(app.cls).toLowerCase())) return 'runs-anything'
-  return CLICK_EXE.has(exe) ? 'runs-anything' : null
+  if (CLICK_EXE.has(exe)) return 'runs-anything'
+  return BROWSER_EXE.has(exe) ? 'web' : null
 }
 
 /** What each action needs at least. */
@@ -102,7 +108,7 @@ export const allows = (tier, kind) => TIERS.indexOf(tier) >= TIERS.indexOf(NEEDS
 /** Plain words for the model when a tier blocks an action. */
 export function tierHint(tier) {
   if (tier === 'deny') return 'This app can never be used with computer use.'
-  if (tier === 'read') return 'This app is granted for viewing only (screenshots). Browsers: use a browser tool instead; other apps in this group are off limits for input.'
+  if (tier === 'read') return 'This app is granted for viewing only (screenshots); remote desktops, trading apps and other AI agents are off limits for input.'
   if (tier === 'click') return 'This app is granted for viewing, scrolling and plain left clicks only. No typing, keys, right clicks or dragging; for shell commands use your own shell tool.'
   return ''
 }

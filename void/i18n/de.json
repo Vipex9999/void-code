@@ -49,9 +49,9 @@
   "Full control": "Vollzugriff",
   "Click only": "Nur klicken",
   "View only": "Nur ansehen",
-  "Full control: Void Code can use this app with the mouse and keyboard, including changing or deleting what is in it, without asking again.": "Vollzugriff: Void Code kann diese App mit Maus und Tastatur bedienen und darin auch Dinge ändern oder löschen, ohne erneut zu fragen.",
-  "Click only: Void Code can see this app, scroll and left-click. Typing, keys, right clicks and dragging stay blocked.": "Nur klicken: Void Code sieht diese App, kann scrollen und mit links klicken. Tippen, Tasten, Rechtsklicks und Ziehen bleiben gesperrt.",
-  "View only: Void Code can see this app in screenshots, but not click or type in it.": "Nur ansehen: Void Code sieht diese App in Screenshots, kann darin aber weder klicken noch tippen.",
+  "Full control: Void Code can use the app with the mouse and keyboard, including changing or deleting what is in it, without asking again.": "Vollzugriff: Void Code kann die App mit Maus und Tastatur bedienen und darin auch Dinge ändern oder löschen, ohne erneut zu fragen.",
+  "Click only: Void Code can see the app, scroll and left-click. Typing, keys, right clicks and dragging stay blocked.": "Nur klicken: Void Code sieht die App, kann scrollen und mit links klicken. Tippen, Tasten, Rechtsklicks und Ziehen bleiben gesperrt.",
+  "View only: Void Code can see the app in screenshots, but not click or type in it.": "Nur ansehen: Void Code sieht die App in Screenshots, kann darin aber weder klicken noch tippen.",
   "Can open, change or delete any file and run apps and scripts.": "Kann beliebige Dateien öffnen, ändern oder löschen sowie Apps und Skripte ausführen.",
   "This approval lasts until the end of this thread. Your other windows are hidden and come back when Void Code is done. Esc stops it at any time.": "Diese Freigabe gilt bis zum Ende dieses Threads. Deine anderen Fenster werden ausgeblendet und kommen zurück, wenn Void Code fertig ist. Esc stoppt jederzeit.",
   "Decline": "Ablehnen",
@@ -59,5 +59,9 @@
   "Provider process is gone. Interrupt or restart the run to respond.": "Der Anbieter-Prozess ist beendet. Unterbrich den Lauf oder starte ihn neu, um zu antworten.",
   "Couldn't change {setting}": "{setting} ließ sich nicht ändern",
   "Part of Void Code": "Teil von Void Code",
-  "{done} of {total} ready": "{done} von {total} bereit"
+  "{done} of {total} ready": "{done} von {total} bereit",
+  "Void Code wants to use these apps on your computer": "Void Code möchte diese Apps auf deinem Computer verwenden",
+  "Void Code wants these rights on your computer": "Void Code möchte diese Rechte auf deinem Computer",
+  "Websites can try to slip Void Code false instructions. It never enters passwords, never pays and does not change account settings.": "Webseiten können versuchen, Void Code falsche Anweisungen unterzuschieben. Void Code gibt nie Passwörter ein, bezahlt nichts und ändert keine Kontoeinstellungen.",
+  "Allow all for this thread": "Alle für diesen Thread erlauben"
 }

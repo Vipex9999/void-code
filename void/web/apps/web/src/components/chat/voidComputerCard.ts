@@ -1,25 +1,46 @@
-// Void Code: Computer Use asks for an app with an MCP elicitation whose last line carries what the card shows
-// (written by void/features/computer-use/mcp.mjs). Other clients show the sentence above that line.
+// Void Code: Computer Use asks for all apps of a request with one MCP elicitation whose last line carries what the
+// card shows (written by void/features/computer-use/mcp.mjs). Other clients show the sentences above that line.
 
 export const VOID_COMPUTER_CARD_PREFIX = "[void-computer] ";
 
 export type VoidComputerTier = "full" | "click" | "read";
+export type VoidComputerRisk = "runs-anything" | "web";
+export type VoidComputerExtra = "clipboardRead" | "clipboardWrite" | "systemKeys";
 
-export interface VoidComputerCard {
-  readonly kind: "app" | "clipboardRead" | "clipboardWrite" | "systemKeys";
-  readonly app: string | null;
-  readonly tier: VoidComputerTier | null;
-  readonly risk: "runs-anything" | null;
+export interface VoidComputerApp {
+  readonly app: string;
+  readonly tier: VoidComputerTier;
+  readonly risk: VoidComputerRisk | null;
   /** A program file or "shell:AppsFolder\<id>", for the icon. */
   readonly icon: string | null;
   /** The program file, shown under a warning. */
   readonly path: string | null;
+}
+
+export interface VoidComputerCard {
+  readonly apps: readonly VoidComputerApp[];
+  readonly extras: readonly VoidComputerExtra[];
   readonly reason: string;
 }
 
-const KINDS = new Set(["app", "clipboardRead", "clipboardWrite", "systemKeys"]);
 const TIERS = new Set(["full", "click", "read"]);
+const RISKS = new Set(["runs-anything", "web"]);
+const EXTRAS = new Set(["clipboardRead", "clipboardWrite", "systemKeys"]);
 const text = (value: unknown) => (typeof value === "string" ? value : null);
+
+function parseApp(value: unknown): VoidComputerApp | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const app = text(raw.app);
+  if (!app || !TIERS.has(String(raw.tier))) return null;
+  return {
+    app,
+    tier: raw.tier as VoidComputerTier,
+    risk: RISKS.has(String(raw.risk)) ? (raw.risk as VoidComputerRisk) : null,
+    icon: text(raw.icon),
+    path: text(raw.path),
+  };
+}
 
 /** The card in an approval's text, or null when the text is not one of ours. */
 export function parseVoidComputerCard(detail: string | undefined | null): VoidComputerCard | null {
@@ -36,18 +57,15 @@ export function parseVoidComputerCard(detail: string | undefined | null): VoidCo
   } catch {
     return null;
   }
-  if (!raw || typeof raw !== "object" || raw.v !== 1 || !KINDS.has(String(raw.kind))) return null;
-  const kind = raw.kind as VoidComputerCard["kind"];
-  const app = text(raw.app);
-  const tier = TIERS.has(String(raw.tier)) ? (raw.tier as VoidComputerTier) : null;
-  if (kind === "app" && (!app || !tier)) return null;
+  if (!raw || typeof raw !== "object" || raw.v !== 1 || raw.kind !== "access") return null;
+  const apps = Array.isArray(raw.apps) ? raw.apps.map(parseApp) : [];
+  const extras = Array.isArray(raw.extras) ? raw.extras.map(String) : [];
+  // One broken entry means the line was not written by us: leave the request to T3 Code's own card.
+  if (apps.some((app) => app === null) || extras.some((extra) => !EXTRAS.has(extra))) return null;
+  if (apps.length === 0 && extras.length === 0) return null;
   return {
-    kind,
-    app,
-    tier,
-    risk: raw.risk === "runs-anything" ? "runs-anything" : null,
-    icon: text(raw.icon),
-    path: text(raw.path),
+    apps: apps as VoidComputerApp[],
+    extras: extras as VoidComputerExtra[],
     reason: text(raw.reason)?.trim() ?? "",
   };
 }
