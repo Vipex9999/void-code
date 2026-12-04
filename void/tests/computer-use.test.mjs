@@ -169,3 +169,18 @@ test('Explorer from the Start menu has no file, but is still Explorer: click tie
   assert.equal(policy.riskOf({ exe: 'notepad.exe' }), null)
   assert.equal(policy.exeForAppId('Microsoft.WindowsNotepad_8wekyb3d8bbwe!App'), null)
 })
+
+test('after an update the service waits for the engine that is still being built, and says so when the build fails', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-build-'))
+  const missing = path.join(dir, 'engine', 'VoidComputer.exe')
+  let waited = false
+  const failing = new Promise((_, reject) => setTimeout(() => { waited = true; reject(new Error('csc failed')) }, 50))
+  failing.catch(() => {})
+  const svc = createService({ engineExe: () => missing, building: () => failing, enabled: () => true, dataDir: path.join(dir, 'data'), t3Db: null })
+  await assert.rejects(svc.selfTest(), /could not be updated/)
+  assert.ok(waited)
+  const idle = createService({ engineExe: () => missing, enabled: () => true, dataDir: path.join(dir, 'data2'), t3Db: null })
+  await assert.rejects(idle.selfTest(), /not built yet/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})

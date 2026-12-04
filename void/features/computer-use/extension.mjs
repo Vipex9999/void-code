@@ -44,6 +44,44 @@ function compiler() {
   return null
 }
 
+let building = null
+
+/** Builds the engine from the shipped source with Windows' own C# compiler; one build at a time. */
+function buildEngine(ctx, log = () => {}) {
+  building ??= (async () => {
+    const csc = compiler()
+    if (!csc) throw userError('The C# compiler of Windows (.NET Framework 4.x) was not found.', 'Der C#-Compiler von Windows (.NET Framework 4.x) wurde nicht gefunden.')
+    const exe = engineExe(ctx)
+    const dir = path.dirname(exe)
+    fs.mkdirSync(dir, { recursive: true })
+    const source = path.join(dir, 'VoidComputer.cs')
+    fs.writeFileSync(source, ENGINE_SOURCE())
+    const refs = ['System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'Microsoft.CSharp.dll', 'System.Core.dll'].map(r => `/r:${r}`)
+    const r = await ctx.run(csc, ['/nologo', '/target:exe', '/platform:anycpu', '/optimize+', ...refs, `/out:${exe}`, source], { cwd: dir, timeoutMs: 120_000, onLine: log })
+    if (r.code !== 0 || !fs.existsSync(exe)) throw userError(`The engine could not be built (csc exit ${r.code}).`, `Der Motor ließ sich nicht bauen (csc Code ${r.code}).`)
+    // An engine from an earlier version may still run; the next action starts the new one.
+    service?.stopEngine()
+    for (const old of fs.readdirSync(path.dirname(dir))) {
+      if (old !== path.basename(dir)) fs.rmSync(path.join(path.dirname(dir), old), { recursive: true, force: true, maxRetries: 2 })
+    }
+    log(`built ${exe}`)
+  })().finally(() => {
+    building = null
+  })
+  return building
+}
+
+/** An engine from an earlier Void Code is there, but not the one this version ships: the user already set it up. */
+function outdatedEngine(ctx) {
+  if (fs.existsSync(engineExe(ctx))) return false
+  const root = path.join(dataDir(ctx), 'engine')
+  try {
+    return fs.readdirSync(root).some(name => fs.existsSync(path.join(root, name, 'VoidComputer.exe')))
+  } catch {
+    return false
+  }
+}
+
 // ---- Claude CLI plugin ----
 
 /** What the Claude CLI starts: this very executable as Node, with the MCP server Void Code keeps current. */
@@ -175,12 +213,18 @@ export default {
     copyMcpServer(ctx)
     service = createService({
       engineExe: () => engineExe(ctx),
+      building: () => building,
       enabled: ctx.enabled,
       compact: () => ctx.option('compactWindow'),
       dataDir: dataDir(ctx),
       t3Db: path.join(ctx.paths.t3, 'userdata', 'statev2.sqlite'),
     })
     service.listen()
+    // After an update that brings a new engine, rebuild it right away instead of waiting for the user to open the
+    // setup again: computer use would otherwise stop working without a word.
+    if (outdatedEngine(ctx) && compiler()) {
+      buildEngine(ctx).catch(error => console.error('[void] computer-use: engine rebuild failed:', error))
+    }
     if (fs.existsSync(engineExe(ctx))) await service.restoreLeftovers()
   },
 
@@ -320,23 +364,8 @@ export default {
       kind: 'primary',
       placement: 'check',
       async run(ctx, op) {
-        const csc = compiler()
-        if (!csc) throw userError('The C# compiler of Windows (.NET Framework 4.x) was not found.', 'Der C#-Compiler von Windows (.NET Framework 4.x) wurde nicht gefunden.')
         op.progress({ en: 'Building the engine…', de: 'Der Motor wird gebaut…' })
-        const exe = engineExe(ctx)
-        const dir = path.dirname(exe)
-        fs.mkdirSync(dir, { recursive: true })
-        const source = path.join(dir, 'VoidComputer.cs')
-        fs.writeFileSync(source, ENGINE_SOURCE())
-        const refs = ['System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'Microsoft.CSharp.dll', 'System.Core.dll'].map(r => `/r:${r}`)
-        const r = await ctx.run(csc, ['/nologo', '/target:exe', '/platform:anycpu', '/optimize+', ...refs, `/out:${exe}`, source], { cwd: dir, timeoutMs: 120_000, onLine: line => op.log(line) })
-        if (r.code !== 0 || !fs.existsSync(exe)) throw userError(`The engine could not be built (csc exit ${r.code}).`, `Der Motor ließ sich nicht bauen (csc Code ${r.code}).`)
-        // An engine from an earlier version may still run; the next action starts the new one.
-        service?.stopEngine()
-        for (const old of fs.readdirSync(path.dirname(dir))) {
-          if (old !== path.basename(dir)) fs.rmSync(path.join(path.dirname(dir), old), { recursive: true, force: true, maxRetries: 2 })
-        }
-        op.log(`built ${exe}`)
+        await buildEngine(ctx, line => op.log(line))
       },
     },
 

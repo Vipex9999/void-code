@@ -33,8 +33,9 @@ export const windowOrigin = origin => /^t3code(-dev)?:\/\//.test(origin) || /^ht
 // ---- the engine process ----
 
 class Engine {
-  constructor(exe, onEvent) {
+  constructor(exe, onEvent, building = () => null) {
     this.exe = exe
+    this.building = building
     this.onEvent = onEvent
     this.proc = null
     this.ready = null
@@ -45,6 +46,9 @@ class Engine {
   start() {
     if (this.ready) return this.ready
     const exe = this.exe()
+    // Right after an update the new engine may still be compiling: wait for it instead of failing.
+    const build = !exe || !fs.existsSync(exe) ? this.building() : null
+    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.')))
     if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.'))
     this.ready = new Promise((resolve, reject) => {
       const proc = spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
@@ -126,7 +130,7 @@ class Engine {
 
 // ---- the service ----
 
-export function createService({ engineExe, enabled, compact = () => false, dataDir, t3Db }) {
+export function createService({ engineExe, building = () => null, enabled, compact = () => false, dataDir, t3Db }) {
   let compactNow = false
   const engine = new Engine(engineExe, event => {
     if (event.event === 'escape') void release('escape')
@@ -136,7 +140,7 @@ export function createService({ engineExe, enabled, compact = () => false, dataD
       saveHidden()
       void release('engine')
     }
-  })
+  }, building)
   const sessions = new Map()
   let holder = null
   let hidden = []
