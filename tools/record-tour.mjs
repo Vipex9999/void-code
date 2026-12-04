@@ -124,7 +124,18 @@ try {
   await sleep(1500)
   await until('finding the seeded thread again', () => js(`!!${thread}`))
   // A missing agent CLI on this build machine shows a provider error; it is not part of the tour.
-  await js(`window.__voidTourDismiss ??= setInterval(() => [...document.querySelectorAll('button')].find(b => /^Dismiss .+ provider (error|warning|disabled)$/.test(b.getAttribute('aria-label') ?? ''))?.click(), 200); true`)
+  // The same for the "Some requests are slow" notice: requests to the missing CLI wait, the success notices stay.
+  await js(`window.__voidTourDismiss ??= setInterval(() => {
+    const buttons = [...document.querySelectorAll('button')]
+    buttons.find(b => /^Dismiss .+ provider (error|warning|disabled)$/.test(b.getAttribute('aria-label') ?? ''))?.click()
+    buttons.filter(b => b.getAttribute('aria-label') === 'Dismiss notification')
+      .find(b => {
+        // Up to the toast itself, never into the list holding the other notices.
+        for (let e = b.parentElement; e && e.querySelectorAll('button[aria-label="Dismiss notification"]').length === 1; e = e.parentElement)
+          if (e.textContent?.includes('Some requests are slow')) return true
+        return false
+      })?.click()
+  }, 200); true`)
 
   // Token Optimizer is set up off camera: that part is installing, not something to watch.
   const setUp = async (id, ms) => {
