@@ -2,7 +2,9 @@
 // seeded demo database (nothing of a real installation), in dark mode, walking through what Void Code adds:
 // "New in Void Code", a thread with the Token Optimizer bar, Settings → Extensions and the guided setup of
 // Computer Use. Every extension shows up by itself, because the tour uses the app's own pages.
-//   node tools/record-tour.mjs <exe> <seed statev2.sqlite> <out dir>
+//   [CLAUDE_CODE_OAUTH_TOKEN=...] node tools/record-tour.mjs <exe> <seed statev2.sqlite> <out dir>
+// With a token (from `claude setup-token`; needs claude on PATH) the thread part asks a real Claude a question, so the
+// Token Optimizer bar shows real usage; without, it opens the seeded thread.
 // Writes <out dir>/frames/*.jpg and <out dir>/frames.ffconcat (durations included); tools/tour-to-gif.mjs makes
 // assets/tour.gif from them. Run it on a machine without a running Void Code: the app's local services
 // (ports 24860-24862) must be its own.
@@ -10,6 +12,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const WIDTH = 1280
@@ -23,6 +26,17 @@ const home = dir('home'), t3 = dir('t3'), userdata = dir('t3', 'userdata')
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'en', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
+const TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN
+const QUESTION = 'Name three things to check before a release, one short line each.'
+// The artifact is public: the token never goes into a file, even if something prints it.
+const clean = text => (TOKEN ? String(text).split(TOKEN).join('[token]') : String(text))
+if (TOKEN) {
+  // New threads of the demo project start with Claude, in a folder of this run.
+  const db = new DatabaseSync(path.join(userdata, 'statev2.sqlite'))
+  db.prepare('UPDATE projection_projects SET workspace_root = ?, default_model_selection_json = ?')
+    .run(dir('Launch Check'), JSON.stringify({ instanceId: 'claudeAgent', model: process.env.VOID_DEMO_MODEL || 'claude-sonnet-5-5' }))
+  db.close()
+}
 
 const reg = key => { try { return execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
 const PROTOCOL = 'HKCU\\Software\\Classes\\t3code'
@@ -32,6 +46,7 @@ if (protocolBefore) execFileSync('reg', ['export', PROTOCOL, protocolBackup, '/y
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
 Object.assign(env, { USERPROFILE: home, HOME: home, APPDATA: dir('home', 'AppData', 'Roaming'), LOCALAPPDATA: dir('home', 'AppData', 'Local'), T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true' })
+if (TOKEN) Object.assign(env, { CLAUDE_CODE_OAUTH_TOKEN: TOKEN, DISABLE_AUTOUPDATER: '1' })
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = ''
 for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
@@ -112,6 +127,15 @@ try {
     await js(`${find(finder)}?.click()`)
     await sleep(hold)
   }
+  // Typing as a person types: a few characters at a time.
+  const type = async text => {
+    for (let i = 0; i < text.length;) {
+      const n = 1 + Math.floor(Math.random() * 3)
+      await cdp('Input.insertText', { text: text.slice(i, i + n) })
+      i += n
+      await sleep(35 + Math.random() * 55 + (text[i - 1] === ' ' ? 40 : 0))
+    }
+  }
   const button = (...labels) => `[...document.querySelectorAll('button,a,[role=button]')].find(b => ${JSON.stringify(labels)}.includes((b.getAttribute('aria-label') ?? '').trim()) || ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
   const dialogWith = text => `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(text)}))`
 
@@ -158,13 +182,38 @@ try {
 
   // 2 · A thread with the Token Optimizer bar above the prompt.
   await pause()
-  await js(`${thread}.querySelector('a,button,[role=button]')?.click() ?? ${thread}.click()`)
-  await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000)
+  if (TOKEN) {
+    // A new Claude thread: the question is typed and sent, the wait for the answer is cut.
+    const editor = `(() => { const e = document.querySelector('[data-testid="composer-editor"]'); return e?.isContentEditable ? e : e?.querySelector('[contenteditable="true"]') })()`
+    const sendButton = `document.querySelector('button[aria-label="Submit message"], button[aria-label="Send message"]')`
+    const stopButton = `document.querySelector('button[aria-label="Stop generation"]')`
+    await js(`document.querySelector('button[aria-label="New thread in Launch Check"]')?.click()`)
+    await until('a new thread', () => js(`!!${editor}`), 20_000)
+    await sleep(1200)
+    await record()
+    await sleep(600)
+    await click(editor, 300)
+    await js(`(${editor})?.focus(); true`)
+    await type(QUESTION)
+    await sleep(500)
+    await until('the send button', () => js(`!!${sendButton} && !${sendButton}.disabled`), 10_000)
+    await click(sendButton, 1600)
+    await pause()
+    await until('Claude starting', () => js(`!!${stopButton}`), 30_000).catch(() => null)
+    await until('Claude answering', () => js(`!${stopButton}`), 240_000)
+    const problem = await js(`document.body.innerText.match(/Provider error\\n+([^\\n]+)/)?.[1] ?? null`)
+    if (problem) throw new Error(`Claude: ${problem}`)
+    // The bar reads the usage once the turn is done.
+    await sleep(3500)
+  } else {
+    await js(`${thread}.querySelector('a,button,[role=button]')?.click() ?? ${thread}.click()`)
+    await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000)
+  }
   await until('the Token Optimizer bar', () => js(`!!document.getElementById('to-t3-bar')?.isConnected`), 20_000).catch(() => null)
   await sleep(1200)
   await record()
-  await sleep(1200)
-  await pointAt(`document.getElementById('to-t3-bar')`, 2600)
+  await sleep(1600)
+  await pointAt(`document.getElementById('to-t3-bar')`, 3000)
 
   // 3 · Settings → Extensions: every extension with its switch.
   await click(button('Settings'), 1400)
@@ -197,10 +246,10 @@ try {
   console.log(`${frames.length} frames, ${seconds.reduce((a, b) => a + b, 0).toFixed(1)} s`)
 } catch (error) {
   failed = error
-  console.error(String(error?.stack ?? error))
+  console.error(clean(error?.stack ?? error))
 } finally {
   ws?.close()
-  fs.writeFileSync(path.join(outDir, 'app.log'), log)
+  fs.writeFileSync(path.join(outDir, 'app.log'), clean(log))
   try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
   await sleep(2000)
   if (protocolBefore && reg(PROTOCOL) !== protocolBefore) execFileSync('reg', ['import', protocolBackup], { stdio: 'ignore' })

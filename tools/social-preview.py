@@ -22,9 +22,9 @@ def font(size, bold=False):
     return f
 
 
-gif = Image.open(os.path.join(ROOT, "assets", "banner.gif"))
-frames = [f.convert("RGB") for f in ImageSequence.Iterator(gif)]
-banner = frames[66]  # terminal text complete, no glitch
+anim = Image.open(os.path.join(ROOT, "assets", "banner.webp"))
+frames = [f.convert("RGB") for f in ImageSequence.Iterator(anim)]
+banner = frames[82]  # terminal text complete, no glitch
 banner = banner.resize((W, round(banner.height * W / banner.width)), Image.LANCZOS)
 
 img = Image.new("RGB", (W, H), (0, 0, 0))

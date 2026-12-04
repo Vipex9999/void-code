@@ -1,10 +1,12 @@
 // Records the Computer Use demo for the README: a packaged Void Code on a clean Windows (the workflow
 // "Computer Use demo"), with the demo database and a real Claude Code, signed in with a token from the environment. A Claude
-// thread is asked to write in Notepad; the approval card is ticked off like a user would, and the whole desktop is
-// filmed while Claude works. Twice: once with "Keep the chat in view" off (Void Code steps aside), once on (it
-// shrinks to the edge of the screen).
+// thread is asked to click through folders in File Explorer, open a text file and write in Notepad; the approval
+// cards are ticked off like a user would, and the whole desktop is filmed while Claude works. Twice: once with "Keep
+// the chat in view" off (Void Code steps aside), once on (it shrinks to the edge of the screen). VOID_DEMO_VARIANTS
+// (comma separated ids) picks some of them.
 //   CLAUDE_CODE_OAUTH_TOKEN=... (from `claude setup-token`) node tools/record-computer-use.mjs <exe> <seed statev2.sqlite> <out dir>
-// Writes <out dir>/<variant>.mp4 plus a screenshot and the page text of each run. Needs ffmpeg and claude on PATH.
+// Writes <out dir>/<variant>.mp4 (30 fps), <variant>.json (when what happened, in seconds of the film, for the cut in
+// tools/video) plus a screenshot and the page text of each run. Needs ffmpeg and claude on PATH.
 // Run it only on a machine without a running Void Code: the app's local services (ports 24860-24862) must be its
 // own, and it moves the real mouse.
 import fs from 'node:fs'
@@ -16,18 +18,44 @@ import { DatabaseSync } from 'node:sqlite'
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const MODEL = process.env.VOID_DEMO_MODEL || 'claude-sonnet-5-5'
 const WINDOW = { x: 210, y: 70, width: 1500, height: 920 }
+// The folders Claude clicks through: in the build machine's own Documents, so Explorer shows them as on any PC.
+const DOCUMENTS = path.join(os.homedir(), 'Documents')
+const FILES = {
+  'Weekend trip/ideas.txt': [
+    'Weekend by the sea - ideas',
+    '',
+    '- Friday evening train, back on Sunday',
+    '- Swim in the morning if it is warm enough',
+    '- Rent bikes and ride along the coast',
+    '- Fish restaurant at the harbour on Saturday',
+    '- Evenings get windy, bring something warm',
+    '- Sunglasses broke last time, need new ones',
+    '- Take pictures for Grandma',
+  ],
+  'Weekend trip/train tickets.txt': ['Friday 17:42 platform 4', 'Sunday 16:10 back'],
+  'Recipes/pancakes.txt': [
+    'Pancakes for four',
+    '',
+    '250 g flour, 500 ml milk, 3 eggs, a pinch of salt.',
+    'Butter for the pan. Serve with blueberries and maple syrup.',
+  ],
+  'Recipes/lemon cake.txt': ['Lemon cake', '', '200 g butter, 200 g sugar, 4 eggs, 250 g flour, 2 lemons.'],
+  'Invoices 2026/march.txt': ['Invoice 2026-03', 'Paid.'],
+  'Photos/README.txt': ['Holiday pictures go here.'],
+}
+const ASK = 'Show me on screen, without your own file tools: '
 const VARIANTS = [
   {
-    id: 'chat-hidden',
+    id: 'explorer',
     compact: false,
-    prompt: 'Open Notepad and write a short note: a title and three bullet points on what you can do for me in desktop apps. Do not save it.',
+    prompt: `${ASK}in File Explorer, click your way to Documents > Weekend trip and open ideas.txt. Then turn the ideas into a tidy packing list and write it at the end of that file in Notepad. Do not save it.`,
   },
   {
-    id: 'chat-in-view',
+    id: 'explorer-in-view',
     compact: true,
-    prompt: 'Open Notepad and write a packing list for a weekend by the sea, five items. Do not save it.',
+    prompt: `${ASK}in File Explorer, click your way to Documents > Recipes and open pancakes.txt. Then write a shopping list for it at the end of that file in Notepad. Do not save it.`,
   },
-]
+].filter(v => !process.env.VOID_DEMO_VARIANTS || process.env.VOID_DEMO_VARIANTS.split(',').includes(v.id))
 const TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN
 if (!TOKEN) throw new Error('CLAUDE_CODE_OAUTH_TOKEN is not set')
 // The artifact is public: the token never goes into a file, even if something prints it.
@@ -38,6 +66,10 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-demo-'))
 const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recursive: true }); return d }
 const t3 = dir('t3'), userdata = dir('t3', 'userdata'), workspace = dir('Notes')
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
+for (const [file, lines] of Object.entries(FILES)) {
+  fs.mkdirSync(path.dirname(path.join(DOCUMENTS, file)), { recursive: true })
+  fs.writeFileSync(path.join(DOCUMENTS, file), lines.join('\r\n') + '\r\n')
+}
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'en', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
 // The demo project points at a folder on this machine and starts new threads with Claude.
@@ -92,6 +124,8 @@ public static class VoidDemoWindow {
 Get-Process SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 [VoidDemoWindow]::CloseTitled('System Properties')
 [VoidDemoWindow]::CloseTitled('Performance Options')
+# Explorer windows of an earlier run.
+(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { try { $_.Quit() } catch {} }
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Milliseconds 600
 $p = Get-Process -Id ${child.pid}
@@ -103,8 +137,10 @@ $p = Get-Process -Id ${child.pid}
 // The whole desktop, without the system cursor: the visitor sees the pointer drawn for the person (white, in the
 // app) and Computer Use's own gold cursor for Claude.
 let film = null
+let filmStart = 0
 const startFilm = file => {
-  film = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '20', '-draw_mouse', '0', '-i', 'desktop',
+  filmStart = Date.now()
+  film = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '30', '-draw_mouse', '0', '-i', 'desktop',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', file], { stdio: ['pipe', 'inherit', 'inherit'] })
 }
 const stopFilm = async () => {
@@ -220,13 +256,17 @@ try {
     await sleep(800)
 
     const video = path.join(outDir, `${variant.id}.mp4`)
+    const events = []
+    const mark = what => { events.push({ at: +((Date.now() - filmStart) / 1000).toFixed(2), what }); console.log(`${events.at(-1).at}s ${what}`) }
     startFilm(video)
     await sleep(1800)
+    mark('typing')
     await click(editor, 300)
     await js(`(${editor})?.focus(); true`)
     await type(variant.prompt)
     await sleep(600)
     await until('the send button', () => js(`!!${sendButton} && !${sendButton}.disabled`), 10_000)
+    mark('send')
     await click(sendButton, 400)
 
     // Claude asks for Notepad: one card, ticked off like a person would.
@@ -241,21 +281,40 @@ try {
       working ||= busy
       return false
     }, 180_000)
+    mark('card')
     await sleep(2200)
     await pointAt(allowButton, 1400)
     await ring()
     await sleep(160)
+    mark('allow')
     await js(`${allowButton}?.click()`)
 
-    // Claude works; the film runs until the answer is in and the window is back.
+    // Claude works; the film runs until the answer is in and the window is back. A second app (Explorer, then
+    // Notepad) brings another card: ticked off the same way.
     await until('Claude starting', () => js(`!!${stopButton}`), 20_000).catch(() => null)
-    await until('Claude finishing', () => js(`!${stopButton}`), 360_000)
+    await until('Claude finishing', async () => {
+      if (await js(`!!${allowButton}`)) {
+        mark('card')
+        await sleep(1500)
+        await pointAt(allowButton, 1000).catch(() => null)
+        await ring()
+        await sleep(160)
+        mark('allow')
+        await js(`${allowButton}?.click()`)
+        await sleep(1500)
+        return false
+      }
+      return js(`!${stopButton}`)
+    }, 480_000)
+    mark('done')
     await sleep(4000)
     await stopFilm()
+    fs.writeFileSync(path.join(outDir, `${variant.id}.json`), JSON.stringify({ prompt: variant.prompt, events }, null, 2))
     await shot(variant.id)
     fs.writeFileSync(path.join(outDir, `${variant.id}.txt`), clean(await js('document.body.innerText')))
     console.log(`${variant.id}: ${(fs.statSync(video).size / 1024 / 1024).toFixed(1)} MB`)
     try { execFileSync('taskkill', ['/IM', 'notepad.exe', '/F'], { stdio: 'ignore' }) } catch {}
+    try { powershell(`(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { try { $_.Quit() } catch {} }`) } catch {}
     await sleep(1500)
   }
 } catch (error) {

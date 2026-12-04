@@ -2,7 +2,7 @@
 // void/features/<id>/feature.json with a "readme" block is one feature, so a new extension shows up by itself.
 //
 //   "readme": { "order": 10, "text": "what it does", "points": ["**Lead.** …"],
-//               "media": [{ "src": "assets/x.gif", "alt": "what it shows", "caption": "one line under it" }] }
+//               "media": [{ "src": "assets/x.webp", "alt": "what it shows", "caption": "one line under it" }] }
 //
 //   node tools/readme-features.mjs          rewrites the part of README.md between the feature markers
 //   node tools/readme-features.mjs --check  only checks it (void/tests/readme.test.mjs does the same in the build)

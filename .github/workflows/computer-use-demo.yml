@@ -3,7 +3,7 @@ run-name: Record the Computer Use demo
 
 # Films Computer Use for the README: the latest release on a clean Windows with the demo database, a real Claude Code
 # signed in with a token from `claude setup-token` (secret VOID_DEMO_CLAUDE_OAUTH_TOKEN, set only while recording),
-# writing in Notepad. Twice, with "Keep the chat in view" off and on. The videos come back as
+# clicking through folders in File Explorer and writing in Notepad. Twice, with "Keep the chat in view" off and on. The videos come back as
 # an artifact; nothing of a real installation is on this machine.
 on:
   workflow_dispatch:
@@ -11,6 +11,9 @@ on:
       model:
         description: Claude model of the demo thread
         default: claude-sonnet-5-5
+      variants:
+        description: Only these runs (comma separated, e.g. explorer); empty for all
+        default: ''
 
 permissions:
   contents: read
@@ -64,6 +67,8 @@ jobs:
           $link.TargetPath = "$env:WINDIR\System32\notepad.exe"
           $link.Save()
           Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name HideIcons -Value 1
+          # File names as Claude reads them (ideas.txt, not ideas).
+          Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name HideFileExt -Value 0
           Stop-Process -Name explorer -Force
           Start-Sleep -Seconds 4
           if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
@@ -74,6 +79,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.VOID_DEMO_CLAUDE_OAUTH_TOKEN }}
           VOID_DEMO_MODEL: ${{ inputs.model }}
+          VOID_DEMO_VARIANTS: ${{ inputs.variants }}
         run: node tools/record-computer-use.mjs "app/win/Void Code.exe" fixture/statev2.sqlite demo-out
       - uses: actions/upload-artifact@v7
         if: always()

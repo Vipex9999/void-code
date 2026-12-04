@@ -3,7 +3,8 @@ run-name: Record the README tour
 
 # Records the tour in the README from the latest release, on a clean Windows with the demo database: nothing of a
 # real installation is on it. The frames come back as an artifact; tools/tour-to-gif.mjs turns them into
-# assets/tour.gif.
+# assets/tour.gif. While the secret VOID_DEMO_CLAUDE_OAUTH_TOKEN is set (a token from `claude setup-token`, only for
+# recording), the tour asks a real Claude a question, so the Token Optimizer bar shows real usage.
 on:
   workflow_dispatch:
 
@@ -38,8 +39,15 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/pingdotgg/t3code/$upstream/scripts/fixtures/desktop-launch/statev2.sqlite" -o fixture/statev2.sqlite
           7z x -y -oapp installer/*.exe > /dev/null
           7z x -y -oapp/win 'app/$PLUGINSDIR/app-64.7z' > /dev/null
+      - name: Claude Code
+        shell: pwsh
+        run: |
+          irm https://claude.ai/install.ps1 | iex
+          "$env:USERPROFILE\.local\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: Record
         shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.VOID_DEMO_CLAUDE_OAUTH_TOKEN }}
         run: node tools/record-tour.mjs "app/win/Void Code.exe" fixture/statev2.sqlite tour-out
       - uses: actions/upload-artifact@v7
         if: always()

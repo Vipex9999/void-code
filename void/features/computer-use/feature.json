@@ -28,14 +28,9 @@
     ],
     "media": [
       {
-        "src": "assets/computer-use.gif",
-        "alt": "A Claude thread asks for Notepad, the approval card is ticked off, and Claude writes a note in Notepad while a gold frame shows it is in control",
-        "caption": "A real Claude at work: one approval card, then Notepad. Void Code steps aside while it works."
-      },
-      {
-        "src": "assets/computer-use-chat-in-view.gif",
-        "alt": "The same with \"Keep the chat in view\": Void Code shrinks to a small window at the edge and the chat stays readable",
-        "caption": "With <b>Keep the chat in view</b>, Void Code shrinks to the edge so you can follow the chat."
+        "src": "assets/computer-use.webp",
+        "alt": "A Claude thread asks for Notepad, the approval card is ticked off, a gold frame and a bar show that Void Code is in control while Claude writes in Notepad, then the same with the chat kept in view",
+        "caption": "A real Claude at work: one approval card, then Notepad. Void Code steps aside, or stays at the edge with <b>Keep the chat in view</b>."
       }
     ]
   }

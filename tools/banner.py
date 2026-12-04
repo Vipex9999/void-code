@@ -1,5 +1,6 @@
 """Void Code README-Banner (nach dem Vpex Discord-Banner): 3D-ASCII-Objekt (Raymarching) + Terminal + Glitch, nahtloser Loop.
-Ausgabe: frames/ -> ffmpeg -> vpex_banner.gif (1020x360 = 17:6, Discord-Banner-Format)
+Ausgabe: build/banner-frames/ (1020x360 = 17:6, Discord-Banner-Format), dann das README-Banner:
+  ffmpeg -framerate 25 -i build/banner-frames/f%03d.png -c:v libwebp_anim -q:v 80 -compression_level 6 -loop 0 assets/banner.webp
 """
 import math, os, random
 import numpy as np
@@ -195,10 +196,36 @@ def floor_layer(t):
     fade = np.clip((yy - HOR) / 70, 0, 1)
     return a * fade
 
+# ---------------------------------------------------------------- App-Logo links (void/assets/icons, ohne hellen Rand)
+LX, LY, LS = 100, 80, 200                      # links oben, Kantenlänge
+_icon = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "void", "assets", "icons",
+                                "black-universal-1024.png")).convert("RGBA")
+LOGO = _icon.crop((72, 72, 1024 - 72, 1024 - 72)).resize((LS, LS), Image.LANCZOS)
+_m = Image.new("L", (LS, LS), 0)
+ImageDraw.Draw(_m).rounded_rectangle((0, 0, LS - 1, LS - 1), radius=int(LS * 0.2), fill=255)
+LOGO.putalpha(_m)
+
+def draw_logo(img, t):
+    """Goldener Schein (atmet einmal pro Loop), dünner Goldrand, dann die Kachel."""
+    cx, cy = LX + LS // 2, LY + LS // 2
+    glow = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(glow).ellipse((cx - 150, cy - 150, cx + 150, cy + 150), fill=int(62 + 18 * math.sin(2 * math.pi * t)))
+    glow = np.asarray(glow.filter(ImageFilter.GaussianBlur(45)), np.float32)[..., None] / 255
+    arr = np.asarray(img, np.float32)
+    arr = arr * (1 - glow) + np.array(GOLD, np.float32) * glow
+    img = Image.fromarray(arr.clip(0, 255).astype(np.uint8))
+    edge = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(edge).rounded_rectangle((LX - 2, LY - 2, LX + LS + 1, LY + LS + 1), radius=int(LS * 0.2) + 2,
+                                           outline=GOLD + (150,), width=2)
+    img = Image.alpha_composite(img.convert("RGBA"), edge)
+    img.alpha_composite(LOGO, (LX, LY))
+    return img.convert("RGB")
+
 yy_, xx_ = np.mgrid[0:H, 0:W]
 _obj = np.exp(-(((xx_ - 845) / 150) ** 2 + ((yy_ - 182) / 150) ** 2))
 _term = np.exp(-(((xx_ - 540) / 190) ** 2 + ((yy_ - 160) / 85) ** 2) ** 2)
-RAIN_MASK = np.clip(1 - 0.95 * _obj - 0.8 * _term, 0.05, 1) * 0.75
+_logo = np.exp(-(((xx_ - (LX + LS / 2)) / 150) ** 2 + ((yy_ - (LY + LS / 2)) / 150) ** 2))
+RAIN_MASK = np.clip(1 - 0.95 * _obj - 0.8 * _term - 0.6 * _logo, 0.05, 1) * 0.75
 scan = np.ones((H, 1), np.float32); scan[::2] = 0.94
 vig_x = np.linspace(-1, 1, W)[None, :]; vig_y = np.linspace(-1, 1, H)[:, None]
 vig = np.clip(1.2 - 0.25 * (vig_x**2 + vig_y**2), 0, 1)
@@ -250,6 +277,7 @@ for f in range(N):
     d.text((970, 22), "void code  //  build " + f"{(0x3fa9 + f * 0) :04x}", font=f_small, fill=(175, 175, 175), anchor="ra")
     d.text((405, 270), "> same engine. different void.", font=f_small, fill=(165, 165, 165))
 
+    img = draw_logo(img, t)
     arr = np.asarray(img, np.float32)
 
     # Glitch
