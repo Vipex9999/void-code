@@ -1,9 +1,9 @@
 // Records the Computer Use demo for the README: a packaged Void Code on a clean Windows (the workflow
-// "Computer Use demo"), with the demo database, a real Claude Code and an API key from the environment. A Claude
+// "Computer Use demo"), with the demo database and a real Claude Code, signed in with a token from the environment. A Claude
 // thread is asked to write in Notepad; the approval card is ticked off like a user would, and the whole desktop is
 // filmed while Claude works. Twice: once with "Keep the chat in view" off (Void Code steps aside), once on (it
 // shrinks to the edge of the screen).
-//   ANTHROPIC_API_KEY=... node tools/record-computer-use.mjs <exe> <seed statev2.sqlite> <out dir>
+//   CLAUDE_CODE_OAUTH_TOKEN=... (from `claude setup-token`) node tools/record-computer-use.mjs <exe> <seed statev2.sqlite> <out dir>
 // Writes <out dir>/<variant>.mp4 plus a screenshot and the page text of each run. Needs ffmpeg and claude on PATH.
 // Run it only on a machine without a running Void Code: the app's local services (ports 24860-24862) must be its
 // own, and it moves the real mouse.
@@ -28,10 +28,10 @@ const VARIANTS = [
     prompt: 'Open Notepad and write a packing list for a weekend by the sea, five items. Do not save it.',
   },
 ]
-if (!process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY is not set')
-// The artifact is public: the key never goes into a file, even if something prints it.
-const KEY = process.env.ANTHROPIC_API_KEY
-const clean = text => String(text).split(KEY).join('[api key]')
+const TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN
+if (!TOKEN) throw new Error('CLAUDE_CODE_OAUTH_TOKEN is not set')
+// The artifact is public: the token never goes into a file, even if something prints it.
+const clean = text => String(text).split(TOKEN).join('[token]')
 fs.mkdirSync(outDir, { recursive: true })
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-demo-'))
@@ -50,7 +50,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T
 Object.assign(env, {
   USERPROFILE: home, HOME: home, APPDATA: dir('home', 'AppData', 'Roaming'), LOCALAPPDATA: dir('home', 'AppData', 'Local'),
   T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true',
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, DISABLE_AUTOUPDATER: '1',
+  CLAUDE_CODE_OAUTH_TOKEN: TOKEN, DISABLE_AUTOUPDATER: '1',
 })
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = ''

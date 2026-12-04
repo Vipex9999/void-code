@@ -2,7 +2,8 @@ name: Computer Use demo
 run-name: Record the Computer Use demo
 
 # Films Computer Use for the README: the latest release on a clean Windows with the demo database, a real Claude Code
-# with the demo API key, writing in Notepad. Twice, with "Keep the chat in view" off and on. The videos come back as
+# signed in with a token from `claude setup-token` (secret VOID_DEMO_CLAUDE_OAUTH_TOKEN, set only while recording),
+# writing in Notepad. Twice, with "Keep the chat in view" off and on. The videos come back as
 # an artifact; nothing of a real installation is on this machine.
 on:
   workflow_dispatch:
@@ -66,7 +67,7 @@ jobs:
       - name: Record
         shell: bash
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.VOID_DEMO_ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.VOID_DEMO_CLAUDE_OAUTH_TOKEN }}
           VOID_DEMO_MODEL: ${{ inputs.model }}
         run: node tools/record-computer-use.mjs "app/win/Void Code.exe" fixture/statev2.sqlite demo-out
       - uses: actions/upload-artifact@v7
