@@ -818,7 +818,10 @@ namespace VoidCode.ComputerUse
                 if (!all)
                 {
                     if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
-                    if (Native.GetWindow(hwnd, Native.GW_OWNER) != IntPtr.Zero) return true;
+                    // An owned window goes along with its owner, unless the owner is not on screen (a dialog of a
+                    // hidden program, like Windows' own "Performance Options"): then it counts by itself.
+                    var owner = Native.GetWindow(hwnd, Native.GW_OWNER);
+                    if (owner != IntPtr.Zero && Native.IsWindowVisible(owner) && !Native.IsIconic(owner)) return true;
                     if (Cloaked(hwnd)) return true;
                     if (Text(hwnd).Length == 0) return true;
                 }
