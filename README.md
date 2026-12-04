@@ -16,10 +16,6 @@
 </p>
 
 <p align="center">
-  <img src="assets/features.gif" alt="Void Code's extensions switch on one by one, and more are on the way" width="100%" />
-</p>
-
-<p align="center">
   <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Vipex9999/void-code?style=flat-square&label=release&color=ffc85a&labelColor=111111" alt="Latest release" /></a>
   <a href="https://github.com/pingdotgg/t3code/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FVipex9999%2Fvoid-code%2Fvoid%2Frelease.json&query=%24.upstream&label=based%20on%20T3%20Code&style=flat-square&color=333333&labelColor=111111" alt="Based on T3 Code" /></a>
   <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=daily%20sync&labelColor=111111" alt="Daily sync" /></a>
@@ -37,6 +33,10 @@ or something you could not see. Each one comes as an extension with its own swit
 > the T3 Code team. Want the original? Get it at [t3.codes](https://t3.codes).
 
 ## Features
+
+<p align="center">
+  <img src="assets/features.gif" alt="Void Code's extensions switch on one by one, and more are on the way" width="100%" />
+</p>
 
 <!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
 
