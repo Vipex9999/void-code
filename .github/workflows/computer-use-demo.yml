@@ -58,6 +58,11 @@ jobs:
           Set-ItemProperty 'HKCU:\Control Panel\Colors' -Name Background -Value '16 17 20'
           Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class Wall { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d); }'
           [Wall]::SystemParametersInfo(20, 0, '', 3) | Out-Null
+          # Windows Server has Notepad without a Start menu entry; a desktop Windows has one, and Computer Use finds
+          # apps through the Start menu.
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Notepad.lnk")
+          $link.TargetPath = "$env:WINDIR\System32\notepad.exe"
+          $link.Save()
           Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name HideIcons -Value 1
           Stop-Process -Name explorer -Force
           Start-Sleep -Seconds 4

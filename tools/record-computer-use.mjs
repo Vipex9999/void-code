@@ -215,11 +215,16 @@ try {
     await click(sendButton, 400)
 
     // Claude asks for Notepad: one card, ticked off like a person would.
+    let working = false
     await until('the approval card', async () => {
-      // A failing provider (key, credit) ends the run at once instead of after the wait.
+      // A failing provider (key, credit), or Claude answering without asking for an app, ends the run at once.
       const problem = await js(`document.body.innerText.match(/Provider error\\n+([^\\n]+)/)?.[1] ?? null`)
       if (problem) throw new Error(`Claude: ${problem}`)
-      return js(`!!${allowButton}`)
+      if (await js(`!!${allowButton}`)) return true
+      const busy = await js(`!!${stopButton}`)
+      if (working && !busy) throw new Error('Claude: finished without asking for an app (see failure-desktop.png)')
+      working ||= busy
+      return false
     }, 180_000)
     await sleep(2200)
     await pointAt(allowButton, 1400)
