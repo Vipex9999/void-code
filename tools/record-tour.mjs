@@ -55,34 +55,33 @@ try {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
   let id = 0
   const waiting = new Map()
-  ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.result) }
-  const cdp = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })) })
-  const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value
-
-  // ---- recording: screenshots as fast as they come, each shown until the next one
+  // ---- recording: Chromium's screencast sends a frame whenever the page changes; each stays until the next
   const frames = []
   let recording = false
-  let loop = null
-  const record = () => {
-    if (recording) return
-    recording = true
-    loop = (async () => {
-      while (recording) {
-        const shot = await cdp('Page.captureScreenshot', { format: 'jpeg', quality: 92 })
-        if (shot?.data) {
-          const file = `${String(frames.length).padStart(4, '0')}.jpg`
-          fs.writeFileSync(path.join(frameDir, file), Buffer.from(shot.data, 'base64'))
-          frames.push({ file, at: Date.now() })
-        }
-        await sleep(40)
+  ws.onmessage = m => {
+    const d = JSON.parse(m.data)
+    if (d.method === 'Page.screencastFrame') {
+      if (recording) {
+        const file = `${String(frames.length).padStart(4, '0')}.jpg`
+        fs.writeFileSync(path.join(frameDir, file), Buffer.from(d.params.data, 'base64'))
+        frames.push({ file, at: Date.now() })
       }
-    })()
+      ws.send(JSON.stringify({ id: ++id, method: 'Page.screencastFrameAck', params: { sessionId: d.params.sessionId } }))
+      return
+    }
+    waiting.get(d.id)?.(d.result)
   }
+  const cdp = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })) })
+  const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value
+  const record = async () => {
+    recording = true
+    await cdp('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: WIDTH, maxHeight: HEIGHT, everyNthFrame: 1 })
+  }
+  // The cut: what was on screen until now stays, the waiting after it is left out.
   const pause = async () => {
+    await cdp('Page.stopScreencast')
     recording = false
-    await loop
-    // The cut: the last frame before the pause is shown only briefly.
-    if (frames.length) frames.at(-1).cut = true
+    if (frames.length) frames.at(-1).end = Date.now()
   }
 
   // ---- a visible pointer, so the viewer sees what is clicked
@@ -117,9 +116,15 @@ try {
   const dialogWith = text => `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(text)}))`
 
   await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
-  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })
   const thread = `[...document.querySelectorAll('li[data-thread-item]')].find(e => e.textContent.includes('Release launch check'))`
   await until('finding the seeded thread', () => js(`!!${thread}`))
+  // Dark, as most people run it: the app's own appearance choice, stored in this throwaway profile only.
+  await js(`localStorage.setItem('t3code:theme', 'dark'); localStorage.setItem('t3code:theme-appearance-mode', 'dark'); true`)
+  await cdp('Page.reload')
+  await sleep(1500)
+  await until('finding the seeded thread again', () => js(`!!${thread}`))
+  // A missing agent CLI on this build machine shows a provider error; it is not part of the tour.
+  await js(`window.__voidTourDismiss ??= setInterval(() => [...document.querySelectorAll('button')].find(b => /^Dismiss .+ provider (error|warning|disabled)$/.test(b.getAttribute('aria-label') ?? ''))?.click(), 200); true`)
 
   // Token Optimizer is set up off camera: that part is installing, not something to watch.
   const setUp = async (id, ms) => {
@@ -132,26 +137,21 @@ try {
   }
   console.log(`Token Optimizer on: ${await setUp('token-optimizer', 240_000)}`)
 
-  // A missing agent CLI on this machine shows a provider error; it is not part of the tour.
-  const dismissError = `[...document.querySelectorAll('button')].find(b => /^Dismiss .+ provider (error|warning|disabled)$/.test(b.getAttribute('aria-label') ?? ''))`
-
   // 1 · New in Void Code, once after the update.
   const newDialog = dialogWith('New in Void Code')
   await until('waiting for "New in Void Code"', () => js(`!!${newDialog}`), 45_000)
   await sleep(1500)
-  record()
+  await record()
   await sleep(3800)
   await click(`${newDialog} && [...${newDialog}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Got it')`, 900)
 
   // 2 · A thread with the Token Optimizer bar above the prompt.
   await pause()
-  await js(`${dismissError}?.click()`)
   await js(`${thread}.querySelector('a,button,[role=button]')?.click() ?? ${thread}.click()`)
   await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000)
   await until('the Token Optimizer bar', () => js(`!!document.getElementById('to-t3-bar')?.isConnected`), 20_000).catch(() => null)
-  await js(`${dismissError}?.click()`)
   await sleep(1200)
-  record()
+  await record()
   await sleep(1200)
   await pointAt(`document.getElementById('to-t3-bar')`, 2600)
 
@@ -168,25 +168,22 @@ try {
   await click(`${wizard} && [...${wizard}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Set up everything')`, 1500)
   await pause()
   const ready = await until('setting up Computer Use', () => js(`${wizard}?.innerText.includes('Everything is in place')`), 240_000).catch(() => false)
-  record()
+  await record()
   await sleep(2200)
   if (ready) {
     await click(`${wizard} && [...${wizard}.querySelectorAll('button')].find(b => ['Turn on', 'Activate'].includes(b.textContent.trim()))`, 2600)
   }
-  await sleep(1200)
+  await sleep(2500)
   await pause()
   console.log(`Computer Use ready: ${ready}`)
 
-  // ---- the cut list for ffmpeg: each frame until the next one, a pause ends after 0.3 s
+  // ---- the cut list for ffmpeg: each frame until the next one, or until the pause after it
+  const seconds = frames.map((frame, i) => Math.max(0.02, ((frame.end ?? frames[i + 1]?.at ?? frame.at + 300) - frame.at) / 1000))
   const lines = ['ffconcat version 1.0']
-  frames.forEach((frame, i) => {
-    const next = frames[i + 1]
-    const seconds = frame.cut || !next ? 0.3 : Math.max(0.03, (next.at - frame.at) / 1000)
-    lines.push(`file 'frames/${frame.file}'`, `duration ${seconds.toFixed(3)}`)
-  })
+  frames.forEach((frame, i) => lines.push(`file 'frames/${frame.file}'`, `duration ${seconds[i].toFixed(3)}`))
   lines.push(`file 'frames/${frames.at(-1).file}'`)
   fs.writeFileSync(path.join(outDir, 'frames.ffconcat'), `${lines.join('\n')}\n`)
-  console.log(`${frames.length} frames, ${(frames.reduce((s, f, i) => s + (f.cut || !frames[i + 1] ? 0.3 : (frames[i + 1].at - f.at) / 1000), 0)).toFixed(1)} s`)
+  console.log(`${frames.length} frames, ${seconds.reduce((a, b) => a + b, 0).toFixed(1)} s`)
 } catch (error) {
   failed = error
   console.error(String(error?.stack ?? error))
