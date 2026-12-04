@@ -29,6 +29,6 @@ test('the README lists exactly these features', () => {
 
 test('the README shows the tour of the app', () => {
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
-  assert.match(readme, /<img src="assets\/tour\.gif"/)
-  assert.ok(fs.statSync(path.join(ROOT, 'assets/tour.gif')).size > 100_000, 'assets/tour.gif: record it with the README tour workflow')
+  assert.match(readme, /<img src="assets\/tour\.webp"/)
+  assert.ok(fs.statSync(path.join(ROOT, 'assets/tour.webp')).size > 100_000, 'assets/tour.webp: record it with the README tour workflow, cut it in tools/video')
 })

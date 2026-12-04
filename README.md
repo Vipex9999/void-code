@@ -35,7 +35,7 @@ or something you could not see. Each one comes as an extension with its own swit
 ## Features
 
 <p align="center">
-  <img src="assets/tour.gif" alt="A short tour of Void Code: what is new after an update, a thread with the Token Optimizer bar, the extensions in Settings and the guided setup of Computer Use" width="100%" />
+  <img src="assets/tour.webp" alt="A short tour of Void Code: what is new after an update, a Claude thread with the Token Optimizer bar, the extensions in Settings and the guided setup of Computer Use" width="100%" />
 </p>
 
 <!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
@@ -173,10 +173,10 @@ A `readme` block in `feature.json` puts the extension into this README:
 
 Then run `node tools/readme-features.mjs`; the build checks that the list is up to date. The tour at the top of
 Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with the demo
-database, and `node tools/tour-to-gif.mjs` turns its frames into `assets/tour.gif`. A new extension shows up in it
-by itself, on the Extensions page. `media` (optional) shows a GIF or animated WebP of the extension at work under
-its points. Computer Use's is filmed by the workflow **Computer Use demo** with a real Claude and cut in
-[`tools/video`](tools/video) (Remotion): a list of scenes with times, camera moves and labels, rendered at 60 fps.
+database. A new extension shows up in it by itself, on the Extensions page. `media` (optional) shows a GIF or
+animated WebP of the extension at work under its points; Computer Use's is filmed by the workflow **Computer Use
+demo** with a real Claude. Both videos are cut in [`tools/video`](tools/video) (Remotion): a list of scenes with
+times, camera moves and labels, rendered at 60 fps (`node render.mjs Tour <artifact> ../../assets/tour.webp`).
 
 ## License
 

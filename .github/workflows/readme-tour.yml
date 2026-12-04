@@ -2,9 +2,9 @@ name: README tour
 run-name: Record the README tour
 
 # Records the tour in the README from the latest release, on a clean Windows with the demo database: nothing of a
-# real installation is on it. The frames come back as an artifact; tools/tour-to-gif.mjs turns them into
-# assets/tour.gif. While the secret VOID_DEMO_CLAUDE_OAUTH_TOKEN is set (a token from `claude setup-token`, only for
-# recording), the tour asks a real Claude a question, so the Token Optimizer bar shows real usage.
+# real installation is on it. The frames come back as an artifact; tools/video cuts them into assets/tour.webp.
+# While the secret VOID_DEMO_CLAUDE_OAUTH_TOKEN is set (a token from `claude setup-token`, only for recording), the
+# tour asks a real Claude a question, so the Token Optimizer bar shows real usage.
 on:
   workflow_dispatch:
 

@@ -5,8 +5,8 @@
 //   [CLAUDE_CODE_OAUTH_TOKEN=...] node tools/record-tour.mjs <exe> <seed statev2.sqlite> <out dir>
 // With a token (from `claude setup-token`; needs claude on PATH) the thread part asks a real Claude a question, so the
 // Token Optimizer bar shows real usage; without, it opens the seeded thread.
-// Writes <out dir>/frames/*.jpg and <out dir>/frames.ffconcat (durations included); tools/tour-to-gif.mjs makes
-// assets/tour.gif from them. Run it on a machine without a running Void Code: the app's local services
+// Writes <out dir>/frames/*.jpg and <out dir>/frames.ffconcat (durations included); tools/video cuts
+// assets/tour.webp from them. Run it on a machine without a running Void Code: the app's local services
 // (ports 24860-24862) must be its own.
 import fs from 'node:fs'
 import os from 'node:os'

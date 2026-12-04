@@ -7,7 +7,7 @@ import { loadFont } from '@remotion/google-fonts/Inter'
 export const FPS = 60
 const FADE = 24 // frames of the fade around title and outro
 const SLIDE = 32 // frames of the slide between two clips
-const SOURCE = { width: 1920, height: 1080 } // the recordings: a full HD desktop
+const SOURCE = { width: 1920, height: 1080 } // the desktop recordings; a scene's size says otherwise (the tour: 1280×800)
 const GOLD = '#ffc85a'
 const { fontFamily } = loadFont('normal', { weights: ['400', '500', '600', '700'], subsets: ['latin'] })
 
@@ -117,7 +117,7 @@ const Speed = ({ rate }) => {
 
 /**
  * A piece of a recording with a camera: keyframes { at, x, y, w } – at is a second of the recording, x/y the centre and
- * w the visible width in pixels of its 1920×1080 desktop; between them the camera glides. Without keyframes the whole
+ * w the visible width in pixels of the recording (size, 1920×1080 unless given); between them the camera glides. Without keyframes the whole
  * desktop shows. marks { at, x, y } pulse a gold ring on a spot (a click) for a moment; tags { from, to, x, y, dx, dy,
  * text } pin a label to a spot, dx/dy screen pixels away; glow { from, to } lights the edge of the picture in gold.
  */
@@ -158,20 +158,23 @@ const ClipScene = ({ scene }) => {
   const { width, height } = useVideoConfig()
   const boxW = width - 2 * PAD
   const boxH = height - 2 * PAD
-  const keys = scene.camera?.length ? scene.camera : [{ at: 0, x: SOURCE.width / 2, y: SOURCE.height / 2, w: SOURCE.width }]
+  const size = scene.size ?? SOURCE
+  // Without a camera: the middle of the recording, as wide as the box allows.
+  const keys = scene.camera?.length ? scene.camera : [{ at: 0, x: size.width / 2, y: size.height / 2, w: size.width }]
   const t = scene.from + (frame / FPS) * (scene.rate ?? 1)
   const ease = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.inOut(Easing.cubic) }
   const pick = key => (keys.length === 1 ? keys[0][key] : interpolate(t, keys.map(k => k.at), keys.map(k => k[key]), ease))
-  const w = Math.min(SOURCE.width, pick('w'))
+  // Never smaller than the box: a recording taller than 16:9 fits by its height.
+  const w = Math.min(pick('w'), size.width, (size.height * boxW) / boxH)
   const k = boxW / w
   const h = boxH / k
-  // Keep the view on the desktop.
-  const x = Math.min(SOURCE.width - w / 2, Math.max(w / 2, pick('x')))
-  const y = Math.min(SOURCE.height - h / 2, Math.max(h / 2, pick('y')))
+  // Keep the view on the recording.
+  const x = Math.min(size.width - w / 2, Math.max(w / 2, pick('x')))
+  const y = Math.min(size.height - h / 2, Math.max(h / 2, pick('y')))
   return (
     <Backdrop>
       <div style={{ position: 'absolute', left: PAD, top: PAD, width: boxW, height: boxH, borderRadius: 14, overflow: 'hidden', background: '#000', boxShadow: '0 30px 80px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.08)' }}>
-        <div style={{ position: 'absolute', left: boxW / 2 - x * k, top: boxH / 2 - y * k, width: SOURCE.width * k, height: SOURCE.height * k }}>
+        <div style={{ position: 'absolute', left: boxW / 2 - x * k, top: boxH / 2 - y * k, width: size.width * k, height: size.height * k }}>
           <OffthreadVideo
             src={staticFile(scene.src)}
             muted
