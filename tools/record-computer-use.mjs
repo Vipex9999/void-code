@@ -65,10 +65,13 @@ const until = async (what, fn, ms = 60_000) => {
   throw new Error(`timeout while ${what}`)
 }
 const host = (p, body) => fetch(`http://127.0.0.1:24860${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json())
-const powershell = script => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8' })
+const powershell = script => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`$ProgressPreference = 'SilentlyContinue'
+${script}`, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 
-// The window where a person would have it, in front.
+// The window where a person would have it, in front, and nothing else open on the desktop.
 const placeWindow = () => powershell(`
+(New-Object -ComObject Shell.Application).MinimizeAll()
+Start-Sleep -Milliseconds 600
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
 public static class VoidDemoWindow {
@@ -153,7 +156,7 @@ try {
     }
   }
   const editor = `(() => { const e = document.querySelector('[data-testid="composer-editor"]'); return e?.isContentEditable ? e : e?.querySelector('[contenteditable="true"]') })()`
-  const sendButton = `document.querySelector('button[aria-label="Send message"]')`
+  const sendButton = `document.querySelector('button[aria-label="Submit message"], button[aria-label="Send message"]')`
   const stopButton = `document.querySelector('button[aria-label="Stop generation"]')`
   const allowButton = `[...document.querySelectorAll('[aria-label^="Void Code wants"] button')].find(b => b.textContent.trim().startsWith('Allow'))`
 
@@ -233,7 +236,7 @@ try {
   failed = error
   console.error(clean(error?.stack ?? error))
   await stopFilm().catch(() => {})
-  try { execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'gdigrab', '-frames:v', '1', '-i', 'desktop', path.join(outDir, 'failure-desktop.png')]) } catch {}
+  try { execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'gdigrab', '-i', 'desktop', '-frames:v', '1', path.join(outDir, 'failure-desktop.png')]) } catch {}
 } finally {
   ws?.close()
   fs.writeFileSync(path.join(outDir, 'app.log'), clean(log))

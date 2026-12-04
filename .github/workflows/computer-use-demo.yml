@@ -57,6 +57,10 @@ jobs:
           Set-ItemProperty 'HKCU:\Control Panel\Colors' -Name Background -Value '16 17 20'
           Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class Wall { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d); }'
           [Wall]::SystemParametersInfo(20, 0, '', 3) | Out-Null
+          Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name HideIcons -Value 1
+          Stop-Process -Name explorer -Force
+          Start-Sleep -Seconds 4
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
       - name: Record
