@@ -85,7 +85,8 @@ try {
   check('earlier app runs on the data', true, before)
   if (fromVoid) check('the feature is there before the update', await until('bar', () => fetch('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } }).then(r => r.ok), 30_000).catch(() => false))
   app.close()
-  execFileSync('taskkill', ['/IM', path.basename(exe), '/F', '/T'], { stdio: 'ignore' })
+  // Closing may already have ended it; "not found" is fine here.
+  try { execFileSync('taskkill', ['/IM', path.basename(exe), '/F', '/T'], { stdio: 'ignore' }) } catch {}
   await wait(4000)
 
   // The switch exactly as documented: another source, no publisher name. Here the source is this machine.
