@@ -1,0 +1,49 @@
+name: README tour
+run-name: Record the README tour
+
+# Records the tour in the README from the latest release, on a clean Windows with the demo database: nothing of a
+# real installation is on it. The frames come back as an artifact; tools/tour-to-gif.mjs turns them into
+# assets/tour.gif.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: void-readme-tour
+  cancel-in-progress: true
+
+jobs:
+  record:
+    name: Record
+    if: github.repository == 'Vipex9999/void-code'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: Latest release and the demo database of its T3 Code
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download -R "$GITHUB_REPOSITORY" -p 'Void-Code-*-x64.exe' -D installer
+          upstream="$(jq -r .upstream release.json)"
+          mkdir fixture
+          curl -fsSL "https://raw.githubusercontent.com/pingdotgg/t3code/$upstream/scripts/fixtures/desktop-launch/statev2.sqlite" -o fixture/statev2.sqlite
+          7z x -y -oapp installer/*.exe > /dev/null
+          7z x -y -oapp/win 'app/$PLUGINSDIR/app-64.7z' > /dev/null
+      - name: Record
+        shell: bash
+        run: node tools/record-tour.mjs "app/win/Void Code.exe" fixture/statev2.sqlite tour-out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tour
+          path: tour-out
+          retention-days: 7

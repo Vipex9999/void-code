@@ -1,0 +1,201 @@
+// Records the README tour: a packaged Void Code, started like the smoke test against throwaway folders and the
+// seeded demo database (nothing of a real installation), in dark mode, walking through what Void Code adds:
+// "New in Void Code", a thread with the Token Optimizer bar, Settings → Extensions and the guided setup of
+// Computer Use. Every extension shows up by itself, because the tour uses the app's own pages.
+//   node tools/record-tour.mjs <exe> <seed statev2.sqlite> <out dir>
+// Writes <out dir>/frames/*.jpg and <out dir>/frames.ffconcat (durations included); tools/tour-to-gif.mjs makes
+// assets/tour.gif from them. Run it on a machine without a running Void Code: the app's local services
+// (ports 24860-24862) must be its own.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn, execFileSync } from 'node:child_process'
+
+const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
+const WIDTH = 1280
+const HEIGHT = 800
+const frameDir = path.join(outDir, 'frames')
+fs.rmSync(frameDir, { recursive: true, force: true })
+fs.mkdirSync(frameDir, { recursive: true })
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-tour-'))
+const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recursive: true }); return d }
+const home = dir('home'), t3 = dir('t3'), userdata = dir('t3', 'userdata')
+fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
+fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
+fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'en', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
+
+const reg = key => { try { return execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
+const PROTOCOL = 'HKCU\\Software\\Classes\\t3code'
+const protocolBefore = reg(PROTOCOL)
+const protocolBackup = path.join(root, 't3code-protocol.reg')
+if (protocolBefore) execFileSync('reg', ['export', PROTOCOL, protocolBackup, '/y'], { stdio: 'ignore' })
+
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
+Object.assign(env, { USERPROFILE: home, HOME: home, APPDATA: dir('home', 'AppData', 'Roaming'), LOCALAPPDATA: dir('home', 'AppData', 'Local'), T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true' })
+const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+let log = ''
+for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const until = async (what, fn, ms = 60_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(400)) {
+    const v = await Promise.resolve().then(fn).catch(() => null)
+    if (v) return v
+    if (child.exitCode !== null) throw new Error(`the app exited (${child.exitCode}) while ${what}`)
+  }
+  throw new Error(`timeout while ${what}`)
+}
+const host = (p, body) => fetch(`http://127.0.0.1:24860${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json())
+
+let ws
+let failed = null
+try {
+  const port = await until('waiting for DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1])
+  const page = await until('waiting for the window', async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page' && !t.url.startsWith('devtools')))
+  ws = new WebSocket(page.webSocketDebuggerUrl)
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
+  let id = 0
+  const waiting = new Map()
+  ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.result) }
+  const cdp = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })) })
+  const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value
+
+  // ---- recording: screenshots as fast as they come, each shown until the next one
+  const frames = []
+  let recording = false
+  let loop = null
+  const record = () => {
+    if (recording) return
+    recording = true
+    loop = (async () => {
+      while (recording) {
+        const shot = await cdp('Page.captureScreenshot', { format: 'jpeg', quality: 92 })
+        if (shot?.data) {
+          const file = `${String(frames.length).padStart(4, '0')}.jpg`
+          fs.writeFileSync(path.join(frameDir, file), Buffer.from(shot.data, 'base64'))
+          frames.push({ file, at: Date.now() })
+        }
+        await sleep(40)
+      }
+    })()
+  }
+  const pause = async () => {
+    recording = false
+    await loop
+    // The cut: the last frame before the pause is shown only briefly.
+    if (frames.length) frames.at(-1).cut = true
+  }
+
+  // ---- a visible pointer, so the viewer sees what is clicked
+  const POINTER = `(() => {
+    if (document.getElementById('void-tour-pointer')) return true
+    const p = document.createElement('div')
+    p.id = 'void-tour-pointer'
+    p.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 3l14 9.5-6.2 1.3L9.6 20z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>'
+    Object.assign(p.style, { position: 'fixed', left: '${WIDTH - 160}px', top: '${HEIGHT - 140}px', zIndex: 2147483647, pointerEvents: 'none', transition: 'left .75s cubic-bezier(.45,0,.2,1), top .75s cubic-bezier(.45,0,.2,1)' })
+    const ring = document.createElement('div')
+    ring.id = 'void-tour-ring'
+    Object.assign(ring.style, { position: 'absolute', left: '-11px', top: '-11px', width: '26px', height: '26px', borderRadius: '50%', border: '2px solid #ffc85a', opacity: '0', transform: 'scale(.4)', transition: 'opacity .35s, transform .35s' })
+    p.appendChild(ring)
+    document.documentElement.appendChild(p)
+    return true
+  })()`
+  const find = finder => `(${finder})`
+  const pointAt = async (finder, ms = 900) => {
+    await js(POINTER)
+    const ok = await js(`(() => { const el = ${find(finder)}; if (!el) return false; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); const p = document.getElementById('void-tour-pointer'); p.style.left = (r.left + Math.min(r.width / 2, 40)) + 'px'; p.style.top = (r.top + r.height / 2) + 'px'; return true })()`)
+    if (!ok) throw new Error(`nothing to point at: ${finder.slice(0, 120)}`)
+    await sleep(ms)
+  }
+  const click = async (finder, hold = 700) => {
+    await pointAt(finder)
+    await js(`(() => { const r = document.getElementById('void-tour-ring'); r.style.opacity = '1'; r.style.transform = 'scale(1)'; setTimeout(() => { r.style.opacity = '0'; r.style.transform = 'scale(.4)' }, 380) })()`)
+    await sleep(160)
+    await js(`${find(finder)}?.click()`)
+    await sleep(hold)
+  }
+  const button = (...labels) => `[...document.querySelectorAll('button,a,[role=button]')].find(b => ${JSON.stringify(labels)}.includes((b.getAttribute('aria-label') ?? '').trim()) || ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
+  const dialogWith = text => `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(text)}))`
+
+  await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })
+  const thread = `[...document.querySelectorAll('li[data-thread-item]')].find(e => e.textContent.includes('Release launch check'))`
+  await until('finding the seeded thread', () => js(`!!${thread}`))
+
+  // Token Optimizer is set up off camera: that part is installing, not something to watch.
+  const setUp = async (id, ms) => {
+    await host(`/v1/extensions/${id}/actions/setup`, null).catch(() => null)
+    await until(`setting up ${id}`, async () => {
+      const view = (await host(`/v1/extensions/${id}`))?.extension
+      return view?.operation?.phase && view.operation.phase !== 'running' ? view : null
+    }, ms).catch(() => null)
+    return (await host(`/v1/extensions/${id}/enabled`, { enabled: true }).catch(() => ({}))).extension?.enabled
+  }
+  console.log(`Token Optimizer on: ${await setUp('token-optimizer', 240_000)}`)
+
+  // A missing agent CLI on this machine shows a provider error; it is not part of the tour.
+  const dismissError = `[...document.querySelectorAll('button')].find(b => /^Dismiss .+ provider (error|warning|disabled)$/.test(b.getAttribute('aria-label') ?? ''))`
+
+  // 1 · New in Void Code, once after the update.
+  const newDialog = dialogWith('New in Void Code')
+  await until('waiting for "New in Void Code"', () => js(`!!${newDialog}`), 45_000)
+  await sleep(1500)
+  record()
+  await sleep(3800)
+  await click(`${newDialog} && [...${newDialog}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Got it')`, 900)
+
+  // 2 · A thread with the Token Optimizer bar above the prompt.
+  await pause()
+  await js(`${dismissError}?.click()`)
+  await js(`${thread}.querySelector('a,button,[role=button]')?.click() ?? ${thread}.click()`)
+  await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000)
+  await until('the Token Optimizer bar', () => js(`!!document.getElementById('to-t3-bar')?.isConnected`), 20_000).catch(() => null)
+  await js(`${dismissError}?.click()`)
+  await sleep(1200)
+  record()
+  await sleep(1200)
+  await pointAt(`document.getElementById('to-t3-bar')`, 2600)
+
+  // 3 · Settings → Extensions: every extension with its switch.
+  await click(button('Settings'), 1400)
+  await click(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === 'Extensions')`, 2200)
+  await click(`[...document.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim() === 'Computer Use')`, 2400)
+
+  // 4 · The guided setup of Computer Use; the engine build itself is cut.
+  // The "Set up" button in Computer Use's row: the nearest container naming Computer Use and no other extension.
+  await click(`[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Set up').find(b => { let e = b; for (let i = 0; i < 8 && e; i++) { e = e.parentElement; if (e?.innerText?.includes('Computer Use')) return !e.innerText.includes('Token Optimizer') } return false })`, 2200)
+  // Settings is a dialog too; the setup is the topmost one about Computer Use.
+  const wizard = `[...document.querySelectorAll('[role=dialog]')].filter(d => d.innerText.includes('Computer Use')).at(-1)`
+  await click(`${wizard} && [...${wizard}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Set up everything')`, 1500)
+  await pause()
+  const ready = await until('setting up Computer Use', () => js(`${wizard}?.innerText.includes('Everything is in place')`), 240_000).catch(() => false)
+  record()
+  await sleep(2200)
+  if (ready) {
+    await click(`${wizard} && [...${wizard}.querySelectorAll('button')].find(b => ['Turn on', 'Activate'].includes(b.textContent.trim()))`, 2600)
+  }
+  await sleep(1200)
+  await pause()
+  console.log(`Computer Use ready: ${ready}`)
+
+  // ---- the cut list for ffmpeg: each frame until the next one, a pause ends after 0.3 s
+  const lines = ['ffconcat version 1.0']
+  frames.forEach((frame, i) => {
+    const next = frames[i + 1]
+    const seconds = frame.cut || !next ? 0.3 : Math.max(0.03, (next.at - frame.at) / 1000)
+    lines.push(`file 'frames/${frame.file}'`, `duration ${seconds.toFixed(3)}`)
+  })
+  lines.push(`file 'frames/${frames.at(-1).file}'`)
+  fs.writeFileSync(path.join(outDir, 'frames.ffconcat'), `${lines.join('\n')}\n`)
+  console.log(`${frames.length} frames, ${(frames.reduce((s, f, i) => s + (f.cut || !frames[i + 1] ? 0.3 : (frames[i + 1].at - f.at) / 1000), 0)).toFixed(1)} s`)
+} catch (error) {
+  failed = error
+  console.error(String(error?.stack ?? error))
+} finally {
+  ws?.close()
+  fs.writeFileSync(path.join(outDir, 'app.log'), log)
+  try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
+  await sleep(2000)
+  if (protocolBefore && reg(PROTOCOL) !== protocolBefore) execFileSync('reg', ['import', protocolBackup], { stdio: 'ignore' })
+  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 1000 }) } catch {}
+}
+process.exitCode = failed ? 1 : 0
