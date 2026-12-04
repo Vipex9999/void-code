@@ -79,7 +79,7 @@ from `127.0.0.1:<port>`, `build` runs once on the copy that goes into the app.
 
 ## `$ cat LICENSE`
 
-Void Code's own code and T3 Code's source are [MIT](LICENSE). `void/features/token-optimizer` (including its copy of the
+Void Code's own code (© 2026 VpexZ) and T3 Code's source (© 2026 T3 Tools Inc.) are [MIT](LICENSE). `void/features/token-optimizer` (including its copy of the
 plugin in `plugin/`) is a modified work based on Token Optimizer by Alex Greenshpun under the
 [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE).
 "T3 Code" and "T3 Connect" are marks of T3 Tools, Inc. and are used here only to say what this project is based on.
