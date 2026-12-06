@@ -62,6 +62,18 @@ edit('apps/web/src/session-logic.ts',
     'if (item.type === "checkpoint") continue;\n    if (item.type === "system_notice" && item.mcpSignIn?.server.startsWith("plugin:")) continue;'])
 edits.push([path.join(ROOT, 'apps/web/src/void-plugin-notices.test.ts'), fs.readFileSync(path.join(HERE, 'tests/plugin-notices.test.ts'), 'utf8')])
 
+// On Windows T3 Code sends "Thread completed" as a reminder that stays on screen until it is clicked away, over
+// full-screen games and through Do Not Disturb (pingdotgg/t3code#26341). Void Code lets it fade like any other toast
+// and it waits in the Notification Center. T3 kept it open because Windows may drop a click from there; the sidebar
+// still shows which thread finished.
+const notifier = 'apps/web/src/components/ThreadNotificationCoordinator.tsx'
+const keepOpen = 'requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),'
+if (!fs.readFileSync(path.join(ROOT, notifier), 'utf8').includes('requireInteraction')) {
+  console.log('T3 Code no longer keeps completion notifications open; the notification edit can go.')
+} else {
+  edit(notifier, [keepOpen, 'requireInteraction: false,'])
+}
+
 // Settings → Extensions: our own page (void/web), one entry in the settings sidebar under Labs' group, and one
 // search entry that also finds each extension by name. The page talks to void/extensions/host.mjs.
 const extensionNames = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })

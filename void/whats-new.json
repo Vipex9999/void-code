@@ -10,6 +10,16 @@
         "de": "Fenster eines Programms, dessen Hauptfenster nicht zu sehen ist, etwa ein liegengebliebener Einstellungsdialog, wurden während der Arbeit des Agenten nicht ausgeblendet. Jetzt schon, wie jede andere App, die du nicht freigegeben hast."
       },
       "extension": "computer-use"
+    },
+    {
+      "title": {
+        "en": "Notifications fade on their own",
+        "de": "Benachrichtigungen verschwinden von selbst"
+      },
+      "text": {
+        "en": "On Windows, \"Thread completed\" stayed on screen until you clicked it away, even over games. Now it fades after a few seconds like any other notification and waits in the Notification Center.",
+        "de": "Unter Windows blieb „Thread abgeschlossen“ stehen, bis man es wegklickte, sogar über Spielen. Jetzt verschwindet die Meldung nach ein paar Sekunden wie jede andere und wartet in der Mitteilungszentrale."
+      }
     }
   ],
   "released": [
