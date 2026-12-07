@@ -22,6 +22,11 @@ const ours = new Set(['Extensions', 'plugins add-ons features'])
 for (const file of files(path.join(HERE, 'web')).filter(f => !/\.test\.tsx?$/.test(f))) {
   const source = fs.readFileSync(file, 'utf8')
   for (const m of source.matchAll(/\b(?:gt|msg)\(\s*"((?:[^"\\]|\\.)*)"/g)) ours.add(JSON.parse(`"${m[1]}"`))
+  // Since T3 Code 0.1.14 (gt 3): gt`Turn ${{ name: extension.name }} on`, optionally gt({ context: "…" })`…`.
+  // Written as "Turn {name} on" here, the way void/i18n/de.json has it.
+  for (const m of source.matchAll(/\b(?:gt|msg)(?:\(\s*\{\s*context:\s*"(?:[^"\\]|\\.)*"\s*\}\s*\))?`((?:[^`\\]|\\.)*)`/g)) {
+    ours.add(m[1].replace(/\$\{\{\s*(\w+)(?:\s*:[^}]*)?\s*\}\}/g, '{$1}').replace(/\\(.)/g, '$1'))
+  }
   for (const m of source.matchAll(/<T>([^<{]+)<\/T>/g)) ours.add(m[1].trim())
 }
 const names = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })
@@ -36,15 +41,22 @@ const placeholders = s => [...String(s).matchAll(/\{(\w+)/g)].map(m => m[1]).sor
 const problems = []
 let added = 0
 const found = new Set()
-for (const [key, text] of Object.entries(en)) {
-  if (typeof text !== 'string' || !ours.has(text)) continue
+// gt 3 stores a text with values as parts: [["name"], " is on."] is "{name} is on.".
+const flat = v => typeof v === 'string' ? v
+  : Array.isArray(v) && v.every(p => typeof p === 'string' || (Array.isArray(p) && p.length === 1 && typeof p[0] === 'string'))
+    ? v.map(p => typeof p === 'string' ? p : `{${p[0]}}`).join('')
+    : null
+const parts = s => s.split(/(\{\w+\})/).filter(Boolean).map(p => /^\{\w+\}$/.test(p) ? [p.slice(1, -1)] : p)
+for (const [key, entry] of Object.entries(en)) {
+  const text = flat(entry)
+  if (text === null || !ours.has(text)) continue
   found.add(text)
   if (de[key] !== undefined) continue // T3 Code already translates this exact text (e.g. "Try again").
   const value = german[text]
   if (value === undefined) problems.push(`no German for ${JSON.stringify(text)}`)
   else if (placeholders(value) !== placeholders(text)) problems.push(`placeholders differ: ${JSON.stringify(text)} -> ${JSON.stringify(value)}`)
   else {
-    de[key] = value
+    de[key] = typeof entry === 'string' ? value : parts(value)
     added++
   }
 }

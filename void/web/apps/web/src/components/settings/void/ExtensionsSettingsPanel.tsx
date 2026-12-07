@@ -35,25 +35,23 @@ export function ExtensionsSettingsPanel() {
   const [wizardId, setWizardId] = useState<string | null>(null);
   const wizard = handle.extensions?.find((extension) => extension.id === wizardId) ?? null;
   const unavailable = !isElectron
-    ? gt(
-        "Extensions run in the Void Code desktop app on this computer. Open the app to manage them.",
-      )
+    ? gt`Extensions run in the Void Code desktop app on this computer. Open the app to manage them.`
     : handle.unreachable
-      ? gt("Couldn't reach the extension service. Restart Void Code, then try again.")
+      ? gt`Couldn't reach the extension service. Restart Void Code, then try again.`
       : undefined;
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="extensions" title={gt("Extensions")}>
+      <SettingsSection id="extensions" title={gt`Extensions`}>
         {unavailable !== undefined ? (
           <SettingsUnavailableGroup message={unavailable}>
             <SettingsRow
-              title={gt("Extensions")}
-              description={gt("Features that come with Void Code. Turn them on here.")}
+              title={gt`Extensions`}
+              description={gt`Features that come with Void Code. Turn them on here.`}
               control={
                 isElectron ? (
                   <Button size="xs" variant="outline" onClick={() => void handle.refresh()}>
-                    {gt("Try again")}
+                    {gt`Try again`}
                   </Button>
                 ) : null
               }
@@ -61,19 +59,19 @@ export function ExtensionsSettingsPanel() {
           </SettingsUnavailableGroup>
         ) : handle.extensions === null ? (
           <SettingsRow
-            title={gt("Extensions")}
-            description={gt("Features that come with Void Code. Turn them on here.")}
+            title={gt`Extensions`}
+            description={gt`Features that come with Void Code. Turn them on here.`}
             status={
               <span className="flex items-center gap-1.5">
                 <Spinner size="xs" tone="muted" />
-                {gt("Checking extensions…")}
+                {gt`Checking extensions…`}
               </span>
             }
           />
         ) : handle.extensions.length === 0 ? (
           <SettingsRow
-            title={gt("No extensions")}
-            description={gt("This version of Void Code comes without extensions.")}
+            title={gt`No extensions`}
+            description={gt`This version of Void Code comes without extensions.`}
           />
         ) : (
           handle.extensions.map((extension) => (
@@ -104,21 +102,15 @@ function useStatusLine(extension: ExtensionView): string | undefined {
   const status = extensionStatus(extension);
   switch (status.kind) {
     case "unavailable":
-      return gt("Couldn't load this extension: {error}", { error: status.detail });
+      return gt`Couldn't load this extension: ${{ error: status.detail }}`;
     case "working":
-      return hostText(status.detail, locale) || gt("Working…");
+      return hostText(status.detail, locale) || gt`Working…`;
     case "failed":
-      return hostText(status.detail, locale) || gt("Setup failed. Try again.");
+      return hostText(status.detail, locale) || gt`Setup failed. Try again.`;
     case "setup":
-      return gt("Needs setup: {step}. {detail}", {
-        step: hostText(status.check.title, locale),
-        detail: hostText(status.check.detail, locale),
-      }).trim();
+      return gt`Needs setup: ${{ step: hostText(status.check.title, locale) }}. ${{ detail: hostText(status.check.detail, locale) }}`.trim();
     case "warning":
-      return gt("{step}: {detail}", {
-        step: hostText(status.check.title, locale),
-        detail: hostText(status.check.detail, locale),
-      });
+      return gt`${{ step: hostText(status.check.title, locale) }}: ${{ detail: hostText(status.check.detail, locale) }}`;
     case "ready":
       return undefined;
   }
@@ -160,7 +152,7 @@ function ExtensionRows({
     else if (!answer.ok)
       toastManager.add({
         type: "error",
-        title: gt("Couldn't switch {name}", { name: extension.name }),
+        title: gt`Couldn't switch ${{ name: extension.name }}`,
         description: answer.error ?? "",
       });
   };
@@ -199,13 +191,13 @@ function ExtensionRows({
         <>
           {needsSetup && !extension.loadError ? (
             <Button size="xs" variant="outline" disabled={switching} onClick={onOpenSetup}>
-              {busy ? gt("Show progress") : gt("Set up")}
+              {busy ? gt`Show progress` : gt`Set up`}
             </Button>
           ) : null}
           <Switch
             checked={extension.enabled || wizardOpen}
             disabled={switching || busy || extension.loadError !== null}
-            aria-label={gt("Turn on {name}", { name: extension.name })}
+            aria-label={gt`Turn on ${{ name: extension.name }}`}
             onCheckedChange={(checked) => void turn(Boolean(checked))}
           />
         </>
@@ -235,16 +227,15 @@ function ExtensionRows({
                 ))
             : null}
           <InnerRow
-            title={gt("Setup")}
+            title={gt`Setup`}
             description={
               status.kind === "ready"
-                ? gt("Everything is in place.")
-                : (statusLine ??
-                  gt("What {name} needs on this computer.", { name: extension.name }))
+                ? gt`Everything is in place.`
+                : (statusLine ?? gt`What ${{ name: extension.name }} needs on this computer.`)
             }
             control={
               <Button size="xs" variant="outline" disabled={busy} onClick={onOpenSetup}>
-                {gt("Details")}
+                {gt`Details`}
               </Button>
             }
           />
@@ -309,9 +300,7 @@ function OptionRow({
                 if (!answer.ok)
                   toastManager.add({
                     type: "error",
-                    title: gt("Couldn't change {setting}", {
-                      setting: hostText(option.label, locale),
-                    }),
+                    title: gt`Couldn't change ${{ setting: hostText(option.label, locale) }}`,
                     description: answer.error ?? "",
                   });
               })
@@ -379,12 +368,10 @@ function AboutRow({ extension, handle }: { extension: ExtensionView; handle: Ext
   const danger = rowActions(extension).filter((action) => action.kind === "danger");
   const builtIn = extension.builtIn === true;
   const facts = [
-    extension.version ? gt("Version {version}", { version: extension.version }) : null,
-    builtIn ? gt("Part of Void Code") : null,
-    !builtIn && extension.author ? gt("By {author}", { author: extension.author.name }) : null,
-    !builtIn && extension.license
-      ? gt("License: {license}", { license: extension.license.name })
-      : null,
+    extension.version ? gt`Version ${{ version: extension.version }}` : null,
+    builtIn ? gt`Part of Void Code` : null,
+    !builtIn && extension.author ? gt`By ${{ author: extension.author.name }}` : null,
+    !builtIn && extension.license ? gt`License: ${{ license: extension.license.name }}` : null,
   ].filter((fact): fact is string => fact !== null);
   const failed =
     extension.operation?.phase === "failed" &&
@@ -393,7 +380,7 @@ function AboutRow({ extension, handle }: { extension: ExtensionView; handle: Ext
       : undefined;
   return (
     <InnerRow
-      title={gt("About {name}", { name: extension.name })}
+      title={gt`About ${{ name: extension.name }}`}
       description={
         <>
           {facts.join(" · ")}
@@ -420,7 +407,7 @@ function AboutRow({ extension, handle }: { extension: ExtensionView; handle: Ext
                 variant="ghost"
                 onClick={() => void ensureLocalApi().shell.openExternal(extension.homepage ?? "")}
               >
-                {gt("Source")}
+                {gt`Source`}
                 <ExternalLinkIcon />
               </Button>
             ) : null}
@@ -457,7 +444,7 @@ function ExtensionSetupDialogContainer({
             onClose();
             toastManager.add({
               type: "success",
-              title: gt("{name} is on", { name: extension.name }),
+              title: gt`${{ name: extension.name }} is on`,
             });
           }
         });

@@ -45,12 +45,18 @@ edit('apps/server/src/environment/ServerEnvironment.ts', ['    serverVersion: pa
 // the ones already stored stay out of the timeline. Servers the user added still ask for their sign-in.
 const adapter = 'apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts'
 // The name T3 Code's own fix (#40085) uses; once it is in a release, only the stored notices are ours to hide.
-if (fs.readFileSync(path.join(ROOT, adapter), 'utf8').includes('isClaudePluginMcpServer')) {
+const adapterText = fs.readFileSync(path.join(ROOT, adapter), 'utf8')
+if (adapterText.includes('isClaudePluginMcpServer')) {
   console.log('T3 Code skips plugin sign-in notices itself; the adapter edit can go.')
 } else {
+  // T3 Code 0.1.14 checks the claude.ai scope on its own line, before it decides whether a server needs a sign-in
+  // ("needs-auth", or "failed" behind T3's gateway); up to 0.1.13 both sat in one condition.
+  const scopeCheck = adapterText.includes('if (status.scope === "claudeai") continue;')
+    ? 'if (status.scope === "claudeai") continue;'
+    : 'if (status.status !== "needs-auth" || status.scope === "claudeai") continue;'
   edit(adapter,
-    ['if (status.status !== "needs-auth" || status.scope === "claudeai") continue;',
-      'if (status.status !== "needs-auth" || status.scope === "claudeai") continue;\n            if (status.source === "plugin" || status.name.startsWith("plugin:")) continue;'],
+    [scopeCheck,
+      `${scopeCheck}\n            if (status.source === "plugin" || status.name.startsWith("plugin:")) continue;`],
     ['!server.name.startsWith("claude.ai "),', '!server.name.startsWith("claude.ai ") &&\n                        !server.name.startsWith("plugin:"),'])
   // T3's own test for the notices, with plugin servers added: the expected list stays ["linear"].
   edit('apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts',
@@ -84,8 +90,9 @@ edit('apps/web/src/components/settings/settingsSearch.ts',
   ['  "/settings/labs": msg("Labs"),', '  "/settings/extensions": msg("Extensions"),\n  "/settings/labs": msg("Labs"),'],
   ['paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],',
     'paths: [\n      "/settings/maintenance",\n      "/settings/extensions",\n      "/settings/labs",\n      "/settings/about",\n      "/settings/archived",\n    ],'],
-  ['export const SETTINGS_SEARCH_ITEMS = [\n',
-    `export const SETTINGS_SEARCH_ITEMS = [\n  {\n    id: "extensions",\n    title: msg("Extensions"),\n    to: "/settings/extensions",\n    searchTerms: [msg("plugins add-ons features")${extensionNames.map(n => `, msg(${JSON.stringify(n)})`).join('')}],\n  },\n`],
+  // Exported up to T3 Code 0.1.13, module-private since 0.1.14.
+  ['SETTINGS_SEARCH_ITEMS = [\n',
+    `SETTINGS_SEARCH_ITEMS = [\n  {\n    id: "extensions",\n    title: msg("Extensions"),\n    to: "/settings/extensions",\n    searchTerms: [msg("plugins add-ons features")${extensionNames.map(n => `, msg(${JSON.stringify(n)})`).join('')}],\n  },\n`],
   ['  "/settings/labs": null,', '  "/settings/extensions": null,\n  "/settings/labs": null,'])
 edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
   ['  FlaskConicalIcon,\n', '  FlaskConicalIcon,\n  PuzzleIcon,\n'],

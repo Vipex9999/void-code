@@ -104,10 +104,10 @@ function WhatsNewDialog({
           <DialogTitle>
             <span className="flex items-center gap-2">
               <GiftIcon aria-hidden className="size-4 shrink-0 text-primary" />
-              {gt("New in Void Code")}
+              {gt`New in Void Code`}
             </span>
           </DialogTitle>
-          <DialogDescription>{gt("Version {version}", { version: newest })}</DialogDescription>
+          <DialogDescription>{gt`Version ${{ version: newest }}`}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-4">
@@ -115,7 +115,7 @@ function WhatsNewDialog({
               <section key={entry.version} className="flex flex-col gap-2.5">
                 {entries.length > 1 ? (
                   <h3 className="font-medium text-muted-foreground text-xs">
-                    {gt("Version {version}", { version: entry.version })}
+                    {gt`Version ${{ version: entry.version }}`}
                   </h3>
                 ) : null}
                 <ul className="flex flex-col gap-2.5">
@@ -135,7 +135,7 @@ function WhatsNewDialog({
             {extensions.length > 0 ? (
               <section className="flex flex-col gap-1.5">
                 <h3 className="font-medium text-muted-foreground text-xs">
-                  {gt("Turn it on right here")}
+                  {gt`Turn it on right here`}
                 </h3>
                 <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
                   {extensions.map((extension) => (
@@ -153,7 +153,7 @@ function WhatsNewDialog({
         </DialogPanel>
         <DialogFooter>
           <Button type="button" onClick={onClose}>
-            {gt("Got it")}
+            {gt`Got it`}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -186,18 +186,18 @@ function ExtensionSwitch({
       <div className="flex min-w-0 flex-col">
         <span className="font-medium text-sm">{extension.name}</span>
         <span className="text-muted-foreground text-xs">
-          {extension.enabled ? gt("On") : setUpFirst ? gt("Needs a quick setup first") : gt("Off")}
+          {extension.enabled ? gt`On` : setUpFirst ? gt`Needs a quick setup first` : gt`Off`}
         </span>
       </div>
       {setUpFirst && !extension.enabled ? (
         <Button size="xs" variant="outline" onClick={onSetUp}>
-          {gt("Set up")}
+          {gt`Set up`}
         </Button>
       ) : (
         <Switch
           checked={extension.enabled}
           disabled={switching || extension.loadError !== null}
-          aria-label={gt("Turn on {name}", { name: extension.name })}
+          aria-label={gt`Turn on ${{ name: extension.name }}`}
           onCheckedChange={(checked) => void turn(Boolean(checked))}
         />
       )}

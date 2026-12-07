@@ -17,7 +17,10 @@ const deep = v => typeof v === 'string' ? rename(v) : Array.isArray(v) ? v.map(d
 const json = f => JSON.parse(fs.readFileSync(f, 'utf8'))
 const APPS = {
   'apps/web': ['node_modules/gt/bin/main.js', 'generate'],
-  'apps/desktop': ['scripts/i18n-generate.mjs'],
+  // Up to T3 Code 0.1.13 the desktop app wrapped gt in its own script; since 0.1.14 it calls gt like the web app.
+  'apps/desktop': fs.existsSync(path.join(ROOT, 'apps/desktop/scripts/i18n-generate.mjs'))
+    ? ['scripts/i18n-generate.mjs']
+    : ['node_modules/gt/bin/main.js', 'generate'],
 }
 
 // English catalogs as the source has them now, before any text changes.
@@ -45,7 +48,8 @@ for (const [dir, whole] of [['apps/web/src', true], ['apps/desktop/src', false],
     if (!/T3[  -]Code/.test(text)) continue
     const next = whole
       ? text.split('\n').map(l => /^\s*(\/\/|\*|\/\*)/.test(l) ? l : rename(l)).join('\n')
-      : text.replace(/\b(?:msg|gt|m)\(\s*(?:"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*')/g, rename)
+      // msg("…") and, since T3 Code 0.1.14, also the tagged form msg`… ${{ host }} …`.
+      : text.replace(/\b(?:msg|gt|m)(?:\(\s*(?:"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*')|`(?:[^`\\]|\\.)*`)/g, rename)
     if (next !== text) { fs.writeFileSync(f, next); touched++ }
   }
 }

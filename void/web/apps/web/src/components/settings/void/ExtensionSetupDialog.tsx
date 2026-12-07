@@ -61,17 +61,17 @@ export function ExtensionSetupDialog({
     (check) => check.state === "ok" || check.state === "skipped",
   ).length;
   const title = extension.ready
-    ? gt("Everything is in place")
+    ? gt`Everything is in place`
     : busy
-      ? gt("Setting up {name}…", { name: extension.name })
-      : gt("What {name} needs", { name: extension.name });
+      ? gt`Setting up ${{ name: extension.name }}…`
+      : gt`What ${{ name: extension.name }} needs`;
   const description = extension.ready
     ? extension.enabled
-      ? gt("{name} is on.", { name: extension.name })
-      : gt("Turn {name} on to start.", { name: extension.name })
+      ? gt`${{ name: extension.name }} is on.`
+      : gt`Turn ${{ name: extension.name }} on to start.`
     : busy
-      ? hostText(operation?.message, locale) || gt("Working…")
-      : gt("Void Code sets this up for you. Start every step at once, or one by one.");
+      ? hostText(operation?.message, locale) || gt`Working…`
+      : gt`Void Code sets this up for you. Start every step at once, or one by one.`;
 
   return (
     <Dialog
@@ -82,7 +82,7 @@ export function ExtensionSetupDialog({
     >
       <WizardPopup showCloseButton={!busy}>
         <WizardHeader
-          title={gt("Set up {name}", { name: extension.name })}
+          title={gt`Set up ${{ name: extension.name }}`}
           description={hostText(extension.description, locale)}
         />
         <WizardPanel>
@@ -92,10 +92,7 @@ export function ExtensionSetupDialog({
                 <h3 className="flex items-center gap-2 font-medium">{title}</h3>
                 {extension.checks.length > 0 ? (
                   <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                    {gt("{done} of {total} ready", {
-                      done: doneCount,
-                      total: extension.checks.length,
-                    })}
+                    {gt`${{ done: doneCount }} of ${{ total: extension.checks.length }} ready`}
                   </span>
                 ) : null}
               </div>
@@ -148,15 +145,15 @@ export function ExtensionSetupDialog({
         </WizardPanel>
         <WizardFooter>
           <Button variant="ghost" disabled={busy} onClick={onClose}>
-            {extension.enabled || extension.ready ? gt("Close") : gt("Finish later")}
+            {extension.enabled || extension.ready ? gt`Close` : gt`Finish later`}
           </Button>
           <Button variant="ghost" disabled={busy} onClick={onCheckAgain}>
-            {checking ? gt("Checking…") : gt("Check again")}
+            {checking ? gt`Checking…` : gt`Check again`}
           </Button>
           {extension.ready ? (
             extension.enabled ? null : (
               <Button disabled={busy} onClick={onTurnOn}>
-                {gt("Turn on")}
+                {gt`Turn on`}
               </Button>
             )
           ) : (
@@ -165,7 +162,7 @@ export function ExtensionSetupDialog({
               aria-busy={busy}
               onClick={() => onRunAction("setup")}
             >
-              {busy ? gt("Working…") : gt("Set up everything")}
+              {busy ? gt`Working…` : gt`Set up everything`}
             </Button>
           )}
         </WizardFooter>
@@ -218,7 +215,7 @@ function CheckRow({
           {hostText(check.title, locale)}
           {check.required ? null : (
             <span className="ms-1.5 text-xs font-normal text-muted-foreground">
-              {gt("Optional", { $context: "setup step that is not required" })}
+              {gt({ context: "setup step that is not required" })`Optional`}
             </span>
           )}
         </p>
@@ -240,17 +237,17 @@ function CheckRow({
       {running ? (
         <span role="status" className="flex items-center gap-1 text-xs text-muted-foreground">
           <Spinner size="sm" />
-          {gt("Working…")}
+          {gt`Working…`}
         </span>
       ) : check.state === "ok" ? (
         <span role="status" className="flex items-center gap-1 text-xs text-success">
           <CircleCheckIcon className="size-4" aria-hidden="true" />
-          {gt("Ready", { $context: "setup step status" })}
+          {gt({ context: "setup step status" })`Ready`}
         </span>
       ) : check.state === "skipped" ? (
         <span role="status" className="flex items-center gap-1 text-xs text-muted-foreground">
           <CircleDashedIcon className="size-4" aria-hidden="true" />
-          {gt("Skipped", { $context: "setup step status" })}
+          {gt({ context: "setup step status" })`Skipped`}
         </span>
       ) : action ? (
         <Button
@@ -265,8 +262,8 @@ function CheckRow({
         <span role="status" className="flex items-center gap-1 text-xs text-warning-foreground">
           <CircleAlertIcon className="size-4" aria-hidden="true" />
           {check.state === "warning"
-            ? gt("Check", { $context: "setup step status: needs a look" })
-            : gt("Missing", { $context: "setup step status" })}
+            ? gt({ context: "setup step status: needs a look" })`Check`
+            : gt({ context: "setup step status" })`Missing`}
         </span>
       )}
     </div>

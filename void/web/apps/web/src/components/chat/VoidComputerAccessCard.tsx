@@ -45,7 +45,7 @@ function FallbackIcon({ Icon }: { Icon: typeof AppWindowIcon }) {
 function TierBadge({ tier }: { tier: VoidComputerTier }) {
   const gt = useGT();
   const label =
-    tier === "full" ? gt("Full control") : tier === "click" ? gt("Click only") : gt("View only");
+    tier === "full" ? gt`Full control` : tier === "click" ? gt`Click only` : gt`View only`;
   return (
     <span
       className={
@@ -98,10 +98,8 @@ function AppWarning({ app }: { app: VoidComputerApp }) {
       <div className="min-w-0 space-y-1">
         <div>
           {app.risk === "web"
-            ? gt(
-                "Websites can try to slip Void Code false instructions. It never enters passwords, never pays and does not change account settings.",
-              )
-            : gt("Can open, change or delete any file and run apps and scripts.")}
+            ? gt`Websites can try to slip Void Code false instructions. It never enters passwords, never pays and does not change account settings.`
+            : gt`Can open, change or delete any file and run apps and scripts.`}
         </div>
         {app.path && app.risk === "runs-anything" ? (
           <div className="select-text font-mono text-2xs text-muted-foreground wrap-anywhere">
@@ -120,10 +118,10 @@ function ExtraName({ extra }: { extra: VoidComputerExtra }) {
       <FallbackIcon Icon={extra === "systemKeys" ? KeyboardIcon : ClipboardIcon} />
       <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
         {extra === "clipboardRead"
-          ? gt("Read clipboard")
+          ? gt`Read clipboard`
           : extra === "clipboardWrite"
-            ? gt("Write clipboard")
-            : gt("Win key, Alt+Tab, Alt+F4")}
+            ? gt`Write clipboard`
+            : gt`Win key, Alt+Tab, Alt+F4`}
       </span>
     </>
   );
@@ -188,38 +186,34 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
   const onlyExtra = card.apps.length === 0 && card.extras.length === 1 ? card.extras[0] : null;
   const title =
     card.apps.length === 1
-      ? gt("Void Code wants to use {app} on your computer", { app: card.apps[0]?.app ?? "" })
+      ? gt`Void Code wants to use ${{ app: card.apps[0]?.app ?? "" }} on your computer`
       : card.apps.length > 1
-        ? gt("Void Code wants to use these apps on your computer")
+        ? gt`Void Code wants to use these apps on your computer`
         : onlyExtra === "clipboardRead"
-          ? gt("Void Code wants to read your clipboard")
+          ? gt`Void Code wants to read your clipboard`
           : onlyExtra === "clipboardWrite"
-            ? gt("Void Code wants to write to your clipboard")
+            ? gt`Void Code wants to write to your clipboard`
             : onlyExtra === "systemKeys"
-              ? gt("Void Code wants to press system key combos")
-              : gt("Void Code wants these rights on your computer");
+              ? gt`Void Code wants to press system key combos`
+              : gt`Void Code wants these rights on your computer`;
   const tiers = new Set(card.apps.map((app) => app.tier));
   const explanations = [
     tiers.has("full")
-      ? gt(
-          "Full control: Void Code can use the app with the mouse and keyboard, including changing or deleting what is in it, without asking again.",
-        )
+      ? gt`Full control: Void Code can use the app with the mouse and keyboard, including changing or deleting what is in it, without asking again.`
       : null,
     tiers.has("click")
-      ? gt(
-          "Click only: Void Code can see the app, scroll and left-click. Typing, keys, right clicks and dragging stay blocked.",
-        )
+      ? gt`Click only: Void Code can see the app, scroll and left-click. Typing, keys, right clicks and dragging stay blocked.`
       : null,
     tiers.has("read")
-      ? gt("View only: Void Code can see the app in screenshots, but not click or type in it.")
+      ? gt`View only: Void Code can see the app in screenshots, but not click or type in it.`
       : null,
   ].filter((line): line is string => line !== null);
   const allowLabel =
     count === 1
-      ? gt("Allow for this thread")
+      ? gt`Allow for this thread`
       : chosen === count
-        ? gt("Allow all for this thread")
-        : gt("Allow {count} for this thread", { count: chosen });
+        ? gt`Allow all for this thread`
+        : gt`Allow ${{ count: chosen }} for this thread`;
 
   return (
     <div
@@ -262,22 +256,20 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
             <div key={line}>{line}</div>
           ))}
           <div>
-            {gt(
-              "This approval lasts until the end of this thread. Your other windows are hidden and come back when Void Code is done. Esc stops it at any time.",
-            )}
+            {gt`This approval lasts until the end of this thread. Your other windows are hidden and come back when Void Code is done. Esc stops it at any time.`}
           </div>
         </div>
       </div>
       {failed ? (
         <div className="px-4 pt-3 text-destructive text-xs">
-          {gt("Computer Use did not answer, so nothing was allowed. Try again.")}
+          {gt`Computer Use did not answer, so nothing was allowed. Try again.`}
         </div>
       ) : null}
       <div className="flex items-center justify-between gap-2 px-3 py-3">
         {live ? (
           <>
             <Button size="sm" variant="outline" disabled={disabled} onClick={decline}>
-              {gt("Decline")}
+              {gt`Decline`}
             </Button>
             <Button size="sm" disabled={disabled || chosen === 0} onClick={() => void accept()}>
               {allowLabel}
@@ -285,7 +277,7 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
           </>
         ) : (
           <span className="text-warning text-xs">
-            {gt("Provider process is gone. Interrupt or restart the run to respond.")}
+            {gt`Provider process is gone. Interrupt or restart the run to respond.`}
           </span>
         )}
       </div>
