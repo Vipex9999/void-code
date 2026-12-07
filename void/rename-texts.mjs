@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { leftoverT3, phraseRules, renameText } from './text-rules.mjs'
+import { leftoverT3, phraseRules, renameSourceLine, renameText } from './text-rules.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(process.argv[2] ?? '')
@@ -15,7 +15,6 @@ const { name } = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8
 // "T3 Code" and a fixed list of phrases such as "T3 thread" or "T3-Server" (void/text-rules.mjs).
 const used = new Set()
 const rename = s => renameText(s, name, used)
-const renameAppName = s => renameText(s, name, used, { phrases: false })
 const deep = v => typeof v === 'string' ? rename(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v
 const json = f => JSON.parse(fs.readFileSync(f, 'utf8'))
 const APPS = {
@@ -51,7 +50,7 @@ for (const [dir, whole] of [['apps/web/src', true], ['apps/desktop/src', false],
     if (!text.includes('T3')) continue
     // A translator's context describes a text and is not shown: there only "T3 Code" changes, as before.
     const next = whole
-      ? text.split('\n').map(l => /^\s*(\/\/|\*|\/\*)/.test(l) ? l : /\bcontext:/.test(l) ? renameAppName(l) : rename(l)).join('\n')
+      ? text.split('\n').map(l => renameSourceLine(l, name, used)).join('\n')
       // msg("…") and, since T3 Code 0.1.14, also the tagged form msg`… ${{ host }} …`.
       : text.replace(/\b(?:msg|gt|m)(?:\(\s*(?:"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*')|`(?:[^`\\]|\\.)*`)/g, rename)
     if (next !== text) { fs.writeFileSync(f, next); touched++ }

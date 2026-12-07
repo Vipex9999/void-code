@@ -2,7 +2,7 @@
 //   node --test void/tests/text-rules.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { leftoverT3, phraseRules, renameText, UPSTREAM_TEAM } from '../text-rules.mjs'
+import { leftoverT3, phraseRules, renameSourceLine, renameText, UPSTREAM_TEAM } from '../text-rules.mjs'
 
 const rename = s => renameText(s, 'Void Code')
 
@@ -77,6 +77,15 @@ test('renamed text has no T3 left; what slipped through is caught', () => {
 
 test('the app name alone, for translators\' context lines', () => {
   assert.equal(renameText('names a T3 server inside T3 Code', 'Void Code', new Set(), { phrases: false }), 'names a T3 server inside Void Code')
+})
+
+test('a source line: the context keeps its words, the text next to it is renamed, comments stay', () => {
+  const line = s => renameSourceLine(s, 'Void Code')
+  assert.equal(line('  : gt({ context: "noun, the T3 Code server" })`server`;'), '  : gt({ context: "noun, the Void Code server" })`server`;')
+  assert.equal(line('  context: "names a T3 server inside sentences",'), '  context: "names a T3 server inside sentences",')
+  assert.equal(line('gt({ context: "a T3 server to pick" })`Restart the T3 server`'), 'gt({ context: "a T3 server to pick" })`Restart the Void Code server`')
+  assert.equal(line('msg("Start a T3 thread")'), 'msg("Start a thread")')
+  assert.equal(line('  // the T3 server restarts'), '  // the T3 server restarts')
 })
 
 test('each rule reports when it applied, so rename-texts can name the ones T3 Code no longer needs', () => {

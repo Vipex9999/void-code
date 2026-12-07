@@ -53,6 +53,16 @@ export function renameText(text, name, used = new Set(), { phrases = true } = {}
   return s
 }
 
+/** One line of the renderer's source. Comments stay. A translator's context (context: "…") describes a text and is
+ *  never shown, so there only "T3 Code" changes; the text itself, even on the same line, gets every rule. */
+export function renameSourceLine(line, name, used = new Set()) {
+  if (/^\s*(\/\/|\*|\/\*)/.test(line)) return line
+  return line
+    .split(/(\bcontext:\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`))/)
+    .map((part, i) => renameText(part, name, used, { phrases: i % 2 === 0 }))
+    .join('')
+}
+
 /** A T3 word that should be gone after renaming ("T3 Code" outside the upstream team, "T3 thread", "T3-Server", …). */
 export function leftoverT3(text) {
   const rest = text.replaceAll(UPSTREAM_TEAM.en, '').replaceAll(UPSTREAM_TEAM.de, '')
