@@ -385,3 +385,35 @@ test('the engine stops typing, held keys and drags at their next step once Esc w
   assert.match(source, /stopRequested = true;\s*\n\s*Emit\(new Dictionary<string, object> \{ \{ "event", "escape" \} \}\)/)
   assert.match(body('Arm'), /if \(on\) stopRequested = false;/)
 })
+
+test('a takeover that cannot arm Esc leaves the screen free: other threads are not blocked, and the next try arms again', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-arm-'))
+  const app = [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }]
+  // The engine file is missing (an update could not rebuild it).
+  const missing = createService({ engineExe: () => path.join(dir, 'none.exe'), enabled: () => true, dataDir: path.join(dir, 'data'), t3Db: null })
+  missing.grant('thread-a', app, {})
+  missing.grant('thread-b', app, {})
+  const first = await missing.runTool('thread-a', 'screenshot', {})
+  assert.match(first.content[0].text, /not built yet/)
+  assert.equal(missing.holder, null)
+  const other = await missing.runTool('thread-b', 'screenshot', {})
+  assert.doesNotMatch(other.content[0].text, /Another Void Code thread/)
+  fs.rmSync(dir, { recursive: true, force: true })
+
+  // The engine runs but refuses to arm; the retry must ask it again.
+  const fake = fakeEngine('no-arm')
+  const svc = createService({ engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: path.join(fake.dir, 'data'), t3Db: null })
+  try {
+    svc.grant('thread-a', app, {})
+    assert.equal((await svc.runTool('thread-a', 'key', { text: 'Return' })).isError, true)
+    assert.equal(svc.holder, null)
+    assert.equal((await svc.runTool('thread-a', 'key', { text: 'Return' })).isError, true)
+    assert.deepEqual(fake.commands().filter(c => c.cmd === 'arm').map(c => c.on), [true, true])
+    assert.ok(!fake.commands().some(c => c.cmd === 'key'))
+  } finally {
+    svc.stopEngine()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})

@@ -375,7 +375,14 @@ export function createService({ engineExe, building = () => null, enabled, compa
     lastActivity = Date.now()
     if (holder !== s.thread) {
       holder = s.thread
-      await engine.call('arm', { on: true })
+      try {
+        await engine.call('arm', { on: true })
+      } catch (error) {
+        // No engine, or no Esc key: this thread does not have the screen. Otherwise it would block every other
+        // thread, and its next try would skip the Esc key, the frame and the watch.
+        if (holder === s.thread) holder = null
+        throw error
+      }
       // "Keep the chat in view": Void Code's window shrinks to the edge (overlay.cjs) instead of being hidden.
       compactNow = compact() === true
       // "Show when sharing the screen": the frame and the small window can be seen in screen sharing (overlay.cjs).
