@@ -98,9 +98,11 @@ release published; otherwise you simply stay on the version you have.
 <details>
 <summary><strong>Is it safe to run an installer that is not signed?</strong></summary>
 
-Signing costs money every year, so Void Code is not signed. Instead, every installer is built in public by the
+Void Code is not signed yet. Every installer is built in public by the
 [release workflow](.github/workflows/release.yml) from T3 Code's source and this repository, and each release lists
-the SHA-256 checksums of its files. Security problems are reported privately, see [SECURITY.md](SECURITY.md).
+the SHA-256 checksums of its files. The workflow signs the installer as soon as Void Code has a certificate, under
+its [code signing policy](docs/CODE_SIGNING.md). Security problems are reported privately, see
+[SECURITY.md](SECURITY.md).
 </details>
 
 <details>

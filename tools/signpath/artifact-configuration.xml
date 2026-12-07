@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for Void Code's Windows installer (paste it into the SignPath project).
+  The release workflow uploads the installer alone, so the artifact is a ZIP file with one .exe at its root.
+  "version" comes from the workflow (parameters: version: "<x.y.z-void.n>"); NSIS writes it as ProductVersion.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" />
+  </parameters>
+  <zip-file>
+    <pe-file path="Void-Code-*-x64.exe" product-name="Void Code" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
