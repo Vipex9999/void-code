@@ -182,7 +182,7 @@ const named = (list, part) => list.findIndex(s => s.includes(`name: ${part}`) ||
 
 test('release.yml: without settings every signing step is skipped, so the run goes on as before', () => {
   const { list } = steps('build')
-  const signing = list.filter(s => /Code signing/.test(s.split('\n')[0]) || /signpath|sign-windows/i.test(s))
+  const signing = list.filter(s => /Code signing/.test(s.split('\n')[0]) || /signpath|sign-windows\.mjs/i.test(s))
   // which way, Azure setup, Azure check, hand to SignPath, sign at SignPath, put in place
   assert.equal(signing.length, 6)
   const [decide, ...rest] = signing
