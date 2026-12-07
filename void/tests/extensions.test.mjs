@@ -194,6 +194,34 @@ test('every shipped extension module loads (a syntax error would only show up in
   }
 })
 
+test("every shipped desktop module loads in Electron's main process (boot.cjs only logs its error, so a broken one would ship)", async () => {
+  const featuresDir = path.join(import.meta.dirname, '..', 'features')
+  const { createRequire } = await import('node:module')
+  const require = createRequire(import.meta.url)
+  const Module = require('node:module')
+  // A stand-in for 'electron': every property, call and `new` gives the stand-in again; nothing ever happens.
+  const inert = new Proxy(function () {}, { get: () => inert, apply: () => inert, construct: () => inert })
+  const original = Module._load
+  Module._load = function (request, ...rest) {
+    return request === 'electron' ? inert : original.call(this, request, ...rest)
+  }
+  let checked = 0
+  try {
+    for (const id of fs.readdirSync(featuresDir)) {
+      const metaFile = path.join(featuresDir, id, 'feature.json')
+      if (!fs.existsSync(metaFile)) continue
+      const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+      if (!meta.desktop) continue
+      const file = path.join(featuresDir, id, meta.desktop)
+      assert.doesNotThrow(() => require(file), `${id}: ${meta.desktop}`)
+      checked++
+    }
+  } finally {
+    Module._load = original
+  }
+  assert.ok(checked >= 1, 'Computer Use has a desktop module')
+})
+
 test("an extension's on/off options: listed with their default, changed through the host, read through ctx", async () => {
   const { root, host } = fixture(`
 globalThis.optionDemo = { changes: [], ctx: null }
