@@ -73,6 +73,9 @@ test('no limits: the reason, e.g. Antigravity older than 1.5.22', async () => {
   assert.match(missingLimitsNote(p.get('opencode')), /permission/)
   assert.equal(missingLimitsNote(p.get('antigravity')), null)
   assert.equal(missingLimitsNote(p.get('acpRegistry_gemini_cli')), null)
+  // An older version of another provider says nothing about its limits: no "update to see limits".
+  assert.equal(missingLimitsNote({ driver: 'kiro', label: 'Kiro', version: '0.1', usage: null, compatibility: { status: 'graceful', recommendedRange: '>=1' } }), null)
+  assert.match(missingLimitsNote({ driver: 'cursor', label: 'Cursor', usage: { windows: [], unavailable: { reason: 'probeFailed' } } }), /could not read/)
 })
 
 test('Codex: tokens, context window and limits from its own session file', async () => {
@@ -102,6 +105,17 @@ test('Codex: a window whose reset has passed is left out, and other limit ids ar
   assert.deepEqual(codexWindows({ ...rl, limit_id: 'gpt-5.4-pro' }, 200_000), [])
   // Free and Go plans: the first window is monthly.
   assert.equal(codexWindows({ plan_type: 'free', primary: { used_percent: 5 } }, 0)[0].kind, 'monthly')
+  // Older Codex versions: resets_in_seconds from the record's time; without any reset, stale after its length.
+  const at = 1_000_000_000
+  const old = { primary: { used_percent: 40, window_minutes: 300, resets_in_seconds: 600 }, secondary: { used_percent: 10, window_minutes: 10080 } }
+  assert.deepEqual(codexWindows(old, at + 60_000, at).map(w => [w.id, w.resetsAt ?? null]), [['primary', new Date(at + 600_000).toISOString()], ['secondary', null]])
+  assert.deepEqual(codexWindows(old, at + 11 * 86_400_000, at), [])
+})
+
+test('Cursor: its own models see the "Cursor Models" pool, other models only "Other Models"', () => {
+  const entry = { driver: 'cursor', usage: { windows: ['totalPercentUsed', 'autoPercentUsed', 'apiPercentUsed'].map(id => ({ id, kind: 'monthly', label: id, usedPercent: 1 })) } }
+  assert.deepEqual(windowsFor(entry, 'composer-2').map(w => w.id), ['totalPercentUsed', 'autoPercentUsed', 'apiPercentUsed'])
+  assert.deepEqual(windowsFor(entry, 'claude-opus-5-5').map(w => w.id), ['totalPercentUsed', 'apiPercentUsed'])
 })
 
 test('Codex limits from files only while T3 Code reads none, and only those go to T3 Code as a quota source', async () => {
@@ -230,4 +244,9 @@ test("the bar's service describes threads of every provider from T3 Code's datab
 
   const q = await service.quota()
   assert.deepEqual(q.accounts.map(a => a.id), ['void-codex-codex-files'])
+
+  // Before T3 Code has checked Claude at all (no cache file): "not reported yet", as before, not "no limits".
+  fs.rmSync(path.join(t3, 'caches', 'claudeAgent.json'))
+  const bare = (await service.status()).threads['t-claude'].limits
+  assert.deepEqual([bare.kind, bare.pending, bare.family], ['none', true, 'Claude'])
 })

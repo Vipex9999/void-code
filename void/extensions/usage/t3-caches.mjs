@@ -64,7 +64,7 @@ const scopeToken = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '_')
  * Whether a window limits this model. Follows T3 Code's own rules (packages/shared/src/usageLimits.ts,
  * exhaustedUsageWindow, and windowLimitsModel for Claude): modelIds/providerIds when given; Claude's
  * "seven_day_<model>" windows only for that model; Antigravity meters Gemini and Claude/GPT ("3p-") apart;
- * OpenCode's "go_" windows only for OpenCode Go models.
+ * OpenCode's "go_" windows only for OpenCode Go models; Cursor's "Cursor Models" pool only for its own models.
  */
 export function appliesTo(w, driver, model) {
   if (Array.isArray(w.modelIds) && model && !w.modelIds.includes(model)) return false
@@ -81,6 +81,10 @@ export function appliesTo(w, driver, model) {
     }
     case 'opencode':
       return !id.startsWith('go_') || !!model?.startsWith('opencode-go/')
+    case 'cursor':
+      // Cursor's own models (Auto, Composer, Grok) draw on "Cursor Models" and then "Other Models"; every other
+      // model only on "Other Models". "Overall" covers all of them.
+      return id !== 'autoPercentUsed' || !model || /^(auto|default|grok|composer)/.test(model)
     default:
       return true
   }
@@ -102,9 +106,12 @@ export function missingLimitsNote(entry) {
   if (usage?.unavailable?.message) return usage.unavailable.message
   if (usage?.needsUsageAccess) return `T3 Code needs your permission to read ${entry.label}'s limits (Settings → Providers).`
   if (usage?.unavailable?.reason === 'unsupported') return `${entry.label} does not report usage limits.`
+  if (usage?.unavailable?.reason === 'probeFailed') return `T3 Code could not read ${entry.label}'s limits.`
   if (usage) return null
   // No reading at all. Antigravity reports limits only from 1.5.22 on (`agy usage`, antigravityUsageLimits.ts).
-  if (entry.driver === 'antigravity' && entry.version && older(entry.version, ANTIGRAVITY_USAGE_MIN)) {
+  // Only Antigravity: for other providers an older version says nothing about whether they would report limits.
+  if (entry.driver !== 'antigravity') return null
+  if (entry.version && older(entry.version, ANTIGRAVITY_USAGE_MIN)) {
     return `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN} or newer to see its limits; ${entry.version} is installed (Settings → Providers → Antigravity).`
   }
   const c = entry.compatibility

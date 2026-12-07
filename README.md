@@ -56,7 +56,7 @@ Claude and Codex threads can see your screen and work in desktop apps with the r
 A bar above the prompt shows the context, prompt cache and usage limits of the open thread, whatever the provider, and Token Optimizer's quality score in Claude threads.
 
 - **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, not after.
-- **Every provider.** Context and cache hit rate wherever T3 Code reports them, for Codex and Gemini CLI also from their own session files. Limits wherever T3 Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also while Codex is off in T3 Code, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.
+- **Every provider.** Context and cache hit rate wherever T3 Code reports them, for Codex and Gemini CLI also from their own session files. Limits wherever T3 Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also from its own session files when T3 Code reads none, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.
 - **Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.
 - **Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included.
 

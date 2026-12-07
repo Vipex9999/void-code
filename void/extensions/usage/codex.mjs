@@ -76,8 +76,10 @@ export async function codexLastUsage(file) {
  * The account's windows from a rate_limits record, shaped as T3 Code shapes Codex's (codexUsageLimits.ts):
  * ids primary/secondary, kind from the duration. A window whose reset has passed is left out: it has renewed
  * since, and what was used of it after that (Codex in the cloud or on another machine counts too) is unknown.
+ * Older Codex versions wrote resets_in_seconds instead, counted from the record's time `at`; a window with
+ * neither is left out once it is older than its own length.
  */
-export function codexWindows(rateLimits, now = Date.now()) {
+export function codexWindows(rateLimits, now = Date.now(), at = null) {
   if (!rateLimits || (rateLimits.limit_id && rateLimits.limit_id !== 'codex')) return []
   const monthlyPlan = rateLimits.plan_type === 'free' || rateLimits.plan_type === 'go'
   const out = []
@@ -86,8 +88,11 @@ export function codexWindows(rateLimits, now = Date.now()) {
     if (!w || !Number.isFinite(w.used_percent)) continue
     const mins = typeof w.window_minutes === 'number' ? w.window_minutes : fallback
     const kind = mins >= MONTH_MINS ? 'monthly' : mins >= WEEK_MINS ? 'weekly' : 'session'
-    const resetsAt = typeof w.resets_at === 'number' && w.resets_at > 0 ? w.resets_at * 1000 : null
-    if (resetsAt !== null && resetsAt <= now) continue
+    const resetsAt =
+      typeof w.resets_at === 'number' && w.resets_at > 0 ? w.resets_at * 1000
+      : typeof w.resets_in_seconds === 'number' && at ? at + w.resets_in_seconds * 1000
+      : null
+    if (resetsAt !== null ? resetsAt <= now : !!at && now - at > mins * 60_000) continue
     out.push({
       id,
       kind,
@@ -109,7 +114,7 @@ export async function codexLatestLimits(home, now = Date.now()) {
   for (const r of stamped) {
     const { limits } = await codexLastUsage(r.file)
     if (!limits) continue
-    const windows = codexWindows(limits.rateLimits, now)
+    const windows = codexWindows(limits.rateLimits, now, limits.at)
     if (!windows.length) continue
     return { checkedAt: limits.at ? new Date(limits.at).toISOString() : null, windows, plan: limits.rateLimits.plan_type ?? null }
   }

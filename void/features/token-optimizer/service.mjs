@@ -264,7 +264,9 @@ const GEMINI_CLI_QUOTA_NOTE = "Gemini CLI's quota is not shown: reading it would
 function limitsFor(prov, instance, model) {
   const p = prov[instance]
   if (driverOf(prov, instance) === 'opencode' && /^venice\//.test(model ?? '')) return { kind: 'balance', balance: p?.balance ?? null, family: 'Venice' }
-  if (!p) return { kind: 'none', note: null, pending: false }
+  // No cache file yet (T3 Code has not checked the provider since it was installed): for a provider T3 Code
+  // reads limits for, "not reported yet", as before, rather than "reports no limits".
+  if (!p) return { kind: 'none', note: null, pending: LIMIT_DRIVERS.has(instance), family: instance === 'claudeAgent' ? 'Claude' : undefined }
   const windows = windowsFor(p, model)
   if (!windows.length) {
     const note = missingLimitsNote(p) ?? (isGeminiCli(p.driver, instance) ? GEMINI_CLI_QUOTA_NOTE : null)
