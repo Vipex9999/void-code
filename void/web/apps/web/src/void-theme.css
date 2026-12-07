@@ -1,0 +1,50 @@
+/* Void Code: gold details for the default design, imported by index.css (void/apply-source.mjs).
+   Gold marks only small things: the V of the wordmark, the line at the active thread, Computer Use and
+   the setup of extensions. Buttons, focus rings and the send button keep T3 Code's blue (--primary,
+   --message-action). Every colour value lives in this file; components use the classes below.
+   --void-gold must equal "accent" in void/brand.json (the Computer Use overlay draws with it);
+   void/tests/theme.test.mjs checks that. */
+
+/* Light: a dark old gold carries text and icons (6.1:1 on white, 5.3:1 on the gold surface). */
+:root {
+  --void-gold: #e0a74e;
+  --void-gold-foreground: #875814;
+  --void-gold-ink: #1d1409;
+  --void-gold-surface: color-mix(in srgb, var(--void-gold) 20%, transparent);
+  --void-accent-line: #bf8532;
+  --void-wordmark-light: #aa7323;
+  --void-wordmark-accent: #875814;
+  --void-wordmark-deep: #6b430d;
+}
+
+/* Dark, the same selector T3 Code's own `@variant dark` gives :root. */
+:root:is(.dark, .dark *) {
+  --void-gold-foreground: var(--void-gold);
+  --void-gold-surface: color-mix(in srgb, var(--void-gold) 14%, transparent);
+  --void-accent-line: var(--void-gold);
+  --void-wordmark-light: #ebc487;
+  --void-wordmark-accent: var(--void-gold);
+  --void-wordmark-deep: #bf8532;
+}
+
+/* Any other design (T3 Code's palettes, your own, the preview) sets data-theme-id, the same selector
+   index.css uses for it, and it outranks both blocks above. T3 Code's own parts look as before there:
+   no line at the active thread, a V in the text colour. Void Code's own parts take the design's accent. */
+html[data-theme-id]:not([data-theme-id=""]) {
+  --void-gold: var(--primary);
+  --void-gold-foreground: var(--primary);
+  --void-gold-ink: var(--primary-foreground);
+  --void-gold-surface: color-mix(in srgb, var(--primary) 15%, transparent);
+  --void-accent-line: transparent;
+  --void-wordmark-light: currentColor;
+  --void-wordmark-accent: currentColor;
+  --void-wordmark-deep: currentColor;
+}
+
+@theme inline {
+  --color-void-gold: var(--void-gold);
+  --color-void-gold-foreground: var(--void-gold-foreground);
+  --color-void-gold-ink: var(--void-gold-ink);
+  --color-void-gold-surface: var(--void-gold-surface);
+  --color-void-accent-line: var(--void-accent-line);
+}

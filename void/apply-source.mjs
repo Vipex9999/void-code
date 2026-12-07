@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { UPSTREAM_TEAM } from './text-rules.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(process.argv[2] ?? '')
@@ -89,6 +90,35 @@ if (!fs.readFileSync(path.join(ROOT, notifier), 'utf8').includes('requireInterac
 edit(adapter,
   ['        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n        });',
     '        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else {\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n            // A child that never started has no pid and emits only "error".\n            child.once("error", () => {\n              if ("pid" in child && child.pid !== undefined) return;\n              processExited = true;\n              resolve();\n            });\n          }\n        });'])
+
+// Gold details in the default design (void/web/apps/web/src/void-theme.css): the tokens, and a thin gold line at the
+// active thread. Other designs set data-theme-id; there the line is transparent. Buttons keep T3 Code's blue.
+edit('apps/web/src/index.css', ['@import "tailwindcss";', '@import "tailwindcss";\n@import "./void-theme.css";'])
+edit('apps/web/src/components/sidebar/SidebarThreadRow.tsx',
+  ['      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"',
+    '      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-void-accent-line"'])
+// T3 Code's lint lets only button.tsx colour a <Button>: the gold "Allow" of the Computer Use card is a variant there,
+// built like "default" (in other designs it takes their accent, see void-theme.css).
+edit('apps/web/src/components/ui/button.tsx',
+  ['        "warning-outline":\n',
+    '        "void-gold":\n          "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-void-gold bg-void-gold text-void-gold-ink shadow-void-gold/24 shadow-xs [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-void-gold/90",\n        "warning-outline":\n'])
+
+// What is left of T3 in words users read where no translation is involved (those go through rename-texts.mjs):
+// a design named after T3's own app, the name Poke and Claude give the connector, three server errors and the
+// title of the feedback thread. Feedback really goes to T3's servers, so that title names T3 Code's team.
+edit('packages/shared/src/themePalettes.ts', ['label: "T3 Chat",', 'label: "Rose",'])
+edit('apps/web/src/components/mcp/mcpApps.ts',
+  ['name=T3%20Code&', `name=${encodeURIComponent(brand.name)}&`],
+  ['connectorName=T3%20Code&', `connectorName=${encodeURIComponent(brand.name)}&`])
+edit('apps/server/src/orchestration-v2/Orchestrator.ts',
+  ['title: "Feedback for the T3 team",', `title: ${JSON.stringify(`Feedback for the ${UPSTREAM_TEAM.en}`)},`])
+edit('apps/server/src/provider/AcpRegistrySessions.ts',
+  ['"Could not create a T3 thread for the ACP session."', '"Could not create a thread for the ACP session."'])
+edit('apps/server/src/ws.ts',
+  ['"Delete the imported T3 thread before deleting its native ACP session."', '"Delete the imported thread before deleting its native ACP session."'])
+edit('packages/provider-core/src/server/failure.ts',
+  ['"T3 could not confirm whether conversation history reached the provider. Retry the turn to recover the session."',
+    `"${brand.name} could not confirm whether conversation history reached the provider. Retry the turn to recover the session."`])
 
 // Settings → Extensions: our own page (void/web), one entry in the settings sidebar under Labs' group, and one
 // search entry that also finds each extension by name. The page talks to void/extensions/host.mjs.

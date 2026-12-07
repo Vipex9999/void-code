@@ -50,8 +50,8 @@ function TierBadge({ tier }: { tier: VoidComputerTier }) {
     <span
       className={
         tier === "full"
-          ? "shrink-0 rounded-md bg-warning/15 px-1.5 py-0.5 font-semibold text-2xs text-warning-foreground"
-          : "shrink-0 rounded-md bg-info/15 px-1.5 py-0.5 font-semibold text-2xs text-info-foreground"
+          ? "shrink-0 rounded-md bg-void-gold-surface px-1.5 py-0.5 font-semibold text-2xs text-void-gold-foreground"
+          : "shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-semibold text-2xs text-muted-foreground"
       }
     >
       {label}
@@ -223,6 +223,10 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
       className="my-2 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs"
     >
       <div className="space-y-0.5 px-4 pt-3 pb-2.5">
+        <div className="flex items-center gap-1.5 pb-1 font-semibold text-2xs text-void-gold-foreground uppercase tracking-wide">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-void-gold" />
+          {gt`Computer Use`}
+        </div>
         <div className="font-medium text-foreground text-sm">{title}</div>
         {card.reason ? (
           <div className="select-text text-muted-foreground text-sm wrap-anywhere">
@@ -271,7 +275,12 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
             <Button size="sm" variant="outline" disabled={disabled} onClick={decline}>
               {gt`Decline`}
             </Button>
-            <Button size="sm" disabled={disabled || chosen === 0} onClick={() => void accept()}>
+            <Button
+              size="sm"
+              variant="void-gold"
+              disabled={disabled || chosen === 0}
+              onClick={() => void accept()}
+            >
               {allowLabel}
             </Button>
           </>

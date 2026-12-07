@@ -66,6 +66,8 @@ if (desktopFeatures.length) {
     fs.copyFileSync(path.join(HERE, 'features', f.id, f.desktop), path.join(electronDir, name))
     return `try { require("./${name}"); } catch (e) { console.error("[void] ${f.id}:", e); }`
   })
+  // Name and gold of the brand, for the Computer Use overlay (void-brand.json, next to it).
+  fs.copyFileSync(path.join(HERE, 'brand.json'), path.join(electronDir, 'void-brand.json'))
   fs.writeFileSync(boot, bootText.replace(bootAnchor, m => `${m}\n// ${MARK}\n${requires.join('\n')}`))
 }
 console.log(`Void Code: features added: ${features.map(f => f.id).join(', ')}${desktopFeatures.length ? ` (desktop: ${desktopFeatures.map(f => f.id).join(', ')})` : ''}.`)

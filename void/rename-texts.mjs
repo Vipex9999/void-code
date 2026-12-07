@@ -7,12 +7,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { leftoverT3, phraseRules, renameText } from './text-rules.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(process.argv[2] ?? '')
 const { name } = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8'))
-const OLD = /T3([  -])Code/g
-const rename = s => s.replace(OLD, (_, sep) => name.replace(' ', sep))
+// "T3 Code" and a fixed list of phrases such as "T3 thread" or "T3-Server" (void/text-rules.mjs).
+const used = new Set()
+const rename = s => renameText(s, name, used)
+const renameAppName = s => renameText(s, name, used, { phrases: false })
 const deep = v => typeof v === 'string' ? rename(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v
 const json = f => JSON.parse(fs.readFileSync(f, 'utf8'))
 const APPS = {
@@ -45,9 +48,10 @@ let touched = 0
 for (const [dir, whole] of [['apps/web/src', true], ['apps/desktop/src', false], ['packages/client-runtime/src', false], ['packages/shared/src', false]]) {
   for (const f of files(path.join(ROOT, dir))) {
     const text = fs.readFileSync(f, 'utf8')
-    if (!/T3[  -]Code/.test(text)) continue
+    if (!text.includes('T3')) continue
+    // A translator's context describes a text and is not shown: there only "T3 Code" changes, as before.
     const next = whole
-      ? text.split('\n').map(l => /^\s*(\/\/|\*|\/\*)/.test(l) ? l : rename(l)).join('\n')
+      ? text.split('\n').map(l => /^\s*(\/\/|\*|\/\*)/.test(l) ? l : /\bcontext:/.test(l) ? renameAppName(l) : rename(l)).join('\n')
       // msg("…") and, since T3 Code 0.1.14, also the tagged form msg`… ${{ host }} …`.
       : text.replace(/\b(?:msg|gt|m)(?:\(\s*(?:"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*')|`(?:[^`\\]|\\.)*`)/g, rename)
     if (next !== text) { fs.writeFileSync(f, next); touched++ }
@@ -76,7 +80,7 @@ for (const app of Object.keys(APPS)) {
     newKeys.forEach((k, i) => { map[k] = gone[i]; moved++ })
   }
   if (Object.keys(now).length !== Object.keys(old).length) problems.push(`${app}: ${Object.keys(old).length} texts before, ${Object.keys(now).length} now`)
-  for (const [k, v] of Object.entries(now)) if (/T3[  -]Code/.test(JSON.stringify(v))) problems.push(`${app}: still T3 Code: ${k} ${JSON.stringify(v).slice(0, 120)}`)
+  for (const [k, v] of Object.entries(now)) if (leftoverT3(JSON.stringify(v))) problems.push(`${app}: still T3: ${k} ${JSON.stringify(v).slice(0, 120)}`)
   const dir = path.join(ROOT, app, 'src/i18n/translations')
   for (const file of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const cat = json(path.join(dir, file))
@@ -85,5 +89,7 @@ for (const app of Object.keys(APPS)) {
     fs.writeFileSync(path.join(dir, file), JSON.stringify(next, null, 2) + '\n')
   }
 }
+// A phrase T3 Code no longer uses costs nothing; say so, so the list can shrink.
+for (const [pattern] of phraseRules(name)) if (!used.has(pattern.source)) console.log(`Rename rule /${pattern.source}/ matched nothing; T3 Code may have reworded it.`)
 if (problems.length) { console.error(problems.slice(0, 40).join('\n')); throw new Error(`${problems.length} problems renaming texts`) }
 console.log(`Void Code: ${touched} source files renamed, ${moved} texts moved to their new keys, nothing lost.`)

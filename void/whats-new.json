@@ -41,6 +41,26 @@
         "en": "After each update the window offered to turn on Computer Use even when you had used it for weeks. Now it offers a switch only for extensions that are new to you; news about the ones you have stays plain news.",
         "de": "Nach jedem Update bot das Fenster an, Computer Use einzuschalten, auch wenn du es längst nutzt. Jetzt erscheint ein Schalter nur für Erweiterungen, die für dich neu sind; Neuigkeiten zu denen, die du schon hast, bleiben einfache Neuigkeiten."
       }
+    },
+    {
+      "title": {
+        "en": "Gold details",
+        "de": "Goldene Details"
+      },
+      "text": {
+        "en": "In the default design the V of the wordmark, a thin line at the active thread, the Computer Use card, the setup of extensions and “New in Void Code” now carry Void Code’s gold. Buttons and the send button stay blue, and every other design looks as before.",
+        "de": "Im Standard-Design tragen jetzt das V im Schriftzug, ein feiner Strich am aktiven Thread, die Computer-Use-Karte, die Einrichtung der Erweiterungen und „Neu in Void Code“ das Gold von Void Code. Knöpfe und der Senden-Knopf bleiben blau, alle anderen Designs sehen aus wie bisher."
+      }
+    },
+    {
+      "title": {
+        "en": "Fewer traces of T3",
+        "de": "Weniger T3-Reste"
+      },
+      "text": {
+        "en": "Texts that still said “T3 thread”, “T3 server” or “T3 home” now speak of threads, the Void Code server and the Void Code data folder. The design “T3 Chat” is now called “Rose”. Agent feedback goes to the T3 Code team, and now says so. T3 Connect keeps its name.",
+        "de": "Texte, die noch von „T3-Thread“, „T3-Server“ oder „T3-Home“ sprachen, nennen jetzt Threads, den Void-Code-Server und den Void-Code-Datenordner. Das Design „T3 Chat“ heißt jetzt „Rose“. Agenten-Feedback geht an das Team von T3 Code, und das steht jetzt auch so da. T3 Connect behält seinen Namen."
+      }
     }
   ],
   "released": [

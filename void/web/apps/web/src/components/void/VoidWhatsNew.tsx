@@ -104,7 +104,7 @@ function WhatsNewDialog({
         <DialogHeader>
           <DialogTitle>
             <span className="flex items-center gap-2">
-              <GiftIcon aria-hidden className="size-4 shrink-0 text-primary" />
+              <GiftIcon aria-hidden className="size-4 shrink-0 text-void-gold-foreground" />
               {gt`New in Void Code`}
             </span>
           </DialogTitle>

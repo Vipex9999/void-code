@@ -18,12 +18,24 @@ const TITLE = 'Void Code Computer Use'
 const T3_HOME = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(os.homedir(), '.t3')
 const TOKEN_FILE = path.join(T3_HOME, 'void', 'computer-use', 'token')
 
+// The gold of Void Code's default design: "accent" in void/brand.json. apply-dist.mjs puts a copy next to this file in
+// the app; in the source it is two folders up. The page derives every softer shade from it.
+const GOLD = (() => {
+  for (const file of [path.join(__dirname, 'void-brand.json'), path.join(__dirname, '..', '..', 'brand.json')]) {
+    try {
+      const accent = JSON.parse(fs.readFileSync(file, 'utf8')).accent
+      if (/^#[0-9a-f]{6}$/i.test(accent)) return accent
+    } catch {}
+  }
+  return '#e0a74e'
+})()
+
 const windows = new Map() // display id -> BrowserWindow
 let active = false
 let german = false
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><title>${TITLE}</title><style>
-:root{--gold:#ffc85a;--gold-soft:rgba(255,200,90,.35)}
+:root{--gold:${GOLD};--gold-soft:color-mix(in srgb,var(--gold) 35%,transparent)}
 @property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;user-select:none;cursor:none}
 .frame{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .45s ease}
@@ -32,30 +44,31 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
   background:conic-gradient(from var(--a),transparent 0deg,var(--gold) 40deg,transparent 110deg,transparent 180deg,var(--gold) 220deg,transparent 290deg);
   -webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
   animation:spin 6s linear infinite}
-.glow{position:absolute;inset:0;box-shadow:inset 0 0 0 1.5px rgba(255,200,90,.55),inset 0 0 38px 8px var(--gold-soft);animation:breathe 2.4s ease-in-out infinite}
+.glow{position:absolute;inset:0;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--gold) 55%,transparent),inset 0 0 38px 8px var(--gold-soft);animation:breathe 2.4s ease-in-out infinite}
 @keyframes spin{to{--a:360deg}}
 @keyframes breathe{0%,100%{opacity:.55}50%{opacity:1}}
 .pill{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.6);opacity:0;display:flex;align-items:center;gap:10px;
-  padding:10px 18px 10px 14px;border-radius:999px;background:rgba(14,13,11,.86);border:1px solid rgba(255,200,90,.45);
-  box-shadow:0 10px 40px rgba(0,0,0,.45),0 0 24px rgba(255,200,90,.18);color:#f6eedd;font-size:13.5px;letter-spacing:.01em;white-space:nowrap;
+  padding:10px 18px 10px 14px;border-radius:999px;background:rgba(14,13,11,.86);border:1px solid color-mix(in srgb,var(--gold) 45%,transparent);
+  box-shadow:0 10px 40px rgba(0,0,0,.45),0 0 24px color-mix(in srgb,var(--gold) 18%,transparent);color:#f6eedd;font-size:13.5px;letter-spacing:.01em;white-space:nowrap;
   backdrop-filter:blur(14px)}
 .pill b{font-weight:600;color:var(--gold)}
 .pill .sep{opacity:.35}
 .pill .esc{opacity:.75}
-.pill kbd{font:600 11px/1 "Cascadia Mono",Consolas,monospace;padding:3px 6px;border-radius:5px;border:1px solid rgba(255,200,90,.5);color:var(--gold);margin-right:2px}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 0 rgba(255,200,90,.6);animation:ping 1.6s ease-out infinite}
-@keyframes ping{0%{box-shadow:0 0 0 0 rgba(255,200,90,.65)}80%,100%{box-shadow:0 0 0 9px rgba(255,200,90,0)}}
+.pill kbd{font:600 11px/1 "Cascadia Mono",Consolas,monospace;padding:3px 6px;border-radius:5px;border:1px solid color-mix(in srgb,var(--gold) 50%,transparent);color:var(--gold);margin-right:2px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 0 color-mix(in srgb,var(--gold) 60%,transparent);animation:ping 1.6s ease-out infinite}
+@keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--gold) 65%,transparent)}80%,100%{box-shadow:0 0 0 9px color-mix(in srgb,var(--gold) 0%,transparent)}}
 .intro .pill{animation:intro 1.25s cubic-bezier(.2,.8,.2,1) forwards}
 .settled .pill{opacity:1;top:18px;transform:translate(-50%,0) scale(1)}
 @keyframes intro{0%{opacity:0;transform:translate(-50%,-50%) scale(.6)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.06)}45%{top:50%;transform:translate(-50%,-50%) scale(1)}100%{opacity:1;top:18px;transform:translate(-50%,0) scale(1)}}
-.cursor{position:fixed;left:0;top:0;width:26px;height:30px;opacity:0;transition:opacity .25s;filter:drop-shadow(0 0 6px rgba(255,200,90,.75)) drop-shadow(0 2px 3px rgba(0,0,0,.5));will-change:transform}
+.cursor .tip{fill:var(--gold)}
+.cursor{position:fixed;left:0;top:0;width:26px;height:30px;opacity:0;transition:opacity .25s;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--gold) 75%,transparent)) drop-shadow(0 2px 3px rgba(0,0,0,.5));will-change:transform}
 .cursor.show{opacity:1}
 .ring{position:fixed;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid var(--gold);pointer-events:none;animation:ring .55s ease-out forwards}
 .ring.right{border-style:dashed}
 @keyframes ring{0%{transform:scale(.4);opacity:1}100%{transform:scale(3.2);opacity:0}}
-.burst{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:radial-gradient(circle,rgba(255,200,90,.55),rgba(255,200,90,0) 65%);animation:burst .45s ease-out forwards}
+.burst{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--gold) 55%,transparent),color-mix(in srgb,var(--gold) 0%,transparent) 65%);animation:burst .45s ease-out forwards}
 @keyframes burst{0%{transform:scale(.3);opacity:1}100%{transform:scale(1.4);opacity:0}}
-.tag{position:fixed;padding:4px 9px;border-radius:7px;background:rgba(14,13,11,.88);border:1px solid rgba(255,200,90,.4);color:#f6eedd;font-size:12px;white-space:nowrap;
+.tag{position:fixed;padding:4px 9px;border-radius:7px;background:rgba(14,13,11,.88);border:1px solid color-mix(in srgb,var(--gold) 40%,transparent);color:#f6eedd;font-size:12px;white-space:nowrap;
   max-width:340px;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(3px);transition:opacity .18s,transform .18s}
 .tag.show{opacity:1;transform:none}
 .tag kbd{font:600 11px "Cascadia Mono",Consolas,monospace;color:var(--gold)}
@@ -64,7 +77,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 </style></head><body>
 <div class="frame"><div class="glow"></div><div class="edge"></div></div>
 <div class="pill" hidden><span class="dot"></span><span class="msg"></span></div>
-<svg class="cursor" viewBox="0 0 26 30"><path d="M3 2 L3 24 L9 18.5 L13 27.5 L17 25.8 L13 17 L21 17 Z" fill="#ffc85a" stroke="#1a1408" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.5 7 L5.5 19" stroke="rgba(255,255,255,.55)" stroke-width="1.2" stroke-linecap="round"/></svg>
+<svg class="cursor" viewBox="0 0 26 30"><path class="tip" d="M3 2 L3 24 L9 18.5 L13 27.5 L17 25.8 L13 17 L21 17 Z" stroke="#1a1408" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.5 7 L5.5 19" stroke="rgba(255,255,255,.55)" stroke-width="1.2" stroke-linecap="round"/></svg>
 <div class="tag"></div>
 <script>
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
