@@ -1,6 +1,7 @@
 // Void Code: approval cards for Computer Use in threads whose provider does not pass MCP elicitations on to T3 Code
 // (Antigravity, the Gemini CLI). Their MCP server leaves the card with the Computer Use service on this PC and waits;
 // the open thread asks the service for its cards, shows them at the end of the timeline and sends the answer.
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { isWindowsPlatform } from "../../lib/utils";
@@ -19,20 +20,22 @@ const IDLE_POLL_MS = 15_000;
 const sameAsks = (a: readonly VoidComputerWindowAsk[], b: readonly VoidComputerWindowAsk[]) =>
   a.length === b.length && a.every((ask, index) => ask.id === b[index]?.id);
 
+// MessagesTimeline keys this on the thread, so a thread's cards never show in another one.
 export const VoidComputerWindowCards = memo(function VoidComputerWindowCards({
-  threadId,
+  threadKey,
   canOperate,
 }: {
-  threadId: string | null;
+  threadKey: string;
   canOperate: boolean;
 }) {
+  const threadId = parseScopedThreadKey(threadKey)?.threadId ?? null;
   const [asks, setAsks] = useState<readonly VoidComputerWindowAsk[]>([]);
   const [answering, setAnswering] = useState<ReadonlySet<string>>(() => new Set());
   // Cards answered here: a poll that was already on its way must not bring one back.
   const answered = useRef<Set<string>>(new Set());
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the Computer Use service on this PC (a timer and a local HTTP endpoint) for this thread's cards while mounted
   useEffect(() => {
-    setAsks([]);
     // Computer Use runs on Windows only; elsewhere nothing listens on its port.
     if (!threadId || !isWindowsPlatform(navigator.platform)) return;
     let stopped = false;

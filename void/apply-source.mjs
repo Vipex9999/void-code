@@ -149,7 +149,7 @@ edit('apps/web/src/components/chat/MessagesTimeline.tsx',
   ['import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";\n',
     'import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";\nimport { VoidComputerWindowCards } from "./VoidComputerWindowCards";\n'],
   ['      {footer}\n      {unmatchedPendingApprovals.length > 0 ? (',
-    '      {footer}\n      <VoidComputerWindowCards\n        threadId={sharedState.threadRef?.threadId ?? null}\n        canOperate={sharedState.canOperateThread}\n      />\n      {unmatchedPendingApprovals.length > 0 ? ('])
+    '      {footer}\n      <VoidComputerWindowCards\n        key={routeThreadKey}\n        threadKey={routeThreadKey}\n        canOperate={canOperateThread}\n      />\n      {unmatchedPendingApprovals.length > 0 ? ('])
 // "New in Void Code": once after an update, next to T3 Code's own dialog hosts.
 edit('apps/web/src/routes/__root.tsx',
   ['import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";\n',
