@@ -1,7 +1,7 @@
 // Void Code: approval cards for Computer Use in threads whose provider does not pass MCP elicitations on to T3 Code
 // (Antigravity, the Gemini CLI). Their MCP server leaves the card with the Computer Use service on this PC and waits;
 // the open thread asks the service for its cards, shows them at the end of the timeline and sends the answer.
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { isWindowsPlatform } from "../../lib/utils";
 import { VoidComputerCardView } from "./VoidComputerAccessCard";
@@ -28,6 +28,8 @@ export const VoidComputerWindowCards = memo(function VoidComputerWindowCards({
 }) {
   const [asks, setAsks] = useState<readonly VoidComputerWindowAsk[]>([]);
   const [answering, setAnswering] = useState<ReadonlySet<string>>(() => new Set());
+  // Cards answered here: a poll that was already on its way must not bring one back.
+  const answered = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setAsks([]);
@@ -38,7 +40,7 @@ export const VoidComputerWindowCards = memo(function VoidComputerWindowCards({
     const poll = async () => {
       const found = await fetchVoidComputerAsks(threadId);
       if (stopped) return;
-      const next = found ?? [];
+      const next = (found ?? []).filter((ask) => !answered.current.has(ask.id));
       setAsks((current) => (sameAsks(current, next) ? current : next));
       timer = setTimeout(() => void poll(), found === null ? IDLE_POLL_MS : POLL_MS);
     };
@@ -64,7 +66,10 @@ export const VoidComputerWindowCards = memo(function VoidComputerWindowCards({
       next.delete(id);
       return next;
     });
-    if (delivered) setAsks((current) => current.filter((ask) => ask.id !== id));
+    if (delivered) {
+      answered.current.add(id);
+      setAsks((current) => current.filter((ask) => ask.id !== id));
+    }
     return delivered;
   };
 

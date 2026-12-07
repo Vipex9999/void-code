@@ -677,6 +677,12 @@ test('setup for Antigravity and the Gemini CLI: our entry in mcpServers, everyth
     assert.equal(writeJsonAgent(file, entry, false), false)
     assert.equal(jsonAgentState(file, entry).present, false)
 
+    // A file saved with a byte order mark is still read and merged.
+    fs.writeFileSync(file, '﻿' + JSON.stringify({ mcpServers: { filesystem: { command: 'npx' } } }))
+    assert.equal(writeJsonAgent(file, entry, true), true)
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers), ['filesystem', AGENT_SERVER])
+    assert.equal(writeJsonAgent(file, entry, false), true)
+
     // Someone else's void-computer, and a file with comments, stay as they are.
     fs.writeFileSync(file, JSON.stringify({ mcpServers: { [AGENT_SERVER]: { command: 'mine.exe' } } }))
     assert.throws(() => writeJsonAgent(file, entry, true), /did not write/)

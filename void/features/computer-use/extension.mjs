@@ -252,7 +252,8 @@ function readAgentConfig(file) {
   if (text === null || !text.trim()) return { text, config: {} }
   let config
   try {
-    config = JSON.parse(text)
+    // Editors on Windows may save JSON with a byte order mark; it is written back without one.
+    config = JSON.parse(text.replace(/^﻿/, ''))
   } catch {
     throw userError(`${file} is not plain JSON (comments?), so Void Code leaves it alone.`, `${file} ist kein reines JSON (Kommentare?), darum lässt Void Code die Datei in Ruhe.`)
   }
@@ -661,9 +662,11 @@ export default {
         writeState(ctx, { codex: false })
         writeCodex(ctx, false)
         for (const agent of Object.keys(JSON_AGENTS)) {
-          if (!readState(ctx)[agent]) continue
+          const file = JSON_AGENTS[agent].file(ctx)
+          // Also an entry of ours whose record got lost (state file reset); someone else's stays.
+          if (!readState(ctx)[agent] && !jsonAgentState(file, agentEntry(ctx, agent)).present) continue
           try {
-            if (writeJsonAgent(JSON_AGENTS[agent].file(ctx), agentEntry(ctx, agent), false)) op.log(`${JSON_AGENTS[agent].file(ctx)}: removed`)
+            if (writeJsonAgent(file, agentEntry(ctx, agent), false)) op.log(`${file}: removed`)
           } catch (error) {
             op.log(String(error?.message ?? error))
           }
