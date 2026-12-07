@@ -1,5 +1,48 @@
 {
-  "next": [],
+  "next": [
+    {
+      "title": {
+        "en": "Computer Use: Esc stops typing at once",
+        "de": "Computer Use: Esc stoppt das Tippen sofort"
+      },
+      "text": {
+        "en": "Text the agent was still typing, held keys and drags used to go on into the window you turned to after pressing Esc. Now everything stops the moment you press it.",
+        "de": "Text, den der Agent noch tippte, gehaltene Tasten und Ziehen liefen nach Esc im Fenster weiter, zu dem du gewechselt hast. Jetzt hört alles sofort auf."
+      },
+      "extension": "computer-use"
+    },
+    {
+      "title": {
+        "en": "Computer Use: the gold frame goes away after a crash",
+        "de": "Computer Use: der goldene Rahmen verschwindet nach einem Absturz"
+      },
+      "text": {
+        "en": "When Void Code's server crashed or restarted while the agent was in control, the gold frame stayed on screen. Now it goes away, and a thread whose takeover failed no longer blocks the others.",
+        "de": "Stürzte der Server von Void Code ab oder startete neu, während der Agent die Kontrolle hatte, blieb der goldene Rahmen stehen. Jetzt verschwindet er, und ein Thread, dessen Übernahme scheiterte, blockiert die anderen nicht mehr."
+      },
+      "extension": "computer-use"
+    },
+    {
+      "title": {
+        "en": "Extensions: user folders with a space",
+        "de": "Erweiterungen: Benutzerordner mit Leerzeichen"
+      },
+      "text": {
+        "en": "Setup and checks failed when Claude Code was installed with npm under a user folder like C:UsersJohn Doe. Now they work.",
+        "de": "Einrichtung und Prüfungen scheiterten, wenn Claude Code mit npm unter einem Benutzerordner wie C:UsersMax Muster installiert war. Jetzt klappt es."
+      }
+    },
+    {
+      "title": {
+        "en": "\"New in Void Code\" without the same introduction again",
+        "de": "„Neu in Void Code“ ohne dieselbe Einführung"
+      },
+      "text": {
+        "en": "After each update the window offered to turn on Computer Use even when you had used it for weeks. Now it offers a switch only for extensions that are new to you; news about the ones you have stays plain news.",
+        "de": "Nach jedem Update bot das Fenster an, Computer Use einzuschalten, auch wenn du es längst nutzt. Jetzt erscheint ein Schalter nur für Erweiterungen, die für dich neu sind; Neuigkeiten zu denen, die du schon hast, bleiben einfache Neuigkeiten."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.14-void.1",
