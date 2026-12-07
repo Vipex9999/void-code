@@ -26,6 +26,8 @@ export const SETTINGS = {
   ],
 }
 
+export const RELEASE_REF = 'refs/heads/void'
+
 /** { mode: 'signpath' | 'azure' | 'off', notes: string[], warnings: string[], error?: string } */
 export function chooseMode(env) {
   const missing = way => SETTINGS[way].filter(name => !String(env[name] ?? '').trim())
@@ -54,6 +56,12 @@ export function chooseMode(env) {
   // A SignPath Foundation signature needs a manual approval: only for a release that is going to be published.
   if (mode === 'signpath' && String(env.WILL_PUBLISH ?? '').trim() === 'false') {
     notes.push('This run does not publish, so the installer is not sent to SignPath.')
+    mode = 'off'
+  }
+  // docs/CODE_SIGNING.md promises SignPath's certificate only for builds of the void branch.
+  const ref = String(env.GITHUB_REF ?? '').trim()
+  if (mode === 'signpath' && ref && ref !== RELEASE_REF) {
+    warnings.push(`This run builds ${ref}, not ${RELEASE_REF}: the installer is not sent to SignPath and stays unsigned.`)
     mode = 'off'
   }
   notes.push(mode === 'off' ? 'The installer is not signed.' : `The installer is signed through ${mode}.`)

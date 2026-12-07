@@ -131,6 +131,10 @@ jobs:
     runs-on: ubuntu-24.04
     # A SignPath signature waits for a manual approval (up to 4 hours, see "Code signing" below).
     timeout-minutes: ${{ vars.SIGNPATH_PROJECT_SLUG && 330 || 75 }}
+    # actions: read lets SignPath fetch the unsigned installer of this run with the job's token.
+    permissions:
+      contents: read
+      actions: read
     env:
       VERSION: ${{ needs.check.outputs.version }}
       TAG: ${{ needs.check.outputs.tag }}
@@ -279,7 +283,7 @@ jobs:
       # SignPath Foundation: every release waits here for the approval at SignPath (mail from SignPath).
       - name: "Code signing: sign at SignPath (waits for the approval)"
         if: steps.signing.outputs.mode == 'signpath'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}

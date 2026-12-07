@@ -46,6 +46,15 @@ test('SignPath (manual approval) only for runs that publish; Azure signs every r
   assert.equal(chooseMode({ ...all('azure'), WILL_PUBLISH: 'false' }).mode, 'azure')
 })
 
+test('SignPath only for the void branch, as docs/CODE_SIGNING.md promises; other branches warn and stay unsigned', () => {
+  assert.equal(chooseMode({ ...all('signpath'), GITHUB_REF: 'refs/heads/void' }).mode, 'signpath')
+  const other = chooseMode({ ...all('signpath'), VOID_SIGNING: 'signpath', GITHUB_REF: 'refs/heads/feat/x' })
+  assert.equal(other.mode, 'off')
+  assert.equal(other.error, undefined)
+  assert.match(other.warnings.join(), /refs\/heads\/feat\/x, not refs\/heads\/void/)
+  assert.equal(chooseMode({ ...all('azure'), GITHUB_REF: 'refs/heads/feat/x' }).mode, 'azure')
+})
+
 /** A minimal PE file, with a WIN_CERTIFICATE at the end when signed. */
 function pe({ signed = true, plus = false, size = 2048, certType = 2 } = {}) {
   const buf = Buffer.alloc(size, 0x5a)
@@ -194,7 +203,10 @@ test('release.yml: Azure is set up before T3 Code\'s build, SignPath signs after
     assert.ok(at > pack && at < upload, part)
   }
   const submit = list[named(list, 'Code signing: sign at SignPath')]
-  assert.match(submit, /uses: signpath\/github-action-submit-signing-request@v\d+\n/)
+  // v3 talks to SignPath's Pipeline Connector; v2's GitHub Actions Connector is deprecated.
+  assert.match(submit, /uses: signpath\/github-action-submit-signing-request@v3\n/)
+  // SignPath downloads the unsigned artifact with the job's token.
+  assert.match(head, /\n {4}permissions:\n {6}contents: read\n {6}actions: read\n/)
   assert.match(submit, /github-artifact-id: \$\{\{ steps\.unsigned\.outputs\.artifact-id \}\}/)
   assert.match(submit, /api-token: \$\{\{ secrets\.SIGNPATH_API_TOKEN \}\}/)
   const out = /output-artifact-directory: (\S+)/.exec(submit)[1]
