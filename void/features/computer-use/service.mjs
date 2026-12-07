@@ -27,14 +27,18 @@ const fail = message => {
   throw new ToolError(message)
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+const STOPPED = 'The user stopped computer use with Esc. Do not continue with the computer; tell the user where you stopped and wait for their answer.'
 // Void Code's own window (same rule as the extension host).
 export const windowOrigin = origin => /^t3code(-dev)?:\/\//.test(origin) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
 
 // ---- the engine process ----
 
+const spawnExe = exe => spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+
 class Engine {
-  constructor(exe, onEvent, building = () => null) {
+  constructor(exe, onEvent, building = () => null, launch = spawnExe) {
     this.exe = exe
+    this.launch = launch
     this.building = building
     this.onEvent = onEvent
     this.proc = null
@@ -51,7 +55,7 @@ class Engine {
     if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.')))
     if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.'))
     this.ready = new Promise((resolve, reject) => {
-      const proc = spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+      const proc = this.launch(exe)
       this.proc = proc
       let buffer = ''
       let started = false
@@ -152,7 +156,7 @@ export function parseSelection(raw) {
 // thread what they are. (Windows can leave a window out of all captures or none, not out of ours only.)
 const OWN_MARKS = " The gold frame around the screen, the bar at its top, the gold cursor and a small Void Code window at the top right (when shown) are Void Code's own: ignore them and do not click them."
 
-export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db }) {
+export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine }) {
   let compactNow = false
   let sharedNow = false
   const engine = new Engine(engineExe, event => {
@@ -163,7 +167,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       saveHidden()
       void release('engine')
     }
-  }, building)
+  }, building, spawnEngine)
   const sessions = new Map()
   let holder = null
   let hidden = []
@@ -367,7 +371,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
     if (!s.apps.length) fail('No app is granted in this thread yet. Call request_access with the apps you need first.')
     if (holder && holder !== s.thread) fail('Another Void Code thread is using the computer right now. Wait until it is done, or tell the user.')
-    if (await stoppedStill(s)) fail('The user stopped computer use with Esc. Do not continue with the computer; tell the user where you stopped and wait for their answer.')
+    if (await stoppedStill(s)) fail(STOPPED)
     lastActivity = Date.now()
     if (holder !== s.thread) {
       holder = s.thread
@@ -407,6 +411,30 @@ export function createService({ engineExe, building = () => null, enabled, compa
     try {
       await engine.call('arm', { on: false })
     } catch {}
+  }
+
+  /** Fails when the thread lost the screen meanwhile (Esc, or it was handed back): its input must not go on. */
+  function stillHolding(s) {
+    if (holder === s.thread) return
+    fail(s.stoppedAt ? STOPPED : 'The computer was handed back before this action finished. Take a screenshot to see where things stand.')
+  }
+
+  /**
+   * Input that takes a while (typing, held keys, drags). Esc ends it in the engine at its next step; whatever the
+   * engine answers, a thread that no longer has the screen is told it was stopped.
+   */
+  async function input(s, cmd, args, timeoutMs) {
+    let result
+    let error = null
+    try {
+      result = await engine.call(cmd, args, timeoutMs)
+    } catch (e) {
+      error = e
+    }
+    if (s.stoppedAt && holder !== s.thread) fail(STOPPED)
+    if (error) throw error
+    stillHolding(s)
+    return result
   }
 
   // ---- coordinates ----
@@ -517,7 +545,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       demand(s, await windowAt(to), 'drag')
       await unchanged(s, from)
       await show('drag', from, { x2: to.x, y2: to.y })
-      await engine.call('drag', { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y })
+      await input(s, 'drag', { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y })
       cursor = to
       return [text(`dragged from [${a.start_coordinate.join(', ')}] to [${a.coordinate.join(', ')}]`)]
     },
@@ -558,7 +586,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       if (typeof a.text !== 'string' || !a.text) fail('text is required.')
       await keysTarget(s)
       await show('type', cursor, { text: a.text.slice(0, 40) })
-      await engine.call('type', { text: a.text }, 120_000)
+      await input(s, 'type', { text: a.text }, 120_000)
       return [text(`typed ${a.text.length} characters`)]
     },
 
@@ -570,7 +598,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await keysTarget(s)
       const repeat = Math.max(1, Math.min(100, Math.round(Number(a.repeat ?? 1)) || 1))
       await show('key', cursor, { text: combo })
-      await engine.call('key', { combo, repeat })
+      await input(s, 'key', { combo, repeat })
       return [text(`pressed ${combo}${repeat > 1 ? ` ×${repeat}` : ''}`)]
     },
 
@@ -582,7 +610,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await keysTarget(s)
       const seconds = Math.max(0.05, Math.min(10, Number(a.duration ?? 1) || 1))
       await show('key', cursor, { text: combo })
-      await engine.call('key', { combo, holdMs: Math.round(seconds * 1000) }, 20_000)
+      await input(s, 'key', { combo, holdMs: Math.round(seconds * 1000) }, 20_000)
       return [text(`held ${combo} for ${seconds}s`)]
     },
 
@@ -668,6 +696,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await engine.call('launch', { target: app.launch })
       for (let i = 0; i < 40; i++) {
         await sleep(250)
+        // Esc while the app starts: stop waiting for it, and do not bring it to the front.
+        stillHolding(s)
         const now = await windows()
         let fresh = mine(now).filter(w => !known.has(w.hwnd))
         if (!fresh.length && !app.exes.length) {

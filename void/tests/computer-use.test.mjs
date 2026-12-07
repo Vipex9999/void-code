@@ -311,3 +311,77 @@ test('service: only Void Code window sends the ticks of a card, and they are tak
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// A stand-in for the native engine: answers like VoidComputer.exe and writes every command it gets to a log.
+// `type` presses Esc in the middle of the text and, like an engine without the stop check, still answers "done".
+const FAKE_ENGINE = `
+import fs from 'node:fs'
+import readline from 'node:readline'
+const log = process.argv[2]
+const missingArm = process.argv[3] === 'no-arm'
+const say = m => process.stdout.write(JSON.stringify(m) + String.fromCharCode(10))
+say({ ready: true, pid: process.pid })
+const editor = { hwnd: 1, exe: 'editor.exe', description: 'Editor', class: 'EditorWnd', path: 'C:/Apps/editor.exe', title: 'Editor' }
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const r = JSON.parse(line)
+  fs.appendFileSync(log, JSON.stringify(r) + String.fromCharCode(10))
+  const ok = extra => say({ id: r.id, ok: true, ...extra })
+  if (r.cmd === 'arm') return missingArm && r.on ? say({ id: r.id, ok: false, error: 'arm failed' }) : ok({ armed: r.on })
+  if (r.cmd === 'windows') return ok({ windows: [editor] })
+  if (r.cmd === 'foreground') return ok({ window: editor })
+  if (r.cmd === 'type') {
+    say({ event: 'escape' })
+    return setTimeout(() => ok(), 80)
+  }
+  ok()
+})
+`
+
+function fakeEngine(mode = '') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-fake-'))
+  const exe = path.join(dir, 'engine.mjs')
+  const log = path.join(dir, 'log.jsonl')
+  fs.writeFileSync(exe, FAKE_ENGINE)
+  fs.writeFileSync(log, '')
+  return {
+    dir,
+    exe,
+    commands: () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)),
+    spawnEngine: file => spawn(process.execPath, [file, log, mode], { stdio: ['pipe', 'pipe', 'pipe'] }),
+  }
+}
+
+test('Esc in the middle of typing: the thread is told it was stopped and its next action is refused', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const fake = fakeEngine()
+  const svc = createService({ engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: path.join(fake.dir, 'data'), t3Db: null })
+  try {
+    svc.grant('thread-a', [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], {})
+    const typed = await svc.runTool('thread-a', 'type', { text: 'a long text the user stops with Esc' })
+    assert.equal(typed.isError, true)
+    assert.match(typed.content[0].text, /stopped computer use with Esc/)
+    assert.equal(svc.holder, null)
+    const again = await svc.runTool('thread-a', 'key', { text: 'Return' })
+    assert.equal(again.isError, true)
+    assert.match(again.content[0].text, /stopped computer use with Esc/)
+    assert.ok(!fake.commands().some(c => c.cmd === 'key'), 'no key after Esc')
+    assert.deepEqual(fake.commands().filter(c => c.cmd === 'arm').map(c => c.on), [true, false])
+  } finally {
+    svc.stopEngine()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})
+
+test('the engine stops typing, held keys and drags at their next step once Esc was pressed', () => {
+  const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
+  const body = name => {
+    const start = source.indexOf(`static void ${name}(`)
+    assert.ok(start >= 0, name)
+    return source.slice(start, source.indexOf('\n        }\n', start))
+  }
+  for (const name of ['TypeText', 'KeyCombo', 'Drag']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
+  assert.match(body('KeyCombo'), /PauseUnlessStopped\(/)
+  assert.match(source, /stopRequested = true;\s*\n\s*Emit\(new Dictionary<string, object> \{ \{ "event", "escape" \} \}\)/)
+  assert.match(body('Arm'), /if \(on\) stopRequested = false;/)
+})

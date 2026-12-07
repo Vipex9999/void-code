@@ -202,9 +202,30 @@ namespace VoidCode.ComputerUse
         static readonly AutoResetEvent HotkeyDone = new AutoResetEvent(false);
         const uint MsgSuspend = Native.WM_APP + 1, MsgResume = Native.WM_APP + 2;
         const int HotkeyId = 0x7643;
+        // Set by the person's Esc: typing, held keys and drags that are still running end at their next step, so
+        // nothing reaches the window the person turns to after stopping. A new takeover (arm on) clears it.
+        static volatile bool stopRequested;
+
+        static void ThrowIfStopped()
+        {
+            if (stopRequested) throw new Exception("stopped by the user (Esc)");
+        }
+
+        // Sleeps up to ms, but wakes as soon as Esc is pressed.
+        static void PauseUnlessStopped(int ms)
+        {
+            int until = Environment.TickCount + ms;
+            while (!stopRequested)
+            {
+                int left = until - Environment.TickCount;
+                if (left <= 0) return;
+                Thread.Sleep(Math.Min(left, 20));
+            }
+        }
 
         static void Arm(bool on)
         {
+            if (on) stopRequested = false;
             if (on && hotkeyThread == null)
             {
                 var started = new ManualResetEvent(false);
@@ -218,7 +239,10 @@ namespace VoidCode.ComputerUse
                     while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
                     {
                         if (msg.message == Native.WM_HOTKEY && msg.wParam.ToInt32() == HotkeyId)
+                        {
+                            stopRequested = true;
                             Emit(new Dictionary<string, object> { { "event", "escape" } });
+                        }
                         else if (msg.message == MsgSuspend)
                         {
                             if (registered) Native.UnregisterHotKey(IntPtr.Zero, HotkeyId);
@@ -513,6 +537,7 @@ namespace VoidCode.ComputerUse
             {
                 for (int i = 1; i <= steps; i++)
                 {
+                    ThrowIfStopped();
                     MoveTo(fx + (tx - fx) * i / steps, fy + (ty - fy) * i / steps);
                     Thread.Sleep(12);
                 }
@@ -650,13 +675,19 @@ namespace VoidCode.ComputerUse
             {
                 for (int n = 0; n < repeat; n++)
                 {
+                    ThrowIfStopped();
                     var down = new List<Native.INPUT>();
                     foreach (var vk in keys) down.Add(KeyInput(vk, false));
                     Send(down.ToArray());
-                    if (holdMs > 0) Thread.Sleep(Math.Min(holdMs, 10000));
-                    var up = new List<Native.INPUT>();
-                    for (int i = keys.Count - 1; i >= 0; i--) up.Add(KeyInput(keys[i], true));
-                    Send(up.ToArray());
+                    try { if (holdMs > 0) PauseUnlessStopped(Math.Min(holdMs, 10000)); }
+                    finally
+                    {
+                        // Held keys always go up again, also when Esc cut the hold short.
+                        var up = new List<Native.INPUT>();
+                        for (int i = keys.Count - 1; i >= 0; i--) up.Add(KeyInput(keys[i], true));
+                        Send(up.ToArray());
+                    }
+                    ThrowIfStopped();
                     if (n + 1 < repeat) Thread.Sleep(8);
                 }
             });
@@ -671,6 +702,7 @@ namespace VoidCode.ComputerUse
             int pause = delayMs > 0 ? delayMs : TypePauseMs;
             for (int i = 0; i < text.Length; i++)
             {
+                ThrowIfStopped();
                 char ch = text[i];
                 if (ch == '\r') continue;
                 if (ch == '\n' || ch == '\t')
