@@ -28,8 +28,8 @@
         "de": "Erweiterungen: Benutzerordner mit Leerzeichen"
       },
       "text": {
-        "en": "Setup and checks failed when Claude Code was installed with npm under a user folder like C:UsersJohn Doe. Now they work.",
-        "de": "Einrichtung und Prüfungen scheiterten, wenn Claude Code mit npm unter einem Benutzerordner wie C:UsersMax Muster installiert war. Jetzt klappt es."
+        "en": "Setup and checks failed when Claude Code was installed with npm under a user folder like C:\\Users\\John Doe. Now they work.",
+        "de": "Einrichtung und Prüfungen scheiterten, wenn Claude Code mit npm unter einem Benutzerordner wie C:\\Users\\Max Muster installiert war. Jetzt klappt es."
       }
     },
     {

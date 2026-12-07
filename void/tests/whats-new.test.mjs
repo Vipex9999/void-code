@@ -269,6 +269,10 @@ test('the texts in the repo are well formed', () => {
     assert.equal(typeof entry.title.en, 'string')
     assert.equal(typeof entry.title.de, 'string')
     if (entry.text) assert.equal(typeof entry.text.de, 'string')
+    // The window looks the extension up by its id; a typo would quietly drop the switch.
+    if (entry.extension) assert.ok(fs.existsSync(new URL(`../features/${entry.extension}/feature.json`, import.meta.url)), entry.extension)
+    // A Windows path keeps its backslashes (lost when they are typed into JSON unescaped).
+    for (const text of [entry.title, entry.text ?? {}].flatMap(Object.values)) assert.doesNotMatch(text, /\b[A-Z]:[A-Za-z]/, text)
   }
 })
 
