@@ -13,7 +13,9 @@ if (!fs.existsSync(path.join(ROOT, 'scripts/build-desktop-artifact.ts'))) throw 
 const edits = []
 function edit(file, ...pairs) {
   const p = path.join(ROOT, file)
-  let text = fs.readFileSync(p, 'utf8')
+  // A file edited twice builds on the first edit, which is only written at the end.
+  const earlier = edits.findIndex(([q]) => q === p)
+  let text = earlier >= 0 ? edits.splice(earlier, 1)[0][1] : fs.readFileSync(p, 'utf8')
   for (const [from, to] of pairs) {
     const n = text.split(from).length - 1
     if (n !== 1) throw new Error(`${file}: expected the anchor once, found it ${n} times:\n  ${from}`)
@@ -79,6 +81,14 @@ if (!fs.readFileSync(path.join(ROOT, notifier), 'utf8').includes('requireInterac
 } else {
   edit(notifier, [keepOpen, 'requireInteraction: false,'])
 }
+
+// On Windows a Claude CLI that cannot be started (the auto-updater just swapped claude.exe, say) reports only "error",
+// never "exit". T3 Code waited for "exit" before it cleaned up, sat out a 10-second timeout and turned the failure
+// into a defect. Such an "error" now counts as the end. (The adapter listens for "error" already, so this changes
+// nothing for errors of a running child.)
+edit(adapter,
+  ['        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n        });',
+    '        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else {\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n            // A child that never started has no pid and emits only "error".\n            child.once("error", () => {\n              if ("pid" in child && child.pid !== undefined) return;\n              processExited = true;\n              resolve();\n            });\n          }\n        });'])
 
 // Settings → Extensions: our own page (void/web), one entry in the settings sidebar under Labs' group, and one
 // search entry that also finds each extension by name. The page talks to void/extensions/host.mjs.
