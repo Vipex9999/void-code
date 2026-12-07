@@ -159,3 +159,30 @@ test('release run: the stable T3 Code before this one is looked up in all upstre
   assert.match(lookup, /gh api --paginate "repos\/\$UPSTREAM\/releases\?per_page=100"/)
   assert.ok(lines.some(line => /\[\[ -n "\$previous" \]\] \|\| \{.*exit 1; \}/.test(line)), 'an empty "previous" fails the check job')
 })
+
+test('release run: when void moved on meanwhile, the release entry goes into the current file and newer texts stay under next', async () => {
+  const { settle } = await import('../../tools/whats-new.mjs')
+  const before = { next: [item('Shipped A'), item('Shipped B')], released: [{ version: '0.1.13-void.11', upstream: 'v0.1.13', items: [item('Old')] }], current: '0.1.13-void.11', upstream: 'v0.1.13' }
+  const ours = stamp(before, '0.1.14-void.1', 'v0.1.14')
+  // Pushed to void during the run: a new text, and a typo fix in a text that already shipped.
+  const theirs = { ...before, next: [item('Shipped A'), { ...item('Shipped B'), text: { en: 'fixed text' } }, item('New C')] }
+  const settled = settle(theirs, ours, '0.1.14-void.1')
+  assert.deepEqual(settled.next.map(i => i.title.en), ['New C'])
+  assert.deepEqual(settled.released.map(e => e.version), ['0.1.14-void.1', '0.1.13-void.11'])
+  assert.deepEqual(settled.released[0].items.map(i => i.title.en), ['Shipped A', 'Shipped B'])
+  assert.equal(settled.current, '0.1.14-void.1')
+  assert.equal(settled.upstream, 'v0.1.14')
+  // Again on its own result (a further retry): the same.
+  assert.deepEqual(settle(settled, ours, '0.1.14-void.1'), settled)
+  assert.throws(() => settle(theirs, before, '0.1.14-void.1'), /not stamped/)
+})
+
+test('release run: a re-run finds the release already out and finishes, and the commit is never rebased over whats-new.json', () => {
+  const text = workflow()
+  assert.match(text, /gh release view "v\$VERSION"/)
+  assert.match(text, /if \[\[ "\$state" == "published" \]\]/)
+  assert.match(text, /gh release upload "v\$VERSION" -R "\$GITHUB_REPOSITORY" --clobber/)
+  assert.doesNotMatch(text, /pull -q --rebase/)
+  assert.match(text, /git reset -q --hard origin\/void/)
+  assert.match(text, /whats-new\.mjs" settle void\/whats-new\.json "\$VERSION" "\$stamped"/)
+})

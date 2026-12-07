@@ -341,10 +341,18 @@ jobs:
           node tools/whats-new.mjs stamp void/whats-new.json "$VERSION" "$TAG"
           node tools/whats-new.mjs notes void/whats-new.json "$VERSION" "$TAG" "$previous" t3-notes.md > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
-          # Draft first: the updater must never see a release whose files are still uploading.
-          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Void Code $VERSION" --notes-file notes.md
-          gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" installer/*
-          gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          # A re-run after a later step failed finds the release already out (or a draft left halfway) and carries on.
+          state="$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)"
+          if [[ "$state" == "published" ]]; then
+            echo "v$VERSION is already published."
+          else
+            # Draft first: the updater must never see a release whose files are still uploading.
+            if [[ "$state" == "none" ]]; then
+              gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Void Code $VERSION" --notes-file notes.md
+            fi
+            gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" --clobber installer/*
+            gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          fi
           # An earlier failure report for this version is settled now.
           gh issue list -R "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title | startswith("Void Code could not be built")) | .number' | xargs -r -n1 gh issue close -R "$GITHUB_REPOSITORY" --comment "Released as $VERSION."
       - name: Remember it (also keeps the daily schedule alive)
@@ -352,15 +360,30 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
+          set -euo pipefail
           git config user.name VpexZ
           git config user.email 72997808+Vipex9999@users.noreply.github.com
-          printf '{ "version": "%s", "upstream": "%s", "released": "%s" }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" > release.json
-          git add release.json void/whats-new.json
-          git commit -qm "Release $VERSION"
-          # Someone may have pushed to void while this run was building: put this commit on top and try again.
-          for attempt in 1 2 3; do
-            git push -q && exit 0
-            git pull -q --rebase origin void
+          stamped="$RUNNER_TEMP/whats-new.stamped.json"
+          cp void/whats-new.json "$stamped"
+          cp tools/whats-new.mjs "$RUNNER_TEMP/whats-new.mjs"
+          remember() {
+            printf '{ "version": "%s", "upstream": "%s", "released": "%s" }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" > release.json
+            git add release.json void/whats-new.json
+            git diff --cached --quiet || git commit -qm "Release $VERSION"
+          }
+          remember
+          # Someone may have pushed to void while this run was building, often a new text under "next" in
+          # whats-new.json, which a rebase cannot merge with the stamped file. Start from the current void instead and
+          # write this release into it again; texts added meanwhile stay under "next".
+          for attempt in 1 2 3 4 5; do
+            git push -q origin HEAD:void && exit 0
+            sleep $(( attempt * 5 ))
+            git fetch -q origin void
+            git reset -q --hard origin/void
+            # A re-run whose first try got through already: nothing left to do.
+            if [[ "$(jq -r '.version // ""' release.json)" == "$VERSION" ]]; then echo "void already remembers $VERSION."; exit 0; fi
+            node "$RUNNER_TEMP/whats-new.mjs" settle void/whats-new.json "$VERSION" "$stamped"
+            remember
           done
           exit 1
       - name: Take down the releases before the licence change

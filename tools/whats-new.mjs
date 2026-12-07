@@ -5,6 +5,10 @@
 //     and writes "current" and "upstream". The build job stamps the copy that goes into the app; the publish job
 //     stamps the one in the repo and commits it.
 //
+//   node tools/whats-new.mjs settle <whats-new.json> <version> <stamped whats-new.json>
+//     when void moved on during the run: puts this release's entry from the stamped file into the repo's current file;
+//     texts added under "next" meanwhile stay there.
+//
 //   node tools/whats-new.mjs notes <whats-new.json> <version> <upstream tag> <previous upstream tag> <t3 notes.md>
 //     prints the release notes, in T3 Code's own shape so its update window reads them too: a stats line, bullets,
 //     "### Plus N more …", then the full changelog under <details>. Void Code's points come first. When this
@@ -25,6 +29,21 @@ export function stamp(data, version, upstream) {
   if (index >= 0) released[index] = { ...released[index], upstream, items: [...(released[index].items ?? []), ...next] }
   else released.unshift({ version, upstream, items: next })
   return { ...data, next: [], released, current: version, upstream }
+}
+
+/**
+ * When void moved on during the release run: the repo's current file (`theirs`) gets this release's entry from the
+ * stamped file of the run (`ours`). Texts under "next" that this release shipped leave "next"; texts added meanwhile
+ * stay there for the next release. A text counts as shipped by its English title.
+ */
+export function settle(theirs, ours, version) {
+  const entry = (ours.released ?? []).find(e => e?.version === version)
+  if (!entry) throw new Error(`${version} is not stamped in the run's whats-new.json`)
+  const key = item => item?.title?.en ?? JSON.stringify(item)
+  const shipped = new Set((entry.items ?? []).map(key))
+  const next = (Array.isArray(theirs.next) ? theirs.next : []).filter(item => !shipped.has(key(item)))
+  const released = (Array.isArray(theirs.released) ? theirs.released : []).filter(e => e?.version !== version)
+  return { ...theirs, next, released: [entry, ...released], current: ours.current ?? version, upstream: ours.upstream ?? entry.upstream }
 }
 
 /** T3 Code's notes split into stats ("401 changes from 52 contributors"), highlight bullets, footer and changelog. */
@@ -113,11 +132,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [command, file, version, upstream, previousUpstream, t3File] = process.argv.slice(2)
   if (command === 'stamp' && file && version && upstream) {
     fs.writeFileSync(file, `${JSON.stringify(stamp(read(file), version, upstream), null, 2)}\n`)
+  } else if (command === 'settle' && file && version && upstream) {
+    // settle <whats-new.json from the repo> <version> <the run's stamped whats-new.json>
+    fs.writeFileSync(file, `${JSON.stringify(settle(read(file), read(upstream), version), null, 2)}\n`)
   } else if (command === 'notes' && file && version && upstream) {
     const t3Body = t3File && fs.existsSync(t3File) ? fs.readFileSync(t3File, 'utf8') : ''
     process.stdout.write(notes({ data: read(file), version, upstream, previousUpstream, t3Body }))
   } else {
-    console.error('usage: whats-new.mjs stamp <file> <version> <tag> | notes <file> <version> <tag> <previous tag> <t3 notes>')
+    console.error('usage: whats-new.mjs stamp <file> <version> <tag> | settle <file> <version> <stamped file> | notes <file> <version> <tag> <previous tag> <t3 notes>')
     process.exit(2)
   }
 }
