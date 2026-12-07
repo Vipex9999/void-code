@@ -329,6 +329,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (r.cmd === 'arm') return missingArm && r.on ? say({ id: r.id, ok: false, error: 'arm failed' }) : ok({ armed: r.on })
   if (r.cmd === 'windows') return ok({ windows: [editor] })
   if (r.cmd === 'foreground') return ok({ window: editor })
+  if (r.cmd === 'type' && process.argv[3] === 'error-first') {
+    // The engine's stop error overtakes its own "escape" event.
+    say({ id: r.id, ok: false, error: 'stopped by the user (Esc)' })
+    return setTimeout(() => say({ event: 'escape' }), 30)
+  }
   if (r.cmd === 'type') {
     say({ event: 'escape' })
     return setTimeout(() => ok(), 80)
@@ -366,6 +371,25 @@ test('Esc in the middle of typing: the thread is told it was stopped and its nex
     assert.match(again.content[0].text, /stopped computer use with Esc/)
     assert.ok(!fake.commands().some(c => c.cmd === 'key'), 'no key after Esc')
     assert.deepEqual(fake.commands().filter(c => c.cmd === 'arm').map(c => c.on), [true, false])
+  } finally {
+    svc.stopEngine()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})
+
+test('Esc in the middle of typing, when the engine answers before its Esc event: the thread is told it was stopped', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const fake = fakeEngine('error-first')
+  const svc = createService({ engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: path.join(fake.dir, 'data'), t3Db: null })
+  try {
+    svc.grant('thread-a', [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], {})
+    const typed = await svc.runTool('thread-a', 'type', { text: 'a long text the user stops with Esc' })
+    assert.equal(typed.isError, true)
+    assert.match(typed.content[0].text, /stopped computer use with Esc/)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(svc.holder, null)
+    assert.match((await svc.runTool('thread-a', 'key', { text: 'Return' })).content[0].text, /stopped computer use with Esc/)
   } finally {
     svc.stopEngine()
     await new Promise(resolve => setTimeout(resolve, 100))

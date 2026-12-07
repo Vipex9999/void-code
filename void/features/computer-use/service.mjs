@@ -451,6 +451,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
       error = e
     }
     if (s.stoppedAt && holder !== s.thread) fail(STOPPED)
+    // The engine's answer can overtake its own "escape" event: its stop error tells the same.
+    if (/stopped by the user \(Esc\)/.test(String(error?.message ?? ''))) fail(STOPPED)
     if (error) throw error
     stillHolding(s)
     return result
