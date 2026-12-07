@@ -417,3 +417,68 @@ test('a takeover that cannot arm Esc leaves the screen free: other threads are n
     fs.rmSync(fake.dir, { recursive: true, force: true })
   }
 })
+
+// overlay.cjs runs in Electron's main process; here it gets a stand-in for 'electron' that does nothing.
+async function loadOverlay() {
+  const { createRequire } = await import('node:module')
+  const require = createRequire(import.meta.url)
+  const Module = require('node:module')
+  const inert = new Proxy(function () {}, { get: () => inert, apply: () => inert, construct: () => inert })
+  const original = Module._load
+  Module._load = function (request, ...rest) {
+    return request === 'electron' ? inert : original.call(this, request, ...rest)
+  }
+  try {
+    return require('../features/computer-use/overlay.cjs')
+  } finally {
+    Module._load = original
+  }
+}
+
+test('overlay: follows the service again after the server died mid-stream or went silent', async () => {
+  const http = await import('node:http')
+  const { connect } = await loadOverlay()
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-overlay-'))
+  const tokenFile = path.join(dir, 'token')
+  fs.writeFileSync(tokenFile, 'token-1')
+  const seen = []
+  let connections = 0
+  let arrived = () => {}
+  const server = http.createServer((req, res) => {
+    connections++
+    seen.push(req.headers['x-void-token'])
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    if (connections === 1) {
+      // Void Code's server crashes in the middle of the stream: no proper end, the socket just goes.
+      res.write(`data: ${JSON.stringify({ type: 'start' })}\n\n`, () => setTimeout(() => res.socket.destroy(), 30))
+    }
+    // The second connection stays silent: no events, no pings.
+    arrived()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const until = (n, ms = 3000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`only ${connections} connections`)), ms)
+      arrived = () => connections >= n && (clearTimeout(timer), resolve())
+      arrived()
+    })
+  const events = []
+  const options = { port: server.address().port, tokenFile, retryMs: 50, silenceMs: 1500, onEvent: e => events.push(e.type) }
+  try {
+    connect(options)
+    await until(1)
+    // After a restart the service has a new token; the next connection reads it.
+    fs.writeFileSync(tokenFile, 'token-2')
+    // Well before the silence watch would step in.
+    await until(2, 800)
+    assert.deepEqual(events, ['start'])
+    await until(3)
+    assert.deepEqual(seen.slice(0, 3), ['token-1', 'token-2', 'token-2'])
+  } finally {
+    options.closed = true
+    server.closeAllConnections()
+    server.close()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

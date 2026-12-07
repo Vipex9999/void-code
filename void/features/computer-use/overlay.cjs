@@ -280,20 +280,60 @@ function onEvent(event) {
 
 // ---- following the service ----
 
-function connect() {
+// The service pings every 20 s; a connection that stays silent much longer is dead (the server hung or went away
+// without closing it).
+const SILENCE_MS = 50_000
+
+/**
+ * Follows the service until the connection ends, then gives back the screen marks and connects again: also after
+ * Void Code's server crashed or restarted, when the stream just stops without a proper end (and the service has a
+ * new token). `options` is for tests: port, token file, delays, and `closed` to stop for good.
+ */
+function connect(options = {}) {
+  const port = options.port ?? PORT
+  const tokenFile = options.tokenFile ?? TOKEN_FILE
+  const again = ms => {
+    if (options.closed) return
+    setTimeout(() => connect(options), options.retryMs ?? ms)
+  }
+  if (options.closed) return
   let token = ''
   try {
-    token = fs.readFileSync(TOKEN_FILE, 'utf8').trim()
+    token = fs.readFileSync(tokenFile, 'utf8').trim()
   } catch {}
-  if (!token) return void setTimeout(connect, 5000)
-  const req = http.get({ host: '127.0.0.1', port: PORT, path: '/v1/overlay', headers: { 'x-void-token': token } }, res => {
+  if (!token) return void again(5000)
+  let over = false
+  let silence = null
+  // Exactly once per connection, whichever of error, end, close or silence comes first.
+  const finish = ms => {
+    if (over) return
+    over = true
+    clearTimeout(silence)
+    stop()
+    again(ms)
+  }
+  let req = null
+  // Also a server that takes the connection but never answers counts as silent.
+  const alive = () => {
+    clearTimeout(silence)
+    silence = setTimeout(() => {
+      req?.destroy()
+      finish(2000)
+    }, options.silenceMs ?? SILENCE_MS)
+  }
+  req = http.get({ host: '127.0.0.1', port, path: '/v1/overlay', headers: { 'x-void-token': token } }, res => {
+    res.on('error', () => {})
+    res.on('end', () => finish(2000))
+    res.on('close', () => finish(2000))
     if (res.statusCode !== 200) {
       res.resume()
-      return void setTimeout(connect, 5000)
+      return void finish(5000)
     }
+    alive()
     res.setEncoding('utf8')
     let buffer = ''
     res.on('data', chunk => {
+      alive()
       buffer += chunk
       let i
       while ((i = buffer.indexOf('\n\n')) >= 0) {
@@ -302,18 +342,18 @@ function connect() {
         const data = block.split('\n').filter(l => l.startsWith('data: ')).map(l => l.slice(6)).join('\n')
         if (!data) continue
         try {
-          onEvent(JSON.parse(data))
+          options.onEvent ? options.onEvent(JSON.parse(data)) : onEvent(JSON.parse(data))
         } catch (error) {
           console.error('[void] computer-use overlay:', error)
         }
       }
     })
-    res.on('end', () => {
-      stop()
-      setTimeout(connect, 2000)
-    })
   })
-  req.on('error', () => setTimeout(connect, 5000))
+  alive()
+  req.on('error', () => finish(5000))
+  req.on('close', () => finish(2000))
 }
+
+module.exports = { connect }
 
 if (process.platform === 'win32') app.whenReady().then(() => setTimeout(connect, 1500))
