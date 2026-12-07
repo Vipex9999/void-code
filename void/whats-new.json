@@ -1,91 +1,96 @@
 {
-  "next": [
-    {
-      "title": {
-        "en": "Computer Use: Esc stops typing at once",
-        "de": "Computer Use: Esc stoppt das Tippen sofort"
-      },
-      "text": {
-        "en": "Text the agent was still typing, held keys and drags used to go on into the window you turned to after pressing Esc. Now everything stops the moment you press it.",
-        "de": "Text, den der Agent noch tippte, gehaltene Tasten und Ziehen liefen nach Esc im Fenster weiter, zu dem du gewechselt hast. Jetzt hört alles sofort auf."
-      },
-      "extension": "computer-use"
-    },
-    {
-      "title": {
-        "en": "Computer Use: the gold frame goes away after a crash",
-        "de": "Computer Use: der goldene Rahmen verschwindet nach einem Absturz"
-      },
-      "text": {
-        "en": "When Void Code's server crashed or restarted while the agent was in control, the gold frame stayed on screen. Now it goes away, and a thread whose takeover failed no longer blocks the others.",
-        "de": "Stürzte der Server von Void Code ab oder startete neu, während der Agent die Kontrolle hatte, blieb der goldene Rahmen stehen. Jetzt verschwindet er, und ein Thread, dessen Übernahme scheiterte, blockiert die anderen nicht mehr."
-      },
-      "extension": "computer-use"
-    },
-    {
-      "title": {
-        "en": "Extensions: user folders with a space",
-        "de": "Erweiterungen: Benutzerordner mit Leerzeichen"
-      },
-      "text": {
-        "en": "Setup and checks failed when Claude Code was installed with npm under a user folder like C:\\Users\\John Doe. Now they work.",
-        "de": "Einrichtung und Prüfungen scheiterten, wenn Claude Code mit npm unter einem Benutzerordner wie C:\\Users\\Max Muster installiert war. Jetzt klappt es."
-      }
-    },
-    {
-      "title": {
-        "en": "\"New in Void Code\" without the same introduction again",
-        "de": "„Neu in Void Code“ ohne dieselbe Einführung"
-      },
-      "text": {
-        "en": "After each update the window offered to turn on Computer Use even when you had used it for weeks. Now it offers a switch only for extensions that are new to you; news about the ones you have stays plain news.",
-        "de": "Nach jedem Update bot das Fenster an, Computer Use einzuschalten, auch wenn du es längst nutzt. Jetzt erscheint ein Schalter nur für Erweiterungen, die für dich neu sind; Neuigkeiten zu denen, die du schon hast, bleiben einfache Neuigkeiten."
-      }
-    },
-    {
-      "title": {
-        "en": "Gold details",
-        "de": "Goldene Details"
-      },
-      "text": {
-        "en": "In the default design the V of the wordmark, a thin line at the active thread, the Computer Use card, the setup of extensions and “New in Void Code” now carry Void Code’s gold. Buttons and the send button stay blue, and every other design looks as before.",
-        "de": "Im Standard-Design tragen jetzt das V im Schriftzug, ein feiner Strich am aktiven Thread, die Computer-Use-Karte, die Einrichtung der Erweiterungen und „Neu in Void Code“ das Gold von Void Code. Knöpfe und der Senden-Knopf bleiben blau, alle anderen Designs sehen aus wie bisher."
-      }
-    },
-    {
-      "title": {
-        "en": "Fewer traces of T3",
-        "de": "Weniger T3-Reste"
-      },
-      "text": {
-        "en": "Texts that still said “T3 thread”, “T3 server” or “T3 home” now speak of threads, the Void Code server and the Void Code data folder. The design “T3 Chat” is now called “Rose”. Agent feedback goes to the T3 Code team, and now says so. T3 Connect keeps its name.",
-        "de": "Texte, die noch von „T3-Thread“, „T3-Server“ oder „T3-Home“ sprachen, nennen jetzt Threads, den Void-Code-Server und den Void-Code-Datenordner. Das Design „T3 Chat“ heißt jetzt „Rose“. Agenten-Feedback geht an das Team von T3 Code, und das steht jetzt auch so da. T3 Connect behält seinen Namen."
-      }
-    },
-    {
-      "title": {
-        "en": "Token Optimizer bar: every provider's limits and cache hits",
-        "de": "Token-Optimizer-Leiste: Limits und Cache-Treffer für jeden Anbieter"
-      },
-      "text": {
-        "en": "The bar shows the usage limits T3 Code reads for any provider, such as Antigravity's Gemini and Claude & GPT pools, Codex or Cursor, not only Claude's. Codex and Gemini CLI threads get their context and cache from their own session files, and Codex's limits come from there too while Codex is off in T3 Code. Every provider now shows how much of the last reply came from the prompt cache. If a provider needs an update before it reports limits, the bar says so.",
-        "de": "Die Leiste zeigt die Nutzungslimits, die T3 Code für einen Anbieter liest, etwa Antigravitys Gemini- und Claude-&-GPT-Kontingent, Codex oder Cursor, nicht mehr nur die von Claude. Codex- und Gemini-CLI-Threads bekommen Kontext und Cache aus ihren eigenen Sitzungsdateien, Codex-Limits kommen auch von dort, solange Codex in T3 Code aus ist. Bei jedem Anbieter steht jetzt, wie viel der letzten Antwort aus dem Prompt-Cache kam. Braucht ein Anbieter ein Update, bevor er Limits meldet, sagt die Leiste das."
-      },
-      "extension": "token-optimizer"
-    },
-    {
-      "title": {
-        "en": "Computer Use: now with Antigravity and the Gemini CLI",
-        "de": "Computer Use: jetzt auch mit Antigravity und der Gemini-CLI"
-      },
-      "text": {
-        "en": "Gemini threads can see your screen and use apps too. Set it up under Settings → Extensions → Computer Use. These agents do not pass approval questions on, so Void Code shows the same approval card in the thread itself and flashes its taskbar button until you answer.",
-        "de": "Auch Gemini-Threads können jetzt deinen Bildschirm sehen und Apps bedienen. Einrichten unter Einstellungen → Erweiterungen → Computer Use. Diese Agenten reichen Freigabe-Fragen nicht weiter, darum zeigt Void Code dieselbe Freigabekarte selbst im Thread und lässt sein Taskleisten-Symbol blinken, bis du antwortest."
-      },
-      "extension": "computer-use"
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.14-void.2",
+      "upstream": "v0.1.14",
+      "items": [
+        {
+          "title": {
+            "en": "Computer Use: Esc stops typing at once",
+            "de": "Computer Use: Esc stoppt das Tippen sofort"
+          },
+          "text": {
+            "en": "Text the agent was still typing, held keys and drags used to go on into the window you turned to after pressing Esc. Now everything stops the moment you press it.",
+            "de": "Text, den der Agent noch tippte, gehaltene Tasten und Ziehen liefen nach Esc im Fenster weiter, zu dem du gewechselt hast. Jetzt hört alles sofort auf."
+          },
+          "extension": "computer-use"
+        },
+        {
+          "title": {
+            "en": "Computer Use: the gold frame goes away after a crash",
+            "de": "Computer Use: der goldene Rahmen verschwindet nach einem Absturz"
+          },
+          "text": {
+            "en": "When Void Code's server crashed or restarted while the agent was in control, the gold frame stayed on screen. Now it goes away, and a thread whose takeover failed no longer blocks the others.",
+            "de": "Stürzte der Server von Void Code ab oder startete neu, während der Agent die Kontrolle hatte, blieb der goldene Rahmen stehen. Jetzt verschwindet er, und ein Thread, dessen Übernahme scheiterte, blockiert die anderen nicht mehr."
+          },
+          "extension": "computer-use"
+        },
+        {
+          "title": {
+            "en": "Extensions: user folders with a space",
+            "de": "Erweiterungen: Benutzerordner mit Leerzeichen"
+          },
+          "text": {
+            "en": "Setup and checks failed when Claude Code was installed with npm under a user folder like C:\\Users\\John Doe. Now they work.",
+            "de": "Einrichtung und Prüfungen scheiterten, wenn Claude Code mit npm unter einem Benutzerordner wie C:\\Users\\Max Muster installiert war. Jetzt klappt es."
+          }
+        },
+        {
+          "title": {
+            "en": "\"New in Void Code\" without the same introduction again",
+            "de": "„Neu in Void Code“ ohne dieselbe Einführung"
+          },
+          "text": {
+            "en": "After each update the window offered to turn on Computer Use even when you had used it for weeks. Now it offers a switch only for extensions that are new to you; news about the ones you have stays plain news.",
+            "de": "Nach jedem Update bot das Fenster an, Computer Use einzuschalten, auch wenn du es längst nutzt. Jetzt erscheint ein Schalter nur für Erweiterungen, die für dich neu sind; Neuigkeiten zu denen, die du schon hast, bleiben einfache Neuigkeiten."
+          }
+        },
+        {
+          "title": {
+            "en": "Gold details",
+            "de": "Goldene Details"
+          },
+          "text": {
+            "en": "In the default design the V of the wordmark, a thin line at the active thread, the Computer Use card, the setup of extensions and “New in Void Code” now carry Void Code’s gold. Buttons and the send button stay blue, and every other design looks as before.",
+            "de": "Im Standard-Design tragen jetzt das V im Schriftzug, ein feiner Strich am aktiven Thread, die Computer-Use-Karte, die Einrichtung der Erweiterungen und „Neu in Void Code“ das Gold von Void Code. Knöpfe und der Senden-Knopf bleiben blau, alle anderen Designs sehen aus wie bisher."
+          }
+        },
+        {
+          "title": {
+            "en": "Fewer traces of T3",
+            "de": "Weniger T3-Reste"
+          },
+          "text": {
+            "en": "Texts that still said “T3 thread”, “T3 server” or “T3 home” now speak of threads, the Void Code server and the Void Code data folder. The design “T3 Chat” is now called “Rose”. Agent feedback goes to the T3 Code team, and now says so. T3 Connect keeps its name.",
+            "de": "Texte, die noch von „T3-Thread“, „T3-Server“ oder „T3-Home“ sprachen, nennen jetzt Threads, den Void-Code-Server und den Void-Code-Datenordner. Das Design „T3 Chat“ heißt jetzt „Rose“. Agenten-Feedback geht an das Team von T3 Code, und das steht jetzt auch so da. T3 Connect behält seinen Namen."
+          }
+        },
+        {
+          "title": {
+            "en": "Token Optimizer bar: every provider's limits and cache hits",
+            "de": "Token-Optimizer-Leiste: Limits und Cache-Treffer für jeden Anbieter"
+          },
+          "text": {
+            "en": "The bar shows the usage limits T3 Code reads for any provider, such as Antigravity's Gemini and Claude & GPT pools, Codex or Cursor, not only Claude's. Codex and Gemini CLI threads get their context and cache from their own session files, and Codex's limits come from there too while Codex is off in T3 Code. Every provider now shows how much of the last reply came from the prompt cache. If a provider needs an update before it reports limits, the bar says so.",
+            "de": "Die Leiste zeigt die Nutzungslimits, die T3 Code für einen Anbieter liest, etwa Antigravitys Gemini- und Claude-&-GPT-Kontingent, Codex oder Cursor, nicht mehr nur die von Claude. Codex- und Gemini-CLI-Threads bekommen Kontext und Cache aus ihren eigenen Sitzungsdateien, Codex-Limits kommen auch von dort, solange Codex in T3 Code aus ist. Bei jedem Anbieter steht jetzt, wie viel der letzten Antwort aus dem Prompt-Cache kam. Braucht ein Anbieter ein Update, bevor er Limits meldet, sagt die Leiste das."
+          },
+          "extension": "token-optimizer"
+        },
+        {
+          "title": {
+            "en": "Computer Use: now with Antigravity and the Gemini CLI",
+            "de": "Computer Use: jetzt auch mit Antigravity und der Gemini-CLI"
+          },
+          "text": {
+            "en": "Gemini threads can see your screen and use apps too. Set it up under Settings → Extensions → Computer Use. These agents do not pass approval questions on, so Void Code shows the same approval card in the thread itself and flashes its taskbar button until you answer.",
+            "de": "Auch Gemini-Threads können jetzt deinen Bildschirm sehen und Apps bedienen. Einrichten unter Einstellungen → Erweiterungen → Computer Use. Diese Agenten reichen Freigabe-Fragen nicht weiter, darum zeigt Void Code dieselbe Freigabekarte selbst im Thread und lässt sein Taskleisten-Symbol blinken, bis du antwortest."
+          },
+          "extension": "computer-use"
+        }
+      ]
+    },
     {
       "version": "0.1.14-void.1",
       "upstream": "v0.1.14",
@@ -169,6 +174,6 @@
       ]
     }
   ],
-  "current": "0.1.14-void.1",
+  "current": "0.1.14-void.2",
   "upstream": "v0.1.14"
 }
