@@ -4,6 +4,10 @@
 // them under "released" with the version it builds (tools/whats-new.mjs stamp) and writes "current", the version
 // of the app that carries the file. The extension host answers GET /v1/whats-new with the entries the user has
 // not seen yet and POST /v1/whats-new/seen when the window is closed.
+//
+// A point may name the extension it is about ("extension"). The window offers that extension's switch only to
+// someone for whom it is new: never switched on, never set up or used. For everyone else the point is plain news
+// about something they already have.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -53,6 +57,26 @@ export function unseenEntries(data, seen) {
     .sort((a, b) => compareVersions(b.version, a.version))
 }
 
+/**
+ * Keeps an item's extension (the window offers its switch) only where `isNew(id)` says the extension is new to this
+ * user; the item itself always stays. Asks once per extension.
+ */
+export async function offerOnlyNew(entries, isNew) {
+  const ids = [...new Set(entries.flatMap(entry => entry.items.map(item => item.extension).filter(Boolean)))]
+  const fresh = new Set()
+  for (const id of ids) {
+    try {
+      if ((await isNew?.(id)) === true) fresh.add(id)
+    } catch {
+      // Unknown: better plain news than a switch for something the user may have had for weeks.
+    }
+  }
+  return entries.map(entry => ({
+    ...entry,
+    items: entry.items.map(item => (item.extension && !fresh.has(item.extension) ? { ...item, extension: null } : item)),
+  }))
+}
+
 const readJson = (file, fallback) => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -61,13 +85,16 @@ const readJson = (file, fallback) => {
   }
 }
 
-/** The host side: file = the whats-new.json shipped in the app, seenFile = what this user has seen. */
-export function createWhatsNew({ file, seenFile }) {
+/**
+ * The host side: file = the whats-new.json shipped in the app, seenFile = what this user has seen,
+ * isNewExtension(id) = whether an extension is new to this user (the host knows; see offerOnlyNew).
+ */
+export function createWhatsNew({ file, seenFile, isNewExtension = null }) {
   return {
-    view() {
+    async view() {
       const data = readJson(file, null)
       const seen = readJson(seenFile, {})?.seen ?? null
-      return { ok: true, current: data?.current ?? null, entries: unseenEntries(data, seen) }
+      return { ok: true, current: data?.current ?? null, entries: await offerOnlyNew(unseenEntries(data, seen), isNewExtension) }
     },
     markSeen() {
       const current = readJson(file, null)?.current

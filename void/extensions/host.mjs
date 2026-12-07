@@ -24,7 +24,8 @@
 // POST /v1/extensions/:id/enabled          { enabled } — on only when every required check is in place
 // POST /v1/extensions/:id/options          { id, value } — one of the extension's on/off settings
 // POST /v1/extensions/:id/actions/:action  start a step; the page follows it through GET
-// GET  /v1/whats-new                       what this version brings that the user has not seen (whats-new.mjs)
+// GET  /v1/whats-new                       what this version brings that the user has not seen (whats-new.mjs);
+//                                          an extension's switch only where the extension is new to the user
 // POST /v1/whats-new/seen                  the window was closed
 import http from 'node:http'
 import fs from 'node:fs'
@@ -58,6 +59,14 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
   state.extensions ??= {}
   const saveState = () => runtime.writeJson(stateFile, state)
   const entries = new Map()
+  let loading = null
+  // The user did something with the extension (switched it on, set it up, ran a step, changed an option). The switch
+  // alone cannot tell: everyone gets a stored switch value on first start, and one switched off again looks the same.
+  const markUsed = id => {
+    if (state.extensions[id]?.used === true) return
+    state.extensions[id] = { ...state.extensions[id], used: true }
+    saveState()
+  }
 
   const contextFor = (id, folder) => ({
     id,
@@ -84,7 +93,12 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     claudePlugin: runtime.claudePlugin,
   })
 
-  async function load() {
+  function load() {
+    loading ??= loadAll()
+    return loading
+  }
+
+  async function loadAll() {
     for (const meta of features) {
       if (!meta.extension) continue
       const folder = path.join(featuresDir, meta.id)
@@ -139,7 +153,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
   async function setOption(entry, optionId, value) {
     if (!optionsOf(entry.meta.id).some(o => o.id === optionId)) return { error: 'unknown-option' }
     const current = state.extensions[entry.meta.id] ?? {}
-    state.extensions[entry.meta.id] = { ...current, options: { ...current.options, [optionId]: value } }
+    state.extensions[entry.meta.id] = { ...current, used: true, options: { ...current.options, [optionId]: value } }
     saveState()
     try {
       await entry.mod?.onOptionChange?.(entry.ctx, optionId, value)
@@ -186,6 +200,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     if (entry.operation?.phase === 'running') return { error: 'busy' }
     const steps = actionId === 'setup' ? null : entry.mod?.actions?.[actionId]
     if (actionId !== 'setup' && !steps) return { error: 'unknown-action' }
+    markUsed(entry.meta.id)
     const op = {
       action: actionId,
       phase: 'running',
@@ -253,7 +268,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       const checks = await refreshChecks(entry, true)
       if (!entry.mod || !isReady(checks)) return { error: 'setup-required' }
     }
-    state.extensions[entry.meta.id] = { ...state.extensions[entry.meta.id], enabled }
+    state.extensions[entry.meta.id] = { ...state.extensions[entry.meta.id], enabled, ...(enabled ? { used: true } : {}) }
     saveState()
     try {
       await entry.mod?.onEnabledChange?.(entry.ctx, enabled)
@@ -263,10 +278,23 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     return { ok: true }
   }
 
+  /**
+   * Whether "New in Void Code" may offer this extension's switch: only when it is new to the user. Not when it is
+   * on, was ever used here, or is set up already (every required check in place, e.g. from an earlier install).
+   */
+  async function isNewToUser(id) {
+    if (loading) await loading
+    const entry = entries.get(id)
+    if (!entry?.mod) return false
+    const stored = state.extensions[id] ?? {}
+    if (stored.enabled === true || stored.used === true || stored.options) return false
+    return !isReady(await refreshChecks(entry))
+  }
+
   async function handle(method, url, body) {
     const parts = url.split('?')[0].split('/').filter(Boolean)
     if (parts[0] === 'v1' && parts[1] === 'whats-new' && whatsNew) {
-      if (parts.length === 2 && method === 'GET') return [200, whatsNew.view()]
+      if (parts.length === 2 && method === 'GET') return [200, await whatsNew.view()]
       if (parts.length === 3 && parts[2] === 'seen' && method === 'POST') return [200, whatsNew.markSeen()]
       return [404, { ok: false, error: 'not-found' }]
     }
@@ -299,7 +327,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     return [200, { ok: true, extension: view(entry) }]
   }
 
-  return { load, handle, entries, state }
+  return { load, handle, entries, state, isNewToUser }
 }
 
 export function listen(host, port = PORT) {
@@ -345,8 +373,13 @@ export function listen(host, port = PORT) {
 export async function startExtensionHost(rootUrl) {
   const root = fileURLToPath(rootUrl)
   const features = JSON.parse(fs.readFileSync(path.join(root, 'features.json'), 'utf8'))
-  const whatsNew = createWhatsNew({ file: path.join(root, 'whats-new.json'), seenFile: path.join(runtime.paths.void, 'whats-new-seen.json') })
-  const host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew })
+  let host = null
+  const whatsNew = createWhatsNew({
+    file: path.join(root, 'whats-new.json'),
+    seenFile: path.join(runtime.paths.void, 'whats-new-seen.json'),
+    isNewExtension: id => host?.isNewToUser(id) ?? false,
+  })
+  host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew })
   listen(host)
   await host.load()
   return host

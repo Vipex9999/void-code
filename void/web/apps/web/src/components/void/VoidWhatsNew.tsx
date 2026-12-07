@@ -1,5 +1,6 @@
 // Void Code: "New in Void Code", once after an update. Lists what the new version brings and offers the switch
-// of every extension it is about, so a new feature can be turned on right here. Updates that only bring a new
+// of an extension that is new to this user, so a new feature can be turned on right here. The host names an
+// extension only then; news about one the user already has stays plain news. Updates that only bring a new
 // T3 Code have no points of their own, so the window stays closed for them.
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useLocale } from "gt-react";

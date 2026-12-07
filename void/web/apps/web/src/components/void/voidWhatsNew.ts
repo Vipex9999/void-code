@@ -7,7 +7,7 @@ export const WHATS_NEW_URL = "http://127.0.0.1:24860/v1/whats-new";
 export interface WhatsNewItem {
   readonly title: HostText;
   readonly text: HostText | null;
-  /** An extension this point is about: the window offers its switch. */
+  /** An extension this point is about and that is new to this user: the window offers its switch. */
   readonly extension: string | null;
 }
 

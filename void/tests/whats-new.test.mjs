@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { compareVersions, createWhatsNew, unseenEntries } from '../extensions/whats-new.mjs'
-import { createHost } from '../extensions/host.mjs'
+import { compareVersions, createWhatsNew, offerOnlyNew, unseenEntries } from '../extensions/whats-new.mjs'
+import { createHost, listen } from '../extensions/host.mjs'
 import { MAX_BODY, notes, splitT3Notes, stamp } from '../../tools/whats-new.mjs'
 
 const item = (en, extension) => ({ title: { en, de: `${en} (de)` }, text: { en: `${en} text` }, ...(extension ? { extension } : {}) })
@@ -63,6 +63,129 @@ test('host: GET /v1/whats-new answers until the window was closed', async () => 
   // A host without the texts (tests, older builds) still answers extensions only.
   const bare = createHost({ featuresDir: path.join(root, 'features'), features: [], stateFile: path.join(root, 'state2.json') })
   assert.equal((await bare.handle('GET', '/v1/whats-new', null))[0], 404)
+})
+
+// An extension "cu" whose one required check is in place once globalThis.cuSetUp is true.
+const CU = `
+export default {
+  defaultEnabled: () => false,
+  async checks() { return [{ id: 'engine', required: true, state: globalThis.cuSetUp ? 'ok' : 'missing', action: 'install', title: { en: 'Engine' } }] },
+  options: [{ id: 'compact', label: { en: 'Compact' }, default: false }],
+  actions: { install: { label: { en: 'Install' }, async run() { globalThis.cuSetUp = true } } },
+}
+`
+
+function whatsNewHost(stored) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-new-ext-'))
+  fs.mkdirSync(path.join(root, 'features', 'cu'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'features', 'cu', 'extension.mjs'), CU)
+  const file = path.join(root, 'whats-new.json')
+  fs.writeFileSync(file, JSON.stringify({
+    current: '0.1.14-void.2',
+    released: [
+      { version: '0.1.14-void.2', items: [item('Computer Use: better', 'cu'), item('Gone', 'removed-extension'), item('Plain')] },
+      { version: '0.1.14-void.1', items: [item('Old')] },
+    ],
+  }))
+  const stateFile = path.join(root, 'state.json')
+  if (stored) fs.writeFileSync(stateFile, JSON.stringify({ version: 1, extensions: { cu: stored } }))
+  fs.writeFileSync(path.join(root, 'seen.json'), JSON.stringify({ seen: '0.1.14-void.1' }))
+  let host = null
+  const whatsNew = createWhatsNew({ file, seenFile: path.join(root, 'seen.json'), isNewExtension: id => host.isNewToUser(id) })
+  host = createHost({ featuresDir: path.join(root, 'features'), features: [{ id: 'cu', extension: 'extension.mjs', name: 'CU' }], stateFile, whatsNew })
+  return { root, host }
+}
+
+const offered = async host => (await host.handle('GET', '/v1/whats-new', null))[1].entries.flatMap(e => e.items.map(i => i.extension))
+
+test('the window offers an extension\'s switch only to someone for whom it is new; news about one in use stays plain news', async () => {
+  globalThis.cuSetUp = false
+  // Never touched (first start stored the default "off"), not set up: the switch is offered.
+  const fresh = whatsNewHost(null)
+  await fresh.host.load()
+  assert.deepEqual(await offered(fresh.host), ['cu', null, null])
+  // Switched on: every point stays, none offers the switch again (the bug: Computer Use introduced after each update).
+  const on = whatsNewHost({ enabled: true, options: { compact: false } })
+  await on.host.load()
+  const [, answer] = await on.host.handle('GET', '/v1/whats-new', null)
+  assert.deepEqual(answer.entries.map(e => e.items.map(i => i.title.en)), [['Computer Use: better', 'Gone', 'Plain']])
+  assert.deepEqual(await offered(on.host), [null, null, null])
+  // Used before and switched off again, or only an option changed: not new either.
+  for (const stored of [{ enabled: false, used: true }, { enabled: false, options: { compact: true } }]) {
+    const { host } = whatsNewHost(stored)
+    await host.load()
+    assert.deepEqual(await offered(host), [null, null, null], JSON.stringify(stored))
+  }
+  // Off but set up already (every required check in place): not new.
+  globalThis.cuSetUp = true
+  const setUp = whatsNewHost({ enabled: false })
+  await setUp.host.load()
+  assert.deepEqual(await offered(setUp.host), [null, null, null])
+  // Asked while the host is still loading its extensions: waits for them instead of guessing.
+  globalThis.cuSetUp = false
+  const early = whatsNewHost(null)
+  const loading = early.host.load()
+  assert.deepEqual(await offered(early.host), ['cu', null, null])
+  await loading
+  for (const { root } of [fresh, on, setUp, early]) fs.rmSync(root, { recursive: true, force: true })
+})
+
+test('using an extension is remembered: switching it on, a setup step or an option, and switching off keeps it', async () => {
+  globalThis.cuSetUp = false
+  const { root, host } = whatsNewHost(null)
+  await host.load()
+  assert.equal(await host.isNewToUser('cu'), true)
+  assert.equal((await host.handle('POST', '/v1/extensions/cu/actions/install', null))[0], 200)
+  for (let i = 0; i < 100 && host.entries.get('cu').operation?.phase === 'running'; i++) await new Promise(r => setTimeout(r, 10))
+  assert.equal((await host.handle('POST', '/v1/extensions/cu/enabled', { enabled: true }))[0], 200)
+  assert.equal((await host.handle('POST', '/v1/extensions/cu/enabled', { enabled: false }))[0], 200)
+  globalThis.cuSetUp = false
+  const stored = JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')).extensions.cu
+  assert.deepEqual(stored, { enabled: false, used: true })
+  assert.equal(await host.isNewToUser('cu'), false)
+  assert.equal(await host.isNewToUser('removed-extension'), false)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test('offerOnlyNew: a failing or missing answer counts as "not new", and each extension is asked once', async () => {
+  const entries = [{ version: '1', items: [{ title: { en: 'a' }, text: null, extension: 'x' }, { title: { en: 'b' }, text: null, extension: 'x' }, { title: { en: 'c' }, text: null, extension: 'y' }] }]
+  const asked = []
+  const result = await offerOnlyNew(entries, async id => {
+    asked.push(id)
+    if (id === 'y') throw new Error('checks failed')
+    return true
+  })
+  assert.deepEqual(asked, ['x', 'y'])
+  assert.deepEqual(result[0].items.map(i => i.extension), ['x', 'x', null])
+  assert.deepEqual((await offerOnlyNew(entries, null))[0].items.map(i => i.extension), [null, null, null])
+})
+
+test('the window\'s own requests reach the service: 127.0.0.1:<port> with the app\'s Origin or none, closing writes "seen"', async () => {
+  globalThis.cuSetUp = false
+  const { root, host } = whatsNewHost(null)
+  await host.load()
+  const server = listen(host, 0)
+  await new Promise(r => server.once('listening', r))
+  const base = `http://127.0.0.1:${server.address().port}/v1/whats-new`
+  try {
+    // Node's fetch sends Host 127.0.0.1:<port>, like the window does.
+    for (const headers of [{}, { Origin: 't3code://app' }]) {
+      const view = await fetch(base, { headers })
+      assert.equal(view.status, 200, JSON.stringify(headers))
+      assert.equal(view.headers.get('access-control-allow-origin'), 't3code://app')
+      assert.equal((await view.json()).entries.length, 1)
+    }
+    // markWhatsNewSeen: a "simple" POST without a body, text/plain, no preflight.
+    const seen = await fetch(`${base}/seen`, { method: 'POST', headers: { 'Content-Type': 'text/plain' } })
+    assert.equal(seen.status, 200)
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'seen.json'), 'utf8')), { seen: '0.1.14-void.2' })
+    assert.deepEqual((await (await fetch(base)).json()).entries, [])
+    // The preflight a page would need for other requests is answered too.
+    assert.equal((await fetch(`${base}/seen`, { method: 'OPTIONS', headers: { Origin: 't3code://app' } })).status, 204)
+  } finally {
+    server.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })
 
 const T3_BODY = [
