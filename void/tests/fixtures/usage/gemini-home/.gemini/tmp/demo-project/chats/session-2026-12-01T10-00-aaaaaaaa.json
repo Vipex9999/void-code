@@ -1,0 +1,5 @@
+{"sessionId":"aaaaaaaa-0000-4000-8000-000000000001","projectHash":"x","startTime":"2026-12-01T10:00:00.000Z","lastUpdated":"2026-12-01T10:05:00.000Z","kind":"main",
+ "messages":[
+  {"id":"1","timestamp":"2026-12-01T10:00:00.000Z","type":"user","content":"(left out)"},
+  {"id":"2","timestamp":"2026-12-01T10:00:10.000Z","type":"gemini","content":"(left out)","tokens":{"input":100000,"output":500,"cached":40000,"thoughts":300,"tool":0,"total":100800},"model":"gemini-3.1-pro-preview"},
+  {"id":"3","timestamp":"2026-12-01T10:01:00.000Z","type":"info","content":"(left out)"}]}

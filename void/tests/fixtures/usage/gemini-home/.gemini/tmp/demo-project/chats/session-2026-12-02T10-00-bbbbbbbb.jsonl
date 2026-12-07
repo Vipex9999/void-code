@@ -1,0 +1,5 @@
+{"sessionId":"bbbbbbbb-0000-4000-8000-000000000002","projectHash":"x","startTime":"2026-12-02T10:00:00.000Z","lastUpdated":"2026-12-02T10:00:00.000Z","kind":"main"}
+{"id":"u1","timestamp":"2026-12-02T10:00:00.000Z","type":"user","content":"(left out)"}
+{"id":"g1","timestamp":"2026-12-02T10:00:05.000Z","type":"gemini","content":"(left out)","model":"gemini-3-flash-preview"}
+{"id":"g1","tokens":{"input":50000,"output":200,"cached":45000,"thoughts":0,"tool":0,"total":50200}}
+{"$set":{"lastUpdated":"2026-12-02T10:00:06.000Z"}}

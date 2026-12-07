@@ -1,0 +1,6 @@
+{"instanceId":"claudeAgent","driver":"claudeAgent","displayName":"Claude","enabled":true,"version":"2.1.337",
+ "models":[{"slug":"claude-opus-5-5","name":"Claude Opus 5.5"},{"slug":"claude-fable-5-2","name":"Claude Fable 5.2"}],
+ "usageLimits":{"checkedAt":"2026-12-07T17:00:00.000Z","windows":[
+  {"id":"five_hour","kind":"session","label":"Session","windowDurationMins":300,"usedPercent":25,"resetsAt":"2026-12-07T21:00:00.000Z"},
+  {"id":"seven_day","kind":"weekly","label":"Weekly","windowDurationMins":10080,"usedPercent":26.4,"resetsAt":"2026-12-12T01:00:00.000Z"},
+  {"id":"seven_day_fable","kind":"weekly","label":"Weekly · Fable","windowDurationMins":10080,"usedPercent":1,"resetsAt":"2026-12-12T01:00:00.000Z"}]}}

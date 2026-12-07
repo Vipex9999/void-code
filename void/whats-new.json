@@ -61,6 +61,17 @@
         "en": "Texts that still said “T3 thread”, “T3 server” or “T3 home” now speak of threads, the Void Code server and the Void Code data folder. The design “T3 Chat” is now called “Rose”. Agent feedback goes to the T3 Code team, and now says so. T3 Connect keeps its name.",
         "de": "Texte, die noch von „T3-Thread“, „T3-Server“ oder „T3-Home“ sprachen, nennen jetzt Threads, den Void-Code-Server und den Void-Code-Datenordner. Das Design „T3 Chat“ heißt jetzt „Rose“. Agenten-Feedback geht an das Team von T3 Code, und das steht jetzt auch so da. T3 Connect behält seinen Namen."
       }
+    },
+    {
+      "title": {
+        "en": "Token Optimizer bar: every provider's limits and cache hits",
+        "de": "Token-Optimizer-Leiste: Limits und Cache-Treffer für jeden Anbieter"
+      },
+      "text": {
+        "en": "The bar shows the usage limits T3 Code reads for any provider, such as Antigravity's Gemini and Claude & GPT pools, Codex or Cursor, not only Claude's. Codex and Gemini CLI threads get their context and cache from their own session files, and Codex's limits come from there too while Codex is off in T3 Code. Every provider now shows how much of the last reply came from the prompt cache. If a provider needs an update before it reports limits, the bar says so.",
+        "de": "Die Leiste zeigt die Nutzungslimits, die T3 Code für einen Anbieter liest, etwa Antigravitys Gemini- und Claude-&-GPT-Kontingent, Codex oder Cursor, nicht mehr nur die von Claude. Codex- und Gemini-CLI-Threads bekommen Kontext und Cache aus ihren eigenen Sitzungsdateien, Codex-Limits kommen auch von dort, solange Codex in T3 Code aus ist. Bei jedem Anbieter steht jetzt, wie viel der letzten Antwort aus dem Prompt-Cache kam. Braucht ein Anbieter ein Update, bevor er Limits meldet, sagt die Leiste das."
+      },
+      "extension": "token-optimizer"
     }
   ],
   "released": [

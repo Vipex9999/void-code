@@ -1,0 +1,4 @@
+{"instanceId":"opencode","driver":"opencode","displayName":"OpenCode","enabled":true,"version":"1.19.6",
+ "models":[{"slug":"venice/gemini-3-flash-preview","name":"Gemini 3 Flash Preview"},{"slug":"opencode-go/beam","name":"Beam"}],
+ "usageLimits":{"checkedAt":"2026-12-07T17:00:00.000Z","windows":[],"needsUsageAccess":true},
+ "compatibilityAdvisory":{"status":"graceful","message":"Use >=2.0.18.","recommendedRange":">=2.0.18"}}

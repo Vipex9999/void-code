@@ -60,7 +60,7 @@
 #to-t3-bar .to-action{flex:none;margin-left:auto;padding:4px 12px;border-radius:8px;background:var(--foreground,#f3f1ea);color:var(--background,#111);font-weight:600}
 #to-t3-bar .to-action:hover{opacity:.9}
 #to-t3-bar .to-title{font-weight:700;white-space:nowrap;flex:none}
-#to-t3-bar .to-marks{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0;overflow:hidden}
+#to-t3-bar .to-marks{display:flex;align-items:center;gap:2px 6px;flex-wrap:wrap;min-width:0;overflow:hidden}
 #to-t3-bar .to-mark{padding:1px 3px}
 #to-t3-bar .to-mark b{font-weight:700}
 #to-t3-bar .to-mark span{opacity:.8}
@@ -107,6 +107,30 @@
   const gradeOf = s => (s >= 90 ? 'S' : s >= 80 ? 'A' : s >= 70 ? 'B' : s >= 55 ? 'C' : s >= 40 ? 'D' : 'F')
   const money = n => (n == null ? '--' : `$${n >= 100 ? Math.round(n) : n.toFixed(2)}`)
 
+  // ---- limit windows, whatever the provider ----
+
+  /** The windows of a thread's limits; an earlier service sent only fiveHour and week. */
+  function windowsOf(lim) {
+    if (lim?.kind !== 'limits') return []
+    if (Array.isArray(lim.windows)) return lim.windows
+    return [
+      lim.fiveHour && { id: 'fiveHour', kind: 'session', mins: 300, scope: null, ...lim.fiveHour },
+      lim.week && { id: 'week', kind: 'weekly', mins: 10080, scope: null, ...lim.week },
+    ].filter(Boolean)
+  }
+  /** "5h"/"5-hour", "week"/"Weekly", … from the window's kind and length. */
+  function periodOf(w) {
+    if (w.kind === 'weekly') return { short: 'week', long: 'Weekly' }
+    if (w.kind === 'monthly') return { short: 'month', long: 'Monthly' }
+    const m = w.mins ?? (w.kind === 'session' ? 300 : null)
+    if (m === 1440) return { short: 'day', long: 'Daily' }
+    if (m && m % 60 === 0 && m < 1440) return { short: `${m / 60}h`, long: `${m / 60}-hour` }
+    const label = String(w.label ?? w.id)
+    return { short: label.length > 14 ? 'limit' : label.toLowerCase(), long: label }
+  }
+  /** "Claude 5-hour", "Gemini Weekly", "Fable Weekly": what the window is for, then its period. */
+  const windowName = (lim, w) => `${w.scope ?? lim.family ?? ''} ${periodOf(w).long}`.trim()
+
   // ---- which thread the window shows ----
 
   /**
@@ -133,13 +157,16 @@
     }
     const instance = best?.instance ?? 'claudeAgent'
     const pl = d.providerLimits ?? {}
+    // Since service version 3 every model names its set of limits; earlier services knew three providers.
     const limits =
-      instance === 'claudeAgent' ? pl.claudeAgent
+      best?.limits && d.limitSets?.[best.limits] ? d.limitSets[best.limits]
+      : instance === 'claudeAgent' ? pl.claudeAgent
       : instance === 'antigravity' ? (/^(claude|gpt)/i.test(best?.slug ?? '') ? pl.antigravityShared : pl.antigravityGemini)
       : /^venice\//.test(best?.slug ?? '') ? pl.venice
       : { kind: 'none' }
-    const provider = { claudeAgent: 'Claude', antigravity: 'Antigravity', opencode: 'OpenCode' }[instance] ?? instance
-    return { isNew: true, instance, provider, modelName: best?.name ?? (picker || null), scored: instance === 'claudeAgent', pose: 'idle', mood: 'calm', working: false, quality: null, context: null, cache: null, limits: limits ?? { kind: 'none' }, details: null }
+    const provider = best?.provider ?? d.providers?.[instance]?.label ?? { claudeAgent: 'Claude', antigravity: 'Antigravity', opencode: 'OpenCode' }[instance] ?? instance
+    const scored = (d.providers?.[instance]?.driver ?? instance) === 'claudeAgent'
+    return { isNew: true, instance, provider, modelName: best?.name ?? (picker || null), scored, pose: 'idle', mood: 'calm', working: false, quality: null, context: null, cache: null, limits: limits ?? { kind: 'none' }, details: null }
   }
 
   // ---- the sentence (as Token Optimizer's ladder: first match wins, at most one button) ----
@@ -150,15 +177,14 @@
     if (note) return { icon: 'ask', tone: 'caution', html: esc(note) }
     const d = view()
     if (!d) return { icon: 'check', tone: 'good', html: 'Waiting for the first figures.' }
-    const lim = d.limits?.kind === 'limits' ? d.limits : {}
-    const limitSay = (name, l) => {
+    const wins = windowsOf(d.limits)
+    const limitSay = l => {
+      const name = esc(l.scope ? `${l.scope} ${periodOf(l).long.toLowerCase()}` : periodOf(l).long)
       const head = l.pct >= 100 ? `${name} limit reached.` : `${name} limit ${l.pct}% used.`
       return { icon: 'gauge', tone: 'bad', html: `${head}${l.resetsAt ? ` Renews ${esc(clock(l.resetsAt))}.` : ''}` }
     }
-    if (lim.fiveHour && lim.fiveHour.pct >= 100) return limitSay('5-hour', lim.fiveHour)
-    if (lim.week && lim.week.pct >= 100) return limitSay('Weekly', lim.week)
-    if (lim.fiveHour && lim.fiveHour.pct >= LIMIT_WARN) return limitSay('5-hour', lim.fiveHour)
-    if (lim.week && lim.week.pct >= LIMIT_WARN) return limitSay('Weekly', lim.week)
+    const full = wins.find(l => l.pct >= 100) ?? wins.find(l => l.pct >= LIMIT_WARN)
+    if (full) return limitSay(full)
     const bal = d.limits?.kind === 'balance' ? d.limits.balance : null
     if (bal && bal.usd != null && bal.usd < 1 && !(bal.diem > 0)) return { icon: 'gauge', tone: bal.usd <= 0 ? 'bad' : 'caution', html: `Venice balance ${esc(money(bal.usd))} left.` }
     const q = d.scored ? d.quality : null
@@ -179,6 +205,8 @@
         return { icon: 'hourglass', tone: 'caution', html: `Cache drops in ${when}. Then the next message re-reads ${what}.` }
       }
     }
+    // A provider that could show limits after an update says so (e.g. Antigravity before 1.5.22).
+    if (d.limits?.kind === 'none' && /^Update /.test(d.limits.note ?? '')) return { icon: 'gauge', tone: 'caution', html: esc(d.limits.note.split(/[;(]/)[0].trim().replace(/\.?$/, '.')) }
     const model = esc(d.modelName ?? d.provider ?? 'Another model')
     if (d.isNew && !d.scored) return { icon: 'check', tone: 'good', html: `New thread · ${model} · quality is scored for Claude only.` }
     if (d.isNew) return { icon: 'check', tone: 'good', html: `New thread · ${model}.` }
@@ -235,14 +263,21 @@
     })
     const ca = d?.cache
     const left = ca ? minutesLeft(ca.expiresAt) : null
+    // Hit rate: how much of the last reply's input came from the cache (every provider that reports it).
+    const hit = d?.cacheHit
+    const hitLine = hit ? `${hit.pct}% of the last reply's input came from the cache (${tokens(hit.cached)} of ${tokens(hit.input)} tokens); that part is billed at the cheap cached price.` : ''
     out.push({
       id: 'cache',
-      icon: ring(ca ? (left / (ca.lifetimeS / 60)) * 100 : 0, ca ? (left > 5 ? 'good' : left > 0 ? 'caution' : 'bad') : 'none'),
-      value: ca ? (left > 0 ? `${left}m` : 'cold') : '--',
-      label: 'cache',
+      icon: ca
+        ? ring((left / (ca.lifetimeS / 60)) * 100, left > 5 ? 'good' : left > 0 ? 'caution' : 'bad')
+        : ring(hit?.pct ?? 0, hit ? (hit.pct >= 50 ? 'good' : 'caution') : 'none'),
+      value: ca ? (left > 0 ? `${left}m` : 'cold') : hit ? `${hit.pct}%` : '--',
+      label: ca && hit ? `cache · ${hit.pct}% hit` : hit ? 'cache hit' : 'cache',
       card: ca
-        ? [left > 0 ? `The prompt cache stays warm for about ${left} more minutes (an estimate from the last reply).` : 'The prompt cache has probably expired; the next message re-reads the whole context at full price.', `Warm until ${esc(clock(ca.expiresAt))}.`]
-        : [d && !d.scored && !d.isNew ? `${who} does not report a cache clock.` : 'The cache clock starts after the first reply.'],
+        ? [left > 0 ? `The prompt cache stays warm for about ${left} more minutes (an estimate from the last reply).` : 'The prompt cache has probably expired; the next message re-reads the whole context at full price.', `Warm until ${esc(clock(ca.expiresAt))}.`, hitLine]
+        : hit
+          ? [hitLine, `${who} does not report how long the cache stays warm.`]
+          : [d && !d.scored && !d.isNew ? `${who} does not report a cache clock.` : 'The cache clock starts after the first reply.'],
     })
     const lim = d?.limits
     if (lim?.kind === 'balance') {
@@ -259,20 +294,41 @@
       })
       return out
     }
-    for (const [id, label, name] of [['fiveHour', '5h', '5-hour limit'], ['week', 'week', 'Weekly limit']]) {
-      const l = lim?.kind === 'limits' ? lim[id] : null
-      const family = lim?.family ? `${esc(lim.family)} ` : ''
+    const wins = windowsOf(lim)
+    const from =
+      lim?.source === 'codex-files'
+        ? `From Codex's own session files, as its last reply on this PC saw them${lim.checkedAt ? `, ${esc(clock(lim.checkedAt))}` : ''}.`
+        : lim?.checkedAt ? `As T3 Code's limit tracker last read it, ${esc(clock(lim.checkedAt))}.` : ''
+    // Every window that limits this model (Claude: 5h and week; Antigravity: Gemini or Claude & GPT; Codex,
+    // Cursor and others as T3 Code reports them), at most four.
+    for (const w of wins.slice(0, 4)) {
+      const p = periodOf(w)
       out.push({
-        id,
-        icon: ring(l?.pct, pctTone(l?.pct, 75, 90)),
-        value: l ? `${l.pct}%` : '--',
-        label,
-        card: l
-          ? [`${family}${name}: ${l.pct}% used.`, l.resetsAt ? `Renews ${esc(clock(l.resetsAt))}.` : '', lim.checkedAt ? `As T3 Code's limit tracker last read it, ${esc(clock(lim.checkedAt))}.` : '']
-          : lim?.kind === 'none'
-            ? [`${who} reports no ${name.toLowerCase()}.`]
-            : [`${family}${name}: not reported yet.`],
+        id: `limit:${w.id}`,
+        icon: ring(w.pct, pctTone(w.pct, 75, 90)),
+        value: `${w.pct}%`,
+        // Plain text: the mark shows it as is, the card's heading escapes it.
+        label: w.scope && w.scope !== lim.family ? `${p.short} · ${String(w.scope).replace(/[&<>"]/g, '')}` : p.short.replace(/[&<>"]/g, ''),
+        card: [`${esc(windowName(lim, w))} limit: ${w.pct}% used.`, w.resetsAt ? `Renews ${esc(clock(w.resetsAt))}.` : '', from],
       })
+    }
+    if (!wins.length) {
+      // No readings: say why in the provider's own words (e.g. "Update Antigravity to 1.5.22 or newer").
+      const placeholders = (lim?.kind === 'limits' || lim?.pending) && !lim?.note ? [['5h', '5-hour'], ['week', 'Weekly']] : [['limits', null]]
+      for (const [label, name] of placeholders) {
+        const family = lim?.family ? `${esc(lim.family)} ` : ''
+        out.push({
+          id: `limit:${label}`,
+          icon: ring(null, 'none'),
+          value: '--',
+          label,
+          card: lim?.note
+            ? [`${family}limits: not available.`, esc(lim.note)]
+            : name
+              ? [`${family}${name} limit: not reported yet.`]
+              : [`${who} reports no usage limits.`],
+        })
+      }
     }
     return out
   }
@@ -287,6 +343,11 @@
     parts.push(`${icon('tool')} ${f.toolCalls} tool call${f.toolCalls === 1 ? '' : 's'}`)
     if (f.compactions > 0) parts.push(`${icon('compact')} compacted ${f.compactions}×`)
     if (f.checkpointAt) parts.push(`${icon('bookmark')} checkpoint ${span(Date.now() - f.checkpointAt)} ago`)
+    const tk = v?.tokens
+    if (tk) {
+      const extra = [tk.cached ? `${tokens(tk.cached)} cached` : '', tk.reasoning ? `${tokens(tk.reasoning)} thinking` : ''].filter(Boolean).join(', ')
+      parts.push(`Last reply ${tokens(tk.input)} in${extra ? ` (${extra})` : ''}, ${tokens(tk.output ?? 0)} out`)
+    }
     if (model) parts.push(model)
     return parts.map(p => `<span style="display:inline-flex;align-items:center;gap:5px">${p}</span>`).join('')
   }

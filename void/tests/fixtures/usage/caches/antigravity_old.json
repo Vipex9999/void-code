@@ -1,0 +1,3 @@
+{"instanceId":"antigravity_old","driver":"antigravity","displayName":"Antigravity","enabled":true,"version":"1.5.16",
+ "models":[{"slug":"gemini-4-neon","name":"Gemini 4 Neon"}],
+ "compatibilityAdvisory":{"status":"unsupported","message":null,"recommendedRange":">=1.5.22 <2"}}

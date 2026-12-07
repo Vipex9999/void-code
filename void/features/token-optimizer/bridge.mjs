@@ -5,6 +5,8 @@
 //   GET  /bar.js      the bar's script, read fresh from disk
 //   GET  /clawd.json  Clawd's pictures (drawn at build time by gen-clawd.mjs)
 //   GET  /status      the figures and Clawd's pose, as JSON (service.mjs); { enabled: false } while off
+//   GET  /quota       limits only Void Code can read (Codex from its session files), in the format of
+//                     T3 Code's "HTTP quota source" (HttpQuotaResponse v1); no accounts while off
 //   POST /dashboard   opens Token Optimizer's dashboard in the browser (service.mjs)
 // service.mjs is re-imported whenever it changes on disk, so edits need no T3 Code restart.
 import http from 'node:http'
@@ -67,6 +69,9 @@ export function startBridge({ enabled = () => true, port = PORT } = {}) {
       } else if (req.method === 'GET' && url === '/status') {
         // `enabled` tells the bar (and the checks) that this answer comes from a service that knows the switch.
         send(200, 'application/json', JSON.stringify({ ...(await (await loadService()).status()), enabled: true }))
+      } else if (req.method === 'GET' && url === '/quota') {
+        // T3 Code's server asks for this itself once the user adds it as a usage limit source; it sends no Origin.
+        send(200, 'application/json', JSON.stringify(enabled() ? await (await loadService()).quota() : { version: 1, accounts: [] }))
       } else if (req.method === 'POST' && url === '/dashboard' && enabled()) {
         // A foreign Origin was already refused above. No Origin at all is T3 Code's window (it strips
         // its own) or a local program; a web page in a browser always sends Origin on a POST.

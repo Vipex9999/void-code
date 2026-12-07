@@ -1,20 +1,24 @@
-// Token Optimizer bar for T3 Code: what /status and /dashboard answer.
+// Token Optimizer bar for T3 Code: what /status, /quota and /dashboard answer.
 // Re-imported by bridge.mjs whenever this file changes.
 //
 // /status describes every recent T3 thread, whatever its provider, so the bar can show the
 // thread open in the window:
 //   - T3 Code's own state database (read-only): provider, model, token use, context window,
-//     cache expiry, activity (Clawd's pose), approvals, tool calls.
+//     cache expiry and hit rate, activity (Clawd's pose), approvals, tool calls.
 //   - Claude threads additionally: their Claude Code transcript (pose, context, cache) and
 //     Token Optimizer's quality score, which exists for Claude sessions only.
-//   - Limits: T3 Code's own provider caches (its limit tracker): Claude 5h/week, Antigravity
-//     Gemini or Claude&GPT 5h/week. OpenCode via Venice: the Venice account balance.
+//   - Codex and Gemini CLI threads without figures in T3 Code: their own session files.
+//   - Limits: T3 Code's own provider caches (its limit tracker), for every provider it reads limits
+//     for (Claude, Antigravity, Codex, Cursor, ...); Codex from its session files when T3 Code has none.
+//     OpenCode via Venice: the Venice account balance.
+// The readers for the providers' files live in void/extensions/usage (Void Code's own, MPL-2.0).
 // It reads files and the database; it calls Venice's free balance endpoint with the key
 // OpenCode stores (never returned); it runs only the dashboard command when asked.
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { execFile } from 'node:child_process'
+import { codexHome, codexLastUsage, codexSessionFile, collectProviders, geminiHome, geminiLastUsage, geminiSessionFile, hitPct, missingLimitsNote, quotaResponse, windowsFor } from '../../extensions/usage/index.mjs'
 
 const HOME = os.homedir()
 const CLAUDE = process.env.CLAUDE_CONFIG_DIR && path.isAbsolute(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : path.join(HOME, '.claude')
@@ -22,6 +26,8 @@ const PROJECTS = path.join(CLAUDE, 'projects')
 const T3 = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(HOME, '.t3')
 const T3_DB = path.join(T3, 'userdata', 'statev2.sqlite')
 const OPENCODE_AUTH = path.join(HOME, '.local', 'share', 'opencode', 'auth.json')
+const CODEX = codexHome()
+const GEMINI = geminiHome()
 const CACHE_LIFETIME_S = 3600 // Claude plans: the prompt cache lives one hour.
 const NAP_AFTER_MS = 10 * 60_000 // as Token Optimizer's desktop bar
 const QUALITY_FLOOR = 70
@@ -142,7 +148,9 @@ function lastTurn(rows) {
     const usage = r.type === 'assistant' ? r.message?.usage : null
     if (!usage) continue
     const tokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
-    return { tokens, model: r.message.model ?? null, at: ms(r.timestamp) }
+    // As T3 Code counts it: input includes what came from the cache.
+    const figures = { inputTokens: tokens, cachedInputTokens: usage.cache_read_input_tokens ?? 0, outputTokens: usage.output_tokens ?? 0, reasoningOutputTokens: null }
+    return { tokens, model: r.message.model ?? null, at: ms(r.timestamp), figures }
   }
   return null
 }
@@ -219,14 +227,6 @@ async function qualityOf(sid) {
 
 // ---- providers: limits, model names, Venice balance ----
 
-async function providerCache(name) {
-  return attempt(async () => JSON.parse(await fs.readFile(path.join(T3, 'caches', `${name}.json`), 'utf8')), null)
-}
-function window(cache, id) {
-  const w = (cache?.usageLimits?.windows ?? []).find(x => x.id === id)
-  return w ? { pct: Math.round(w.usedPercent ?? 0), resetsAt: ms(w.resetsAt), label: w.label ?? null } : null
-}
-
 let venice = { at: 0, value: null }
 /** The Venice account balance (USD, DIEM), via the free /api_keys/rate_limits call; every 60 s. */
 async function veniceBalance() {
@@ -244,39 +244,70 @@ async function veniceBalance() {
   return venice.value
 }
 
-async function providers() {
-  const [claude, antigravity, opencode] = await Promise.all([providerCache('claudeAgent'), providerCache('antigravity'), providerCache('opencode')])
-  const names = cache => Object.fromEntries((cache?.models ?? []).map(m => [m.slug, m.name ?? m.slug]))
+/**
+ * Every provider instance T3 Code has a cache for (instance id -> label, driver, models, limits), with
+ * Codex's limits from its own files when T3 Code reads none, and the Venice balance for OpenCode.
+ */
+async function providers(now) {
+  const list = await collectProviders({ cachesDir: path.join(T3, 'caches'), codex: CODEX, now })
+  const prov = Object.fromEntries([...list.values()].map(p => [p.instance, p]))
+  for (const p of Object.values(prov)) if (p.driver === 'opencode') p.balance = await veniceBalance()
+  return prov
+}
+
+const driverOf = (prov, instance) => prov[instance]?.driver ?? instance
+// Providers whose limits T3 Code reads itself (apps/server/src/provider/*UsageLimits.ts and the Cursor driver).
+const LIMIT_DRIVERS = new Set(['claudeAgent', 'codex', 'antigravity', 'cursor', 'opencode'])
+const GEMINI_CLI_QUOTA_NOTE = "Gemini CLI's quota is not shown: reading it would mean using, and renewing, Gemini CLI's own Google sign-in."
+
+/** The limits that apply to one thread's model, for whatever provider it runs on. */
+function limitsFor(prov, instance, model) {
+  const p = prov[instance]
+  if (driverOf(prov, instance) === 'opencode' && /^venice\//.test(model ?? '')) return { kind: 'balance', balance: p?.balance ?? null, family: 'Venice' }
+  if (!p) return { kind: 'none', note: null, pending: false }
+  const windows = windowsFor(p, model)
+  if (!windows.length) {
+    const note = missingLimitsNote(p) ?? (isGeminiCli(p.driver, instance) ? GEMINI_CLI_QUOTA_NOTE : null)
+    // "Not reported yet" only for providers T3 Code reads limits for; the others simply have none.
+    return { kind: 'none', note, pending: !p.usage && LIMIT_DRIVERS.has(p.driver), family: p.label }
+  }
+  // Windows that all serve one group ("Gemini", "Claude and GPT") are named after it, else after the provider.
+  const scopes = new Set(windows.map(w => w.scope))
+  const family = scopes.size === 1 && windows[0].scope ? windows[0].scope : p.label
+  const first = kind => windows.find(w => w.kind === kind) ?? null
+  const legacy = w => (w ? { pct: w.pct, resetsAt: w.resetsAt, label: w.label } : null)
   return {
-    claudeAgent: {
-      label: 'Claude',
-      models: names(claude),
-      limits: { fiveHour: window(claude, 'five_hour'), week: window(claude, 'seven_day') },
-      checkedAt: ms(claude?.usageLimits?.checkedAt),
-    },
-    antigravity: {
-      label: 'Antigravity',
-      models: names(antigravity),
-      limits: {
-        gemini: { fiveHour: window(antigravity, 'gemini-5h'), week: window(antigravity, 'gemini-weekly') },
-        shared: { fiveHour: window(antigravity, '3p-5h'), week: window(antigravity, '3p-weekly') },
-      },
-      checkedAt: ms(antigravity?.usageLimits?.checkedAt),
-    },
-    opencode: { label: 'OpenCode', models: names(opencode), balance: await veniceBalance() },
+    kind: 'limits',
+    windows,
+    // The plain 5-hour and weekly windows, for the mood and for a bar still running an earlier script.
+    fiveHour: legacy(first('session')),
+    week: legacy(first('weekly')),
+    checkedAt: ms(p.usage?.checkedAt),
+    family,
+    source: p.source,
   }
 }
 
-/** The limits that apply to one thread's model. */
-function limitsFor(prov, instance, model) {
-  if (instance === 'claudeAgent') return { kind: 'limits', ...prov.claudeAgent.limits, checkedAt: prov.claudeAgent.checkedAt, family: 'Claude' }
-  if (instance === 'antigravity') {
-    const gemini = !/^(claude|gpt)/i.test(model ?? '')
-    const l = gemini ? prov.antigravity.limits.gemini : prov.antigravity.limits.shared
-    return { kind: 'limits', ...l, checkedAt: prov.antigravity.checkedAt, family: gemini ? 'Gemini' : 'Claude & GPT' }
+/** One answer per distinct set of limits, and which set each model of each provider gets. */
+function modelTable(prov) {
+  const models = {}
+  const limitSets = {}
+  // On a name shared by two providers, the later one wins: Claude, as before, then Antigravity, then OpenCode;
+  // between two instances of one provider, the one with limits.
+  const rank = { opencode: 1, antigravity: 2, claudeAgent: 3 }
+  const withLimits = p => (p.usage?.windows?.length ? 1 : 0)
+  const order = Object.values(prov)
+    .filter(p => p.enabled && !p.virtual)
+    .sort((a, b) => (rank[a.driver] ?? 0) - (rank[b.driver] ?? 0) || withLimits(a) - withLimits(b))
+  for (const p of order) {
+    for (const [slug, name] of Object.entries(p.models)) {
+      const limits = limitsFor(prov, p.instance, slug)
+      const key = `${p.instance}:${limits.kind === 'limits' ? limits.windows.map(w => w.id).join(',') : limits.kind}`
+      limitSets[key] ??= limits
+      models[name] = { instance: p.instance, slug, provider: p.label, limits: key }
+    }
   }
-  if (instance === 'opencode' && /^venice\//.test(model ?? '')) return { kind: 'balance', balance: prov.opencode.balance, family: 'Venice' }
-  return { kind: 'none' }
+  return { models, limitSets }
 }
 
 // ---- threads ----
@@ -316,30 +347,85 @@ function dbPose(threadId, now, cacheExpiresAt, lastAt) {
 }
 
 function moodOf(limits, quality, working, cacheExpiresAt, now) {
-  const pcts = limits.kind === 'limits' ? [limits.fiveHour, limits.week].filter(Boolean).map(l => l.pct) : []
+  const pcts = limits.kind === 'limits' ? (limits.windows ?? [limits.fiveHour, limits.week].filter(Boolean)).map(l => l.pct) : []
   if (pcts.some(p => p >= LIMIT_WARN)) return 'panic'
   if (quality && quality.score < QUALITY_FLOOR) return 'worried'
   if (!working && cacheExpiresAt && cacheExpiresAt - now < 10 * 60_000) return 'worried'
   return 'calm'
 }
 
+/** The ids T3 Code keeps for a thread's provider session: the native session id first, then any uuid in them. */
+function nativeIds(threadId) {
+  const rows = all(`select payload_json from orchestration_v2_projection_provider_threads where thread_id = ? order by updated_at desc`, threadId)
+  const payloads = rows.map(r => parse(r.payload_json ?? '') ?? {})
+  const text = rows.map(r => r.payload_json ?? '').join(' ')
+  const native = payloads.map(p => p.nativeThreadRef?.nativeId).filter(id => typeof id === 'string')
+  return { ids: [...new Set([...native, ...(text.match(UUID) ?? [])])].filter(id => id !== threadId), contextUsage: payloads.find(p => p.contextUsage)?.contextUsage ?? null }
+}
+
+const isGeminiCli = (driver, instance) => driver === 'gemini' || (driver === 'acpRegistry' && /gemini/i.test(instance ?? ''))
+
+/** Context, cache hit rate and last reply's tokens from one usage record (T3 Code's tokenUsage shape). */
+function figuresOf(usage) {
+  if (!usage) return { context: null, cacheHit: null, tokens: null }
+  const context = usage.usedTokens && usage.maxTokens ? { pct: Math.min(100, Math.round((usage.usedTokens / usage.maxTokens) * 1000) / 10), tokens: usage.usedTokens, window: usage.maxTokens } : null
+  const pct = hitPct(usage)
+  const cacheHit = pct === null ? null : { pct, cached: usage.cachedInputTokens, input: usage.inputTokens }
+  const tokens =
+    typeof usage.inputTokens === 'number'
+      ? { input: usage.inputTokens, cached: usage.cachedInputTokens ?? null, output: usage.outputTokens ?? null, reasoning: usage.reasoningOutputTokens ?? null }
+      : null
+  return { context, cacheHit, tokens }
+}
+
 async function describeThread(t, prov, now, index) {
   const payload = parse(t.payload_json ?? '') ?? {}
   const instance = payload.modelSelection?.instanceId ?? t.provider_instance_id ?? t.default_provider
-  const model = payload.modelSelection?.model ?? null
+  const driver = driverOf(prov, instance)
+  let model = payload.modelSelection?.model ?? null
   const turn = one(
     `select status, started_at, completed_at, payload_json from orchestration_v2_projection_provider_turns
      where thread_id = ? order by started_at desc limit 1`,
     t.thread_id,
   )
-  const usage = parse(turn?.payload_json ?? '')?.tokenUsage ?? null
+  let usage = parse(turn?.payload_json ?? '')?.tokenUsage ?? null
   const lastAt = Math.max(ms(t.updated_at) ?? 0, ms(turn?.completed_at) ?? 0, ms(turn?.started_at) ?? 0) || null
   const toolCalls = one(`select count(*) as n from orchestration_v2_projection_nodes where thread_id = ? and kind = 'tool_call'`, t.thread_id)?.n ?? 0
+  const native = nativeIds(t.thread_id)
+  const sources = { tokens: usage ? 't3' : null, limits: null }
+
+  // No figures in T3 Code's turns: the provider's own session files (Codex, Gemini CLI).
+  if (!usage && driver === 'codex') {
+    const file = await codexSessionFile(CODEX, native.ids)
+    const read = file ? await codexLastUsage(file) : null
+    if (read?.usage) {
+      usage = read.usage
+      model ??= read.model
+      sources.tokens = 'codex-files'
+    }
+  }
+  if (!usage && isGeminiCli(driver, instance)) {
+    const file = await geminiSessionFile(GEMINI, native.ids)
+    const read = file ? await geminiLastUsage(file) : null
+    if (read?.usage) {
+      usage = read.usage
+      // Gemini CLI over ACP often runs its "default" model; the session file names the real one.
+      if (!model || model === 'default') model = read.model ?? model
+      sources.tokens = 'gemini-files'
+    }
+  }
+  // At least the context T3 Code keeps for the provider thread (ACP agents report it there).
+  if (!usage && native.contextUsage?.usedTokens) {
+    usage = native.contextUsage
+    sources.tokens = 't3-thread'
+  }
+
   const limits = limitsFor(prov, instance, model)
+  sources.limits = limits.kind === 'limits' ? limits.source : limits.kind === 'balance' ? 'venice' : null
   const modelName = prov[instance]?.models?.[model] ?? model ?? null
 
   // T3's own figures, for every provider.
-  let context = usage?.usedTokens && usage?.maxTokens ? { pct: Math.min(100, Math.round((usage.usedTokens / usage.maxTokens) * 1000) / 10), tokens: usage.usedTokens, window: usage.maxTokens } : null
+  let { context, cacheHit, tokens } = figuresOf(usage)
   let cache = usage?.promptCacheExpiresAt ? { expiresAt: ms(usage.promptCacheExpiresAt), lifetimeS: Math.round((usage.promptCacheTtlMs ?? 3600_000) / 1000) } : null
   let details = { startedAt: ms(t.created_at), toolCalls, compactions: null, checkpointAt: null }
   let quality = null
@@ -347,9 +433,8 @@ async function describeThread(t, prov, now, index) {
   let session = null
 
   // Claude threads: their Claude Code transcript and Token Optimizer's score are richer.
-  if (instance === 'claudeAgent') {
-    const threadsPayload = all(`select payload_json from orchestration_v2_projection_provider_threads where thread_id = ?`, t.thread_id).map(r => r.payload_json ?? '').join(' ')
-    const candidates = [...new Set([...(threadsPayload.match(UUID) ?? []), ...(t.thread_id.match(UUID) ?? [])])]
+  if (driver === 'claudeAgent') {
+    const candidates = [...new Set([...native.ids, ...(t.thread_id.match(UUID) ?? [])])]
     const sid = candidates.find(id => index.has(id) && id !== t.thread_id) ?? candidates.find(id => index.has(id)) ?? null
     if (sid) {
       session = sid
@@ -362,6 +447,10 @@ async function describeThread(t, prov, now, index) {
       if (last) {
         context = { pct: Math.min(100, Math.round((last.tokens / win) * 1000) / 10), tokens: last.tokens, window: win }
         cache = last.at ? { expiresAt: last.at + CACHE_LIFETIME_S * 1000, lifetimeS: CACHE_LIFETIME_S } : cache
+        const f = figuresOf(last.figures)
+        cacheHit = f.cacheHit ?? cacheHit
+        tokens = f.tokens ? { ...f.tokens, reasoning: usage?.reasoningOutputTokens ?? null } : tokens
+        sources.tokens = 'claude-transcript'
       }
       details = { startedAt: counts.startedAt ?? details.startedAt, toolCalls: counts.toolCalls, compactions: counts.compactions, checkpointAt: quality?.checkpointAt ?? null }
       const tp = transcriptPose(rows, now, cache?.expiresAt ?? null)
@@ -373,19 +462,23 @@ async function describeThread(t, prov, now, index) {
     threadId: t.thread_id,
     title: t.title ?? null,
     instance,
+    driver,
     provider: prov[instance]?.label ?? instance,
     model,
     modelName,
     session,
-    scored: instance === 'claudeAgent',
+    scored: driver === 'claudeAgent',
     pose: poseInfo.pose,
     working: poseInfo.working,
     mood: moodOf(limits, quality, poseInfo.working, cache?.expiresAt ?? null, now),
     quality: quality ? { score: quality.score, grade: quality.grade, ageS: quality.ageS } : null,
     context,
     cache,
+    cacheHit,
+    tokens,
     limits,
     details,
+    sources,
     updatedAt: ms(t.updated_at),
   }
 }
@@ -395,7 +488,7 @@ async function describeThread(t, prov, now, index) {
 export async function status() {
   const now = Date.now()
   await database()
-  const [prov, index] = await Promise.all([providers(), transcripts()])
+  const [prov, index] = await Promise.all([providers(now), transcripts()])
   const rows = all(
     `select thread_id, title, default_provider, provider_instance_id, created_at, updated_at, payload_json
      from orchestration_v2_projection_threads where deleted_at is null and archived_at is null
@@ -406,22 +499,22 @@ export async function status() {
   for (const t of rows) threads[t.thread_id] = await attempt(() => describeThread(t, prov, now, index), null)
   const latestThreadId = rows[0]?.thread_id ?? null
   const latest = latestThreadId ? threads[latestThreadId] : null
-  // Model name -> provider, for a new thread where only the model picker says what is chosen.
-  const models = {}
-  for (const instance of ['opencode', 'antigravity', 'claudeAgent']) {
-    for (const [slug, name] of Object.entries(prov[instance].models)) models[name] = { instance, slug }
-  }
+  // Model name -> provider and limits, for a new thread where only the model picker says what is chosen.
+  const { models, limitSets } = modelTable(prov)
   return {
     ok: true,
-    version: 2,
+    version: 3,
     at: now,
     latestThreadId,
     threads,
     models,
+    limitSets,
+    providers: Object.fromEntries(Object.values(prov).map(p => [p.instance, { label: p.label, driver: p.driver, enabled: p.enabled, limitsFrom: p.usage?.windows?.length ? p.source : null }])),
+    // For a bar still running the version-2 script.
     providerLimits: {
       claudeAgent: limitsFor(prov, 'claudeAgent', null),
-      antigravityGemini: limitsFor(prov, 'antigravity', 'gemini'),
-      antigravityShared: limitsFor(prov, 'antigravity', 'claude'),
+      antigravityGemini: limitsFor(prov, 'antigravity', 'gemini-'),
+      antigravityShared: limitsFor(prov, 'antigravity', 'claude-'),
       venice: limitsFor(prov, 'opencode', 'venice/x'),
     },
     // The newest thread at the top level too, for a bar still running the earlier script.
@@ -441,6 +534,15 @@ export async function status() {
         }
       : {}),
   }
+}
+
+/**
+ * T3 Code's "HTTP quota source" format (Settings → Usage → add a source of kind HTTP, URL
+ * http://127.0.0.1:24861/quota): the limits only Void Code can read, such as Codex's from its session files
+ * while Codex is switched off in T3 Code. Limits T3 Code reads itself are left out, so nothing shows twice.
+ */
+export async function quota() {
+  return quotaResponse(await collectProviders({ cachesDir: path.join(T3, 'caches'), codex: CODEX }))
 }
 
 // ---- the dashboard ----

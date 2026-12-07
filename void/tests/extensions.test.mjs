@@ -149,6 +149,8 @@ test('the Token Optimizer bar service answers "off" while the switch is off and 
   try {
     assert.deepEqual(await (await fetch(`${base}/status`)).json(), { ok: true, enabled: false })
     assert.equal((await fetch(`${base}/dashboard`, { method: 'POST' })).status, 404)
+    // T3 Code's limit sources page gets no accounts while the extension is off.
+    assert.deepEqual(await (await fetch(`${base}/quota`)).json(), { version: 1, accounts: [] })
     const bar = await (await fetch(`${base}/bar.js`)).text()
     // The bar removes itself when the service says it is off.
     assert.match(bar, /data\?\.enabled === false/)
