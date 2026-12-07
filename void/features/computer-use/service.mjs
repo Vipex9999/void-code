@@ -29,6 +29,9 @@ const fail = message => {
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const STOPPED = 'The user stopped computer use with Esc. Do not continue with the computer; tell the user where you stopped and wait for their answer.'
 // Void Code's own window (same rule as the extension host).
+// A web page that points its own name at 127.0.0.1 (DNS rebinding) sends no Origin to "its own" server, but its Host
+// header still carries that name.
+const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
 export const windowOrigin = origin => /^t3code(-dev)?:\/\//.test(origin) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
 
 // ---- the engine process ----
@@ -274,11 +277,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return startMenu.apps
   }
 
-  // Icons the approval card shows: a program file or a Start menu app id, nothing else.
+  // Icons the approval card shows: a program file or a Start menu app id, nothing else, and only one that a request
+  // for access found. Any web page can load an <img> from here without an Origin; it must not learn from it which
+  // programs exist on this computer.
   const icons = new Map()
+  const offered = new Set()
+  const offer = target => {
+    if (!target) return
+    if (offered.size > 500) offered.clear()
+    offered.add(lower(target))
+  }
   async function appIcon(target) {
     const ok = /^[a-z]:\\[^<>"|?*]+\.exe$/i.test(target) || /^shell:AppsFolder\\[^<>"|?*]+$/i.test(target)
-    if (!ok || !engineExe() || !fs.existsSync(engineExe())) return null
+    if (!ok || !offered.has(lower(target)) || !engineExe() || !fs.existsSync(engineExe())) return null
     if (icons.has(target)) return icons.get(target)
     const png = await engine.call('icon', { target, size: 64 }).then(r => (r.data ? Buffer.from(r.data, 'base64') : null), () => null)
     if (icons.size > 200) icons.clear()
@@ -348,6 +359,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
         }
       }
       if (!best || best.score < 1) return { query, found: false }
+      offer(best.icon)
       const tier = policy.tierOf({ exe: best.exes[0], name: best.name, alias: best.alias })
       return { query, found: true, name: best.name, alias: best.alias ?? null, exes: best.exes, launch: best.launch, icon: best.icon ?? null, path: best.path ?? null, running: best.running, tier, warning: policy.riskOf({ exe: best.exes[0] }) }
     })
@@ -843,6 +855,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   function listen(port = PORT) {
     const server = http.createServer((req, res) => {
+      if (!loopbackHost(req.headers.host)) return res.writeHead(403).end()
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       // App icons for the approval card in Void Code's own window: nothing secret, so no token, but only that window.
       if (url.pathname === '/v1/icon' && req.method === 'GET' && (!req.headers.origin || windowOrigin(req.headers.origin))) {

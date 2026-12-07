@@ -42,6 +42,10 @@ const LOG_LINES = 200
 // included, and still checks CORS against it. Browsers always send Origin on cross-origin requests, so a
 // request without one is the window or a local program; other web pages get a 403.
 const WINDOW_ORIGIN = 't3code://app'
+// A web page that points its own name at 127.0.0.1 (DNS rebinding) reaches this port as same-origin and sends no
+// Origin; its Host header still carries that name. Local programs and Void Code's window use 127.0.0.1 or localhost.
+export const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
+
 export function allowedOrigin(origin) {
   if (!origin) return null
   if (/^t3code(-dev)?:\/\//.test(origin)) return origin
@@ -300,6 +304,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
 
 export function listen(host, port = PORT) {
   const server = http.createServer((req, res) => {
+    if (!loopbackHost(req.headers.host)) return res.writeHead(403).end()
     const origin = allowedOrigin(req.headers.origin)
     if (req.headers.origin && !origin) return res.writeHead(403).end()
     const headers = {

@@ -232,3 +232,69 @@ test('a .cmd program in a folder with a space starts, and its arguments arrive w
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// A request as a browser sends it after DNS rebinding: same-origin, so no Origin, but the page's own name as Host.
+async function statusWithHost(port, pathname, host) {
+  const http = await import('node:http')
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: pathname, headers: { Host: host } }, res => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+  })
+}
+
+test('the local services refuse requests for another host name (DNS rebinding) and answer 127.0.0.1 and localhost', async () => {
+  const { startBridge } = await import('../features/token-optimizer/bridge.mjs')
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const { host } = fixture(DEMO)
+  await host.load()
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-host-'))
+  const svc = createService({ engineExe: () => path.join(dir, 'none.exe'), enabled: () => true, dataDir: dir, t3Db: null })
+  const servers = [
+    [listen(host, 0), '/v1/extensions'],
+    [startBridge({ enabled: () => false, port: 0 }), '/status'],
+    [svc.listen(0), '/v1/health'],
+  ]
+  try {
+    for (const [server, pathname] of servers) {
+      if (!server.listening) await new Promise(r => server.once('listening', r))
+      const port = server.address().port
+      assert.equal(await statusWithHost(port, pathname, `evil.example:${port}`), 403, pathname)
+      assert.equal(await statusWithHost(port, pathname, `127.0.0.1:${port}`), 200, pathname)
+      assert.equal(await statusWithHost(port, pathname, `localhost:${port}`), 200, pathname)
+    }
+    assert.equal(globalThis.demo.ran.length, 0)
+  } finally {
+    for (const [server] of servers) server.close()
+    svc.stopEngine()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Computer Use serves app icons only for apps a request for access found, so web pages cannot probe for programs', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-icon-'))
+  // An engine file that exists: without the check the service would start it and ask it for the icon.
+  const exe = path.join(dir, 'engine.exe')
+  fs.writeFileSync(exe, '')
+  let started = 0
+  const spawnEngine = () => {
+    started++
+    throw new Error('no engine in this test')
+  }
+  const svc = createService({ engineExe: () => exe, spawnEngine, enabled: () => true, dataDir: path.join(dir, 'data'), t3Db: null })
+  const server = svc.listen(0)
+  await new Promise(r => server.once('listening', r))
+  try {
+    const target = encodeURIComponent('C:\\Users\\someone\\AppData\\Local\\Secret\\secret.exe')
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/v1/icon?target=${target}`)
+    assert.equal(r.status, 404)
+    assert.equal(started, 0, 'the engine is not even started')
+  } finally {
+    server.close()
+    svc.stopEngine()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

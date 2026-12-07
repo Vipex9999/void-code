@@ -22,6 +22,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const T3_WINDOW_ORIGIN = 't3code://app'
 
 /** Origins allowed: T3 Code's own window and its local server, nothing else. */
+// A web page that points its own name at 127.0.0.1 (DNS rebinding) reaches this port as same-origin and sends no
+// Origin; its Host header still carries that name. Local programs and Void Code's window use 127.0.0.1 or localhost.
+const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
+
 function allowedOrigin(origin) {
   if (!origin) return null
   if (/^t3code(-dev)?:\/\//.test(origin)) return origin
@@ -41,6 +45,7 @@ async function loadService() {
 
 export function startBridge({ enabled = () => true, port = PORT } = {}) {
   const server = http.createServer(async (req, res) => {
+    if (!loopbackHost(req.headers.host)) return res.writeHead(403).end()
     const origin = allowedOrigin(req.headers.origin)
     if (req.headers.origin && !origin) return res.writeHead(403).end()
     const headers = {
