@@ -119,6 +119,9 @@ edit('apps/server/src/ws.ts',
 edit('packages/provider-core/src/server/failure.ts',
   ['"T3 could not confirm whether conversation history reached the provider. Retry the turn to recover the session."',
     `"${brand.name} could not confirm whether conversation history reached the provider. Retry the turn to recover the session."`])
+edit(adapter,
+  ['"T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks."',
+    `"${brand.name} could not confirm Claude bypass permissions here, so Full access is running with approval checks."`])
 
 // Settings → Extensions: our own page (void/web), one entry in the settings sidebar under Labs' group, and one
 // search entry that also finds each extension by name. The page talks to void/extensions/host.mjs.
