@@ -14,7 +14,9 @@ import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 const UPSTREAM = 'pingdotgg/t3code'
-const DISCLAIMER = 'Unofficial fork. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The installer is not signed.'
+// GitHub's limit for a release text is 125,000 characters; a little room stays free.
+export const MAX_BODY = 124000
+const DISCLAIMER ='Unofficial fork. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The installer is not signed.'
 
 export function stamp(data, version, upstream) {
   const released = Array.isArray(data.released) ? [...data.released] : []
@@ -65,18 +67,44 @@ export function notes({ data, version, upstream, previousUpstream, t3Body }) {
   const stats = ours.length ? [count(ours.length)] : []
   if (moved) stats.push(t3?.stats ? `T3 Code ${upstream}: ${t3.stats}` : `now on T3 Code ${upstream}`)
   else stats.push(`same T3 Code ${upstream}`)
-  const out = [`**v${version}** · ${stats.join(' · ')}`, '']
-
-  if (ours.length) out.push('### Void Code', '', ...ours.map(itemLine), '')
-  if (moved && t3) {
-    if (t3.bullets.length) out.push(`### T3 Code ${upstream}`, '', ...t3.bullets, '')
-    if (t3.footer) out.push(t3.footer, '')
-    out.push('<details>', '<summary>Full changelog</summary>', '', t3.changelog || `See ${link}.`, '', '</details>', '')
-  } else if (!ours.length) {
-    out.push('- **Maintenance.** Void Code rebuilt on the same T3 Code version.', '')
+  const render = (bullets, changelog) => {
+    const out = [`**v${version}** · ${stats.join(' · ')}`, '']
+    if (ours.length) out.push('### Void Code', '', ...ours.map(itemLine), '')
+    if (moved && t3) {
+      if (bullets.length) out.push(`### T3 Code ${upstream}`, '', ...bullets, '')
+      if (t3.footer) out.push(t3.footer, '')
+      out.push('<details>', '<summary>Full changelog</summary>', '', changelog || `See ${link}.`, '', '</details>', '')
+    } else if (!ours.length) {
+      out.push('- **Maintenance.** Void Code rebuilt on the same T3 Code version.', '')
+    }
+    out.push(`Void Code ${version}, based on ${link}.`, '', DISCLAIMER)
+    return `${out.join('\n')}\n`
   }
-  out.push(`Void Code ${version}, based on ${link}.`, '', DISCLAIMER)
-  return `${out.join('\n')}\n`
+
+  const text = render(t3?.bullets ?? [], t3?.changelog)
+  if (text.length <= MAX_BODY) return text
+  // GitHub refuses a release text over 125,000 characters, and T3 Code's own notes alone can come close (v0.1.14:
+  // 124,999, every change as a bullet). Then the changelog, and if that is not enough the bullets, end early at a
+  // whole line and point to T3 Code's full notes. Void Code's own points always stay.
+  const cutNote = `… Cut here to fit on GitHub; T3 Code's full notes are in ${link}.`
+  const fit = (lines, room) => {
+    const kept = []
+    let size = 0
+    for (const line of lines) {
+      if (size + line.length + 1 > room) break
+      kept.push(line)
+      size += line.length + 1
+    }
+    return kept
+  }
+  const changelog = t3.changelog.split('\n').filter(Boolean)
+  const withoutChangelog = render(t3.bullets, cutNote)
+  if (withoutChangelog.length <= MAX_BODY) {
+    const kept = fit(changelog, MAX_BODY - withoutChangelog.length - 2)
+    return render(t3.bullets, kept.length ? `${kept.join('\n')}\n\n${cutNote}` : cutNote)
+  }
+  const bare = render(['', cutNote], `See ${link}.`)
+  return render([...fit(t3.bullets, MAX_BODY - bare.length), '', cutNote], `See ${link}.`)
 }
 
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))

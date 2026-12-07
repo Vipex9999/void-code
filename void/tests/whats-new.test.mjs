@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { compareVersions, createWhatsNew, unseenEntries } from '../extensions/whats-new.mjs'
 import { createHost } from '../extensions/host.mjs'
-import { notes, splitT3Notes, stamp } from '../../tools/whats-new.mjs'
+import { MAX_BODY, notes, splitT3Notes, stamp } from '../../tools/whats-new.mjs'
 
 const item = (en, extension) => ({ title: { en, de: `${en} (de)` }, text: { en: `${en} text` }, ...(extension ? { extension } : {}) })
 
@@ -110,6 +110,34 @@ test('notes: the same T3 Code says so and leaves its notes out', () => {
   const t3only = notes({ data: stamp({ next: [], released: [] }, '0.1.14-void.1', 'v0.1.14'), version: '0.1.14-void.1', upstream: 'v0.1.14', previousUpstream: 'v0.1.13', t3Body: T3_BODY })
   assert.ok(t3only.startsWith('**v0.1.14-void.1** · T3 Code v0.1.14: 120 changes from 30 contributors\n'))
   assert.ok(!t3only.includes('### Void Code'))
+})
+
+test('notes: a changelog too long for GitHub ends early and links to the full one', () => {
+  // T3 Code v0.1.14's notes alone were 124,999 characters; with ours GitHub refused the release.
+  const long = Array.from({ length: 3000 }, (_, i) => `* fix(web): change number ${i} by @someone in https://github.com/pingdotgg/t3code/pull/${i}`)
+  const body = T3_BODY.replace('* fix(web): something', `${long.join('\n')}\n* fix(web): something`)
+  assert.ok(body.length > MAX_BODY)
+  const data = stamp({ next: [item('Ticks')], released: [] }, '0.1.14-void.1', 'v0.1.14')
+  const text = notes({ data, version: '0.1.14-void.1', upstream: 'v0.1.14', previousUpstream: 'v0.1.13', t3Body: body })
+  assert.ok(text.length <= MAX_BODY, `${text.length}`)
+  assert.ok(text.includes('- **Ticks.** Ticks text'))
+  assert.ok(text.includes('- **Workflow subjects.**'))
+  assert.ok(text.includes('change number 0 by'))
+  assert.ok(!text.includes('change number 2999 by'))
+  assert.ok(text.includes("Cut here to fit on GitHub; T3 Code's full notes are in [T3 Code v0.1.14](https://github.com/pingdotgg/t3code/releases/tag/v0.1.14).\n\n</details>"))
+  assert.ok(text.trimEnd().endsWith('The installer is not signed.'))
+  // Short notes stay word for word.
+  assert.ok(!notes({ data, version: '0.1.14-void.1', upstream: 'v0.1.14', previousUpstream: 'v0.1.13', t3Body: T3_BODY }).includes('Cut here'))
+
+  // v0.1.14 itself: no <details>, every change a bullet. Then the bullets end early.
+  const bulletsOnly = `## What's Changed\n${long.join('\n')}\n`
+  const short = notes({ data, version: '0.1.14-void.1', upstream: 'v0.1.14', previousUpstream: 'v0.1.13', t3Body: bulletsOnly })
+  assert.ok(short.length <= MAX_BODY, `${short.length}`)
+  assert.ok(short.includes('- **Ticks.** Ticks text'))
+  assert.ok(short.includes('change number 0 by'))
+  assert.ok(!short.includes('change number 2999 by'))
+  assert.ok(short.includes("Cut here to fit on GitHub; T3 Code's full notes are in"))
+  assert.ok(short.trimEnd().endsWith('The installer is not signed.'))
 })
 
 test('the texts in the repo are well formed', () => {
