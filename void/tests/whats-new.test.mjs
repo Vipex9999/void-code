@@ -116,18 +116,23 @@ test('the window offers an extension\'s switch only to someone for whom it is ne
     await host.load()
     assert.deepEqual(await offered(host), [null, null, null], JSON.stringify(stored))
   }
-  // Off but set up already (every required check in place): not new.
+  // Met before use was remembered, off, but set up already (every required check in place): used once, not new.
   globalThis.cuSetUp = true
   const setUp = whatsNewHost({ enabled: false })
   await setUp.host.load()
   assert.deepEqual(await offered(setUp.host), [null, null, null])
+  // A new extension that needs no setup (every check in place from the start) is still new: offered.
+  const ready = whatsNewHost(null)
+  await ready.host.load()
+  assert.ok(ready.host.state.extensions.cu.addedAt)
+  assert.deepEqual(await offered(ready.host), ['cu', null, null])
   // Asked while the host is still loading its extensions: waits for them instead of guessing.
   globalThis.cuSetUp = false
   const early = whatsNewHost(null)
   const loading = early.host.load()
   assert.deepEqual(await offered(early.host), ['cu', null, null])
   await loading
-  for (const { root } of [fresh, on, setUp, early]) fs.rmSync(root, { recursive: true, force: true })
+  for (const { root } of [fresh, on, setUp, ready, early]) fs.rmSync(root, { recursive: true, force: true })
 })
 
 test('using an extension is remembered: switching it on, a setup step or an option, and switching off keeps it', async () => {
@@ -141,7 +146,7 @@ test('using an extension is remembered: switching it on, a setup step or an opti
   assert.equal((await host.handle('POST', '/v1/extensions/cu/enabled', { enabled: false }))[0], 200)
   globalThis.cuSetUp = false
   const stored = JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')).extensions.cu
-  assert.deepEqual(stored, { enabled: false, used: true })
+  assert.deepEqual({ ...stored, addedAt: undefined }, { enabled: false, used: true, addedAt: undefined })
   assert.equal(await host.isNewToUser('cu'), false)
   assert.equal(await host.isNewToUser('removed-extension'), false)
   fs.rmSync(root, { recursive: true, force: true })

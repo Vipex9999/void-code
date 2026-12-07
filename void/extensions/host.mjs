@@ -107,7 +107,8 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       try {
         entry.mod = (await import(pathToFileURL(path.join(folder, meta.extension)).href)).default
         if (state.extensions[meta.id]?.enabled === undefined) {
-          state.extensions[meta.id] = { enabled: Boolean(await entry.mod.defaultEnabled?.(entry.ctx)) }
+          // addedAt: first met by a host that remembers use (see isNewToUser).
+          state.extensions[meta.id] = { enabled: Boolean(await entry.mod.defaultEnabled?.(entry.ctx)), addedAt: new Date().toISOString() }
           saveState()
         }
         await entry.mod.start?.(entry.ctx)
@@ -280,7 +281,9 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
 
   /**
    * Whether "New in Void Code" may offer this extension's switch: only when it is new to the user. Not when it is
-   * on, was ever used here, or is set up already (every required check in place, e.g. from an earlier install).
+   * on or was ever used here. An extension first met since use is remembered (addedAt) and never used is new, also
+   * when it needs no setup. One met before that may have been used without a trace: set up already (every required
+   * check in place) counts as used.
    */
   async function isNewToUser(id) {
     if (loading) await loading
@@ -288,6 +291,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     if (!entry?.mod) return false
     const stored = state.extensions[id] ?? {}
     if (stored.enabled === true || stored.used === true || stored.options) return false
+    if (stored.addedAt) return true
     return !isReady(await refreshChecks(entry))
   }
 
