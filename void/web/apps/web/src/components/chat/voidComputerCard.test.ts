@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseVoidComputerCard, voidComputerIconUrl } from "./voidComputerCard";
+import {
+  parseVoidComputerAsks,
+  parseVoidComputerCard,
+  voidComputerAsksUrl,
+  voidComputerIconUrl,
+} from "./voidComputerCard";
 
 const request = (card: object) =>
   `Void Code möchte diese Apps verwenden:\n- Explorer: nur ansehen, scrollen und Linksklick\nGrund: Ordner ansehen\nGilt nur für diesen Thread. Esc stoppt jederzeit.\n[void-computer] ${JSON.stringify(card)}`;
@@ -64,6 +69,46 @@ describe("parseVoidComputerCard", () => {
   it("asks the local Computer Use service for icons", () => {
     expect(voidComputerIconUrl("C:\\Windows\\explorer.exe")).toBe(
       "http://127.0.0.1:24862/v1/icon?target=C%3A%5CWindows%5Cexplorer.exe",
+    );
+  });
+});
+
+describe("parseVoidComputerAsks", () => {
+  const card = {
+    v: 1,
+    kind: "access",
+    id: ID,
+    apps: [explorer],
+    extras: [],
+    reason: "Ordner ansehen",
+  };
+
+  it("reads the cards a thread waits on from the Computer Use service", () => {
+    expect(parseVoidComputerAsks({ ok: true, asks: [{ id: ID, at: 1, card }] })).toEqual([
+      {
+        id: ID,
+        card: { id: ID, apps: [explorer], extras: [], reason: "Ordner ansehen" },
+      },
+    ]);
+  });
+
+  it("leaves out entries that are not ours or whose id does not match their card", () => {
+    expect(parseVoidComputerAsks(null)).toEqual([]);
+    expect(parseVoidComputerAsks({ asks: "nope" })).toEqual([]);
+    expect(
+      parseVoidComputerAsks({
+        asks: [
+          { id: "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d", card },
+          { id: ID, card: { ...card, kind: "other" } },
+          null,
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it("asks the local Computer Use service for the cards of one thread", () => {
+    expect(voidComputerAsksUrl("thread 1")).toBe(
+      "http://127.0.0.1:24862/v1/asks?thread=thread%201",
     );
   });
 });

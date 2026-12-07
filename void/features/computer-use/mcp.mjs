@@ -1,9 +1,13 @@
 // Void Code computer use: the MCP server each Claude or Codex thread starts (stdio, no dependencies).
 // Started with Void Code's own executable as Node (ELECTRON_RUN_AS_NODE=1). It only translates: tool calls go
 // to the computer-use service inside Void Code (service.mjs), which decides and acts. Approvals for apps are
-// asked here, as MCP elicitations, which Void Code shows as an approval card in the thread.
+// asked here: as MCP elicitations, which T3 Code shows in the thread and Void Code draws as its approval card
+// (Claude, Codex), or, for providers that do not pass elicitations on (Antigravity, the Gemini CLI; their config
+// sets VOID_COMPUTER_APPROVAL=window), through the service, whose card Void Code's window shows in the thread.
 //
 // Outside a Void Code thread (no T3CODE_THREAD_ID, e.g. the Claude CLI in a terminal) it offers no tools.
+// Antigravity starts its MCP servers without that variable; with VOID_COMPUTER_FIND_THREAD=1 the service looks it
+// up in the agent's own process, which Void Code started with it.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -12,7 +16,10 @@ import readline from 'node:readline'
 
 const PORT = Number(process.env.VOID_COMPUTER_PORT) || 24862 // another port only for tests
 const BASE = `http://127.0.0.1:${PORT}`
-const THREAD = process.env.T3CODE_THREAD_ID?.trim() || null
+let THREAD = process.env.T3CODE_THREAD_ID?.trim() || null
+const FIND_THREAD = !THREAD && process.env.VOID_COMPUTER_FIND_THREAD === '1'
+const WINDOW_CARDS = process.env.VOID_COMPUTER_APPROVAL === 'window'
+const ASK_WAIT_MS = Number(process.env.VOID_COMPUTER_ASK_WAIT_MS) || 10 * 60_000 // shorter only for tests
 const T3_HOME = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(os.homedir(), '.t3')
 const TOKEN_FILE = path.join(T3_HOME, 'void', 'computer-use', 'token')
 const GERMAN = /^de\b/i.test(Intl.DateTimeFormat().resolvedOptions().locale ?? '') || /^de/i.test(process.env.LANG ?? '')
@@ -26,15 +33,23 @@ const token = () => {
   }
 }
 
-async function service(pathname, body) {
+async function service(pathname, body, signal) {
   let res
   try {
-    res = await fetch(BASE + pathname, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-void-token': token() }, body: JSON.stringify({ thread: THREAD, ...body }) })
+    res = await fetch(BASE + pathname, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-void-token': token() }, body: JSON.stringify({ thread: THREAD, ...body }), signal })
   } catch {
     throw new Error('Void Code is not running, or its computer use is not set up (Settings → Extensions → Computer Use).')
   }
   if (res.status === 401) throw new Error('Void Code was restarted since this thread started; try again in a moment.')
   return res.json()
+}
+
+/** Antigravity: the thread of the agent that started this server, from the agent's own process (see service.mjs). */
+async function findThread() {
+  try {
+    const found = await service('/v1/whoami', { pid: process.ppid }, AbortSignal.timeout(5000))
+    if (found?.ok && typeof found.thread === 'string' && found.thread) THREAD = found.thread
+  } catch {}
 }
 
 // ---- staying attached: the service gives the screen back when this process goes away ----
@@ -175,18 +190,57 @@ const TIER_TEXT = {
 const CARD_PREFIX = '[void-computer] '
 const cardLine = card => `\n${CARD_PREFIX}${JSON.stringify({ v: 1, ...card })}`
 
-async function ask(message) {
-  if (!clientCanAsk) return false
+/** Yes or no through the provider (T3 Code shows the card); 'unsupported' when this client cannot ask. */
+async function askByElicitation(message) {
   try {
     const answer = await request('elicitation/create', { mode: 'form', message, requestedSchema: { type: 'object', properties: {} } })
     return answer?.action === 'accept'
   } catch (error) {
-    if (error?.code === -32601) clientCanAsk = false
-    return false
+    if (error?.code !== -32601) return false
+    clientCanAsk = false
+    return 'unsupported'
   }
 }
 
-async function requestAccess(args) {
+// Tool calls that wait for a card in Void Code's window, by JSON-RPC id: a cancelled call closes its card.
+const waitingCards = new Map()
+
+/** The card in Void Code's window: the service keeps it, the window shows it, and the answer carries the ticks. */
+async function askInWindow(card, progress, callId) {
+  const created = await service('/v1/ask', { card })
+  if (!created.ok) return { ok: false, picked: null, note: created.error ?? 'The approval card could not be shown.' }
+  if (callId !== undefined) waitingCards.set(callId, card.id)
+  try {
+    const until = Date.now() + ASK_WAIT_MS
+    while (Date.now() < until) {
+      const waited = await service('/v1/ask/wait', { id: card.id, waitMs: Math.min(20_000, Math.max(0, until - Date.now())) })
+      if (waited.state === 'answered') return { ok: waited.accept === true, picked: waited.accept === true ? waited.selection : null }
+      if (waited.state !== 'pending') return { ok: false, picked: null, note: 'The approval card was closed without an answer (the turn was stopped, or Void Code restarted).' }
+      progress()
+    }
+    await service('/v1/ask/cancel', { id: card.id }).catch(() => {})
+    return { ok: false, picked: null, note: 'The user did not answer the approval card in time. Ask again if you still need these apps.' }
+  } finally {
+    if (callId !== undefined) waitingCards.delete(callId)
+  }
+}
+
+/** Asks the user for the card's apps; the ticks say what was allowed (picked), a note why nothing was. */
+async function decide(message, card, progress, callId) {
+  if (!WINDOW_CARDS && clientCanAsk) {
+    const accepted = await askByElicitation(message)
+    if (accepted !== 'unsupported') {
+      if (!accepted) return { ok: false, picked: null }
+      // The answer that comes back through the provider is only yes or no. The ticks reach the service on their own
+      // way, from the card in Void Code's window; without them nothing is granted, so a lost message never grants too much.
+      const taken = await service('/v1/selection/take', { id: card.id })
+      return { ok: true, picked: taken.ok ? taken.selection : null }
+    }
+  }
+  return askInWindow(card, progress, callId)
+}
+
+async function requestAccess(args, progress = () => {}, callId) {
   const names = Array.isArray(args.apps) ? args.apps.map(String).filter(Boolean) : []
   const reason = String(args.reason ?? '').trim()
   if (!names.length && !args.clipboardRead && !args.clipboardWrite && !args.systemKeyCombos) return error('Name at least one app in apps.')
@@ -220,31 +274,26 @@ async function requestAccess(args) {
     extras: EXTRAS.map(([flag]) => flag),
     reason,
   }
-  const ok = items.length > 0 && (await ask(t('Void Code wants to use:\n', 'Void Code möchte verwenden:\n') + items.join('\n') + because + footer + cardLine(card)))
-  // The answer that comes back through the provider is only yes or no. The ticks reach the service on their own way,
-  // from the card in Void Code's window; without them nothing is granted, so a lost message never grants too much.
-  let picked = null
-  if (ok) {
-    const taken = await service('/v1/selection/take', { id })
-    picked = taken.ok ? taken.selection : null
-  }
+  const message = t('Void Code wants to use:\n', 'Void Code möchte verwenden:\n') + items.join('\n') + because + footer + cardLine(card)
+  const { ok, picked, note } = items.length > 0 ? await decide(message, card, progress, callId) : { ok: false, picked: null }
   const approved = picked ? asking.filter(app => picked.apps.includes(app.name)) : []
   const flags = Object.fromEntries(EXTRAS.map(([flag]) => [flag, Boolean(picked?.extras.includes(flag))]))
-  const outcome = granted => (granted ? null : !ok ? 'declined by the user' : picked ? 'declined by the user (unticked on the card)' : 'not granted: the card sent no selection, ask again')
+  const outcome = granted =>
+    granted ? null : note ? 'not granted' : !ok ? 'declined by the user' : picked ? 'declined by the user (unticked on the card)' : 'not granted: the card sent no selection, ask again'
   for (const app of asking) lines.push(`- ${app.name}: ${outcome(approved.includes(app)) ?? `granted, tier ${app.tier}`}.`)
   for (const [flag, arg] of EXTRAS) lines.push(`- ${arg}: ${outcome(flags[flag]) ?? 'granted'}.`)
   if (approved.length || Object.values(flags).some(Boolean)) await service('/v1/grant', { apps: approved, ...flags })
-  if (!clientCanAsk) lines.push('This client cannot show approval cards, so nothing could be granted. Computer use works in Void Code threads.')
+  if (note) lines.push(note)
   const anyDeclined = lines.some(l => l.includes('declined'))
   return { content: [{ type: 'text', text: `${lines.join('\n')}${anyDeclined ? '\nDo not try to reach a declined app another way; ask the user if you still need it.' : ''}` }] }
 }
 
 const error = message => ({ isError: true, content: [{ type: 'text', text: message }] })
 
-async function callTool(name, args) {
+async function callTool(name, args, progress, callId) {
   if (!THREAD) return error('Computer use works only in Void Code threads.')
   try {
-    if (name === 'request_access') return await requestAccess(args ?? {})
+    if (name === 'request_access') return await requestAccess(args ?? {}, progress, callId)
     return await service('/v1/tool', { name, args: args ?? {} })
   } catch (e) {
     return error(String(e?.message ?? e))
@@ -282,6 +331,7 @@ async function onMessage(m) {
     case 'initialize': {
       const wanted = m.params?.protocolVersion
       if (m.params?.capabilities && !m.params.capabilities.elicitation) clientCanAsk = false
+      if (FIND_THREAD) await findThread()
       attach()
       return reply({
         protocolVersion: VERSIONS.includes(wanted) ? wanted : VERSIONS[1],
@@ -294,8 +344,18 @@ async function onMessage(m) {
       return reply({})
     case 'tools/list':
       return reply({ tools: THREAD ? TOOLS : [] })
-    case 'tools/call':
-      return reply(await callTool(m.params?.name, m.params?.arguments))
+    case 'tools/call': {
+      // Waiting for the user can take minutes: clients that asked for progress hear that the call is still alive.
+      const progressToken = m.params?._meta?.progressToken
+      let step = 0
+      const progress = () => progressToken !== undefined && send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken, progress: ++step, message: 'Waiting for the user to answer the approval card in Void Code' } })
+      return reply(await callTool(m.params?.name, m.params?.arguments, progress, m.id))
+    }
+    case 'notifications/cancelled': {
+      const cardId = waitingCards.get(m.params?.requestId)
+      if (cardId) await service('/v1/ask/cancel', { id: cardId }).catch(() => {})
+      return
+    }
     case 'resources/list':
       return reply({ resources: [] })
     case 'prompts/list':

@@ -285,10 +285,18 @@ function action(event) {
   }
 }
 
+/** A thread waits for an approval card that Void Code's window shows itself (Antigravity): its taskbar button flashes. */
+function attention() {
+  const wins = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() && w.getTitle() !== TITLE)
+  const win = wins.sort((a, b) => b.getBounds().width * b.getBounds().height - a.getBounds().width * a.getBounds().height)[0]
+  if (win && !win.isFocused()) win.flashFrame(true)
+}
+
 function onEvent(event) {
   if (event.type === 'start') start(event.compact === true, event.shared === true)
   else if (event.type === 'stop' || event.type === 'idle') stop()
   else if (event.type === 'action') action(event)
+  else if (event.type === 'ask') attention()
 }
 
 // ---- following the service ----

@@ -153,6 +153,34 @@ export function parseSelection(raw) {
   return { id, apps, extras }
 }
 
+const CARD_ID = /^[A-Za-z0-9-]{16,64}$/
+const TIERS = new Set(['full', 'click', 'read'])
+const RISKS = new Set(['runs-anything', 'web'])
+const shortText = (value, max) => (typeof value === 'string' && value.length <= max ? value : null)
+
+/**
+ * An approval card the MCP server asks Void Code's window to show itself (for providers that do not pass MCP
+ * elicitations on to T3 Code, such as Antigravity), in the shape of the card line of mcp.mjs; null when it is not one.
+ */
+export function parseAskCard(value) {
+  if (!value || typeof value !== 'object') return null
+  const id = typeof value.id === 'string' && CARD_ID.test(value.id) ? value.id : null
+  if (!id || !Array.isArray(value.apps) || value.apps.length > 50 || !Array.isArray(value.extras ?? [])) return null
+  const apps = []
+  for (const raw of value.apps) {
+    const app = shortText(raw?.app, 200)
+    if (!app || !TIERS.has(raw.tier)) return null
+    apps.push({ app, tier: raw.tier, risk: RISKS.has(raw.risk) ? raw.risk : null, icon: shortText(raw.icon, 2000), path: shortText(raw.path, 2000) })
+  }
+  const extras = value.extras ?? []
+  if (extras.some(extra => !SELECTION_EXTRAS.has(extra))) return null
+  if (!apps.length && !extras.length) return null
+  return { v: 1, kind: 'access', id, apps, extras: [...new Set(extras)], reason: (shortText(value.reason, 2000) ?? '').trim() }
+}
+
+// T3 Code's thread ids; the engine reads them from another process, so they are checked before use.
+const THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/
+
 // ---- the service ----
 
 // With "Show when sharing the screen" on, the screenshots show Void Code's own marks too; the model is told once per
@@ -786,6 +814,83 @@ export function createService({ engineExe, building = () => null, enabled, compa
     selections.set(picked.id, { apps: picked.apps, extras: picked.extras, at: now })
   }
 
+  // ---- approval cards Void Code's window shows on its own ----
+  // Claude and Codex pass the MCP server's question on to T3 Code, which shows the card in the thread. Antigravity
+  // and the Gemini CLI do not, so their MCP server leaves the card here, the window of that thread fetches it
+  // (/v1/asks) and sends the answer (/v1/answer), and the MCP server waits for it (/v1/ask/wait). Only what the
+  // card asked for can be allowed; without an answer nothing is.
+
+  const asks = new Map()
+  const ASK_TTL = 15 * 60_000
+
+  function settleAsk(entry, answer) {
+    if (entry.answer) return false
+    entry.answer = answer
+    for (const wake of entry.waiters) wake()
+    entry.waiters.clear()
+    return true
+  }
+
+  function sweepAsks() {
+    const now = Date.now()
+    for (const [id, entry] of asks) {
+      if (now - entry.at <= ASK_TTL) continue
+      settleAsk(entry, { cancelled: true })
+      asks.delete(id)
+    }
+  }
+
+  /** Asks of a thread that still wait for the user; ends those whose turn is over (the user stopped it). */
+  async function openAsks(thread) {
+    sweepAsks()
+    const open = [...asks.values()].filter(entry => entry.thread === thread && !entry.answer)
+    if (!open.length) return []
+    const turn = await latestTurn(thread)
+    if (turn && !turn.running) {
+      for (const entry of open) if (Date.now() - entry.at > 3000) settleAsk(entry, { cancelled: true })
+    }
+    return open.filter(entry => !entry.answer).map(entry => ({ id: entry.id, at: entry.at, card: entry.card }))
+  }
+
+  function answerAsk(raw) {
+    let value
+    try {
+      value = JSON.parse(String(raw ?? ''))
+    } catch {
+      return 400
+    }
+    const entry = typeof value?.id === 'string' ? asks.get(value.id) : null
+    if (!entry) return 404
+    if (entry.answer) return 409
+    if (value.accept !== true) {
+      settleAsk(entry, { accept: false })
+      return 200
+    }
+    const wantedApps = new Set(Array.isArray(value.apps) ? value.apps : [])
+    const wantedExtras = new Set(Array.isArray(value.extras) ? value.extras : [])
+    // Only what this card asked for: the window can narrow a request, never widen it.
+    const apps = entry.card.apps.map(a => a.app).filter(name => wantedApps.has(name))
+    const extras = entry.card.extras.filter(extra => wantedExtras.has(extra))
+    settleAsk(entry, { accept: true, apps, extras })
+    return 200
+  }
+
+  function cancelThreadAsks(thread) {
+    for (const [id, entry] of asks) {
+      if (entry.thread !== thread) continue
+      settleAsk(entry, { cancelled: true })
+      asks.delete(id)
+    }
+  }
+
+  /** The thread of an MCP server Antigravity started without the thread's variables: the one of its ancestors. */
+  async function threadOfProcess(pid) {
+    if (!Number.isInteger(pid) || pid <= 4) return null
+    const found = await engine.call('ancestor-env', { pid, name: 'T3CODE_THREAD_ID', depth: 6 })
+    const value = typeof found?.value === 'string' ? found.value.trim() : ''
+    return THREAD_ID.test(value) ? value : null
+  }
+
   // ---- HTTP ----
 
   async function handle(req, res, url, body) {
@@ -817,6 +922,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
         if (left > 0) attached.set(thread, left)
         else {
           attached.delete(thread)
+          cancelThreadAsks(thread)
           if (holder === thread) void serial(() => release('detached'))
         }
       })
@@ -828,7 +934,56 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await release('escape')
       return json(200, { ok: true })
     }
+    if (url.pathname === '/v1/whoami') {
+      try {
+        return json(200, { ok: true, thread: await threadOfProcess(Number(body?.pid)) })
+      } catch (error) {
+        return json(200, { ok: false, thread: null, error: String(error?.message ?? error) })
+      }
+    }
     if (!thread) return json(400, { ok: false, error: 'thread' })
+    if (url.pathname === '/v1/ask') {
+      if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
+      const card = parseAskCard(body.card)
+      if (!card) return json(400, { ok: false, error: 'card' })
+      sweepAsks()
+      if (asks.has(card.id)) return json(409, { ok: false, error: 'card' })
+      asks.set(card.id, { id: card.id, thread, card, at: Date.now(), answer: null, waiters: new Set() })
+      // The card shows in Void Code's window, which is hidden while a thread has the screen.
+      if (holder === thread) await serial(() => release('asking'))
+      broadcast({ type: 'ask', thread })
+      return json(200, { ok: true })
+    }
+    if (url.pathname === '/v1/ask/wait') {
+      const entry = asks.get(String(body.id ?? ''))
+      if (!entry || entry.thread !== thread) return json(200, { ok: true, state: 'gone' })
+      if (!entry.answer) {
+        const waitMs = Math.max(0, Math.min(25_000, Number(body.waitMs) || 0))
+        await new Promise(resolve => {
+          const timer = setTimeout(done, waitMs)
+          function done() {
+            clearTimeout(timer)
+            entry.waiters.delete(done)
+            res.off('close', done)
+            resolve()
+          }
+          entry.waiters.add(done)
+          res.on('close', done)
+        })
+      }
+      if (!entry.answer) return json(200, { ok: true, state: 'pending' })
+      asks.delete(entry.id)
+      if (entry.answer.cancelled) return json(200, { ok: true, state: 'cancelled' })
+      return json(200, { ok: true, state: 'answered', accept: entry.answer.accept, selection: entry.answer.accept ? { apps: entry.answer.apps, extras: entry.answer.extras } : null })
+    }
+    if (url.pathname === '/v1/ask/cancel') {
+      const entry = asks.get(String(body.id ?? ''))
+      if (entry && entry.thread === thread) {
+        settleAsk(entry, { cancelled: true })
+        asks.delete(entry.id)
+      }
+      return json(200, { ok: true })
+    }
     if (url.pathname === '/v1/tool') return json(200, await runTool(thread, String(body.name ?? ''), body.args))
     if (url.pathname === '/v1/resolve') {
       if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
@@ -887,6 +1042,34 @@ export function createService({ engineExe, building = () => null, enabled, compa
           res.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
         })
         return
+      }
+      // The cards a thread waits on, for the window of that thread, and the user's answer to one (see openAsks). Same
+      // rule as the ticks above: only Void Code's window, and an answer allows at most what its card asked for.
+      if ((url.pathname === '/v1/asks' || url.pathname === '/v1/answer') && (!req.headers.origin || windowOrigin(req.headers.origin))) {
+        const headers = { 'Access-Control-Allow-Origin': req.headers.origin ?? 't3code://app', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-store', Vary: 'Origin' }
+        if (req.method === 'OPTIONS') return res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' }).end()
+        if (url.pathname === '/v1/asks' && req.method === 'GET') {
+          const thread = url.searchParams.get('thread') ?? ''
+          if (!THREAD_ID.test(thread)) return res.writeHead(400, headers).end()
+          void openAsks(thread).then(
+            list => res.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, asks: list })),
+            () => res.writeHead(500, headers).end(),
+          )
+          return
+        }
+        if (url.pathname === '/v1/answer' && req.method === 'POST') {
+          let raw = ''
+          req.on('data', chunk => {
+            raw += chunk
+            if (raw.length > 16 * 1024) req.destroy()
+          })
+          req.on('end', () => {
+            const status = answerAsk(raw)
+            res.writeHead(status, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: status === 200 }))
+          })
+          return
+        }
+        return res.writeHead(405, headers).end()
       }
       // Web pages always send Origin; local programs never do.
       if (req.headers.origin) return res.writeHead(403).end()

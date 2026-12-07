@@ -72,6 +72,17 @@
         "de": "Die Leiste zeigt die Nutzungslimits, die T3 Code für einen Anbieter liest, etwa Antigravitys Gemini- und Claude-&-GPT-Kontingent, Codex oder Cursor, nicht mehr nur die von Claude. Codex- und Gemini-CLI-Threads bekommen Kontext und Cache aus ihren eigenen Sitzungsdateien, Codex-Limits kommen auch von dort, solange Codex in T3 Code aus ist. Bei jedem Anbieter steht jetzt, wie viel der letzten Antwort aus dem Prompt-Cache kam. Braucht ein Anbieter ein Update, bevor er Limits meldet, sagt die Leiste das."
       },
       "extension": "token-optimizer"
+    },
+    {
+      "title": {
+        "en": "Computer Use: now with Antigravity and the Gemini CLI",
+        "de": "Computer Use: jetzt auch mit Antigravity und der Gemini-CLI"
+      },
+      "text": {
+        "en": "Gemini threads can see your screen and use apps too. Set it up under Settings → Extensions → Computer Use. These agents do not pass approval questions on, so Void Code shows the same approval card in the thread itself and flashes its taskbar button until you answer.",
+        "de": "Auch Gemini-Threads können jetzt deinen Bildschirm sehen und Apps bedienen. Einrichten unter Einstellungen → Erweiterungen → Computer Use. Diese Agenten reichen Freigabe-Fragen nicht weiter, darum zeigt Void Code dieselbe Freigabekarte selbst im Thread und lässt sein Taskleisten-Symbol blinken, bis du antwortest."
+      },
+      "extension": "computer-use"
     }
   ],
   "released": [

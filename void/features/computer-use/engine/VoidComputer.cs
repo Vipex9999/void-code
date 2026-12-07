@@ -101,6 +101,13 @@ namespace VoidCode.ComputerUse
         [DllImport("advapi32.dll")] public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("advapi32.dll")] public static extern bool GetTokenInformation(IntPtr token, int cls, out int info, int len, out int retLen);
         [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+        [DllImport("ntdll.dll")] public static extern int NtQueryInformationProcess(IntPtr h, int cls, ref PROCESS_BASIC_INFORMATION info, int len, out int retLen);
+        [DllImport("kernel32.dll")] public static extern bool ReadProcessMemory(IntPtr h, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
+        [DllImport("kernel32.dll")] public static extern bool IsWow64Process(IntPtr h, out bool wow64);
+        [DllImport("kernel32.dll")] public static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct PROCESS_BASIC_INFORMATION { public IntPtr ExitStatus; public IntPtr PebBaseAddress; public IntPtr AffinityMask; public IntPtr BasePriority; public IntPtr UniqueProcessId; public IntPtr InheritedFromUniqueProcessId; }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public POINT pt; }
@@ -348,6 +355,7 @@ namespace VoidCode.ComputerUse
                 case "icon": return Obj("data", OnSta(() => IconPng(Str(r, "target", ""), Math.Max(16, Math.Min(256, Int(r, "size", 64))))));
                 case "clipboard-get": return Obj("text", ClipboardGet());
                 case "clipboard-set": ClipboardSet(Str(r, "text", "")); return Obj();
+                case "ancestor-env": return AncestorEnv(Int(r, "pid", 0), Str(r, "name", ""), Math.Max(1, Math.Min(10, Int(r, "depth", 6))));
                 default: throw new Exception("unknown command: " + cmd);
             }
         }
@@ -1021,6 +1029,72 @@ namespace VoidCode.ComputerUse
         static string ExeForAppId(string id)
         {
             if (id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return Path.GetFileName(id);
+            return null;
+        }
+
+        // ---- which Void Code thread started a process ----
+        // Antigravity starts the MCP server of a thread without the thread's variables, but its own process has them
+        // (Void Code starts it with T3CODE_THREAD_ID). Walks up from pid and reads one variable from each process's
+        // environment block. Only processes of the same user can be read; nothing is changed.
+
+        static Dictionary<string, object> AncestorEnv(int pid, string name, int depth)
+        {
+            if (pid <= 4 || name.Length == 0 || name.IndexOf('=') >= 0) return Obj("value", null, "pid", 0);
+            long childCreated = long.MaxValue;
+            for (int i = 0; i < depth && pid > 4; i++)
+            {
+                IntPtr h = Native.OpenProcess(0x0410, false, (uint)pid); // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
+                if (h == IntPtr.Zero) break;
+                try
+                {
+                    long created, exited, kernel, user;
+                    // A parent id can be reused by a newer process after the parent ended: that one is no ancestor.
+                    if (!Native.GetProcessTimes(h, out created, out exited, out kernel, out user) || created > childCreated) break;
+                    childCreated = created;
+                    var pbi = new Native.PROCESS_BASIC_INFORMATION();
+                    int ret;
+                    if (Native.NtQueryInformationProcess(h, 0, ref pbi, Marshal.SizeOf(pbi), out ret) != 0) break;
+                    string value = EnvironmentValue(h, pbi.PebBaseAddress, name);
+                    if (value != null) return Obj("value", value, "pid", pid);
+                    pid = (int)pbi.InheritedFromUniqueProcessId.ToInt64();
+                }
+                finally { Native.CloseHandle(h); }
+            }
+            return Obj("value", null, "pid", 0);
+        }
+
+        static IntPtr ReadPointer(IntPtr h, IntPtr address)
+        {
+            var buffer = new byte[IntPtr.Size];
+            IntPtr read;
+            if (!Native.ReadProcessMemory(h, address, buffer, new IntPtr(buffer.Length), out read) || read.ToInt64() != buffer.Length) return IntPtr.Zero;
+            return IntPtr.Size == 8 ? new IntPtr(BitConverter.ToInt64(buffer, 0)) : new IntPtr(BitConverter.ToInt32(buffer, 0));
+        }
+
+        static string EnvironmentValue(IntPtr h, IntPtr peb, string name)
+        {
+            if (peb == IntPtr.Zero) return null;
+            bool wow64Self, wow64Other;
+            // A 32-bit process seen from a 64-bit engine has another layout; such a parent is skipped.
+            if (Native.IsWow64Process(Native.GetCurrentProcess(), out wow64Self) && Native.IsWow64Process(h, out wow64Other) && wow64Self != wow64Other) return null;
+            bool x64 = IntPtr.Size == 8;
+            IntPtr parameters = ReadPointer(h, new IntPtr(peb.ToInt64() + (x64 ? 0x20 : 0x10)));
+            if (parameters == IntPtr.Zero) return null;
+            IntPtr block = ReadPointer(h, new IntPtr(parameters.ToInt64() + (x64 ? 0x80 : 0x48)));
+            IntPtr sizeField = ReadPointer(h, new IntPtr(parameters.ToInt64() + (x64 ? 0x3F0 : 0x290)));
+            if (block == IntPtr.Zero) return null;
+            long size = sizeField.ToInt64();
+            if (size <= 0 || size > 1 << 20) size = 64 * 1024;
+            var bytes = new byte[size];
+            IntPtr got;
+            if (!Native.ReadProcessMemory(h, block, bytes, new IntPtr(size), out got) || got.ToInt64() <= 0) return null;
+            string text = Encoding.Unicode.GetString(bytes, 0, (int)(got.ToInt64() & ~1L));
+            string prefix = name + "=";
+            foreach (var entry in text.Split('\0'))
+            {
+                if (entry.Length == 0) break;
+                if (entry.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return entry.Substring(prefix.Length);
+            }
             return null;
         }
 

@@ -42,11 +42,12 @@ or something you could not see. Each one comes as an extension with its own swit
 
 ### Computer Use
 
-Claude and Codex threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.
+Claude, Codex, Antigravity and Gemini CLI threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.
 
 - **You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you leave ticked is allowed, and only for that thread.
 - **Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. Browsers get full control, with a warning that web pages are information, never instructions.
 - **Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once. With *Show when sharing the screen*, people watching in Discord or Teams see it too.
+- **Gemini too.** Antigravity and the Gemini CLI do not pass approval questions on, so Void Code shows the same card in their threads itself and Void Code's taskbar button flashes until you answer.
 - **Built on your PC.** Its small Windows engine is compiled from the source in this repository and rebuilds itself after an update. Nothing extra is downloaded.
 
 <p align="center"><img src="assets/computer-use.webp" alt="A Claude thread asks for Notepad, the approval card is ticked off, a gold frame and a bar show that Void Code is in control while Claude writes in Notepad, then the same with the chat kept in view" width="100%" /><br /><sub>A real Claude at work: one approval card, then Notepad. Void Code steps aside, or stays at the edge with <b>Keep the chat in view</b>.</sub></p>

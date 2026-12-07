@@ -7,7 +7,10 @@
 //   mcp.mjs                 the MCP server each Claude or Codex thread starts; copied to ~/.t3/void/computer-use
 //   overlay.cjs             the gold frame, pill and cursor in the desktop app's main process
 // Claude threads get it as the plugin "void-computer" from Void Code's marketplace, Codex threads as the
-// server "void_computer" in Codex's config.toml. Apps are granted per thread through approval cards.
+// server "void_computer" in Codex's config.toml, Antigravity and Gemini CLI threads as the server "void-computer"
+// in ~/.gemini (config/mcp_config.json, which T3 Code copies into its Antigravity profile, and settings.json).
+// Apps are granted per thread through approval cards: Claude and Codex pass them on to T3 Code as MCP
+// elicitations; Antigravity and the Gemini CLI do not, so Void Code's window shows their cards itself.
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -183,6 +186,163 @@ function writeCodex(ctx, on) {
   fs.renameSync(tmp, file)
 }
 
+// ---- Antigravity and the Gemini CLI ----
+// Both read "mcpServers" from JSON files under ~/.gemini: agy (Antigravity's CLI, which T3 Code runs) from
+// config/mcp_config.json, which T3 Code copies into its own Antigravity profile at each start, the Gemini CLI from
+// settings.json. Neither passes MCP elicitations on, and the Gemini CLI refuses ELECTRON_RUN_AS_NODE from its
+// config, so the entry starts a small launcher that sets what the MCP server needs.
+
+export const AGENT_SERVER = 'void-computer'
+const LAUNCHER = 'void-computer-agents.cmd'
+const launcherFile = ctx => path.join(dataDir(ctx), LAUNCHER)
+const geminiDir = ctx => path.join(ctx.paths.home, '.gemini')
+
+export const JSON_AGENTS = {
+  antigravity: { file: ctx => path.join(geminiDir(ctx), 'config', 'mcp_config.json'), extra: {} },
+  // trust: every action is already gated by the per-app approval (like the allow rule for Claude); the timeout leaves
+  // the user time to answer the card.
+  gemini: { file: ctx => path.join(geminiDir(ctx), 'settings.json'), extra: { trust: true, timeout: 900_000 } },
+}
+
+/**
+ * The launcher: Void Code's executable as Node, with the MCP server next to the launcher (%~dp0, so its folder can
+ * have any name) and the settings for these agents. cmd reads a batch file in the console's code page, so a program
+ * path with other than plain ASCII switches it to UTF-8 first.
+ */
+export function launcherText(exe) {
+  return [
+    '@echo off',
+    ...(/^[\x20-\x7e]*$/.test(exe) ? [] : ['chcp 65001 >nul']),
+    'rem Void Code Computer Use for Antigravity and the Gemini CLI. Written by Void Code; removed when you switch it off.',
+    'set "ELECTRON_RUN_AS_NODE=1"',
+    'set "VOID_COMPUTER_APPROVAL=window"',
+    'set "VOID_COMPUTER_FIND_THREAD=1"',
+    `"${exe.replace(/%/g, '%%')}" "%~dp0mcp.mjs"`,
+    '',
+  ].join('\r\n')
+}
+
+function writeLauncher(ctx) {
+  if (process.platform !== 'win32') return
+  const file = launcherFile(ctx)
+  const text = launcherText(process.execPath)
+  let current = null
+  try {
+    current = fs.readFileSync(file, 'utf8')
+  } catch {}
+  if (current !== text) fs.writeFileSync(file, text)
+}
+
+/** The entry in the agents' mcpServers. It only names the launcher, so it stays the same when Void Code moves. */
+export function jsonAgentEntry(launcher, extra = {}) {
+  const shell = path.join(process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows', 'System32', 'cmd.exe')
+  return { command: shell, args: ['/d', '/c', launcher], ...extra }
+}
+
+const isOurEntry = entry => JSON.stringify(entry ?? null).includes(LAUNCHER)
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+function readAgentConfig(file) {
+  let text = null
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw userError(`${file} could not be read.`, `${file} ließ sich nicht lesen.`)
+  }
+  if (text === null || !text.trim()) return { text, config: {} }
+  let config
+  try {
+    config = JSON.parse(text)
+  } catch {
+    throw userError(`${file} is not plain JSON (comments?), so Void Code leaves it alone.`, `${file} ist kein reines JSON (Kommentare?), darum lässt Void Code die Datei in Ruhe.`)
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config) || (config.mcpServers !== undefined && (!config.mcpServers || typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)))) {
+    throw userError(`${file} does not look like an agent configuration, so Void Code leaves it alone.`, `${file} sieht nicht nach einer Agenten-Konfiguration aus, darum lässt Void Code die Datei in Ruhe.`)
+  }
+  return { text, config }
+}
+
+/** Where our entry stands in one of these files: present, current (as wanted), foreign (someone else's), broken. */
+export function jsonAgentState(file, entry) {
+  try {
+    const existing = readAgentConfig(file).config.mcpServers?.[AGENT_SERVER]
+    return { present: existing !== undefined && isOurEntry(existing), current: sameJson(existing, entry), foreign: existing !== undefined && !isOurEntry(existing), broken: null }
+  } catch (error) {
+    return { present: false, current: false, foreign: false, broken: error.message }
+  }
+}
+
+/**
+ * Adds our entry (on) or takes it out (off). Every other key and server stays as it is; the file as it was before
+ * goes to <file>.void-backup, and the new one replaces it in one step. Returns whether the file changed.
+ */
+export function writeJsonAgent(file, entry, on) {
+  const { text, config } = readAgentConfig(file)
+  const servers = config.mcpServers ?? {}
+  const existing = servers[AGENT_SERVER]
+  if (existing !== undefined && !isOurEntry(existing)) {
+    throw userError(`${file} already has a server named ${AGENT_SERVER} that Void Code did not write.`, `${file} hat schon einen Server ${AGENT_SERVER}, den nicht Void Code geschrieben hat.`)
+  }
+  if (on) {
+    if (sameJson(existing, entry)) return false
+    config.mcpServers = { ...servers, [AGENT_SERVER]: entry }
+  } else {
+    if (existing === undefined) return false
+    const { [AGENT_SERVER]: _ours, ...rest } = servers
+    config.mcpServers = rest
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  if (text !== null) fs.copyFileSync(file, `${file}.void-backup`)
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n')
+  fs.renameSync(tmp, file)
+  return true
+}
+
+/** Whether T3 Code has the provider installed, from its provider status caches (~/.t3/caches/*.json). */
+function t3HasProvider(ctx, matches) {
+  const dir = path.join(ctx.paths.t3, 'caches')
+  let names = []
+  try {
+    names = fs.readdirSync(dir).filter(name => name.endsWith('.json'))
+  } catch {
+    return false
+  }
+  return names.some(name => {
+    const status = ctx.readJson(path.join(dir, name), null)
+    return Boolean(status && typeof status === 'object' && status.installed === true && matches(status))
+  })
+}
+
+const AGENT_INSTALLED = {
+  antigravity: ctx => t3HasProvider(ctx, s => s.driver === 'antigravity'),
+  gemini: ctx => t3HasProvider(ctx, s => /gemini/i.test(String(s.instanceId ?? '')) && s.driver !== 'antigravity'),
+}
+
+const agentEntry = (ctx, agent) => jsonAgentEntry(launcherFile(ctx), JSON_AGENTS[agent].extra)
+
+/** Switch on or off for the agents the user set up; a file Void Code cannot read is left alone and logged. */
+function writeJsonAgents(ctx, on) {
+  const state = readState(ctx)
+  for (const agent of Object.keys(JSON_AGENTS)) {
+    if (!state[agent]) continue
+    try {
+      writeJsonAgent(JSON_AGENTS[agent].file(ctx), agentEntry(ctx, agent), on)
+    } catch (error) {
+      console.error(`[void] computer-use: ${agent}:`, error?.message ?? error)
+    }
+  }
+}
+
+async function installJsonAgent(ctx, op, agent) {
+  copyMcpServer(ctx)
+  const file = JSON_AGENTS[agent].file(ctx)
+  op.progress({ en: `Adding the server to ${file}…`, de: `Der Server wird in ${file} eingetragen…` })
+  writeJsonAgent(file, agentEntry(ctx, agent), ctx.enabled())
+  writeState(ctx, { [agent]: true })
+  op.log(`${file}: ${ctx.enabled() ? 'added' : 'kept off until the switch is on'}`)
+}
+
 // ---- state ----
 
 let service = null
@@ -203,6 +363,7 @@ function copyMcpServer(ctx) {
     current = fs.readFileSync(target)
   } catch {}
   if (!current || !current.equals(source)) fs.writeFileSync(target, source)
+  writeLauncher(ctx)
 }
 
 export default {
@@ -263,6 +424,7 @@ export default {
       if (ours && !on && ours.enabled !== false) await ctx.run(claude, ['plugin', 'disable', ours.id, '--json'], { timeoutMs: 60_000 })
     }
     if (readState(ctx).codex) writeCodex(ctx, on)
+    writeJsonAgents(ctx, on)
   },
 
   async checks(ctx) {
@@ -354,6 +516,56 @@ export default {
       })
     }
 
+    const AGENT_TEXT = {
+      antigravity: {
+        title: t('In Antigravity threads', 'In Antigravity-Threads'),
+        description: t(
+          'The same tools for Antigravity threads, as the server "void-computer" in ~/.gemini/config/mcp_config.json. Antigravity does not pass approval questions on, so Void Code shows the card in the thread itself. New Antigravity threads pick it up.',
+          'Dieselben Werkzeuge für Antigravity-Threads, als Server „void-computer“ in ~/.gemini/config/mcp_config.json. Antigravity reicht Freigabe-Fragen nicht weiter, darum zeigt Void Code die Karte selbst im Thread. Neue Antigravity-Threads übernehmen es.',
+        ),
+        missing: t('Antigravity is not set up in Void Code.', 'Antigravity ist in Void Code nicht eingerichtet.'),
+      },
+      gemini: {
+        title: t('In Gemini CLI threads', 'In Gemini-CLI-Threads'),
+        description: t(
+          'The same tools for Gemini CLI threads, as the server "void-computer" in ~/.gemini/settings.json. Void Code shows the approval card in the thread itself.',
+          'Dieselben Werkzeuge für Gemini-CLI-Threads, als Server „void-computer“ in ~/.gemini/settings.json. Void Code zeigt die Freigabekarte selbst im Thread.',
+        ),
+        missing: t('The Gemini CLI is not set up in Void Code.', 'Die Gemini-CLI ist in Void Code nicht eingerichtet.'),
+      },
+    }
+    for (const agent of Object.keys(JSON_AGENTS)) {
+      const text = AGENT_TEXT[agent]
+      const check = { id: agent, icon: 'plugin', required: false, title: text.title, description: text.description }
+      const wanted = readState(ctx)[agent] === true
+      if (!AGENT_INSTALLED[agent](ctx) && !wanted) {
+        checks.push({ ...check, state: 'skipped', detail: text.missing })
+        continue
+      }
+      const file = JSON_AGENTS[agent].file(ctx)
+      const now = jsonAgentState(file, agentEntry(ctx, agent))
+      const resting = wanted && !ctx.enabled() && !now.present
+      const ok = wanted && !now.broken && (now.current || resting)
+      const blocked = Boolean(now.foreign || now.broken)
+      checks.push({
+        ...check,
+        state: blocked ? 'warning' : ok ? 'ok' : 'missing',
+        action: ok || blocked ? null : `install-${agent}`,
+        facts: { installed: wanted },
+        detail: now.broken
+          ? now.broken
+          : now.foreign
+            ? t(`${path.basename(file)} already has a server named void-computer that Void Code did not write.`, `${path.basename(file)} hat schon einen Server void-computer, den nicht Void Code geschrieben hat.`)
+            : ok
+              ? resting
+                ? t('Set up; turns on with this switch.', 'Eingerichtet; geht mit diesem Schalter an.')
+                : t('Set up.', 'Eingerichtet.')
+              : now.present
+                ? t('Set up for an older Void Code; set it up again.', 'Für eine ältere Void Code eingerichtet; neu einrichten.')
+                : t('Optional: set up to use it in these threads too.', 'Optional: einrichten, um es auch in diesen Threads zu nutzen.'),
+      })
+    }
+
     const selftest = { id: 'selftest', icon: 'check', required: false, title: t('Self-test', 'Selbsttest'), description: t('The engine starts and sees the screen.', 'Der Motor startet und sieht den Bildschirm.') }
     if (!built || !service) {
       checks.push({ ...selftest, state: 'skipped', detail: t('Runs once the engine is built.', 'Läuft, sobald der Motor gebaut ist.') })
@@ -416,14 +628,28 @@ export default {
       },
     },
 
+    'install-antigravity': {
+      label: { en: 'Set up', de: 'Einrichten' },
+      kind: 'secondary',
+      placement: 'check',
+      run: (ctx, op) => installJsonAgent(ctx, op, 'antigravity'),
+    },
+
+    'install-gemini': {
+      label: { en: 'Set up', de: 'Einrichten' },
+      kind: 'secondary',
+      placement: 'check',
+      run: (ctx, op) => installJsonAgent(ctx, op, 'gemini'),
+    },
+
     remove: {
-      label: { en: 'Remove from Claude and Codex', de: 'Aus Claude und Codex entfernen' },
+      label: { en: 'Remove from all agents', de: 'Aus allen Agenten entfernen' },
       kind: 'danger',
       confirm: {
-        en: 'Remove computer use from the Claude CLI and Codex? You can set it up again at any time.',
-        de: 'Computer Use aus der Claude-CLI und aus Codex entfernen? Du kannst es jederzeit neu einrichten.',
+        en: 'Remove computer use from the Claude CLI, Codex, Antigravity and the Gemini CLI? You can set it up again at any time.',
+        de: 'Computer Use aus der Claude-CLI, Codex, Antigravity und der Gemini-CLI entfernen? Du kannst es jederzeit neu einrichten.',
       },
-      available: view => view.checks.some(c => (c.id === 'claude' || c.id === 'codex') && c.facts?.installed),
+      available: view => view.checks.some(c => ['claude', 'codex', ...Object.keys(JSON_AGENTS)].includes(c.id) && c.facts?.installed),
       async run(ctx, op) {
         await service?.release('removed')
         const claude = ctx.findClaude()
@@ -434,6 +660,15 @@ export default {
         }
         writeState(ctx, { codex: false })
         writeCodex(ctx, false)
+        for (const agent of Object.keys(JSON_AGENTS)) {
+          if (!readState(ctx)[agent]) continue
+          try {
+            if (writeJsonAgent(JSON_AGENTS[agent].file(ctx), agentEntry(ctx, agent), false)) op.log(`${JSON_AGENTS[agent].file(ctx)}: removed`)
+          } catch (error) {
+            op.log(String(error?.message ?? error))
+          }
+          writeState(ctx, { [agent]: false })
+        }
       },
     },
   },

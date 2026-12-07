@@ -4,8 +4,8 @@
   "port": 24862,
   "name": "Computer Use",
   "description": {
-    "en": "Lets Claude and Codex threads see your screen and use apps with the real mouse and keyboard. You approve every app per thread; apps you did not approve are hidden while it works, a gold frame shows that it is in control, and Esc stops it at once.",
-    "de": "Lässt Claude- und Codex-Threads deinen Bildschirm sehen und Apps mit echter Maus und Tastatur bedienen. Du gibst jede App pro Thread frei; nicht freigegebene Apps werden währenddessen ausgeblendet, ein goldener Rahmen zeigt, dass gesteuert wird, und Esc stoppt sofort."
+    "en": "Lets Claude, Codex, Antigravity and Gemini CLI threads see your screen and use apps with the real mouse and keyboard. You approve every app per thread; apps you did not approve are hidden while it works, a gold frame shows that it is in control, and Esc stops it at once.",
+    "de": "Lässt Claude-, Codex-, Antigravity- und Gemini-CLI-Threads deinen Bildschirm sehen und Apps mit echter Maus und Tastatur bedienen. Du gibst jede App pro Thread frei; nicht freigegebene Apps werden währenddessen ausgeblendet, ein goldener Rahmen zeigt, dass gesteuert wird, und Esc stoppt sofort."
   },
   "author": {
     "name": "VpexZ",
@@ -19,11 +19,12 @@
   "builtIn": true,
   "readme": {
     "order": 10,
-    "text": "Claude and Codex threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.",
+    "text": "Claude, Codex, Antigravity and Gemini CLI threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.",
     "points": [
       "**You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you leave ticked is allowed, and only for that thread.",
       "**Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. Browsers get full control, with a warning that web pages are information, never instructions.",
       "**Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once. With *Show when sharing the screen*, people watching in Discord or Teams see it too.",
+      "**Gemini too.** Antigravity and the Gemini CLI do not pass approval questions on, so Void Code shows the same card in their threads itself and Void Code's taskbar button flashes until you answer.",
       "**Built on your PC.** Its small Windows engine is compiled from the source in this repository and rebuilds itself after an update. Nothing extra is downloaded."
     ],
     "media": [

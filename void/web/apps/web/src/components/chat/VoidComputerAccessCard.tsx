@@ -1,5 +1,7 @@
 // Void Code: the approval card for Computer Use. All apps (and extra rights) of one request on one card, each with
-// the app's own icon, its tier as a badge, a warning where it is risky and a tick to leave it out.
+// the app's own icon, its tier as a badge, a warning where it is risky and a tick to leave it out. The same card
+// answers an MCP elicitation that T3 Code shows (Claude, Codex) or a card the Computer Use service keeps for a
+// provider that does not pass those on (Antigravity, the Gemini CLI; see VoidComputerWindowCards).
 import { useGT } from "gt-react";
 import { AppWindowIcon, ClipboardIcon, KeyboardIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, type ReactNode, use, useState } from "react";
@@ -127,21 +129,25 @@ function ExtraName({ extra }: { extra: VoidComputerExtra }) {
   );
 }
 
-export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
-  approval,
+/** The card itself; the caller decides where the answer goes. `onAccept` says whether the answer arrived. */
+export const VoidComputerCardView = memo(function VoidComputerCardView({
   card,
+  live,
+  disabled: blocked,
+  onDecline,
+  onAccept,
 }: {
-  approval: PendingApproval;
   card: VoidComputerCard;
+  live: boolean;
+  disabled: boolean;
+  onDecline: () => void;
+  onAccept: (apps: string[], extras: VoidComputerExtra[]) => Promise<boolean>;
 }) {
   const gt = useGT();
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(() => new Set());
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const live = approval.responseCapability === "live";
-  const busy = sending || respondingRequestIds.includes(approval.requestId);
-  const disabled = !live || busy || !canOperateThread || !onRespondToApproval;
+  const disabled = blocked || sending;
 
   const keys = [
     ...card.apps.map((app) => `app:${app.app}`),
@@ -165,7 +171,7 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
       : null;
 
   const decline = () => {
-    if (!disabled) void onRespondToApproval?.(approval.requestId, "decline");
+    if (!disabled) onDecline();
   };
   const accept = async () => {
     if (disabled || chosen === 0) return;
@@ -173,14 +179,9 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
     setFailed(false);
     const apps = card.apps.filter((app) => !leftOut.has(`app:${app.app}`)).map((app) => app.app);
     const extras = card.extras.filter((extra) => !leftOut.has(`extra:${extra}`));
-    // The ticks go to the Computer Use service first; only then does the card say yes.
-    const delivered = await sendVoidComputerSelection(card.id, apps, extras);
+    const delivered = await onAccept(apps, extras);
     setSending(false);
-    if (!delivered) {
-      setFailed(true);
-      return;
-    }
-    void onRespondToApproval?.(approval.requestId, "accept");
+    if (!delivered) setFailed(true);
   };
 
   const onlyExtra = card.apps.length === 0 && card.extras.length === 1 ? card.extras[0] : null;
@@ -291,5 +292,36 @@ export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
         )}
       </div>
     </div>
+  );
+});
+
+/** An approval request that T3 Code shows in the thread: the ticks go to the service, then the card says yes. */
+export const VoidComputerAccessCard = memo(function VoidComputerAccessCard({
+  approval,
+  card,
+}: {
+  approval: PendingApproval;
+  card: VoidComputerCard;
+}) {
+  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const live = approval.responseCapability === "live";
+  const disabled =
+    !live ||
+    respondingRequestIds.includes(approval.requestId) ||
+    !canOperateThread ||
+    !onRespondToApproval;
+  return (
+    <VoidComputerCardView
+      card={card}
+      live={live}
+      disabled={disabled}
+      onDecline={() => void onRespondToApproval?.(approval.requestId, "decline")}
+      onAccept={async (apps, extras) => {
+        // The ticks go to the Computer Use service first; only then does the card say yes.
+        const delivered = await sendVoidComputerSelection(card.id, apps, extras);
+        if (delivered) void onRespondToApproval?.(approval.requestId, "accept");
+        return delivered;
+      }}
+    />
   );
 });

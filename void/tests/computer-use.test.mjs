@@ -503,6 +503,242 @@ test('overlay: follows the service again after the server died mid-stream or wen
     server.closeAllConnections()
     server.close()
     await new Promise(resolve => setTimeout(resolve, 100))
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+// ---- Antigravity and the Gemini CLI: cards in Void Code's own window ----
+
+/** A stand-in for the Computer Use service: answers what mcp.mjs asks and records it. */
+async function fakeService(handlers) {
+  const http = await import('node:http')
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-win-'))
+  fs.mkdirSync(path.join(home, 'void', 'computer-use'), { recursive: true })
+  fs.writeFileSync(path.join(home, 'void', 'computer-use', 'token'), 'test-token')
+  const calls = []
+  const server = http.createServer((req, res) => {
+    let raw = ''
+    req.on('data', chunk => (raw += chunk))
+    req.on('end', async () => {
+      if (req.headers['x-void-token'] !== 'test-token') return res.writeHead(401).end()
+      if (req.url.startsWith('/v1/attach')) return res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const body = raw ? JSON.parse(raw) : {}
+      calls.push({ url: req.url, body })
+      const answer = (await handlers[req.url]?.(body)) ?? { ok: true }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer))
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { home, calls, port: String(server.address().port), close: () => (server.close(), fs.rmSync(home, { recursive: true, force: true })) }
+}
+
+const resolvedApps = () => ({ ok: true, granted: [], apps: [{ query: 'Notepad', found: true, name: 'Notepad', tier: 'full' }, { query: 'Brave', found: true, name: 'Brave', tier: 'full', warning: 'web' }] })
+
+test('MCP: for Antigravity the card goes to Void Code\'s window through the service, never as an elicitation', async () => {
+  let waits = 0
+  const svc = await fakeService({
+    '/v1/resolve': resolvedApps,
+    '/v1/ask/wait': () => (++waits < 2 ? { ok: true, state: 'pending' } : { ok: true, state: 'answered', accept: true, selection: { apps: ['Notepad'], extras: [] } }),
+  })
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-agy', T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port, VOID_COMPUTER_APPROVAL: 'window' })
+  try {
+    await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'agy', version: '1' } })
+    const answer = await mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Notepad', 'Brave'], reason: 'Notiz schreiben' }, _meta: { progressToken: 'p1' } })
+    const text = answer.result.content[0].text
+    assert.match(text, /Notepad: granted, tier full/)
+    assert.match(text, /Brave: declined by the user \(unticked on the card\)/)
+    assert.equal(mcp.requests.filter(m => m.method === 'elicitation/create').length, 0)
+    const ask = svc.calls.find(c => c.url === '/v1/ask')
+    assert.equal(ask.body.thread, 'thread-agy')
+    assert.deepEqual(ask.body.card.apps.map(a => [a.app, a.risk]), [['Notepad', null], ['Brave', 'web']])
+    assert.ok(svc.calls.filter(c => c.url === '/v1/ask/wait').every(c => c.body.id === ask.body.card.id))
+    // While it waited, the client heard that the call is still alive.
+    assert.ok(mcp.requests.some(m => m.method === 'notifications/progress' && m.params.progressToken === 'p1'))
+    assert.deepEqual(svc.calls.filter(c => c.url === '/v1/grant').map(c => c.body.apps.map(a => a.name)), [['Notepad']])
+  } finally {
+    mcp.stop()
+    svc.close()
+  }
+})
+
+test('MCP: a client that cannot ask gets the card in Void Code\'s window; a closed card grants nothing', async () => {
+  const svc = await fakeService({ '/v1/resolve': resolvedApps, '/v1/ask/wait': () => ({ ok: true, state: 'cancelled' }) })
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-x', T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port })
+  try {
+    await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'other', version: '1' } })
+    const text = (await mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Notepad'], reason: 'x' } })).result.content[0].text
+    assert.match(text, /Notepad: not granted\./)
+    assert.match(text, /closed without an answer/)
+    assert.ok(svc.calls.some(c => c.url === '/v1/ask'))
+    assert.equal(svc.calls.filter(c => c.url === '/v1/grant').length, 0)
+  } finally {
+    mcp.stop()
+    svc.close()
+  }
+})
+
+test('MCP: started by Antigravity without the thread variable, it asks the service which thread its agent belongs to', async () => {
+  const svc = await fakeService({ '/v1/whoami': body => ({ ok: true, thread: body.pid === process.pid ? 'thread-found' : null }) })
+  const mcp = startMcp({ T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port, VOID_COMPUTER_FIND_THREAD: '1' })
+  try {
+    const init = await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agy', version: '1' } })
+    assert.match(init.result.instructions, /request_access/)
+    assert.ok((await mcp.call('tools/list', {})).result.tools.length > 10)
+    await mcp.call('tools/call', { name: 'screenshot', arguments: {} })
+    assert.equal(svc.calls.find(c => c.url === '/v1/tool').body.thread, 'thread-found')
+  } finally {
+    mcp.stop()
+    svc.close()
+  }
+  // Without the setting (the Claude CLI in a terminal) nothing is looked up and no tools are offered.
+  const plain = await fakeService({ '/v1/whoami': () => ({ ok: true, thread: 'thread-found' }) })
+  const cli = startMcp({ T3CODE_HOME: plain.home, VOID_COMPUTER_PORT: plain.port })
+  try {
+    await cli.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude', version: '1' } })
+    assert.deepEqual((await cli.call('tools/list', {})).result.tools, [])
+    assert.equal(plain.calls.length, 0)
+  } finally {
+    cli.stop()
+    plain.close()
+  }
+})
+
+test('service: a card for the window is shown only to Void Code\'s window, narrowed by the answer, and read once', async () => {
+  const { createService, parseAskCard } = await import('../features/computer-use/service.mjs')
+  const id = 'a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d'
+  const card = { id, apps: [{ app: 'Notepad', tier: 'full' }, { app: 'Brave', tier: 'full', risk: 'web' }], extras: ['clipboardWrite'], reason: 'Notiz' }
+  assert.equal(parseAskCard({ ...card, id: 'short' }), null)
+  assert.equal(parseAskCard({ ...card, apps: [{ app: 'X', tier: 'root' }] }), null)
+  assert.equal(parseAskCard({ ...card, extras: ['everything'] }), null)
+  assert.equal(parseAskCard({ ...card, apps: [], extras: [] }), null)
+  assert.equal(parseAskCard(card).kind, 'access')
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-asks-'))
+  const svc = createService({ engineExe: () => path.join(dir, 'none.exe'), enabled: () => true, dataDir: dir, t3Db: null })
+  const server = svc.listen(0)
+  await new Promise(resolve => server.once('listening', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const token = fs.readFileSync(path.join(dir, 'token'), 'utf8').trim()
+  const post = (pathname, body) => fetch(base + pathname, { method: 'POST', headers: { 'x-void-token': token }, body: JSON.stringify(body) }).then(r => r.json())
+  const asks = (thread, origin) => fetch(`${base}/v1/asks?thread=${thread}`, { headers: origin ? { Origin: origin } : {} })
+  const answer = (body, origin = 't3code://app') => fetch(`${base}/v1/answer`, { method: 'POST', headers: { 'Content-Type': 'text/plain', Origin: origin }, body: JSON.stringify(body) })
+  try {
+    assert.equal((await post('/v1/ask', { thread: 'thread-a', card })).ok, true)
+    assert.equal((await post('/v1/ask', { thread: 'thread-a', card })).ok, false)
+    assert.equal((await asks('thread-a', 'https://evil.example')).status, 403)
+    assert.deepEqual((await (await asks('thread-b', 't3code://app')).json()).asks, [])
+    const listed = await (await asks('thread-a', 't3code://app')).json()
+    assert.deepEqual(listed.asks.map(a => [a.id, a.card.apps.map(x => x.app)]), [[id, ['Notepad', 'Brave']]])
+    assert.equal((await answer({ id, accept: true, apps: ['Notepad'] }, 'https://evil.example')).status, 403)
+    // Another thread cannot wait on it; the answer cannot add what the card did not ask for.
+    assert.equal((await post('/v1/ask/wait', { thread: 'thread-b', id, waitMs: 0 })).state, 'gone')
+    const waiting = post('/v1/ask/wait', { thread: 'thread-a', id, waitMs: 5000 })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal((await answer({ id, accept: true, apps: ['Notepad', 'Excel'], extras: ['clipboardWrite', 'systemKeys'] })).status, 200)
+    assert.deepEqual(await waiting, { ok: true, state: 'answered', accept: true, selection: { apps: ['Notepad'], extras: ['clipboardWrite'] } })
+    assert.equal((await post('/v1/ask/wait', { thread: 'thread-a', id, waitMs: 0 })).state, 'gone')
+    assert.equal((await answer({ id, accept: true, apps: ['Notepad'] })).status, 404)
+
+    // A declined card and a cancelled one.
+    const second = { ...card, id: 'b1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d' }
+    await post('/v1/ask', { thread: 'thread-a', card: second })
+    await answer({ id: second.id, accept: false })
+    assert.deepEqual(await post('/v1/ask/wait', { thread: 'thread-a', id: second.id, waitMs: 0 }), { ok: true, state: 'answered', accept: false, selection: null })
+    const third = { ...card, id: 'c1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d' }
+    await post('/v1/ask', { thread: 'thread-a', card: third })
+    assert.equal((await post('/v1/ask/wait', { thread: 'thread-a', id: third.id, waitMs: 0 })).state, 'pending')
+    await post('/v1/ask/cancel', { thread: 'thread-a', id: third.id })
+    assert.deepEqual((await (await asks('thread-a')).json()).asks, [])
+  } finally {
+    server.close()
+    svc.stopEngine()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('setup for Antigravity and the Gemini CLI: our entry in mcpServers, everything else untouched, with a backup', async () => {
+  const { writeJsonAgent, jsonAgentState, jsonAgentEntry, launcherText, AGENT_SERVER } = await import('../features/computer-use/extension.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-gemini-'))
+  const file = path.join(dir, 'config', 'mcp_config.json')
+  const entry = jsonAgentEntry(path.join(dir, 'void-computer-agents.cmd'), { trust: true })
+  try {
+    // A file that does not exist yet is created with only our server.
+    assert.equal(writeJsonAgent(file, entry, true), true)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers[AGENT_SERVER], entry)
+    assert.equal(writeJsonAgent(file, entry, true), false)
+    assert.ok(jsonAgentState(file, entry).current)
+
+    const theirs = { mcpServers: { filesystem: { command: 'npx', args: ['fs'] }, [AGENT_SERVER]: entry }, other: { keep: [1, 2] } }
+    fs.writeFileSync(file, JSON.stringify(theirs))
+    const before = fs.readFileSync(file, 'utf8')
+    assert.equal(writeJsonAgent(file, entry, false), true)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { mcpServers: { filesystem: { command: 'npx', args: ['fs'] } }, other: { keep: [1, 2] } })
+    assert.equal(fs.readFileSync(`${file}.void-backup`, 'utf8'), before)
+    assert.equal(writeJsonAgent(file, entry, false), false)
+    assert.equal(jsonAgentState(file, entry).present, false)
+
+    // Someone else's void-computer, and a file with comments, stay as they are.
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { [AGENT_SERVER]: { command: 'mine.exe' } } }))
+    assert.throws(() => writeJsonAgent(file, entry, true), /did not write/)
+    assert.equal(jsonAgentState(file, entry).foreign, true)
+    fs.writeFileSync(file, '{ // settings\n "mcpServers": {} }')
+    assert.throws(() => writeJsonAgent(file, entry, true), /not plain JSON/)
+    assert.ok(jsonAgentState(file, entry).broken)
+    assert.equal(fs.readFileSync(file, 'utf8'), '{ // settings\n "mcpServers": {} }')
+
+    // The launcher sets what the MCP server needs, finds mcp.mjs next to itself and keeps a % in the path literal.
+    const text = launcherText('C:\\Apps\\100% Void\\Void Code.exe')
+    assert.match(text, /set "ELECTRON_RUN_AS_NODE=1"/)
+    assert.match(text, /set "VOID_COMPUTER_APPROVAL=window"/)
+    assert.ok(text.includes('"C:\\Apps\\100%% Void\\Void Code.exe" "%~dp0mcp.mjs"'))
+    assert.ok(!text.includes('chcp'))
+    assert.ok(launcherText('C:\\Users\\Jörg\\Void Code\\Void Code.exe').includes('chcp 65001 >nul'))
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the launcher starts the MCP server through cmd as Antigravity and the Gemini CLI do, in a folder with spaces', { skip: process.platform !== 'win32' }, async () => {
+  const { launcherText, jsonAgentEntry } = await import('../features/computer-use/extension.mjs')
+  const svc = await fakeService({ '/v1/whoami': () => ({ ok: true, thread: 'thread-cmd' }) })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void cu launcher '))
+  try {
+    fs.copyFileSync(MCP, path.join(dir, 'mcp.mjs'))
+    const launcher = path.join(dir, 'void-computer-agents.cmd')
+    // Plain Node stands in for Void Code's executable here.
+    fs.writeFileSync(launcher, launcherText(process.execPath))
+    const entry = jsonAgentEntry(launcher)
+    const env = { ...process.env, T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port }
+    delete env.T3CODE_THREAD_ID
+    const child = spawn(entry.command, entry.args, { env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
+    let buffer = ''
+    const lines = []
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', chunk => {
+      buffer += chunk
+      let i
+      while ((i = buffer.indexOf('\n')) >= 0) {
+        lines.push(JSON.parse(buffer.slice(0, i)))
+        buffer = buffer.slice(i + 1)
+      }
+    })
+    const ask = async (id, method, params) => {
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+      for (let i = 0; i < 250; i++) {
+        const found = lines.find(m => m.id === id)
+        if (found) return found
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      throw new Error(`no answer to ${method}`)
+    }
+    const init = await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'agy', version: '1' } })
+    assert.match(init.result.instructions, /request_access/)
+    assert.ok((await ask(2, 'tools/list', {})).result.tools.length > 10)
+    assert.ok(svc.calls.some(c => c.url === '/v1/whoami'))
+    child.stdin.end()
+    await new Promise(resolve => child.once('exit', resolve))
+  } finally {
+    svc.close()
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

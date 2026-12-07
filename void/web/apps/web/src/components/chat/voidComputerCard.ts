@@ -1,5 +1,7 @@
 // Void Code: Computer Use asks for all apps of a request with one MCP elicitation whose last line carries what the
 // card shows (written by void/features/computer-use/mcp.mjs). Other clients show the sentences above that line.
+// Providers that do not pass elicitations on (Antigravity, the Gemini CLI) leave the card with the Computer Use
+// service instead; the window of that thread fetches it from there and sends the answer back.
 
 export const VOID_COMPUTER_CARD_PREFIX = "[void-computer] ";
 
@@ -54,13 +56,20 @@ export function parseVoidComputerCard(detail: string | undefined | null): VoidCo
     .reverse()
     .find((part) => part.startsWith(VOID_COMPUTER_CARD_PREFIX));
   if (!line) return null;
-  let raw: Record<string, unknown>;
+  let raw: unknown;
   try {
-    raw = JSON.parse(line.slice(VOID_COMPUTER_CARD_PREFIX.length)) as Record<string, unknown>;
+    raw = JSON.parse(line.slice(VOID_COMPUTER_CARD_PREFIX.length));
   } catch {
     return null;
   }
-  if (!raw || typeof raw !== "object" || raw.v !== 1 || raw.kind !== "access") return null;
+  return parseVoidComputerCardObject(raw);
+}
+
+/** A card as the Computer Use service or the card line holds it, or null when it is not one of ours. */
+export function parseVoidComputerCardObject(value: unknown): VoidComputerCard | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.v !== 1 || raw.kind !== "access") return null;
   const id = text(raw.id);
   if (!id || !ID.test(id)) return null;
   const apps = Array.isArray(raw.apps) ? raw.apps.map(parseApp) : [];
@@ -81,6 +90,61 @@ const SERVICE = "http://127.0.0.1:24862";
 /** Where Void Code's window loads an app icon from (the Computer Use service on this computer). */
 export function voidComputerIconUrl(target: string): string {
   return `${SERVICE}/v1/icon?target=${encodeURIComponent(target)}`;
+}
+
+/** A card the Computer Use service keeps for a thread whose provider does not pass approval questions on. */
+export interface VoidComputerWindowAsk {
+  readonly id: string;
+  readonly card: VoidComputerCard;
+}
+
+/** The answer of the service to "which cards does this thread wait on?"; broken entries are left out. */
+export function parseVoidComputerAsks(value: unknown): VoidComputerWindowAsk[] {
+  if (!value || typeof value !== "object") return [];
+  const asks = (value as Record<string, unknown>).asks;
+  if (!Array.isArray(asks)) return [];
+  return asks.flatMap((entry: unknown) => {
+    if (!entry || typeof entry !== "object") return [];
+    const card = parseVoidComputerCardObject((entry as Record<string, unknown>).card);
+    return card && card.id === (entry as Record<string, unknown>).id ? [{ id: card.id, card }] : [];
+  });
+}
+
+export function voidComputerAsksUrl(threadId: string): string {
+  return `${SERVICE}/v1/asks?thread=${encodeURIComponent(threadId)}`;
+}
+
+/** The cards this thread waits on; null when the service is not there (not Windows, or switched off). */
+export async function fetchVoidComputerAsks(
+  threadId: string,
+): Promise<VoidComputerWindowAsk[] | null> {
+  try {
+    const response = await fetch(voidComputerAsksUrl(threadId), { cache: "no-store" });
+    if (!response.ok) return null;
+    return parseVoidComputerAsks(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+/** Answers a card the service keeps: yes with the ticked apps and rights, or no. */
+export async function answerVoidComputerAsk(
+  id: string,
+  accept: boolean,
+  apps: readonly string[] = [],
+  extras: readonly VoidComputerExtra[] = [],
+): Promise<boolean> {
+  try {
+    const response = await fetch(`${SERVICE}/v1/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ id, accept, apps, extras }),
+      cache: "no-store",
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**

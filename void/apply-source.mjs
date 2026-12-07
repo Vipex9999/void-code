@@ -143,6 +143,13 @@ edit('apps/web/src/components/chat/TimelinePendingApprovalRow.tsx',
     'import { WorkLogRow } from "./WorkLog";\nimport { VoidComputerAccessCard } from "./VoidComputerAccessCard";\nimport { parseVoidComputerCard } from "./voidComputerCard";\n'],
   ['  const canRespond = approval.responseCapability === "live";\n  return (',
     '  const canRespond = approval.responseCapability === "live";\n  const voidCard = approval.requestKind === "mcp-elicitation" ? parseVoidComputerCard(approval.detail) : null;\n  if (voidCard) return <VoidComputerAccessCard approval={approval} card={voidCard} />;\n  return ('])
+// Antigravity and the Gemini CLI do not pass that elicitation on; their cards come from the Computer Use service and
+// show at the end of the open thread's timeline, where T3 Code shows its own pending approvals.
+edit('apps/web/src/components/chat/MessagesTimeline.tsx',
+  ['import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";\n',
+    'import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";\nimport { VoidComputerWindowCards } from "./VoidComputerWindowCards";\n'],
+  ['      {footer}\n      {unmatchedPendingApprovals.length > 0 ? (',
+    '      {footer}\n      <VoidComputerWindowCards\n        threadId={sharedState.threadRef?.threadId ?? null}\n        canOperate={sharedState.canOperateThread}\n      />\n      {unmatchedPendingApprovals.length > 0 ? ('])
 // "New in Void Code": once after an update, next to T3 Code's own dialog hosts.
 edit('apps/web/src/routes/__root.tsx',
   ['import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";\n',
