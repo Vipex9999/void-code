@@ -43,7 +43,7 @@ export function run(command, args = [], { cwd, env, timeoutMs = 120_000, onLine 
     let child
     try {
       child = viaCmd
-        ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', [command, ...args].map(quoteForCmd).join(' ')], { cwd, env: { ...process.env, ...env }, windowsHide: true, windowsVerbatimArguments: true })
+        ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', cmdLine(command, args)], { cwd, env: { ...process.env, ...env }, windowsHide: true, windowsVerbatimArguments: true })
         : spawn(command, args, { cwd, env: { ...process.env, ...env }, windowsHide: true })
     } catch (error) {
       resolve({ code: null, missing: true, stdout: '', stderr: String(error?.message ?? error) })
@@ -72,6 +72,15 @@ export function run(command, args = [], { cwd, env, timeoutMs = 120_000, onLine 
       resolve({ code, missing: false, stdout, stderr })
     })
   })
+}
+
+/**
+ * The line after `cmd /d /s /c`. With /s, cmd drops the first and the last quote of that line, so the whole line gets
+ * one more pair of quotes (as Node does with shell: true). Without them a program path with a space, such as
+ * C:\Users\John Doe\AppData\Roaming\npm\claude.cmd, would be cut at the space.
+ */
+export function cmdLine(command, args = []) {
+  return `"${[command, ...args].map(quoteForCmd).join(' ')}"`
 }
 
 function quoteForCmd(arg) {

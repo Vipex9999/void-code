@@ -216,3 +216,19 @@ export default {
   const [refused] = await host.handle('POST', '/v1/extensions/demo/options', { id: 'nope', value: true })
   assert.equal(refused, 409)
 })
+
+test('a .cmd program in a folder with a space starts, and its arguments arrive whole (npm-installed Claude under C:\\Users\\John Doe)', async () => {
+  const runtime = await import('../extensions/runtime.mjs')
+  assert.equal(runtime.cmdLine('C:\\Users\\John Doe\\npm\\claude.cmd', ['plugin', 'list', '--json']), '""C:\\Users\\John Doe\\npm\\claude.cmd" plugin list --json"')
+  if (process.platform !== 'win32') return
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void cmd '))
+  try {
+    const cmd = path.join(dir, 'echo args.cmd')
+    fs.writeFileSync(cmd, '@echo off\r\necho [%~1] [%~2] [%~3]\r\n')
+    const r = await runtime.run(cmd, ['plugin', 'marketplace', path.join(dir, 'market place')])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout.trim(), `[plugin] [marketplace] [${path.join(dir, 'market place')}]`)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
