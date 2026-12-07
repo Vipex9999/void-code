@@ -55,8 +55,11 @@ jobs:
           tag="$INPUT_TAG"
           if [[ -z "$tag" ]]; then tag="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"; fi
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a stable tag: $tag" >&2; exit 1; }
-          # The stable release just before this one, for the update test.
-          previous="$(gh api "repos/$UPSTREAM/releases?per_page=100" --jq '.[] | select(.prerelease | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')"
+          # The stable release just before this one, for the update test. All pages: T3 Code publishes several
+          # nightlies a day, so the newest 100 releases reach back only a few weeks.
+          previous="$(gh api --paginate "repos/$UPSTREAM/releases?per_page=100" --jq '.[] | select((.prerelease or .draft) | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')"
+          # Without it the update test cannot run; stop here instead of after the whole build.
+          [[ -n "$previous" ]] || { echo "No stable T3 Code release before $tag found upstream." >&2; exit 1; }
           sha="$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)"
           # Highest void.N so far, from the releases and from the git tags. Tags survive even if releases are ever lost,
           # so the number never falls back below a version that is already installed.

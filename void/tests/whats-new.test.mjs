@@ -148,3 +148,14 @@ test('the texts in the repo are well formed', () => {
     if (entry.text) assert.equal(typeof entry.text.de, 'string')
   }
 })
+
+const workflow = () => fs.readFileSync(path.join(import.meta.dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8')
+
+test('release run: the stable T3 Code before this one is looked up in all upstream releases, and its absence stops the run early', () => {
+  const lines = workflow().split('\n')
+  const lookup = lines.find(line => line.includes('previous="$(gh api'))
+  assert.ok(lookup, 'the lookup of the previous stable release')
+  // Nightlies push stable releases out of the newest 100 within weeks.
+  assert.match(lookup, /gh api --paginate "repos\/\$UPSTREAM\/releases\?per_page=100"/)
+  assert.ok(lines.some(line => /\[\[ -n "\$previous" \]\] \|\| \{.*exit 1; \}/.test(line)), 'an empty "previous" fails the check job')
+})
