@@ -26,6 +26,16 @@ fs.writeFileSync(path.join(outDir, 'registry-before.txt'), before.join('\n----\n
 
 if (before[0]) execFileSync('reg', ['export', KEYS[0], path.join(outDir, 't3code-protocol.reg'), '/y'], { stdio: 'ignore' })
 
+// Void Code's local services have fixed ports (24860 extensions, 24861 bar, 24862 Computer Use). When a Void Code
+// already runs on this computer (a local run), those ports are its, and the test window talks to the user's real
+// app: a click on a switch would turn the user's extension off. Everything that changes something is then skipped.
+const answers = port => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)
+const portsTaken = (await Promise.all([24860, 24861, 24862].map(answers))).some(Boolean)
+const skip = what => console.log(`SKIP ${what}: Void Code already runs on this computer and owns ports 24860-24862 (checked on GitHub)`)
+if (portsTaken) skip('everything that changes the extensions')
+// On GitHub nothing else runs: taken ports there mean a leftover app, and skipping would hide real failures.
+const ciPortsTaken = portsTaken && process.env.GITHUB_ACTIONS === 'true'
+
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
 Object.assign(env, { USERPROFILE: home, HOME: home, APPDATA: dir('home', 'AppData', 'Roaming'), LOCALAPPDATA: dir('home', 'AppData', 'Local'), T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true' })
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -42,6 +52,7 @@ const until = async (what, fn, ms = 60_000) => {
 
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'OK  ' : 'FAIL'} ${name} ${detail}`) }
+if (ciPortsTaken) check('ports 24860-24862 are free before the start', false)
 let ws
 try {
   const port = await until('waiting for DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1])
@@ -62,8 +73,9 @@ try {
   // Its texts may name T3 Code (what changed there), so it is closed before the check for visible "T3 Code".
   const newTitle = LANG === 'de' ? 'Neu in Void Code' : 'New in Void Code'
   const newDialog = `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(newTitle)}))`
-  const expected = await until('asking the extension host what is new', () => fetch('http://127.0.0.1:24860/v1/whats-new').then(r => r.json()).then(j => (j.ok ? j : null)), 60_000).catch(() => ({}))
-  check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 120))
+  const expected = portsTaken ? {} : await until('asking the extension host what is new', () => fetch('http://127.0.0.1:24860/v1/whats-new').then(r => r.json()).then(j => (j.ok ? j : null)), 60_000).catch(() => ({}))
+  if (portsTaken) skip('"New in Void Code"')
+  else check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 120))
   if (expected.entries?.length) {
     const shown = await until('waiting for "New in Void Code"', () => js(`!!${newDialog}`), 45_000).catch(() => false)
     await shot('whats-new.png')
@@ -93,6 +105,9 @@ try {
   await js(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === ${JSON.stringify(extensionsLabel)})?.click()`)
   const listed = await until('opening Settings → Extensions', () => js(`document.body.innerText.includes('Token Optimizer') && document.body.innerText.includes(${JSON.stringify(extensionsLabel)})`), 20_000).catch(() => false)
   check('Settings → Extensions lists Token Optimizer', listed)
+  if (portsTaken) {
+    skip('the extension switches and Computer Use')
+  } else {
   const hosted = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(e => ({ error: String(e) }))
   // Found by id: the list is sorted by folder name, and more extensions come along.
   const byId = (list, id) => list?.extensions?.find(e => e.id === id)
@@ -147,6 +162,7 @@ try {
     const off = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({}))
     check('and off again', byId(off, 'token-optimizer')?.enabled === false)
   }
+  }
   await js('history.back()')
   await new Promise(r => setTimeout(r, 2500))
   const text = settingsText + String.fromCharCode(10) + (await js(`document.body.innerText`) ?? '')
@@ -161,8 +177,8 @@ try {
   // Void Code already running on this computer (a local run) answers 24861 itself, without knowing the switch.
   const setSwitch = on => fetch('http://127.0.0.1:24860/v1/extensions/token-optimizer/enabled', { method: 'POST', body: JSON.stringify({ enabled: on }) }).then(r => r.json()).catch(() => ({}))
   const barShown = () => js(`!!document.getElementById('to-t3-bar')?.isConnected`)
-  if (!('enabled' in status)) {
-    console.log('SKIP the bar follows the switch: port 24861 belongs to another Void Code on this computer')
+  if (portsTaken || !('enabled' in status)) {
+    skip('the bar follows the switch')
   } else {
     await setSwitch(false)
     check('the bar is hidden while the switch is off', await until('hiding the bar', async () => !(await barShown()), 15_000).catch(() => false))
