@@ -18,7 +18,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-smoke-'))
 const realBefore = realAppState()
 const { env, userdata, ports, isolatedPorts } = await isolatedEnv(root)
 const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`
-console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 2}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
+console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 3}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 // Marks first launch as done, so the app never touches the real PATH.
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')

@@ -37,7 +37,7 @@ if (end < 0) throw new Error('client/index.html changed shape: no </body>')
 // A test copy of the app hands its own port block to the window (window.voidPorts, void/desktop/ports.cjs).
 const loaders = features.filter(f => f.client).map(f => {
   const offset = f.port - 24860
-  if (!Number.isInteger(offset) || offset < 0 || offset > 2) throw new Error(`${f.id}: feature.json "port" must be one of 24860-24862`)
+  if (!Number.isInteger(offset) || offset < 0 || offset > 3) throw new Error(`${f.id}: feature.json "port" must be one of 24860-24863`)
   const url = `(window.voidPorts?"http://127.0.0.1:"+(window.voidPorts.base+${offset}):${JSON.stringify(`http://127.0.0.1:${f.port}`)})+${JSON.stringify(f.client)}`
   return `(function(){var u=${url};function go(n){fetch(u,{cache:"no-store"}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){var s=document.createElement("script");s.textContent=t;document.body.appendChild(s)}).catch(function(){if(n<40)setTimeout(function(){go(n+1)},3000)})}go(0)})();`
 })

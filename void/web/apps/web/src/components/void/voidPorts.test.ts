@@ -7,6 +7,7 @@ describe("voidPorts", () => {
     expect(voidServiceUrl("extensions", undefined)).toBe("http://127.0.0.1:24860");
     expect(voidServicePort("bar", undefined)).toBe(24861);
     expect(voidServicePort("computerUse", null)).toBe(24862);
+    expect(voidServicePort("telegram", undefined)).toBe(24863);
   });
 
   it("uses the block a test copy of the app hands to its window", () => {

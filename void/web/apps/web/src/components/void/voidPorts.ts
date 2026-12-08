@@ -1,14 +1,15 @@
 // Void Code: where the window finds Void Code's local services on this computer (void/extensions/ports.mjs).
-// Every normal start uses 24860-24862. A copy of the app started for a test next to the user's own gets its own
+// Every normal start uses 24860-24863. A copy of the app started for a test next to the user's own gets its own
 // block, which its desktop app hands to the window as window.voidPorts (void/desktop/ports.cjs), so the test window
 // never talks to the user's real app.
 
-export type VoidService = "extensions" | "bar" | "computerUse";
+export type VoidService = "extensions" | "bar" | "computerUse" | "telegram";
 
 const STANDARD: Readonly<Record<VoidService, number>> = {
   extensions: 24860,
   bar: 24861,
   computerUse: 24862,
+  telegram: 24863,
 };
 
 const handedPorts = (): unknown => (globalThis as { voidPorts?: unknown }).voidPorts;

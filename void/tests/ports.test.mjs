@@ -17,11 +17,12 @@ test('a normal start uses the standard ports', () => {
   assert.equal(servicePort('extensions', {}), 24860)
   assert.equal(servicePort('bar', { VOID_PORT_BASE: '' }), 24861)
   assert.equal(servicePort('computerUse', {}), 24862)
+  assert.equal(servicePort('telegram', {}), 24863)
 })
 
 test('a test copy uses its own block', () => {
   const env = { VOID_PORT_BASE: '34860' }
-  assert.deepEqual([servicePort('extensions', env), servicePort('bar', env), servicePort('computerUse', env)], [34860, 34861, 34862])
+  assert.deepEqual([servicePort('extensions', env), servicePort('bar', env), servicePort('computerUse', env), servicePort('telegram', env)], [34860, 34861, 34862, 34863])
 })
 
 test('a block that is not usable stops the services instead of falling back to the standard ones', () => {
@@ -115,11 +116,11 @@ test("desktop: a test copy hands its block to the window and blocks the user's a
   assert.equal(channel, 'void:ports')
   const event = {}
   answer(event)
-  assert.deepEqual(event.returnValue, { base: 34860, extensions: 34860, bar: 34861, computerUse: 34862 })
+  assert.deepEqual(event.returnValue, { base: 34860, extensions: 34860, bar: 34861, computerUse: 34862, telegram: 34863 })
   // In the app the preload lies next to it (apply-dist copies both).
   assert.equal(path.basename(calls.preload.filePath), 'void-ports-preload.cjs')
   assert.equal(calls.preload.type, 'frame')
-  for (const port of [24860, 24861, 24862]) {
+  for (const port of [24860, 24861, 24862, 24863]) {
     for (const host of ['127.0.0.1', 'localhost', '[::1]']) assert.ok(calls.blocked.filter.urls.includes(`http://${host}:${port}/*`), `${host}:${port}`)
   }
   let result = null
