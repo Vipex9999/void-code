@@ -37,6 +37,8 @@ import { createWhatsNew } from './whats-new.mjs'
 export const PORT = 24860
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
 const CHECKS_FRESH_MS = 60_000
+// The first checks run a little after start, so Settings → Extensions opens at once without slowing the start.
+const WARM_UP_MS = 15_000
 const LOG_LINES = 200
 
 // Since T3 Code 0.1.12 its window strips its own Origin header (t3code://app) from http requests, loopback
@@ -54,7 +56,7 @@ export function allowedOrigin(origin) {
   return null
 }
 
-export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null }) {
+export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null, checksFreshMs = CHECKS_FRESH_MS }) {
   const state = runtime.readJson(stateFile, { version: 1, extensions: {} })
   state.extensions ??= {}
   const saveState = () => runtime.writeJson(stateFile, state)
@@ -125,7 +127,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     if (!entry.mod) return []
     if (!force) {
       if (entry.checking) return entry.checking
-      if (entry.checks && Date.now() - entry.checkedAt < CHECKS_FRESH_MS) return entry.checks
+      if (entry.checks && Date.now() - entry.checkedAt < checksFreshMs) return entry.checks
     }
     const run = (entry.checking ?? Promise.resolve()).catch(() => {}).then(async () => {
       try {
@@ -141,6 +143,14 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       if (entry.checking === run) entry.checking = null
     })
     return run
+  }
+
+  // What the page gets: the checks known now. Older ones are renewed in the background (view.checking), and the page
+  // picks up the new ones with its next poll. Only an extension never checked since start waits for its first checks.
+  async function knownChecks(entry) {
+    if (entry.checks === null) return refreshChecks(entry)
+    void refreshChecks(entry)
+    return entry.checks
   }
 
   const isReady = checks => checks.every(c => !c.required || c.state === 'ok' || c.state === 'skipped')
@@ -181,6 +191,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       ready,
       loadError: entry.loadError,
       checkedAt: entry.checkedAt || null,
+      checking: entry.checking !== null,
       checks,
       operation: entry.operation,
       builtIn: meta.builtIn === true,
@@ -304,13 +315,13 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     }
     if (parts[0] !== 'v1' || parts[1] !== 'extensions') return [404, { ok: false, error: 'not-found' }]
     if (parts.length === 2 && method === 'GET') {
-      await Promise.all([...entries.values()].map(e => refreshChecks(e)))
+      await Promise.all([...entries.values()].map(knownChecks))
       return [200, { ok: true, extensions: [...entries.values()].map(view) }]
     }
     const entry = entries.get(parts[2] ?? '')
     if (!entry) return [404, { ok: false, error: 'unknown-extension' }]
     if (method === 'GET' && parts.length === 3) {
-      await refreshChecks(entry)
+      await knownChecks(entry)
       return [200, { ok: true, extension: view(entry) }]
     }
     if (method !== 'POST') return [405, { ok: false, error: 'method' }]
@@ -331,7 +342,10 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     return [200, { ok: true, extension: view(entry) }]
   }
 
-  return { load, handle, entries, state, isNewToUser }
+  /** Runs every extension's checks that are not fresh, so the page has them when it opens. */
+  const warmUp = () => Promise.all([...entries.values()].map(e => refreshChecks(e)))
+
+  return { load, handle, entries, state, isNewToUser, warmUp }
 }
 
 export function listen(host, port = PORT) {
@@ -386,5 +400,6 @@ export async function startExtensionHost(rootUrl) {
   host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew })
   listen(host)
   await host.load()
+  setTimeout(() => void host.warmUp(), WARM_UP_MS).unref()
   return host
 }

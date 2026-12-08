@@ -39,10 +39,17 @@ export interface ExtensionsHandle {
   readonly setOption: (id: string, option: string, value: boolean) => Promise<HostAnswer>;
 }
 
+// The last answer, kept while the app runs: opening the page again shows it at once, and the host's answer
+// follows in a moment.
+let lastKnown: readonly ExtensionView[] | null = null;
+
 export function useExtensions(active: boolean): ExtensionsHandle {
-  const [extensions, setExtensions] = useState<readonly ExtensionView[] | null>(null);
+  const [extensions, setExtensions] = useState<readonly ExtensionView[] | null>(lastKnown);
   const [unreachable, setUnreachable] = useState(false);
-  const busy = extensions?.some((extension) => extension.operation?.phase === "running") ?? false;
+  const busy =
+    extensions?.some(
+      (extension) => extension.operation?.phase === "running" || extension.checking === true,
+    ) ?? false;
   const mounted = useRef(true);
 
   // Called from the polling effect, so it keeps one identity.
@@ -90,6 +97,11 @@ export function useExtensions(active: boolean): ExtensionsHandle {
       window.removeEventListener("focus", onFocus);
     };
   }, [active, busy, refresh]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the last answer for the next visit, outside React
+  useEffect(() => {
+    if (extensions) lastKnown = extensions;
+  }, [extensions]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops late answers after unmount
   useEffect(

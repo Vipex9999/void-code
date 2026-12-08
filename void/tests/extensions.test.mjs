@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHost, listen, allowedOrigin } from '../extensions/host.mjs'
 
-function fixture(source) {
+function fixture(source, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-ext-'))
   const dir = path.join(root, 'features', 'demo')
   fs.mkdirSync(dir, { recursive: true })
@@ -16,6 +16,7 @@ function fixture(source) {
     featuresDir: path.join(root, 'features'),
     features: [{ id: 'demo', extension: 'extension.mjs', name: 'Demo', description: { en: 'Demo', de: 'Demo' } }],
     stateFile: path.join(root, 'state.json'),
+    ...options,
   })
   return { root, host }
 }
@@ -180,6 +181,45 @@ test('the page sees the new checks the moment a step is done, even with slow che
     await new Promise(r => setTimeout(r, 5))
   }
   assert.fail('the step did not finish')
+})
+
+test('Settings → Extensions opens at once: old checks are renewed in the background, not before the answer', async () => {
+  // The real checks take seconds (the Claude CLI, the self-test); every visit to the page used to wait for them.
+  const { host } = fixture(
+    DEMO.replace('async checks() {', 'async checks() {\n    globalThis.demo.checks = (globalThis.demo.checks ?? 0) + 1\n    await new Promise(r => setTimeout(r, globalThis.demo.slow ?? 0))'),
+    { checksFreshMs: 0 },
+  )
+  await host.load()
+  // Never checked since the start: this one answer waits for the first checks.
+  const [, first] = await host.handle('GET', '/v1/extensions')
+  assert.equal(first.extensions[0].checks[0].state, 'missing')
+  assert.equal(first.extensions[0].checking, false)
+  globalThis.demo.slow = 400
+  globalThis.demo.installed = true
+  const started = Date.now()
+  const [, again] = await host.handle('GET', '/v1/extensions')
+  assert.ok(Date.now() - started < 200, `the answer waited ${Date.now() - started} ms for the checks`)
+  assert.equal(again.extensions[0].checks[0].state, 'missing', 'what was known, while the new checks run')
+  assert.equal(again.extensions[0].checking, true, 'the page learns that new checks are coming')
+  const [, single] = await host.handle('GET', '/v1/extensions/demo')
+  assert.equal(single.extension.checking, true)
+  assert.equal(globalThis.demo.checks, 2, 'one background check at a time')
+  await new Promise(r => setTimeout(r, 500))
+  globalThis.demo.slow = 0
+  const [, later] = await host.handle('GET', '/v1/extensions')
+  assert.equal(later.extensions[0].checks[0].state, 'ok', 'the next poll has the new checks')
+  assert.equal(later.extensions[0].ready, true)
+  await host.warmUp()
+})
+
+test('switching on still checks first, also with known checks', async () => {
+  const { host } = fixture(DEMO, { checksFreshMs: 60_000 })
+  await host.load()
+  await host.handle('GET', '/v1/extensions')
+  globalThis.demo.installed = true
+  const [status, body] = await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: true })
+  assert.equal(status, 200)
+  assert.equal(body.extension.enabled, true)
 })
 
 test('every shipped extension module loads (a syntax error would only show up in the built app)', async () => {

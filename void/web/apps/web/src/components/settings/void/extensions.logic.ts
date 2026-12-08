@@ -67,6 +67,8 @@ export interface ExtensionView {
   readonly ready: boolean;
   readonly loadError: string | null;
   readonly checkedAt: number | null;
+  /** The host is renewing the checks in the background; the page asks again soon. Older hosts leave it out. */
+  readonly checking?: boolean;
   readonly checks: readonly ExtensionCheck[];
   readonly actions: readonly ExtensionAction[];
   readonly operation: ExtensionOperation | null;

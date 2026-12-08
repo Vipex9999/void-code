@@ -1,5 +1,16 @@
 {
-  "next": [],
+  "next": [
+    {
+      "title": {
+        "en": "Settings → Extensions opens at once",
+        "de": "Einstellungen → Erweiterungen öffnet sofort"
+      },
+      "text": {
+        "en": "The page used to show \"Checking extensions…\" first, every time, because it waited for all checks. Now it opens straight away like every other page and renews the checks in the background.",
+        "de": "Die Seite zeigte jedes Mal zuerst „Erweiterungen werden geprüft…“, weil sie auf alle Prüfungen wartete. Jetzt öffnet sie sofort wie jede andere Seite und prüft im Hintergrund nach."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.15-void.1",
