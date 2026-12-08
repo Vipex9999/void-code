@@ -76,10 +76,14 @@ edits.push([path.join(ROOT, 'apps/web/src/void-plugin-notices.test.ts'), fs.read
 // and it waits in the Notification Center. T3 kept it open because Windows may drop a click from there; the sidebar
 // still shows which thread finished.
 const notifier = 'apps/web/src/components/ThreadNotificationCoordinator.tsx'
-const keepOpen = 'requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),'
-if (!fs.readFileSync(path.join(ROOT, notifier), 'utf8').includes('requireInteraction')) {
+const notifierText = fs.readFileSync(path.join(ROOT, notifier), 'utf8')
+if (!notifierText.includes('requireInteraction')) {
   console.log('T3 Code no longer keeps completion notifications open; the notification edit can go.')
 } else {
+  // T3 Code 0.1.15 asks once per notification (`const windows = isWindowsPlatform(...)`); up to 0.1.14 inline.
+  const keepOpen = notifierText.includes('requireInteraction: kind === "completion" && windows,')
+    ? 'requireInteraction: kind === "completion" && windows,'
+    : 'requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),'
   edit(notifier, [keepOpen, 'requireInteraction: false,'])
 }
 
@@ -154,9 +158,10 @@ edit('apps/web/src/components/chat/MessagesTimeline.tsx',
   ['      {footer}\n      {unmatchedPendingApprovals.length > 0 ? (',
     '      {footer}\n      <VoidComputerWindowCards\n        key={routeThreadKey}\n        threadKey={routeThreadKey}\n        canOperate={canOperateThread}\n      />\n      {unmatchedPendingApprovals.length > 0 ? ('])
 // "New in Void Code": once after an update, next to T3 Code's own dialog hosts.
+// The import sits under CommandPalette's: T3 Code 0.1.15 moved the dialog hosts' imports (LazyRootDialogs).
 edit('apps/web/src/routes/__root.tsx',
-  ['import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";\n',
-    'import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";\nimport { VoidWhatsNew } from "../components/void/VoidWhatsNew";\n'],
+  ['import { CommandPalette } from "../components/CommandPalette";\n',
+    'import { CommandPalette } from "../components/CommandPalette";\nimport { VoidWhatsNew } from "../components/void/VoidWhatsNew";\n'],
   ['      <UseInAnotherAppDialogHost />\n', '      <UseInAnotherAppDialogHost />\n      <VoidWhatsNew />\n'])
 
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.

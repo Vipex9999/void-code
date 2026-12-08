@@ -16,11 +16,17 @@ const features = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: tr
   .map(e => ({ id: e.name, ...JSON.parse(fs.readFileSync(path.join(HERE, 'features', e.name, 'feature.json'), 'utf8')) }))
 
 // Server: only the server the desktop window runs starts the features.
+// The hook goes right under the shebang: it is one statement of its own, so where it sits among the (hoisted)
+// imports does not matter. Since T3 Code 0.1.15 the server is minified and bin.mjs is a single long line;
+// up to 0.1.14 the hook sat under the "node:fs" import, which stays as the fallback.
 const bin = path.join(DIST, 'bin.mjs')
-const anchor = 'import * as NodeFS from "node:fs";\n'
 const binText = fs.readFileSync(bin, 'utf8')
 if (binText.includes(MARK)) throw new Error('bin.mjs already carries the feature host; build from a clean dist')
-if (!binText.includes(anchor)) throw new Error('bin.mjs changed shape: no "node:fs" import line to anchor on')
+const shebang = '#!/usr/bin/env node\n'
+const anchor = binText.startsWith(shebang) ? shebang
+  : binText.includes('import * as NodeFS from "node:fs";\n') ? 'import * as NodeFS from "node:fs";\n'
+  : null
+if (!anchor) throw new Error('bin.mjs changed shape: no shebang or "node:fs" import line to anchor on')
 const hook = `// ${MARK}\nif (process.argv.includes("--bootstrap-fd")) import(new URL("./void/host.mjs", import.meta.url).href).catch((e) => console.error("[void]", e));\n`
 
 // Window: one inline loader per feature with a client script; a missing service changes nothing.
