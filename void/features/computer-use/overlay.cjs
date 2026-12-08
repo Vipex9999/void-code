@@ -13,7 +13,14 @@ const os = require('node:os')
 const path = require('node:path')
 const http = require('node:http')
 
-const PORT = 24862
+// The service's port: 24862, or the one of a test copy's own block (VOID_PORT_BASE, void/extensions/ports.mjs). A block
+// that is not usable leaves the overlay off rather than following the service of the user's app.
+const PORT = (() => {
+  const raw = process.env.VOID_PORT_BASE
+  if (raw === undefined || raw === '') return 24862
+  const base = Number(raw)
+  return Number.isInteger(base) && base >= 1024 && base <= 65500 && base !== 24860 ? base + 2 : null
+})()
 const TITLE = 'Void Code Computer Use'
 const T3_HOME = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(os.homedir(), '.t3')
 const TOKEN_FILE = path.join(T3_HOME, 'void', 'computer-use', 'token')
@@ -312,6 +319,7 @@ const SILENCE_MS = 50_000
  */
 function connect(options = {}) {
   const port = options.port ?? PORT
+  if (port === null) return
   const tokenFile = options.tokenFile ?? TOKEN_FILE
   const again = ms => {
     if (options.closed) return

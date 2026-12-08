@@ -32,9 +32,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as runtime from './runtime.mjs'
+import { servicePort } from './ports.mjs'
 import { createWhatsNew } from './whats-new.mjs'
 
-export const PORT = 24860
+export const PORT = servicePort('extensions')
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
 const CHECKS_FRESH_MS = 60_000
 // The first checks run a little after start, so Settings → Extensions opens at once without slowing the start.

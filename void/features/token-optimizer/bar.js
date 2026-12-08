@@ -7,7 +7,8 @@
   if (window.__toT3Bar) return
   window.__toT3Bar = true
 
-  const BASE = 'http://127.0.0.1:24861'
+  // A test copy of Void Code hands its own ports to the window (void/desktop/ports.cjs); every normal start uses 24861.
+  const BASE = 'http://127.0.0.1:' + ((window.voidPorts && window.voidPorts.bar) || 24861)
   const COMPOSER = '[data-chat-composer-main-surface="true"]'
   const EDITOR = '[data-composer-rich-text="true"]'
   const FOLD_KEY = 'token-optimizer-t3-bar-collapsed'

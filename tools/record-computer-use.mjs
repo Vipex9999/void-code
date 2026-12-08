@@ -15,6 +15,10 @@ import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 
+// It works in the build machine's own profile (Documents, Start menu) and moves the real mouse: never on a computer
+// someone uses, and never next to a Void Code of its own.
+if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('Only for GitHub Actions: this works in the real user profile and moves the real mouse.')
+
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const MODEL = process.env.VOID_DEMO_MODEL || 'claude-sonnet-5-5'
 const WINDOW = { x: 210, y: 70, width: 1500, height: 920 }

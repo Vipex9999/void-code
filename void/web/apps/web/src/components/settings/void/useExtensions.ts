@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../../hooks/useStableCallback";
+import { voidServiceUrl } from "../../void/voidPorts";
 import type { ExtensionView } from "./extensions.logic";
 
-export const EXTENSION_HOST_URL = "http://127.0.0.1:24860/v1/extensions";
+export const extensionHostUrl = () => `${voidServiceUrl("extensions")}/v1/extensions`;
 const POLL_IDLE_MS = 15_000;
 const POLL_BUSY_MS = 700;
 
@@ -17,7 +18,7 @@ interface HostAnswer {
 }
 
 async function post(path: string, body: unknown): Promise<HostAnswer> {
-  const response = await fetch(`${EXTENSION_HOST_URL}${path}`, {
+  const response = await fetch(`${extensionHostUrl()}${path}`, {
     method: "POST",
     cache: "no-store",
     // text/plain keeps the request "simple", so the window sends it without a CORS preflight.
@@ -55,7 +56,7 @@ export function useExtensions(active: boolean): ExtensionsHandle {
   // Called from the polling effect, so it keeps one identity.
   const refresh = useStableCallback(async () => {
     try {
-      const answer = await fetch(EXTENSION_HOST_URL, { cache: "no-store" }).then(
+      const answer = await fetch(extensionHostUrl(), { cache: "no-store" }).then(
         (response) => response.json() as Promise<HostAnswer>,
       );
       if (!mounted.current) return;

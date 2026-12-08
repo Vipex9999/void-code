@@ -2,18 +2,23 @@
 // the seeded thread opens, the wordmark and names are ours, Settings → Extensions lists Token Optimizer and its
 // switch works, and the Token Optimizer bar gets data.
 //   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir>
-// Nothing of the real installation is used: home, AppData and T3 home are temporary, T3CODE_* is dropped.
+// Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and T3 home are temporary,
+// T3CODE_* is dropped, and off GitHub the copy's services get their own ports, so it can run next to the user's own
+// Void Code without ever reaching it. Afterwards the tripwire checks that nothing of the real app changed.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
+import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const LANG = process.argv[5] ?? 'de'
 fs.mkdirSync(outDir, { recursive: true })
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-smoke-'))
-const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recursive: true }); return d }
-const home = dir('home'), t3 = dir('t3'), userdata = dir('t3', 'userdata')
+const realBefore = realAppState()
+const { env, userdata, ports, isolatedPorts } = await isolatedEnv(root)
+const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`
+console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 2}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 // Marks first launch as done, so the app never touches the real PATH.
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
@@ -26,18 +31,7 @@ fs.writeFileSync(path.join(outDir, 'registry-before.txt'), before.join('\n----\n
 
 if (before[0]) execFileSync('reg', ['export', KEYS[0], path.join(outDir, 't3code-protocol.reg'), '/y'], { stdio: 'ignore' })
 
-// Void Code's local services have fixed ports (24860 extensions, 24861 bar, 24862 Computer Use). When a Void Code
-// already runs on this computer (a local run), those ports are its, and the test window talks to the user's real
-// app: a click on a switch would turn the user's extension off. Everything that changes something is then skipped.
-const answers = port => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)
-const portsTaken = (await Promise.all([24860, 24861, 24862].map(answers))).some(Boolean)
-const skip = what => console.log(`SKIP ${what}: Void Code already runs on this computer and owns ports 24860-24862 (checked on GitHub)`)
-if (portsTaken) skip('everything that changes the extensions')
-// On GitHub nothing else runs: taken ports there mean a leftover app, and skipping would hide real failures.
-const ciPortsTaken = portsTaken && process.env.GITHUB_ACTIONS === 'true'
-
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
-Object.assign(env, { USERPROFILE: home, HOME: home, APPDATA: dir('home', 'AppData', 'Roaming'), LOCALAPPDATA: dir('home', 'AppData', 'Local'), T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true' })
+await assertPortsFree(ports)
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = ''
 for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
@@ -52,7 +46,6 @@ const until = async (what, fn, ms = 60_000) => {
 
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'OK  ' : 'FAIL'} ${name} ${detail}`) }
-if (ciPortsTaken) check('ports 24860-24862 are free before the start', false)
 let ws
 try {
   const port = await until('waiting for DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1])
@@ -62,27 +55,35 @@ try {
   let id = 0
   const waiting = new Map()
   ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.result) }
-  const cdp = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })) })
+  // No answer within a minute counts as none (a minimized window renders no frames, so a screenshot would wait forever).
+  const cdp = (method, params = {}) => new Promise(r => {
+    const n = ++id
+    const timer = setTimeout(() => { waiting.delete(n); console.log(`INFO no answer to ${method} within 60 s`); r(null) }, 60_000)
+    waiting.set(n, v => { clearTimeout(timer); waiting.delete(n); r(v) })
+    ws.send(JSON.stringify({ id: n, method, params }))
+  })
   const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value
   const shot = async name => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); if (r?.data) fs.writeFileSync(path.join(outDir, name), Buffer.from(r.data, 'base64')) }
   globalThis.shot = shot
   const thread = `[...document.querySelectorAll('li[data-thread-item]')].find(e => e.textContent.includes('Release launch check'))`
   await until('finding the seeded thread', () => js(`!!${thread}`))
   check('app starts and migrates an older database', true)
+  // A test copy's window talks to its own services only; a normal start hands nothing over.
+  const handed = await js('window.voidPorts ? window.voidPorts.base : null')
+  check(isolatedPorts ? 'the window got the test copy\'s own ports' : 'the window keeps the standard ports', isolatedPorts ? handed === ports.base : handed === null, String(handed))
   // "New in Void Code": once after the start with what this version brings, gone for good after "Got it".
   // Its texts may name T3 Code (what changed there), so it is closed before the check for visible "T3 Code".
   const newTitle = LANG === 'de' ? 'Neu in Void Code' : 'New in Void Code'
   const newDialog = `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(newTitle)}))`
-  const expected = portsTaken ? {} : await until('asking the extension host what is new', () => fetch('http://127.0.0.1:24860/v1/whats-new').then(r => r.json()).then(j => (j.ok ? j : null)), 60_000).catch(() => ({}))
-  if (portsTaken) skip('"New in Void Code"')
-  else check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 120))
+  const expected = await until('asking the extension host what is new', () => fetch(`${EXT}/v1/whats-new`).then(r => r.json()).then(j => (j.ok ? j : null)), 60_000).catch(() => ({}))
+  check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 120))
   if (expected.entries?.length) {
     const shown = await until('waiting for "New in Void Code"', () => js(`!!${newDialog}`), 45_000).catch(() => false)
     await shot('whats-new.png')
     check('"New in Void Code" shows what this version brings', shown, expected.current)
     await js(`[...${newDialog}.querySelectorAll('button')].find(b => ['Got it', 'Verstanden'].includes(b.textContent.trim()))?.click()`)
     const closed = await until('closing "New in Void Code"', () => js(`!${newDialog}`), 10_000).catch(() => false)
-    const after = await fetch('http://127.0.0.1:24860/v1/whats-new').then(r => r.json()).catch(() => ({}))
+    const after = await fetch(`${EXT}/v1/whats-new`).then(r => r.json()).catch(() => ({}))
     check('and stays closed once seen', closed && after.ok && after.entries.length === 0, JSON.stringify(after).slice(0, 120))
   } else {
     console.log(`INFO "New in Void Code" has nothing to show: ${JSON.stringify(expected).slice(0, 160)}`)
@@ -105,20 +106,17 @@ try {
   await js(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === ${JSON.stringify(extensionsLabel)})?.click()`)
   const listed = await until('opening Settings → Extensions', () => js(`document.body.innerText.includes('Token Optimizer') && document.body.innerText.includes(${JSON.stringify(extensionsLabel)})`), 20_000).catch(() => false)
   check('Settings → Extensions lists Token Optimizer', listed)
-  if (portsTaken) {
-    skip('the extension switches and Computer Use')
-  } else {
-  const hosted = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(e => ({ error: String(e) }))
+  const hosted = await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(e => ({ error: String(e) }))
   // Found by id: the list is sorted by folder name, and more extensions come along.
   const byId = (list, id) => list?.extensions?.find(e => e.id === id)
   check('extension host answers', hosted.ok && byId(hosted, 'token-optimizer'), JSON.stringify(hosted).slice(0, 200))
   // Computer Use: listed and off, its service answers, and its engine builds with the C# compiler of Windows.
   const computerUse = byId(hosted, 'computer-use')
   check('Computer Use is listed and off by default', computerUse && computerUse.enabled === false && !computerUse.loadError, JSON.stringify({ loadError: computerUse?.loadError ?? null, checks: computerUse?.checks?.map(c => `${c.id}:${c.state}`) ?? null }))
-  const cuHealth = await fetch('http://127.0.0.1:24862/v1/health').then(r => r.json()).catch(e => ({ error: String(e) }))
+  const cuHealth = await fetch(`${CU}/v1/health`).then(r => r.json()).catch(e => ({ error: String(e) }))
   check('Computer Use service answers', cuHealth.ok && cuHealth.enabled === false && cuHealth.active === false, JSON.stringify(cuHealth))
-  const cuView = () => fetch('http://127.0.0.1:24860/v1/extensions/computer-use').then(r => r.json()).then(r => r.extension)
-  await fetch('http://127.0.0.1:24860/v1/extensions/computer-use/actions/build-engine', { method: 'POST' }).catch(() => null)
+  const cuView = () => fetch(`${EXT}/v1/extensions/computer-use`).then(r => r.json()).then(r => r.extension)
+  await fetch(`${EXT}/v1/extensions/computer-use/actions/build-engine`, { method: 'POST' }).catch(() => null)
   const cuBuilt = await until('building the Computer Use engine', async () => {
     const v = await cuView()
     return v?.operation?.phase && v.operation.phase !== 'running' ? v : null
@@ -139,7 +137,7 @@ try {
   const dialog = await js(`!!${setupDialog}`)
   await shot(dialog ? 'extension-setup.png' : 'extension-on.png')
   const button = (...labels) => `[...${setupDialog}.querySelectorAll('button')].find(b => ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
-  const extensionOn = async () => byId(await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({})), 'token-optimizer')?.enabled
+  const extensionOn = async () => byId(await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(() => ({})), 'token-optimizer')?.enabled
   if (dialog) {
     check('the setup dialog opens', true)
     // Everything happens in this run's own home folder: Claude Code installs the plugin there, not for the user.
@@ -159,27 +157,23 @@ try {
   {
     await clickSwitch()
     await new Promise(r => setTimeout(r, 2000))
-    const off = await fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).catch(() => ({}))
+    const off = await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(() => ({}))
     check('and off again', byId(off, 'token-optimizer')?.enabled === false)
-  }
   }
   await js('history.back()')
   await new Promise(r => setTimeout(r, 2500))
   const text = settingsText + String.fromCharCode(10) + (await js(`document.body.innerText`) ?? '')
   check('no visible "T3 Code"', !/T3 Code/.test(text), (text.match(/.{0,30}T3 Code.{0,30}/) ?? [''])[0])
-  const status = await fetch('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(e => ({ error: String(e) }))
+  const status = await fetch(`${BAR}/status`, { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(e => ({ error: String(e) }))
   check('bar service answers', status.ok, JSON.stringify(status).slice(0, 160))
-  const pics = await fetch('http://127.0.0.1:24861/clawd.json', { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(() => ({}))
+  const pics = await fetch(`${BAR}/clawd.json`, { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(() => ({}))
   check('pictures ship with the app', Object.keys(pics).length > 80, `${Object.keys(pics).length}`)
   check('bar script runs in the window', await js('!!window.__toT3Bar'))
-  check('window can read the service', await js(`fetch('http://127.0.0.1:24861/status').then(r => r.ok, () => false)`))
-  // The switch decides whether the bar is there. Only checkable when this app's own service holds the port: a
-  // Void Code already running on this computer (a local run) answers 24861 itself, without knowing the switch.
-  const setSwitch = on => fetch('http://127.0.0.1:24860/v1/extensions/token-optimizer/enabled', { method: 'POST', body: JSON.stringify({ enabled: on }) }).then(r => r.json()).catch(() => ({}))
+  check('window can read the service', await js(`fetch(${JSON.stringify(`${BAR}/status`)}).then(r => r.ok, () => false)`))
+  // The switch decides whether the bar is there. This copy's own services answer here, also next to the user's app.
+  const setSwitch = on => fetch(`${EXT}/v1/extensions/token-optimizer/enabled`, { method: 'POST', body: JSON.stringify({ enabled: on }) }).then(r => r.json()).catch(() => ({}))
   const barShown = () => js(`!!document.getElementById('to-t3-bar')?.isConnected`)
-  if (portsTaken || !('enabled' in status)) {
-    skip('the bar follows the switch')
-  } else {
+  {
     await setSwitch(false)
     check('the bar is hidden while the switch is off', await until('hiding the bar', async () => !(await barShown()), 15_000).catch(() => false))
     await shot('window-off.png')
@@ -200,14 +194,23 @@ try {
   // Only our own process tree, by PID; the user's running T3 Code has other PIDs.
   try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
   await new Promise(r => setTimeout(r, 2000))
-  // The app claims t3code:// for itself on start; give it back to the installed app.
+  // A normal start claims t3code:// for itself; a test copy leaves it with the user's app (void/desktop/ports.cjs).
+  // Should it have claimed it anyway, it goes back to the installed app at once, and the run fails.
   const restore = path.join(outDir, 't3code-protocol.reg')
-  if (before[0] && reg(KEYS[0]) !== before[0]) execFileSync('reg', ['import', restore], { stdio: 'ignore' })
+  const claimed = Boolean(before[0]) && reg(KEYS[0]) !== before[0]
+  if (claimed) execFileSync('reg', ['import', restore], { stdio: 'ignore' })
+  if (isolatedPorts) check("the test copy left t3code:// with the user's app", !claimed)
   const after = KEYS.map(reg)
   // On a build machine nothing owned t3code:// before, so there is nothing to protect.
   // An empty key that Windows creates on its own (no values) is no change.
   KEYS.forEach((k, i) => (i > 0 || before[0]) && check(`registry unchanged: ${k}`, before[i].trim() === after[i].trim()))
   fs.writeFileSync(path.join(outDir, 'registry-after.txt'), after.join('\n----\n'))
+  // The test copy's window found nothing at the user's app: its desktop app logs every request it had to block.
+  const blocked = log.split(/\r?\n/).filter(line => line.includes("blocked a request to the user's app"))
+  check('the test copy never asked the user\'s app', blocked.length === 0, blocked.slice(0, 3).join(' | '))
+  // Tripwire: nothing of the real installation on this computer changed.
+  const changed = realAppChanges(realBefore)
+  check('the real Void Code on this computer is untouched', changed.length === 0, changed.join(' | '))
   // A straggling child can hold a file for a moment; leftovers in Temp never fail the check.
   try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 1000 }) } catch (e) { console.log(`left behind: ${root} (${e.code})`) }
 }

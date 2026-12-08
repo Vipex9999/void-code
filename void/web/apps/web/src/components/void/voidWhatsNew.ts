@@ -1,8 +1,9 @@
 // Void Code: "New in Void Code". The extension host (void/extensions/whats-new.mjs) knows what each version
 // brings and what this user has seen; the window shows the rest once after an update.
 import type { HostText } from "../settings/void/extensions.logic";
+import { voidServiceUrl } from "./voidPorts";
 
-export const WHATS_NEW_URL = "http://127.0.0.1:24860/v1/whats-new";
+export const whatsNewUrl = () => `${voidServiceUrl("extensions")}/v1/whats-new`;
 
 export interface WhatsNewItem {
   readonly title: HostText;
@@ -57,14 +58,14 @@ export function whatsNewExtensionIds(entries: readonly WhatsNewEntry[]): string[
 }
 
 export async function fetchWhatsNew(): Promise<WhatsNewEntry[]> {
-  const response = await fetch(WHATS_NEW_URL, { cache: "no-store" });
+  const response = await fetch(whatsNewUrl(), { cache: "no-store" });
   if (!response.ok) return [];
   return parseWhatsNew(await response.json());
 }
 
 export async function markWhatsNewSeen(): Promise<void> {
   // text/plain keeps the request "simple", so the window sends it without a CORS preflight.
-  await fetch(`${WHATS_NEW_URL}/seen`, {
+  await fetch(`${whatsNewUrl()}/seen`, {
     method: "POST",
     cache: "no-store",
     headers: { "Content-Type": "text/plain" },

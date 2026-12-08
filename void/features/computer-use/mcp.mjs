@@ -14,7 +14,17 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 
-const PORT = Number(process.env.VOID_COMPUTER_PORT) || 24862 // another port only for tests
+// The service of the Void Code that copied this file here: its port stands in service.json next to it, so the MCP server
+// of a test copy of the app (own port block, void/extensions/ports.mjs) never reaches the user's app. Without the file
+// (written since 0.1.15-void.2) the standard port. VOID_COMPUTER_PORT only for tests.
+function servicePort() {
+  try {
+    const port = JSON.parse(fs.readFileSync(new URL('./service.json', import.meta.url), 'utf8'))?.port
+    if (Number.isInteger(port) && port > 0 && port < 65536) return port
+  } catch {}
+  return 24862
+}
+const PORT = Number(process.env.VOID_COMPUTER_PORT) || servicePort()
 const BASE = `http://127.0.0.1:${PORT}`
 let THREAD = process.env.T3CODE_THREAD_ID?.trim() || null
 const FIND_THREAD = !THREAD && process.env.VOID_COMPUTER_FIND_THREAD === '1'

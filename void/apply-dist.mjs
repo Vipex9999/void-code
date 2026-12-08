@@ -34,8 +34,11 @@ const page = path.join(DIST, 'client/index.html')
 const html = fs.readFileSync(page, 'utf8')
 const end = html.lastIndexOf('</body>')
 if (end < 0) throw new Error('client/index.html changed shape: no </body>')
+// A test copy of the app hands its own port block to the window (window.voidPorts, void/desktop/ports.cjs).
 const loaders = features.filter(f => f.client).map(f => {
-  const url = JSON.stringify(`http://127.0.0.1:${f.port}${f.client}`)
+  const offset = f.port - 24860
+  if (!Number.isInteger(offset) || offset < 0 || offset > 2) throw new Error(`${f.id}: feature.json "port" must be one of 24860-24862`)
+  const url = `(window.voidPorts?"http://127.0.0.1:"+(window.voidPorts.base+${offset}):${JSON.stringify(`http://127.0.0.1:${f.port}`)})+${JSON.stringify(f.client)}`
   return `(function(){var u=${url};function go(n){fetch(u,{cache:"no-store"}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){var s=document.createElement("script");s.textContent=t;document.body.appendChild(s)}).catch(function(){if(n<40)setTimeout(function(){go(n+1)},3000)})}go(0)})();`
 })
 
@@ -58,15 +61,20 @@ fs.writeFileSync(page, `${html.slice(0, end)}<script>/* ${MARK} */${loaders.join
 
 // Desktop app: a feature.json "desktop" names a CommonJS file for Electron's main process (Computer Use draws
 // its overlay there). It is copied next to boot.cjs and required after the app's own main; a failing one
-// only logs.
+// only logs. void/desktop/ports.cjs keeps a test copy of the app away from the user's own (nothing on a normal
+// start). It comes before the app's own main, so it is in place before anything there runs, and it has no try: a
+// test copy that cannot keep away from the user's app must not start at all.
 const desktopFeatures = features.filter(f => f.desktop)
-if (desktopFeatures.length) {
+{
   const electronDir = path.join(path.resolve(process.argv[2] ?? ''), 'apps/desktop/dist-electron')
   const boot = path.join(electronDir, 'boot.cjs')
   const bootText = fs.readFileSync(boot, 'utf8')
   const bootAnchor = /require\(["']\.\/main\.cjs["']\);?/
   if (bootText.includes(MARK)) throw new Error('boot.cjs already carries the feature host; build from a clean dist')
   if (!bootAnchor.test(bootText)) throw new Error('boot.cjs changed shape: no require("./main.cjs") to anchor on')
+  fs.copyFileSync(path.join(HERE, 'desktop', 'ports.cjs'), path.join(electronDir, 'void-ports.cjs'))
+  fs.copyFileSync(path.join(HERE, 'desktop', 'ports-preload.cjs'), path.join(electronDir, 'void-ports-preload.cjs'))
+  const ports = 'require("./void-ports.cjs");'
   const requires = desktopFeatures.map(f => {
     const name = `void-${f.id}.cjs`
     fs.copyFileSync(path.join(HERE, 'features', f.id, f.desktop), path.join(electronDir, name))
@@ -74,6 +82,6 @@ if (desktopFeatures.length) {
   })
   // Name and gold of the brand, for the Computer Use overlay (void-brand.json, next to it).
   fs.copyFileSync(path.join(HERE, 'brand.json'), path.join(electronDir, 'void-brand.json'))
-  fs.writeFileSync(boot, bootText.replace(bootAnchor, m => `${m}\n// ${MARK}\n${requires.join('\n')}`))
+  fs.writeFileSync(boot, bootText.replace(bootAnchor, m => `// ${MARK}\n${ports}\n${m}\n${requires.join('\n')}`))
 }
 console.log(`Void Code: features added: ${features.map(f => f.id).join(', ')}${desktopFeatures.length ? ` (desktop: ${desktopFeatures.map(f => f.id).join(', ')})` : ''}.`)

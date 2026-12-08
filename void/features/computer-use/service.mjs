@@ -15,8 +15,9 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import * as policy from './policy.mjs'
+import { servicePort } from '../../extensions/ports.mjs'
 
-export const PORT = 24862
+export const PORT = servicePort('computerUse')
 const IDLE_RELEASE_MS = 3 * 60_000
 const WATCH_EVERY_MS = 1000
 const HIDE_SETTLE_MS = 260 // Windows' minimise animation; a screenshot right after would still show it

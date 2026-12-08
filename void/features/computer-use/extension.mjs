@@ -15,7 +15,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { createService } from './service.mjs'
+import { createService, PORT } from './service.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN = 'void-computer'
@@ -364,6 +364,10 @@ function copyMcpServer(ctx) {
     current = fs.readFileSync(target)
   } catch {}
   if (!current || !current.equals(source)) fs.writeFileSync(target, source)
+  // The port of this app's service, read by mcp.mjs (a test copy of the app has its own, see extensions/ports.mjs).
+  const service = path.join(dataDir(ctx), 'service.json')
+  const wanted = { port: PORT }
+  if (JSON.stringify(ctx.readJson(service)) !== JSON.stringify(wanted)) ctx.writeJson(service, wanted)
   writeLauncher(ctx)
 }
 

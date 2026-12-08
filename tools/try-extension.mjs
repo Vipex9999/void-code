@@ -2,11 +2,15 @@
 //   node tools/try-extension.mjs <id> <work folder> [--like-me]
 // --like-me copies this machine's installed original Token Optimizer (registry, marketplace, cache, a slice of
 // its data) into the throwaway Claude folder first, to try the switch from the original.
-// Nothing outside <work folder> changes, except programs the setup itself installs (Python via winget).
+// Nothing outside <work folder> changes, except programs the setup itself installs (Python via winget): the home
+// folder (~/.codex, ~/.gemini, ~/.claude), Claude's and Void Code's folders are throwaway ones, the extension's
+// services get their own ports (tools/lib/isolated-app.mjs), and the tripwire checks the real Void Code afterwards.
+// AppData stays the real one, so Python and the Claude CLI are found where they are installed.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { freePortBlock, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const [id = 'token-optimizer', work = path.join(os.tmpdir(), 'void-try')] = process.argv.slice(2)
@@ -34,8 +38,15 @@ if (likeMe) {
   fs.writeFileSync(path.join(data, 'marker-from-original.json'), '{"kept":true}')
 }
 
+const realBefore = realAppState()
+const home = path.join(work, 'home')
+fs.mkdirSync(home, { recursive: true })
+process.env.USERPROFILE = home
+process.env.HOME = home
 process.env.CLAUDE_CONFIG_DIR = claude
 process.env.T3CODE_HOME = t3
+process.env.CODEX_HOME = path.join(home, '.codex')
+process.env.VOID_PORT_BASE = String(await freePortBlock())
 const { createHost } = await import('../void/extensions/host.mjs')
 const featuresDir = path.join(ROOT, 'void', 'features')
 const meta = { id, ...JSON.parse(fs.readFileSync(path.join(featuresDir, id, 'feature.json'), 'utf8')) }
@@ -75,4 +86,6 @@ if (likeMe) {
   const kept = path.join(claude, 'plugins', 'data', 'token-optimizer-void-code', 'marker-from-original.json')
   console.log(`\nhistory carried over: ${fs.existsSync(kept)}`)
 }
-process.exit(0)
+const changed = realAppChanges(realBefore)
+console.log(changed.length ? `\nTHE REAL VOID CODE CHANGED: ${changed.join(' | ')}` : '\nthe real Void Code is untouched')
+process.exit(changed.length ? 1 : 0)

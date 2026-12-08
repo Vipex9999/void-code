@@ -3,6 +3,8 @@
 // Providers that do not pass elicitations on (Antigravity, the Gemini CLI) leave the card with the Computer Use
 // service instead; the window of that thread fetches it from there and sends the answer back.
 
+import { voidServiceUrl } from "../void/voidPorts";
+
 export const VOID_COMPUTER_CARD_PREFIX = "[void-computer] ";
 
 export type VoidComputerTier = "full" | "click" | "read";
@@ -85,11 +87,12 @@ export function parseVoidComputerCardObject(value: unknown): VoidComputerCard | 
   };
 }
 
-const SERVICE = "http://127.0.0.1:24862";
+/** The Computer Use service of this app (a test copy of the app has its own port, see voidPorts.ts). */
+const service = () => voidServiceUrl("computerUse");
 
 /** Where Void Code's window loads an app icon from (the Computer Use service on this computer). */
 export function voidComputerIconUrl(target: string): string {
-  return `${SERVICE}/v1/icon?target=${encodeURIComponent(target)}`;
+  return `${service()}/v1/icon?target=${encodeURIComponent(target)}`;
 }
 
 /** A card the Computer Use service keeps for a thread whose provider does not pass approval questions on. */
@@ -111,7 +114,7 @@ export function parseVoidComputerAsks(value: unknown): VoidComputerWindowAsk[] {
 }
 
 export function voidComputerAsksUrl(threadId: string): string {
-  return `${SERVICE}/v1/asks?thread=${encodeURIComponent(threadId)}`;
+  return `${service()}/v1/asks?thread=${encodeURIComponent(threadId)}`;
 }
 
 /** The cards this thread waits on; null when the service is not there (not Windows, or switched off). */
@@ -135,7 +138,7 @@ export async function answerVoidComputerAsk(
   extras: readonly VoidComputerExtra[] = [],
 ): Promise<boolean> {
   try {
-    const response = await fetch(`${SERVICE}/v1/answer`, {
+    const response = await fetch(`${service()}/v1/answer`, {
       method: "POST",
       headers: { "Content-Type": "text/plain" },
       body: JSON.stringify({ id, accept, apps, extras }),
@@ -158,7 +161,7 @@ export async function sendVoidComputerSelection(
 ): Promise<boolean> {
   try {
     // Plain text keeps it a simple request: no preflight needed for the local service.
-    const response = await fetch(`${SERVICE}/v1/selection`, {
+    const response = await fetch(`${service()}/v1/selection`, {
       method: "POST",
       headers: { "Content-Type": "text/plain" },
       body: JSON.stringify({ id, apps, extras }),

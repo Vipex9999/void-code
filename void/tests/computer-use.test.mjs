@@ -75,8 +75,8 @@ test('desktop and taskbar count as Windows itself', () => {
 
 // ---- the MCP server ----
 
-function startMcp(env) {
-  const child = spawn(process.execPath, [MCP], { env: { ...process.env, T3CODE_THREAD_ID: '', ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
+function startMcp(env, script = MCP) {
+  const child = spawn(process.execPath, [script], { env: { ...process.env, T3CODE_THREAD_ID: '', ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
   let buffer = ''
   const waiting = new Map()
   const requests = []
@@ -744,6 +744,25 @@ test('the launcher starts the MCP server through cmd as Antigravity and the Gemi
     child.stdin.end()
     await new Promise(resolve => child.once('exit', resolve))
   } finally {
+    svc.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("MCP: finds the service of the Void Code that copied it (service.json next to it), so a test copy never reaches the user's app", async () => {
+  const svc = await fakeService({ '/v1/resolve': resolvedApps, '/v1/ask/wait': () => ({ ok: true, state: 'cancelled' }) })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-copy-'))
+  fs.copyFileSync(MCP, path.join(dir, 'mcp.mjs'))
+  fs.writeFileSync(path.join(dir, 'service.json'), JSON.stringify({ port: Number(svc.port) }))
+  const env = { T3CODE_THREAD_ID: 'thread-copy', T3CODE_HOME: svc.home }
+  delete process.env.VOID_COMPUTER_PORT
+  const mcp = startMcp(env, path.join(dir, 'mcp.mjs'))
+  try {
+    await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'other', version: '1' } })
+    await mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Notepad'], reason: 'x' } })
+    assert.ok(svc.calls.some(c => c.url === '/v1/resolve'), 'asked the service named in service.json')
+  } finally {
+    mcp.stop()
     svc.close()
     fs.rmSync(dir, { recursive: true, force: true })
   }

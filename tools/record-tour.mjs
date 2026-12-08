@@ -6,13 +6,13 @@
 // With a token (from `claude setup-token`; needs claude on PATH) the thread part asks a real Claude a question, so the
 // Token Optimizer bar shows real usage; without, it opens the seeded thread.
 // Writes <out dir>/frames/*.jpg and <out dir>/frames.ffconcat (durations included); tools/video cuts
-// assets/tour.webp from them. Run it on a machine without a running Void Code: the app's local services
-// (ports 24860-24862) must be its own.
+// assets/tour.webp from them. Isolated like the smoke test, so it may run next to the user's own Void Code.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
+import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const WIDTH = 1280
@@ -22,11 +22,13 @@ fs.rmSync(frameDir, { recursive: true, force: true })
 fs.mkdirSync(frameDir, { recursive: true })
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-tour-'))
 const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recursive: true }); return d }
-const home = dir('home'), t3 = dir('t3'), userdata = dir('t3', 'userdata')
+const TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN
+// Isolated like the smoke test (tools/lib/isolated-app.mjs): its own folders and, off GitHub, its own ports.
+const realBefore = realAppState()
+const { env, userdata, ports } = await isolatedEnv(root, TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: TOKEN } : {})
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'en', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
-const TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const QUESTION = 'Name three things to check before a release, one short line each.'
 // The artifact is public: the token never goes into a file, even if something prints it.
 const clean = text => (TOKEN ? String(text).split(TOKEN).join('[token]') : String(text))
@@ -44,9 +46,7 @@ const protocolBefore = reg(PROTOCOL)
 const protocolBackup = path.join(root, 't3code-protocol.reg')
 if (protocolBefore) execFileSync('reg', ['export', PROTOCOL, protocolBackup, '/y'], { stdio: 'ignore' })
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
-Object.assign(env, { USERPROFILE: home, HOME: home, APPDATA: dir('home', 'AppData', 'Roaming'), LOCALAPPDATA: dir('home', 'AppData', 'Local'), T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true' })
-if (TOKEN) Object.assign(env, { CLAUDE_CODE_OAUTH_TOKEN: TOKEN, DISABLE_AUTOUPDATER: '1' })
+await assertPortsFree(ports)
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = ''
 for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
@@ -59,7 +59,7 @@ const until = async (what, fn, ms = 60_000) => {
   }
   throw new Error(`timeout while ${what}`)
 }
-const host = (p, body) => fetch(`http://127.0.0.1:24860${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json())
+const host = (p, body) => fetch(`http://127.0.0.1:${ports.extensions}${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json())
 
 let ws
 let failed = null
@@ -255,4 +255,6 @@ try {
   if (protocolBefore && reg(PROTOCOL) !== protocolBefore) execFileSync('reg', ['import', protocolBackup], { stdio: 'ignore' })
   try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 1000 }) } catch {}
 }
-process.exitCode = failed ? 1 : 0
+const changed = realAppChanges(realBefore)
+if (changed.length) console.error(`THE REAL VOID CODE ON THIS COMPUTER CHANGED: ${changed.join(' | ')}`)
+process.exitCode = failed || changed.length ? 1 : 0

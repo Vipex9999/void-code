@@ -13,8 +13,9 @@ import http from 'node:http'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { servicePort } from '../../extensions/ports.mjs'
 
-const PORT = 24861
+const PORT = servicePort('bar')
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 // Since T3 Code 0.1.12 its main window strips its own Origin header ("t3code://app") from every
