@@ -12,7 +12,8 @@ import util from 'node:util'
 /** The whole value must be a token. Bot ids are digits; the secret part is base64url-ish and at least 30 chars. */
 export const TOKEN_RE = /^\d+:[A-Za-z0-9_-]{30,}$/
 // Inside free text the token must stand alone: not glued to letters or more token characters on either side.
-const TOKEN_IN_TEXT_RE = /(?<![A-Za-z0-9_:-])(\d{1,20}:[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/g
+// A colon in front is fine: "HTTP API:123…" when a copy lost the line break after BotFather's "API:".
+const TOKEN_IN_TEXT_RE = /(?<![A-Za-z0-9_-])(\d{1,20}:[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/g
 /** An import is a small settings file; anything bigger is not what the user meant to pick. */
 export const MAX_FILE_BYTES = 1024 * 1024
 const MAX_DEPTH = 8

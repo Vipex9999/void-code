@@ -52,11 +52,11 @@ Claude, Codex, Antigravity and Gemini CLI threads can see your screen and work i
 
 <p align="center"><img src="assets/computer-use.webp" alt="A Claude thread asks for Notepad, the approval card is ticked off, a gold frame and a bar show that Void Code is in control while Claude writes in Notepad, then the same with the chat kept in view" width="100%" /><br /><sub>A real Claude at work: one approval card, then Notepad. Void Code steps aside, or stays at the edge with <b>Keep the chat in view</b>.</sub></p>
 
-### Telegram
+### Telegram Remote
 
 Questions, approvals, plans and finished runs of every thread reach you on Telegram while you are away from the PC, and your answers go straight back into the thread, whatever the provider.
 
-- **Only when you are away.** By default nothing reaches the phone while you work at the PC. Lock the screen or step away and the open cards follow you, with quiet hours at night and one summary in the morning.
+- **Only when you are away.** By default nothing reaches the phone while you work at the PC. Lock the screen or step away and the open cards follow you, with quiet hours at night and one summary in the morning. Write to a thread from the phone and it answers there, even while the PC still counts you as present.
 - **Answer with a tap.** Questions keep their options as buttons, approvals offer *Allow once* and *Decline*, plans can be accepted. A text reply to a card goes to its thread; a text that could fit several threads asks first instead of guessing.
 - **Never a wrong yes.** A plain "yes" never approves anything on its own, a card answered at the PC asks before it sends, and approvals whose content had to be cut or hidden only offer *Decline*.
 - **Your bot, your PC.** You create the bot with BotFather, pair it with a QR code in three steps, and the token is kept with Windows' own encryption. Only your Telegram account gets answers; strangers are ignored.

@@ -462,6 +462,12 @@ function TokenHint({ extraction, check }: { extraction: string; check: TokenChec
           {gt`No token found yet. It looks like 123456789:AAH… – you can paste BotFather's whole message.`}
         </span>
       );
+    case "partial":
+      return (
+        <span className="text-warning-foreground">
+          {gt`That looks like part of a token. Copy BotFather's whole message instead – Void Code finds the token in it.`}
+        </span>
+      );
     case "several":
       return (
         <span className="text-warning-foreground">{gt`Several tokens found. Paste just one.`}</span>

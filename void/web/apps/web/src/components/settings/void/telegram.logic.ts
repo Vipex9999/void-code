@@ -234,7 +234,11 @@ export function telegramNeedsFastPoll(state: TelegramState | null, wizardOpen: b
 
 /** Same rules as lib/importfile.mjs: the whole value, or one standalone token inside free text. */
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{30,}$/;
-const TOKEN_IN_TEXT_RE = /(?<![A-Za-z0-9_:-])(\d{1,20}:[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/g;
+// A colon in front is fine: "HTTP API:123…" when a copy lost the line break after BotFather's "API:".
+const TOKEN_IN_TEXT_RE = /(?<![A-Za-z0-9_-])(\d{1,20}:[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/g;
+// What a token cut short by a selection looks like: the bot's number with too short a secret, or a secret alone.
+const PARTIAL_TOKEN_RE =
+  /(?<![A-Za-z0-9_:-])(?:\d{5,20}:[A-Za-z0-9_-]{8,29}|AA[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/;
 /** The service refuses bodies above 64 KB; a paste that big is not a BotFather message anyway. */
 export const MAX_PASTE_CHARS = 60_000;
 
@@ -242,6 +246,7 @@ export type TokenExtraction =
   | { readonly kind: "empty" }
   | { readonly kind: "none" }
   | { readonly kind: "several" }
+  | { readonly kind: "partial" }
   | { readonly kind: "too_long" }
   | { readonly kind: "token"; readonly token: string; readonly botId: string };
 
@@ -259,7 +264,7 @@ export function extractToken(input: string): TokenExtraction {
     : [...new Set([...text.matchAll(TOKEN_IN_TEXT_RE)].map((match) => match[1] ?? ""))].filter(
         Boolean,
       );
-  if (found.length === 0) return { kind: "none" };
+  if (found.length === 0) return { kind: PARTIAL_TOKEN_RE.test(text) ? "partial" : "none" };
   if (found.length > 1) return { kind: "several" };
   const token = found[0] ?? "";
   return { kind: "token", token, botId: token.slice(0, token.indexOf(":")) };

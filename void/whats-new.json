@@ -1,5 +1,17 @@
 {
-  "next": [],
+  "next": [
+    {
+      "title": {
+        "en": "Telegram Remote answers where you write",
+        "de": "Telegram Remote antwortet dort, wo du schreibst"
+      },
+      "text": {
+        "en": "The Telegram extension is now called Telegram Remote. Write to a thread from the phone and its answers and questions come back to Telegram at once, even while the PC still counts you as present. Receipts and /threads name each thread by its title next to its tag, and taking back a message is called \"Never mind\".",
+        "de": "Die Telegram-Erweiterung heißt jetzt Telegram Remote. Schreibst du einem Thread vom Handy aus, kommen seine Antworten und Rückfragen sofort über Telegram zurück, auch wenn der PC dich noch für anwesend hält. Quittungen und /threads nennen jeden Thread mit seinem Titel neben dem Kürzel, und eine Nachricht zurücknehmen heißt jetzt „Doch nicht“."
+      },
+      "extension": "telegram"
+    }
+  ],
   "released": [
     {
       "version": "0.1.15-void.3",

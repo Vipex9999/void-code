@@ -458,6 +458,7 @@ describe('import from file', () => {
     assert.equal(findToken(`  ${FAKE_TOKEN}  `), FAKE_TOKEN)
     assert.equal(findToken(`${FAKE_TOKEN} and ${OTHER_TOKEN}`), null, 'two tokens: the user decides')
     assert.equal(findToken('no token here'), null)
+    assert.equal(findToken(`Use this token to access the HTTP API:${FAKE_TOKEN} Keep it secure`), FAKE_TOKEN, 'line break lost after "API:"')
   })
 
   test('group and channel ids are no owner chat; several ids are no answer', () => {

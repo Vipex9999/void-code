@@ -164,6 +164,18 @@ describe("extractToken", () => {
     expect(extractToken("a".repeat(70_000)).kind).toBe("too_long");
   });
 
+  it('finds a token glued to BotFather\'s "API:" and calls a cut-off token partial', () => {
+    expect(
+      extractToken(`Use this token to access the HTTP API:${TOKEN} Keep your token secure`),
+    ).toMatchObject({
+      kind: "token",
+      token: TOKEN,
+    });
+    expect(extractToken(TOKEN.slice(0, 25)).kind).toBe("partial");
+    expect(extractToken(TOKEN.slice(TOKEN.indexOf(":") + 1)).kind).toBe("partial");
+    expect(extractToken("hello world").kind).toBe("none");
+  });
+
   it("masks a token down to the bot's number", () => {
     expect(maskToken(TOKEN)).toBe("123456789:••••");
     expect(maskToken("nonsense")).toBe("••••");

@@ -3,10 +3,10 @@
   "desktop": "presence.cjs",
   "panel": "telegram",
   "port": 24863,
-  "name": "Telegram",
+  "name": "Telegram Remote",
   "description": {
-    "en": "Your threads reach you on Telegram when you are away from the PC: questions, approvals, plans and finished runs arrive as cards, and you answer with a tap or a reply. Everything runs on this PC with your own bot; nothing goes through a server of Void Code.",
-    "de": "Deine Threads erreichen dich auf Telegram, wenn du nicht am PC bist: Fragen, Freigaben, Pläne und fertige Läufe kommen als Karten, und du antwortest mit einem Tipp oder einer Antwort. Alles läuft auf diesem PC mit deinem eigenen Bot; nichts geht über einen Server von Void Code."
+    "en": "Your threads reach you on Telegram when you are away from the PC, or whenever you write to them from the phone: questions, approvals, plans and finished runs arrive as cards, and you answer with a tap or a reply. Everything runs on this PC with your own bot; nothing goes through a server of Void Code.",
+    "de": "Deine Threads erreichen dich auf Telegram, wenn du nicht am PC bist oder ihnen vom Handy aus schreibst: Fragen, Freigaben, Pläne und fertige Läufe kommen als Karten, und du antwortest mit einem Tipp oder einer Antwort. Alles läuft auf diesem PC mit deinem eigenen Bot; nichts geht über einen Server von Void Code."
   },
   "author": {
     "name": "VpexZ",
@@ -22,7 +22,7 @@
     "order": 15,
     "text": "Questions, approvals, plans and finished runs of every thread reach you on Telegram while you are away from the PC, and your answers go straight back into the thread, whatever the provider.",
     "points": [
-      "**Only when you are away.** By default nothing reaches the phone while you work at the PC. Lock the screen or step away and the open cards follow you, with quiet hours at night and one summary in the morning.",
+      "**Only when you are away.** By default nothing reaches the phone while you work at the PC. Lock the screen or step away and the open cards follow you, with quiet hours at night and one summary in the morning. Write to a thread from the phone and it answers there, even while the PC still counts you as present.",
       "**Answer with a tap.** Questions keep their options as buttons, approvals offer *Allow once* and *Decline*, plans can be accepted. A text reply to a card goes to its thread; a text that could fit several threads asks first instead of guessing.",
       "**Never a wrong yes.** A plain \"yes\" never approves anything on its own, a card answered at the PC asks before it sends, and approvals whose content had to be cut or hidden only offer *Decline*.",
       "**Your bot, your PC.** You create the bot with BotFather, pair it with a QR code in three steps, and the token is kept with Windows' own encryption. Only your Telegram account gets answers; strangers are ignored.",

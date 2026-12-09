@@ -192,6 +192,7 @@
   "Bot found": "Bot gefunden",
   "No token found yet. It looks like 123456789:AAH… – you can paste BotFather's whole message.": "Noch kein Token gefunden. Er sieht so aus: 123456789:AAH… – du kannst die ganze Nachricht von BotFather einfügen.",
   "Several tokens found. Paste just one.": "Mehrere Tokens gefunden. Füge nur einen ein.",
+  "That looks like part of a token. Copy BotFather's whole message instead – Void Code finds the token in it.": "Das sieht nach einem Teil des Tokens aus. Kopier lieber die ganze Nachricht von BotFather – Void Code findet den Token darin.",
   "That is too much text for a token.": "Das ist zu viel Text für einen Token.",
   "Paste the token or BotFather's whole message; Void Code finds the token in it.": "Füge den Token oder die ganze Nachricht von BotFather ein; Void Code findet den Token darin.",
   "Telegram doesn't know this token. Copy it again from @BotFather.": "Telegram kennt diesen Token nicht. Kopiere ihn neu aus @BotFather.",
