@@ -2,8 +2,7 @@
 // (void/features/telegram/service.mjs, GET /v1/telegram/state). Pure functions; the components only render them.
 // The service is the source of truth: nothing here decides about the bot, it only reads the answer.
 
-// ---- the service's answer (stateView in service.mjs) ----
-
+/** A state in the service's answer (stateView in service.mjs). */
 export type TelegramConnectionState =
   | "unsupported"
   | "standby"
@@ -139,8 +138,7 @@ export interface TelegramState {
   readonly strangers: readonly TelegramStranger[];
 }
 
-// ---- the status row (plan 4.6: dot and text and shape, never colour alone) ----
-
+/** Each status shows a dot, a text and a shape, never colour alone. */
 export type TelegramStatusKind =
   | "unreachable"
   | "unsupported"
@@ -233,8 +231,6 @@ export function telegramNeedsFastPoll(state: TelegramState | null, wizardOpen: b
   const c = state.connection?.state;
   return c === "connecting" || c === "pairing" || state.pairing?.session?.state === "waiting";
 }
-
-// ---- token field (plan 4.5: takes the whole BotFather message) ----
 
 /** Same rules as lib/importfile.mjs: the whole value, or one standalone token inside free text. */
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{30,}$/;
@@ -337,8 +333,6 @@ export function cleanFilePath(input: string): string | null {
     : null;
 }
 
-// ---- names for a new bot (plan 4.5: from the PC name and a random suffix of 2 characters) ----
-
 /** Telegram's rule for bot usernames: 5–32 characters, Latin letters, digits and _, ending in "bot". */
 export const BOT_USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{1,28}bot$/i;
 const SUFFIX_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
@@ -388,8 +382,6 @@ export function suggestBotNames(
   const username = `${base}_voidcode_${pick()}${pick()}_bot`;
   return { name: `Void Code · ${pc}`, username };
 }
-
-// ---- pairing (plan 4.5 step 2) ----
 
 export type PairingPhase =
   | { readonly kind: "idle" }
@@ -462,8 +454,6 @@ export function strangerSummary(
   return { attempts, people: byId.size, names };
 }
 
-// ---- step 3 checklist ----
-
 export type ChecklistState = "ok" | "working" | "skipped" | "failed" | "later";
 
 export interface ChecklistItem {
@@ -505,8 +495,6 @@ export function setupChecklist(state: TelegramState | null): readonly ChecklistI
     },
   ];
 }
-
-// ---- small formatting helpers ----
 
 /** "22:00"-style value, or null. */
 export function validTime(value: string): string | null {

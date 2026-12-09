@@ -1,9 +1,7 @@
 // Void Code: the Telegram extension's own settings (feature.json "panel": "telegram"), shown in its details on
-// Settings → Extensions in place of the plain option and step rows (plan 4.6): the connection status, when to
-// report, quiet hours, display, security, keeping the PC awake, and an "Advanced" part that starts closed.
-// Everything comes from and goes to the Telegram service (useTelegram); the two settings the extension host also
-// knows (keep awake, quiet hours on/off) go through the host, which hands them to the service, so both show the
-// same value.
+// Settings → Extensions in place of the plain option and step rows (plan 4.6). Everything comes from and goes to
+// the Telegram service (useTelegram); keep awake and quiet hours on/off go through the extension host, which
+// hands them to the service, so both show the same value.
 import { useGT, useLocale } from "gt-react";
 import {
   CircleXIcon,
@@ -121,8 +119,6 @@ export function TelegramSettingsPanel({
     </div>
   );
 }
-
-// ---- status (plan 4.6 table: dot and text and shape) ----
 
 export function TelegramStatusShapeIcon({ shape }: { shape: TelegramStatusShape }) {
   switch (shape) {
@@ -354,8 +350,6 @@ function StatusBlock({
   );
 }
 
-// ---- settings once paired ----
-
 function PairedSettings({
   extension,
   handle,
@@ -499,7 +493,7 @@ function PairedSettings({
       </Section>
 
       <details className="px-3 py-2.5">
-        <summary className="cursor-pointer font-medium text-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <summary className="cursor-pointer font-medium text-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
           {gt`Advanced`}
         </summary>
         <div className="mt-3 space-y-4">
@@ -527,7 +521,9 @@ function PairedSettings({
             onChange={(lang) => void save({ lang: lang === "de" || lang === "en" ? lang : null })}
             options={[
               { value: "auto", label: gt`Like Void Code` },
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- a language's own name, the same in every language
               { value: "de", label: "Deutsch" },
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- a language's own name, the same in every language
               { value: "en", label: "English" },
             ]}
           />
@@ -763,8 +759,6 @@ function QuietHours({
   );
 }
 
-// ---- layout pieces (the extension details' rows: calm, small type, no extra colour) ----
-
 function Section({
   title,
   control,
@@ -857,31 +851,31 @@ function Choice({
         {...(caption ? { "aria-labelledby": captionId } : { "aria-label": label })}
         value={value}
         onValueChange={(next) => onChange(String(next))}
-        className="flex flex-row flex-wrap gap-x-4 gap-y-1.5"
       >
-        {options.map((option) => (
-          <label
-            key={option.value}
-            className={cn(
-              "flex items-center gap-1.5",
-              option.soon
-                ? "cursor-default text-muted-foreground"
-                : "cursor-pointer text-foreground",
-            )}
-          >
-            <Radio value={option.value} disabled={option.soon === true} />
-            {option.label}
-            {option.soon ? (
-              <span className="text-2xs text-muted-foreground">{gt`(coming soon)`}</span>
-            ) : null}
-          </label>
-        ))}
+        {/* The group keeps its own spacing; this row lays the options out side by side. */}
+        <div className="flex flex-row flex-wrap gap-x-4 gap-y-1.5">
+          {options.map((option) => (
+            <label
+              key={option.value}
+              className={cn(
+                "flex items-center gap-1.5",
+                option.soon
+                  ? "cursor-default text-muted-foreground"
+                  : "cursor-pointer text-foreground",
+              )}
+            >
+              <Radio value={option.value} disabled={option.soon === true} />
+              {option.label}
+              {option.soon ? (
+                <span className="text-2xs text-muted-foreground">{gt`(coming soon)`}</span>
+              ) : null}
+            </label>
+          ))}
+        </div>
       </RadioGroup>
     </div>
   );
 }
-
-// ---- helpers ----
 
 function merge(settings: TelegramSettings, patch: SettingsPatch | null): TelegramSettings {
   if (!patch) return settings;

@@ -1,8 +1,7 @@
 // Void Code: setting up Telegram in three steps (plan 4.5), opened from Settings → Extensions in place of the
-// plain setup dialog: 1 the bot (paste the token, create a new bot with BotFather, or take one over from a
-// file), 2 pairing with the user's Telegram (QR code, link, code, then "is that you?"), 3 done (what is in
-// place, the defaults, switch on). Every step talks to the Telegram service; the token goes there once and never
-// comes back (the window sees "123456:••••" at most).
+// plain setup dialog: 1 the bot (token, a new bot from BotFather, or a file), 2 pairing with the user's Telegram,
+// 3 done. Every step talks to the Telegram service; the token goes there once and never comes back (the window
+// sees "123456:••••" at most).
 import { useGT } from "gt-react";
 import {
   CheckIcon,
@@ -184,8 +183,6 @@ function StepDots({ steps, current }: { steps: readonly string[]; current: numbe
   );
 }
 
-// ---- step 1: the bot ----
-
 type TokenCheck =
   | { readonly kind: "idle" }
   | { readonly kind: "checking" }
@@ -357,7 +354,10 @@ function BotStep({
             <WebhookNote telegram={telegram} host={check.webhook.host} />
           ) : null}
           {ok && check.usedBy ? (
-            <p role="alert" className="flex items-start gap-1.5 rounded-lg border border-warning/40 px-3 py-2 text-xs">
+            <p
+              role="alert"
+              className="flex items-start gap-1.5 rounded-lg border border-warning/40 px-3 py-2 text-xs"
+            >
               <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
               {gt`This bot is already used by another PC (${{ pc: check.usedBy }}). Create a bot of its own for this PC – two PCs on one bot take each other's messages away.`}
             </p>
@@ -369,7 +369,7 @@ function BotStep({
           ) : null}
 
           <details className="rounded-lg border px-3 py-2">
-            <summary className="cursor-pointer text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <summary className="cursor-pointer text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
               <span className="text-muted-foreground">{gt`No bot yet?`}</span>{" "}
               <span className="font-medium">{gt`Create a new bot`}</span>
             </summary>
@@ -379,7 +379,7 @@ function BotStep({
           <div className="rounded-lg border px-3 py-2">
             <button
               type="button"
-              className="w-full cursor-pointer text-start text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="w-full cursor-pointer text-start text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               aria-expanded={showImport}
               onClick={() => setShowImport((current) => !current)}
             >
@@ -556,6 +556,12 @@ function WebhookNote({ telegram, host }: { telegram: TelegramHandle; host: strin
   );
 }
 
+/** The rolls in turn, as the random source for one suggestion. */
+function fromRolls(rolls: readonly number[]): () => number {
+  let next = 0;
+  return () => rolls[next++ % rolls.length] ?? 0;
+}
+
 function NewBotGuide({ pcName }: { pcName: string }) {
   const gt = useGT();
   // Two random values per suggestion; "Suggest another name" draws new ones.
@@ -563,8 +569,7 @@ function NewBotGuide({ pcName }: { pcName: string }) {
     Math.random(),
     Math.random(),
   ]);
-  let i = 0;
-  const suggestion = suggestBotNames(pcName, () => rolls[i++ % 2] ?? 0);
+  const suggestion = suggestBotNames(pcName, fromRolls(rolls));
   return (
     <div className="mt-3 flex flex-col gap-4 sm:flex-row">
       <a
@@ -727,6 +732,7 @@ function ImportFromFile({
           id={pathId}
           size="sm"
           spellCheck={false}
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- an example file path
           placeholder="C:\Users\…\telegram.local.json"
           value={path}
           onChange={(event) => setPath(event.target.value)}
@@ -777,8 +783,6 @@ function ImportFromFile({
     </div>
   );
 }
-
-// ---- step 2: pairing ----
 
 interface PairingLinks {
   readonly deepLink: string;
@@ -1125,8 +1129,6 @@ function ImportWaiting({
     </div>
   );
 }
-
-// ---- step 3: done ----
 
 function DoneStep({
   extension,

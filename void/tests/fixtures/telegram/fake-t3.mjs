@@ -356,7 +356,7 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
   const receipts = new Map() // commandId -> sequence
   const record = {
     ticketRequests: [], // { authorization, origin, method }
-    upgrades: [], // { url, origin, ticketValid }
+    upgrades: [], // { url, origin, ticket, ticketValid }; Node 26 sends a handshake refused with 401 twice (same ticket)
     requests: [], // every decoded Request frame
     acks: [], // requestIds
     interrupts: [], // requestIds the client gave up on
@@ -408,7 +408,7 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
     const sessionId = ticket ? tickets.get(ticket) : null
     if (ticket) tickets.delete(ticket)
     const ticketValid = Boolean(sessionId && validSession(sessionId))
-    record.upgrades.push({ url: req.url, origin: req.headers.origin ?? null, ticketValid })
+    record.upgrades.push({ url: req.url, origin: req.headers.origin ?? null, ticket, ticketValid })
     const refuse = (status, text) => {
       socket.end(`HTTP/1.1 ${status} ${text}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
     }

@@ -533,11 +533,17 @@ test('calls wait for the first connection instead of failing during start', asyn
 
 test('a refused upgrade (bad ticket) is retried with a fresh ticket', async t => {
   const { fake, client } = await setup(t, { start: false })
+  // An attempt is a ticket, not an upgrade: Node 26's fetch sends a handshake refused with 401 once more by
+  // itself (WHATWG fetch's authentication retry), with the same ticket, which T3 has used up by then.
+  const attempts = () => [...new Set(fake.record.upgrades.map(u => u.ticket))]
   fake.rejectUpgrades(401)
   client.start()
-  await waitFor(() => fake.record.upgrades.length >= 2, { what: 'retries' })
+  await waitFor(() => attempts().length >= 2, { what: 'retries' })
   assert.notEqual(client.state, 'ready')
   fake.rejectUpgrades(null)
   await ready(client)
-  assert.ok(fake.record.ticketRequests.length >= 3, 'a ticket per attempt')
+  const tickets = attempts()
+  assert.ok(tickets.length >= 3, 'a ticket per attempt')
+  assert.equal(fake.record.ticketRequests.length, tickets.length, 'every ticket asked for was used in one attempt')
+  assert.equal(fake.record.upgrades.at(-1).ticketValid, true, 'the attempt that got through used a fresh ticket')
 })
