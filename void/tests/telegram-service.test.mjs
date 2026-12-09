@@ -353,6 +353,28 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     assert.deepEqual(h.fake.record.commands.filter(c => ['runtime-request.respond', 'message.dispatch'].includes(c.type)), [])
   })
 
+  test('right after pairing, a free text offers the idle threads in the picker; a tap sends it as the user\'s own message', async t => {
+    // Found in the packaged app: threads that never sent a card had no handle, so the picker offered only "Verwerfen".
+    const h = await harness(t, {
+      paired: true,
+      threads: [sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'idle' }), sampleThread({ id: 'thread-2', title: 'Archiviert', status: 'idle', archivedAt: iso(Date.now() - 1000) })],
+    })
+    await h.turnOn()
+    await until(() => h.svc._engine.watcher?.thread('thread-1'), { what: 'the watcher knows the thread' })
+    bot.pushMessage({ chatId: OWNER, fromId: OWNER, text: 'Bitte noch die Tests laufen lassen' })
+    const pick = await until(() => cardsOfKind(CB.picker).at(-1), { what: 'the picker' })
+    const buttons = (pick.reply_markup?.inline_keyboard ?? []).flat()
+    const login = buttons.find(b => b.text.includes('Login-Refactor'))
+    assert.ok(login, `the idle thread is offered: ${buttons.map(b => b.text).join(' | ')}`)
+    assert.ok(!buttons.some(b => b.text.includes('Archiviert')), 'archived threads stay out')
+    bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: pick.message_id, data: login.callback_data })
+    const cmd = await until(() => h.fake.record.commands.find(c => c.type === 'message.dispatch'), { what: 'the message at T3' })
+    assert.equal(cmd.threadId, 'thread-1')
+    assert.match(cmd.text, /Bitte noch die Tests laufen lassen$/)
+    assert.equal(cmd.createdBy, 'user')
+    assert.equal(cmd.creationSource, 'mobile')
+  })
+
   test('a photo as a reply to the card is saved and the agent gets its path', async t => {
     const h = await harness(t, { paired: true, threads: [waitingThread('thread-1', { id: 'q-1', kind: 'user_input' })] })
     h.fake.setProjection('thread-1', questionProjection('q-1'))

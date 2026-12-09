@@ -4,6 +4,9 @@
 // (a run of ≥ 3 min that ends while the user is away rings).
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { openStore } from '../features/telegram/lib/store.mjs'
 import {
   createWatcher,
@@ -13,6 +16,7 @@ import {
   closureOf,
   classifyOutcome,
   lastAssistantText,
+  threadInfo,
 } from '../features/telegram/lib/watcher.mjs'
 import { createRequests, closedStateFor, answerSummary, cardStateFor } from '../features/telegram/lib/requests.mjs'
 import {
@@ -27,6 +31,8 @@ import {
 } from '../features/telegram/lib/notifier.mjs'
 import { decodeCallback } from '../features/telegram/lib/render.mjs'
 import { sampleThread, sampleProject } from './fixtures/telegram/fake-t3.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 const MIN = 60_000
 // 2026-12-08 12:00 UTC: outside the default quiet hours (22–07) in every time zone the tests pin (UTC).
@@ -233,6 +239,15 @@ describe('watcher: pure helpers', { timeout: 15_000 }, () => {
     assert.equal(closureOf('runtime:zz', p).status, 'gone')
   })
 
+  it('marks subagent children both ways T3 does: delegatedFrom, or lineage "subagent" (recorded 0.1.15 rows)', () => {
+    const lineage = relationshipToParent => ({ parentThreadId: relationshipToParent ? 'parent-1' : null, relationshipToParent, rootThreadId: 'parent-1' })
+    assert.equal(threadInfo(sampleThread({ lineage: lineage(null) })).subagent, false)
+    assert.equal(threadInfo(sampleThread({ lineage: lineage('fork') })).subagent, false)
+    assert.equal(threadInfo(sampleThread({ lineage: lineage('subagent'), creationSource: 'provider' })).subagent, true)
+    assert.equal(threadInfo(sampleThread({ delegatedFrom: { environmentId: 'env-1', threadId: 'remote-1' } })).subagent, true)
+    assert.equal(threadInfo(sampleThread({ delegatedFrom: null })).subagent, false)
+  })
+
   it('classifies outcomes, including usage and rate limits', () => {
     assert.equal(classifyOutcome('completed').outcome, 'completed')
     const lim = classifyOutcome('failed', { lastErrorClass: 'usage_limit', usageLimitResetAt: iso(T0 + 3600_000), limitRecovery: { autoResume: true, resetAt: iso(T0) } })
@@ -268,6 +283,25 @@ describe('watcher: events from the shell stream', { timeout: 15_000 }, () => {
     await h.watcher.stop()
     h.notifier.stop()
     h.store.close()
+  })
+
+  it('a project-only refresh after the snapshot (recorded from T3 0.1.15) keeps every thread and its open request', async () => {
+    // The real subscribe answer: the snapshot, then a "snapshot" with threads: [] and resolvedRepositoryIdentityRoots.
+    const chunk = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'telegram', 'recorded', 'shell-subscribe-chunk.json'), 'utf8'))
+    const [full, refresh] = chunk.values
+    assert.ok(refresh.resolvedRepositoryIdentityRoots && refresh.snapshot.threads.length === 0)
+    h.t3.setProjection('launch-check-thread', approvalProjection())
+    const waiting = { ...full.snapshot.threads.find(th => th.id === 'launch-check-thread'), status: 'waiting', latestRunId: 'run-1', activeRunId: 'run-1', pendingRuntimeRequest: { id: 'req-1', kind: 'command', createdAt: iso(T0) } }
+    h.t3.emit({ ...full, snapshot: { ...full.snapshot, threads: full.snapshot.threads.map(th => (th.id === waiting.id ? waiting : th)) } })
+    h.t3.emit(refresh)
+    await h.watcher.idle()
+    await settle()
+    assert.deepEqual(h.watcher.threads().map(th => th.id).sort(), ['launch-check-other', 'launch-check-thread'])
+    assert.equal(h.watcher.thread('launch-check-thread').project, 'Launch Check')
+    const types = h.events.map(e => e.type)
+    assert.ok(!types.includes('thread.removed'), 'no thread is removed')
+    assert.ok(!types.includes('request.closed'), 'the open approval stays open')
+    assert.equal(h.events.filter(e => e.type === 'request.opened').length, 1)
   })
 
   it('treats the first snapshot as a baseline but reports pending requests with their full details', async () => {

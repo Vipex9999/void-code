@@ -94,8 +94,11 @@ export function threadInfo(shell, location = 'active') {
     live: LIVE.has(status),
     archived: location === 'archive' || Boolean(shell.archivedAt),
     deleted: Boolean(shell.deletedAt),
-    // Subagent children (delegatedFrom) still get cards; the router leaves them out of free-text routing.
-    subagent: Boolean(shell.delegatedFrom),
+    // Subagent children still get cards; the router leaves them out of free-text routing. T3 marks them two ways
+    // (contracts isDelegatedAppThread): delegatedFrom (a delegated task) or lineage.relationshipToParent "subagent"
+    // (a provider's own child, which cannot even take a message). The recorded shell rows of 0.1.15 carry lineage
+    // on every row and delegatedFrom only on delegated ones.
+    subagent: shell.delegatedFrom != null || shell.lineage?.relationshipToParent === 'subagent',
     runId: str(shell.latestRunId),
     pending: p && p.id ? { id: String(p.id), kind: str(p.kind), blocking: p.blocking !== false, userOnly: p.userOnly === true } : null,
     hasPlan: shell.hasActionableProposedPlan === true,
@@ -486,7 +489,16 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     try {
       switch (item.kind) {
         case 'snapshot':
-          applySnapshot(item.snapshot ?? {})
+          // A snapshot WITH resolvedRepositoryIdentityRoots is no snapshot of the threads: T3 sends it right after
+          // the real one (and later on its own) to update the repository identity of some projects, with
+          // threads: [] (ShellStream.ts enrichmentSnapshotItem; client-runtime shellReducer.ts: "metadata-only,
+          // structure and sequence never change"). Taken as a full snapshot it removed every thread (seen in the
+          // packaged app: the picker had no thread, and a later refresh would close every open card as "gone").
+          if (item.resolvedRepositoryIdentityRoots !== undefined) {
+            for (const p of arr(item.snapshot?.projects)) if (p?.id) projects.set(String(p.id), { ...(projects.get(String(p.id)) ?? {}), ...p })
+          } else {
+            applySnapshot(item.snapshot ?? {})
+          }
           break
         case 'thread.updated':
           if (item.thread?.id) upsert(item.thread, item.location === 'archive' ? 'archive' : 'active', false)
@@ -514,6 +526,7 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     for (const p of arr(snapshot.projects)) if (p?.id) projects.set(String(p.id), p)
     const initial = !firstSnapshotDone
     firstSnapshotDone = true
+    logger('debug', `watcher: snapshot with ${arr(snapshot.threads).length} threads, ${arr(snapshot.archivedThreads).length} archived`)
     const seen = new Set()
     for (const th of arr(snapshot.threads)) {
       if (!th?.id) continue
@@ -936,6 +949,18 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       const v = view(threads.get(String(id)))
       if (!v) return null
       return { status: v.status, archived: v.archived, deleted: v.deleted, user_only_pending: v.userOnlyPending, last_activity_at: v.updatedAt }
+    },
+    /** Counts for the service's diagnostics (no titles, no text). */
+    stats() {
+      let withInfo = 0
+      let running = 0
+      let stale = 0
+      for (const st of threads.values()) {
+        if (st.info) withInfo++
+        if (st.running) running++
+        if (st.stale) stale++
+      }
+      return { tracked: threads.size, withInfo, running, stale, projects: projects.size, stopped, snapshots: snapshotGen }
     },
     /** Whether the first snapshot has been processed. */
     get synced() {

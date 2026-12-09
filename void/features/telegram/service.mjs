@@ -83,6 +83,8 @@ export const DEFAULT_SERVICE_TIMING = Object.freeze({
 })
 
 const LOG_LINES = 300
+/** How many of the most recently active threads get a handle for the picker without having sent a card. */
+const RECENT_LINKS = 12
 const MAX_BODY = 64 * 1024
 const KV_OFFLINE = 'telegram:offline'
 const KV_BLOCKED = 'telegram:blocked'
@@ -1048,9 +1050,38 @@ export function createTelegramService(deps) {
 
   // ---- the router's view of the world ----
 
+  /**
+   * The picker lists threads by their handles (thread_link). Links used to appear only once a thread had sent a
+   * card, so right after pairing (or for a thread that never asked anything) a free text found no thread at all
+   * ("kein Thread wartet" with only "Verwerfen"). The most recently active threads T3 shows get a handle here, so
+   * the picker can offer them (plan 5.5: "dann der Rest nach letzter Aktivität"). Archived, deleted and subagent
+   * threads stay out; only missing links are created, an existing (or released) one is left as it is.
+   */
+  function linkRecentThreads() {
+    const known = safe(() => engine.watcher?.threads() ?? [], []) ?? []
+    const recent = known
+      .filter(th => th?.id && !th.archived && !th.deleted && !th.subagent)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, RECENT_LINKS)
+    for (const th of recent) {
+      if (safe(() => store.getThreadLink(th.id))) continue
+      const fields = {}
+      if (th.title) fields.title_cache = th.title
+      if (th.provider) fields.provider = th.provider
+      if (th.projectId) fields.project_id = th.projectId
+      if (th.project) fields.project_name = th.project
+      try {
+        store.ensureThreadLink(th.id, fields)
+      } catch (error) {
+        log.warn(`no handle for thread ${th.id}: ${error?.message ?? error}`)
+      }
+    }
+  }
+
   function snapshot() {
     const o = owner()
     const chatId = o?.chat_id ?? null
+    if (o) linkRecentThreads()
     const live = id => safe(() => engine.watcher?.liveState(id) ?? null) ?? {}
     const last = chatId != null ? safe(() => store.latestSent(chatId, { loud: true })) : null
     return {
@@ -1549,6 +1580,8 @@ export function createTelegramService(deps) {
       poller: safe(() => engine.poller?.status() ?? null),
       outbox: { counts, status: safe(() => engine.outbox?.status() ?? null) },
       t3: safe(() => engine.t3?.status() ?? null),
+      // Counts only (no titles): whether the watcher saw T3's threads and how many have a handle for the picker.
+      threads: safe(() => ({ synced: engine.watcher?.synced ?? false, known: engine.watcher?.threads().length ?? 0, linked: store.listThreadLinks().length, watcher: engine.watcher?.stats?.() ?? null })),
       routing: safe(() => store.routeStats({ since: now() - 7 * DAY }), null),
       events: safe(() => store.listEvents({ limit: 50 }), []),
       log: [...log.lines],

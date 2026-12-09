@@ -82,9 +82,11 @@ import { fileURLToPath } from 'node:url'
 /**
  * What onShell listeners receive, one value at a time, in server order (orchestrationV2.ts:2863-2920).
  * A `snapshot` REPLACES everything known (it also comes after a reconnect whose afterSequence the server
- * cannot replay). `synchronized` marks the end of the initial snapshot or replay. We never request
+ * cannot replay), except one that carries `resolvedRepositoryIdentityRoots`: that is a project-identity refresh
+ * with threads: [] (sent right after the real one and later on its own; recorded from 0.1.15 in
+ * fixtures/telegram/recorded/shell-subscribe-chunk.json) and only updates the projects it lists. `synchronized` marks the end of the initial snapshot or replay. We never request
  * deltas, so `thread.patched`/`cursor` do not occur; `snapshot-required` is handled inside the client.
- * @typedef {{ kind: 'snapshot', snapshot: { schemaVersion: number, snapshotSequence: number, threads: ThreadShell[], archivedThreads: ThreadShell[], projects: ProjectShell[] } }
+ * @typedef {{ kind: 'snapshot', snapshot: { schemaVersion: number, snapshotSequence: number, threads: ThreadShell[], archivedThreads: ThreadShell[], projects: ProjectShell[] }, resolvedRepositoryIdentityRoots?: string[] }
  *   | { kind: 'synchronized', throughSequence?: number }
  *   | { kind: 'thread.updated', sequence: number, location: 'active'|'archive', thread: ThreadShell }
  *   | { kind: 'thread.removed', sequence: number, location: 'active'|'archive', threadId: string }
@@ -855,6 +857,8 @@ export function createT3Client({
   }
 
   function trackSequence(item) {
+    // A project-identity refresh (resolvedRepositoryIdentityRoots) is metadata only; it never moves the cursor.
+    if (item?.kind === 'snapshot' && item.resolvedRepositoryIdentityRoots !== undefined) return
     if (item?.kind === 'snapshot' && Number.isInteger(item.snapshot?.snapshotSequence)) {
       // A snapshot is authoritative, even if lower (T3's data was reset): replay must start from it.
       lastSequence = item.snapshot.snapshotSequence

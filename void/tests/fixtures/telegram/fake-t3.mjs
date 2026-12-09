@@ -448,6 +448,20 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
     snapshot: { schemaVersion: 1, snapshotSequence: sequence, threads: snapshotState.threads, archivedThreads: snapshotState.archivedThreads, projects: snapshotState.projects },
   })
 
+  /**
+   * What a subscription without replay gets, like T3 0.1.15 (ShellStream.ts shellStreamItemsFromInitialSnapshot):
+   * the snapshot, then, when a project's repository identity resolved to nothing (a folder that is no git
+   * repository, like every sample project here), a second "snapshot" that only refreshes those projects, with
+   * threads: [] and resolvedRepositoryIdentityRoots (recorded/shell-subscribe-chunk.json).
+   */
+  const initialShellItems = () => {
+    const full = shellSnapshot()
+    const roots = [...new Set(full.snapshot.projects.filter(p => p?.workspaceRoot && p.repositoryIdentity == null).map(p => p.workspaceRoot))]
+    if (!roots.length) return [full]
+    const projects = full.snapshot.projects.filter(p => roots.includes(p.workspaceRoot))
+    return [full, { kind: 'snapshot', snapshot: { ...full.snapshot, projects, threads: [], archivedThreads: [] }, resolvedRepositoryIdentityRoots: roots }]
+  }
+
   function onMessage(conn, text) {
     let message
     try {
@@ -491,7 +505,7 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
         const replay = log.filter(item => item.sequence > after)
         if (replay.length) stream.queue.push(replay)
       } else {
-        stream.queue.push([shellSnapshot()])
+        stream.queue.push(initialShellItems())
       }
       if (payload?.requestCompletionMarker) stream.queue.push([{ kind: 'synchronized', throughSequence: sequence }])
       pump(conn, stream)

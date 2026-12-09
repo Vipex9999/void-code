@@ -229,6 +229,9 @@ test('command builders produce the exact payloads T3 expects', () => {
 
 // ---- against the fake server ----
 
+/** A snapshot of the threads; T3 also sends project-only refreshes as kind "snapshot" (resolvedRepositoryIdentityRoots). */
+const fullSnapshot = i => i.kind === 'snapshot' && i.resolvedRepositoryIdentityRoots === undefined
+
 test('connects: own session from the CLI, Bearer ticket, no Origin anywhere, full-form shell subscription, snapshot first', async t => {
   const { home, data, fake, client, states, items, assertNoSecrets } = await setup(t)
   await ready(client)
@@ -236,7 +239,11 @@ test('connects: own session from the CLI, Bearer ticket, no Origin anywhere, ful
   assert.deepEqual(states.slice(0, 2), ['connecting', 'ready'])
   assert.equal(items[0].kind, 'snapshot')
   assert.equal(items[0].snapshot.threads[0].id, 'thread-1')
-  assert.equal(items[1].kind, 'synchronized')
+  // Like T3 0.1.15 for a project that is no git repository: a project-only refresh follows, passed on as it is.
+  assert.equal(items[1].kind, 'snapshot')
+  assert.deepEqual(items[1].snapshot.threads, [])
+  assert.ok(Array.isArray(items[1].resolvedRepositoryIdentityRoots))
+  assert.equal(items[2].kind, 'synchronized')
 
   const sessions = Object.entries(readCliSessions(home))
   assert.equal(sessions.length, 1)
@@ -256,7 +263,7 @@ test('connects: own session from the CLI, Bearer ticket, no Origin anywhere, ful
   const status = client.status()
   assert.equal(status.state, 'ready')
   assert.equal(status.origin, fake.origin)
-  assert.equal(status.lastSequence, 100)
+  assert.equal(status.lastSequence, 100, 'the project-only refresh never moves the cursor')
   assertNoSecrets()
 })
 
@@ -333,8 +340,19 @@ test('a lost connection reconnects with afterSequence and gets the missed update
   assert.equal(resubscribe.payload.afterSequence, seen)
   const titles = items.filter(i => i.kind === 'thread.updated').map(i => i.thread.title)
   assert.deepEqual(titles, ['before', 'missed 1', 'missed 2'])
-  assert.equal(items.filter(i => i.kind === 'snapshot').length, 1, 'a replay, not a second snapshot')
+  assert.equal(items.filter(fullSnapshot).length, 1, 'a replay, not a second snapshot')
   assert.ok(states.includes('offline'))
+})
+
+test('a project-only refresh later in the stream reaches listeners but never moves the cursor', async t => {
+  const { fake, client, items } = await setup(t)
+  await ready(client)
+  await waitFor(() => items.some(i => i.kind === 'synchronized'))
+  const before = client.status().lastSequence
+  const refresh = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'telegram', 'recorded', 'shell-subscribe-chunk.json'), 'utf8')).values[1]
+  fake.publish({ ...refresh, snapshot: { ...refresh.snapshot, snapshotSequence: 3 } })
+  await waitFor(() => items.filter(i => i.resolvedRepositoryIdentityRoots).length >= 2, { what: 'the refresh' })
+  assert.equal(client.status().lastSequence, before)
 })
 
 test('a pruned history answers the resume with a snapshot, which resets the cursor', async t => {
@@ -346,7 +364,7 @@ test('a pruned history answers the resume with a snapshot, which resets the curs
   fake.advance(10)
   fake.prune() // everything up to the head is gone; afterSequence 100 is below the pruned mark
   fake.advance(1)
-  await waitFor(() => items.filter(i => i.kind === 'snapshot').length === 2, { what: 'second snapshot' })
+  await waitFor(() => items.filter(fullSnapshot).length === 2, { what: 'second snapshot' })
   assert.equal(client.status().lastSequence >= 111, true)
 })
 
@@ -355,7 +373,7 @@ test('snapshot-required is handled inside: the client subscribes fresh and liste
   await ready(client)
   await waitFor(() => items.some(i => i.kind === 'synchronized'))
   fake.publish({ kind: 'snapshot-required' })
-  await waitFor(() => items.filter(i => i.kind === 'snapshot').length === 2, { what: 'fresh snapshot' })
+  await waitFor(() => items.filter(fullSnapshot).length === 2, { what: 'fresh snapshot' })
   assert.ok(!items.some(i => i.kind === 'snapshot-required'))
   const subs = fake.record.requests.filter(r => r.tag === 'orchestration.subscribeShell')
   assert.deepEqual(subs.at(-1).payload, { requestCompletionMarker: true })
@@ -487,7 +505,7 @@ test('renewal: a new session, the socket moves over without an offline blip, the
   const subs = fake.record.requests.filter(r => r.tag === 'orchestration.subscribeShell')
   assert.ok(subs.length >= 2)
   assert.equal(subs[1].payload.afterSequence, 100, 'resumes, no second snapshot')
-  assert.equal(items.filter(i => i.kind === 'snapshot').length, 1)
+  assert.equal(items.filter(fullSnapshot).length, 1)
   const live = Object.entries(readCliSessions(home)).filter(([, s]) => !s.revoked)
   assert.ok(live.length >= 1)
 })
