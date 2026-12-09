@@ -854,9 +854,6 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     h.here() // presence.cjs reports from the main process: a minimised window still reports activity
     await startWith(sampleThread())
     await startRun({ startedAt: T0 })
-    // Even a thread the user talked to over Telegram stays quiet while the user is at the PC.
-    h.store.ensureThreadLink('thread-1', {})
-    h.store.updateThreadLink('thread-1', { last_in_at: T0 })
     h.t3.setProjection('thread-1', questionProjection())
     h.t3.emit(updated(sampleThread({ status: 'waiting', latestRunId: 'run-1', activityRunStartedAt: iso(T0), pendingRuntimeRequest: { id: 'q-1', kind: 'user_input', createdAt: iso(T0) } })))
     await h.watcher.idle()
@@ -871,6 +868,50 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     await finishRun()
     h.notifier.tick()
     assert.deepEqual(h.outbox(), [], 'no outbox rows at all')
+  })
+
+  it('a thread the user talks to over Telegram asks and answers there at once, even while the PC counts the user as here', async () => {
+    // Found in the first real test: the user wrote from the phone while the PC was not idle yet, and neither the
+    // question nor the answer came back.
+    h.here()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    h.store.ensureThreadLink('thread-1', {})
+    h.store.updateThreadLink('thread-1', { last_in_at: T0 })
+    h.t3.setProjection('thread-1', questionProjection())
+    h.t3.emit(updated(sampleThread({ status: 'waiting', latestRunId: 'run-1', activityRunStartedAt: iso(T0), latestUserMessageAt: iso(T0 + 1000), pendingRuntimeRequest: { id: 'q-1', kind: 'user_input', createdAt: iso(T0) } })))
+    await h.watcher.idle()
+    h.notifier.tick()
+    const card = h.outbox().find(r => r.kind === 'card')
+    assert.ok(card, 'the question goes out')
+    assert.equal(card.not_before, null, 'at once, no grace delay')
+    const before = h.outbox().length
+    await h.clock.advance(MIN)
+    h.here()
+    await finishRun()
+    h.notifier.tick()
+    assert.ok(h.outbox().length > before, 'the answer goes out too')
+    assert.match(JSON.stringify(h.outbox().slice(before)), /Unterseiten/)
+  })
+
+  it('once the user writes in the thread at the PC again, it stays quiet there while the user is at the PC', async () => {
+    h.here()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    h.store.ensureThreadLink('thread-1', {})
+    h.store.updateThreadLink('thread-1', { last_in_at: T0 })
+    const atPc = iso(T0 + 2 * MIN)
+    h.t3.setProjection('thread-1', questionProjection())
+    h.t3.emit(updated(sampleThread({ status: 'waiting', latestRunId: 'run-1', activityRunStartedAt: iso(T0), latestUserMessageAt: atPc, pendingRuntimeRequest: { id: 'q-1', kind: 'user_input', createdAt: iso(T0) } })))
+    await h.watcher.idle()
+    h.notifier.tick()
+    assert.equal(h.store.requestByT3('runtime', 'thread-1', 'q-1').state, 'created', 'held')
+    h.t3.setProjection('thread-1', { messages: [{ role: 'assistant', runId: 'run-1', text: 'fertig' }] })
+    h.t3.emit(updated(sampleThread({ status: 'completed', latestRunId: 'run-1', latestUserMessageAt: atPc, latestRunCompletedAt: iso(h.clock.now()) })))
+    await h.watcher.idle()
+    await settle()
+    h.notifier.tick()
+    assert.deepEqual(h.outbox(), [], 'nothing reaches the phone')
   })
 
   it('going away sends held cards at once and one silent "Du bist weg" line', async () => {

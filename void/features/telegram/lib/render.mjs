@@ -1226,14 +1226,14 @@ export function receiptDecision(o) {
 
 /**
  * After the wait, edited into: "↪ an #K7 ✓ zugestellt". A queued message can be taken back (↩ Zurückholen, 2 min);
- * once the agent read it (steered or started) only "Bitte ignorieren" can follow (plan K7).
+ * once the agent read it (steered or started) only "✋ Doch nicht" (the agent is asked to ignore it) can follow (plan K7).
  * A decided approval reads "Erlaubt für #Q4" / "Abgelehnt für #Q4".
  * @param {{ lang?: string, cardId?: string, thread: ThreadRef, mode?: 'sent'|'queued'|'steered'|'started',
  *   decision?: 'accept'|'decline', recallable?: boolean }} o
  */
 export function receiptDelivered(o) {
   const lang = resolveLang(o.lang)
-  const who = threadLabel(o.thread, { titleMax: 0 })
+  const who = threadLabel(o.thread, { titleMax: 30 })
   if (o.decision === 'accept' || o.decision === 'decline') {
     return assemble({ head: [`🔐 ${ht(lang, `rc.decided.${o.decision}`, { who })}`] })
   }
@@ -1246,7 +1246,7 @@ export function receiptDelivered(o) {
 
 /** A certain route (reply, tag, topic) only gets "→ #K7" (plan 4.3). */
 export function receiptSure({ thread } = {}) {
-  return assemble({ head: [`→ ${escapeHtml(threadLabel(thread, { titleMax: 0 }))}`] })
+  return assemble({ head: [`→ ${escapeHtml(threadLabel(thread, { titleMax: 30 }))}`] })
 }
 
 /**
@@ -1256,7 +1256,7 @@ export function receiptSure({ thread } = {}) {
 export function receiptFinal(o) {
   const lang = resolveLang(o.lang)
   const state = ['discarded', 'recalled', 'undone', 'ignoreSent', 'failed'].includes(o.state) ? o.state : 'discarded'
-  const who = threadLabel(o.thread ?? {}, { titleMax: 0 })
+  const who = threadLabel(o.thread ?? {}, { titleMax: 30 })
   const rows = state === 'failed' && o.cardId ? [[button(t(lang, 'b.retry'), encodeCallback(CB.receipt, o.cardId, 'retry'))]] : []
   const mark = state === 'failed' ? '⚠' : '↪'
   return assemble({ head: [`${mark} ${ht(lang, `rc.${state}`, { who })}`], rows })
@@ -1311,7 +1311,7 @@ export function picker(o) {
 export function closedElsewhereAsk(o) {
   const lang = resolveLang(o.lang)
   const reason = ['answeredPc', 'expired', 'cancelled', 'runEnded'].includes(o.reason) ? o.reason : 'answeredPc'
-  const tag = threadLabel(o.thread, { titleMax: 0 })
+  const tag = threadLabel(o.thread, { titleMax: 30 })
   const bits = []
   if (reason === 'answeredPc') {
     const a = Array.isArray(o.answer) ? o.answer.map(cleanLabel).join(', ') : cleanLabel(o.answer)

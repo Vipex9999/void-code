@@ -264,7 +264,7 @@ export function createCommands(deps) {
     const time = formatTime(parsed.until, { timeZone: zone() })
     if (threadId) {
       store.updateThreadLink(threadId, { muted_until: parsed.until })
-      say1(ctx, 'c.mutedThread', { who: threadLabel(refOf(threadId), { titleMax: 0 }), time }, '🔕')
+      say1(ctx, 'c.mutedThread', { who: threadLabel(refOf(threadId), { titleMax: 30 }), time }, '🔕')
     } else {
       store.kvSet(KV.muted, parsed.until)
       say1(ctx, 'c.muted', { time }, '🔕')

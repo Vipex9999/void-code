@@ -312,13 +312,21 @@ function storedDetail(r) {
  *   longRunMs?: number, involvedSlackMs?: number }} o
  * @returns {{ involved: boolean, reasons: ('telegram'|'card'|'followed'|'away_long')[] }}
  */
+/**
+ * Whether the thread's conversation runs over Telegram: its latest user message came from Telegram. Answers and
+ * questions of such a thread go to the phone whatever the PC's presence says (the user may be away without the PC
+ * being idle yet), until the user writes in the thread at the PC again.
+ */
+export function onTelegram({ link, info, involvedSlackMs = DEFAULT_NOTIFIER_TIMING.involvedSlackMs }) {
+  const lastIn = Number(link?.last_in_at)
+  if (link?.last_in_at == null || !Number.isFinite(lastIn)) return false
+  const userAt = info?.latestUserMessageAt
+  return userAt == null || lastIn >= userAt - involvedSlackMs
+}
+
 export function involvement({ link, info, runId, durationMs, away, longRunMs = DEFAULT_NOTIFIER_TIMING.longRunMs, involvedSlackMs = DEFAULT_NOTIFIER_TIMING.involvedSlackMs }) {
   const reasons = []
-  const lastIn = Number(link?.last_in_at)
-  if (link?.last_in_at != null && Number.isFinite(lastIn)) {
-    const userAt = info?.latestUserMessageAt
-    if (userAt == null || lastIn >= userAt - involvedSlackMs) reasons.push('telegram')
-  }
+  if (onTelegram({ link, info, involvedSlackMs })) reasons.push('telegram')
   if (link?.involved_run_id && runId && String(link.involved_run_id) === String(runId)) reasons.push('card')
   if (link?.follow === true) reasons.push('followed')
   if (away && Number.isFinite(durationMs) && durationMs >= longRunMs) reasons.push('away_long')
@@ -539,7 +547,9 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     if (s.mode === 'followed' && !link.follow) return 'not_followed'
     const p = presence(at)
     let notBefore = null
-    if (p !== 'away') {
+    // A thread the user talks to over Telegram asks over Telegram at once, at the PC or not.
+    const viaTelegram = onTelegram({ link, info: watcher?.thread?.(r.thread_id) ?? null, involvedSlackMs: T.involvedSlackMs })
+    if (p !== 'away' && !viaTelegram) {
       if (s.mode === 'away') return 'held' // flushed when the user leaves (onAway)
       notBefore = at + T.graceMs
     }
@@ -682,9 +692,10 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     const o = owner()
     if (!o) return skip('no_owner')
     const p = presence(at)
-    // Unknown presence (start-up) counts as away here: a missed finish is worse than an extra one.
-    const away = p !== 'here'
     const before = store.getThreadLink(threadId)
+    // Unknown presence (start-up) counts as away here: a missed finish is worse than an extra one. A thread the user
+    // talks to over Telegram answers there too, even while the PC still counts the user as here.
+    const away = p !== 'here' || onTelegram({ link: before, info, involvedSlackMs: T.involvedSlackMs })
     const inv = involvement({ link: before, info, runId: e.runId, durationMs: e.durationMs, away, longRunMs: T.longRunMs, involvedSlackMs: T.involvedSlackMs })
     if (s.mode === 'away' && !away) return skip('present')
     if (s.mode === 'followed' && before?.follow !== true) return skip('not_followed')

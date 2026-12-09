@@ -608,12 +608,12 @@ test('receipts are silent, offer undo for 5 s, and say where the text went', () 
   assert.equal(decision.text, '🔐 Erlauben für #Q4 Migration v3 · in 5 s')
   assert.deepEqual(choicesOf(decision), ['undo'])
 
-  assert.equal(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'sent' }).text, '↪ an #K7 ✓ zugestellt')
+  assert.equal(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'sent' }).text, '↪ an #K7 Login-Refactor ✓ zugestellt')
   assert.deepEqual(choicesOf(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'queued' })), ['recall'])
   assert.deepEqual(choicesOf(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'steered' })), ['ignore'])
   assert.deepEqual(choicesOf(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'queued', recallable: false })), [])
-  assert.equal(r.receiptDelivered({ thread: Q4, decision: 'decline' }).text, '🔐 Abgelehnt für #Q4')
-  assert.equal(r.receiptSure({ thread: K7 }).text, '→ #K7')
+  assert.equal(r.receiptDelivered({ thread: Q4, decision: 'decline' }).text, '🔐 Abgelehnt für #Q4 Migration v3')
+  assert.equal(r.receiptSure({ thread: K7 }).text, '→ #K7 Login-Refactor')
   assert.equal(r.receiptFinal({ state: 'undone' }).text, '↪ Rückgängig gemacht – nichts gesendet.')
   assert.deepEqual(choicesOf(r.receiptFinal({ state: 'failed', thread: K7, cardId: 'h' })), ['retry'])
   for (const m of [pending, decision]) assertMessage(m, 'receipt')
@@ -634,10 +634,10 @@ test('picker: held text quoted, at most six threads, indexes as choices, discard
 
 test('closed-elsewhere ask never sends by itself', () => {
   const msg = r.closedElsewhereAsk({ cardId: 'ask1', thread: K7, reason: 'answeredPc', answer: 'Nur inaktive', at: Date.UTC(2026, 11, 8, 13, 31), timeZone: TZ })
-  assert.equal(msg.text, '#K7: schon am PC beantwortet („Nur inaktive“, 14:31).\nTrotzdem als neue Nachricht an #K7 senden?')
+  assert.equal(msg.text, '#K7 Login-Refactor: schon am PC beantwortet („Nur inaktive“, 14:31).\nTrotzdem als neue Nachricht an #K7 Login-Refactor senden?')
   assert.deepEqual(choicesOf(msg), ['send', 'discard'])
-  assert.equal(r.closedElsewhereAsk({ cardId: 'a', thread: K7, reason: 'expired' }).text.split('\n')[0], '#K7: Die Frage ist abgelaufen.')
-  assert.equal(r.closedElsewhereAsk({ lang: 'en', cardId: 'a', thread: K7, reason: 'runEnded' }).text.split('\n')[0], '#K7: The run has already ended.')
+  assert.equal(r.closedElsewhereAsk({ cardId: 'a', thread: K7, reason: 'expired' }).text.split('\n')[0], '#K7 Login-Refactor: Die Frage ist abgelaufen.')
+  assert.equal(r.closedElsewhereAsk({ lang: 'en', cardId: 'a', thread: K7, reason: 'runEnded' }).text.split('\n')[0], '#K7 Login-Refactor: The run has already ended.')
 })
 
 test('ForceReply prompt has no buttons and a placeholder within 64 characters', () => {

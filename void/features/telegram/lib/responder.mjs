@@ -1162,7 +1162,7 @@ export function createResponder(deps) {
       const run = (projection?.runs ?? []).findLast(x => LIVE_RUN.has(x?.status))
       if (run) r = await dispatch(t3commands.interruptRun({ commandId: `${base}:interrupt`, threadId, runId: String(run.id), reason: 'Stopped from Telegram' }))
     }
-    const who = threadLabel(refOf(threadId), { titleMax: 0 })
+    const who = threadLabel(refOf(threadId), { titleMax: 30 })
     if (!r.ok) {
       toast(ctx, rt(lang(), 'toast.offline'))
       if (!ctx.callbackId) sendMsg(ctx.chatId, receiptFinal({ lang: lang(), state: 'failed', thread: refOf(threadId) }), { replyTo: ctx.messageId })
@@ -1609,7 +1609,7 @@ export function createResponder(deps) {
       firstMessageId: ctx.messageId ?? dataOf(replaceOf).firstMessageId ?? null, updateIds: ctx.updateId != null ? [ctx.updateId] : [], msgField: 'picker_mid',
     })
     const thread = refOf(threadId)
-    const who = threadLabel(thread, { titleMax: 0 })
+    const who = threadLabel(thread, { titleMax: 30 })
     const cb = choice => encodeCallback(CB.closed, String(p.id), choice)
     const btn = (label, choice, style) => ({ text: label, callback_data: cb(choice), ...(style ? { style } : {}) })
     let msg
@@ -1708,7 +1708,7 @@ export function createResponder(deps) {
     const won = store.transitionPendingInput(Number(row.id), 'active', 'committed', { target_thread: cand.threadId })
     if (!won) { toast(ctx); return { action: 'stale' } }
     const result = await stopThread(cand.threadId, ctx, cid('s', row.id))
-    if (result.action === 'stopped') receiptFor({ ...won, receipt_mid: won.picker_mid }, notice({ lang: lang(), key: 'c.stopSent', params: { who: threadLabel(refOf(cand.threadId), { titleMax: 0 }) } }), { field: 'picker_mid' })
+    if (result.action === 'stopped') receiptFor({ ...won, receipt_mid: won.picker_mid }, notice({ lang: lang(), key: 'c.stopSent', params: { who: threadLabel(refOf(cand.threadId), { titleMax: 30 }) } }), { field: 'picker_mid' })
     return result
   }
 
