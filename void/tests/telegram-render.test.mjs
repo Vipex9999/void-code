@@ -1,0 +1,769 @@
+// Telegram bot texts (lib/texts.mjs) and message rendering (lib/render.mjs): escaping, splitting, callback data and
+// every card the bot sends. Pure functions, no network.
+//   node --test void/tests/telegram-render.test.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import * as texts from '../features/telegram/lib/texts.mjs'
+import * as r from '../features/telegram/lib/render.mjs'
+
+const K7 = { provider: 'claudeAgent', project: 'Webshop', title: 'Login-Refactor', handle: 'K7' }
+const Q4 = { provider: 'codex', project: 'Backend', title: 'Migration v3', handle: 'Q4' }
+const TZ = 'Europe/Berlin'
+const AT_1433 = Date.UTC(2026, 11, 8, 13, 33) // 14:33 in Berlin
+
+// An independent check that Telegram would parse the HTML: only known tags, properly nested, no raw < or &.
+const TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 'ins', 's', 'strike', 'del', 'span', 'tg-spoiler', 'a', 'code', 'pre', 'blockquote', 'tg-emoji', 'tg-time'])
+function assertTelegramHtml(html, label = '') {
+  const stack = []
+  const re = /<(\/?)([a-z-]+)((?:\s+[a-z-]+(?:="[^"<>]*")?)*)\s*>|&(lt|gt|amp|quot|#\d+|#x[\da-f]+);|([<>&])/gi
+  for (const m of html.matchAll(re)) {
+    if (m[5]) assert.fail(`${label}: raw "${m[5]}" at ${m.index}: ${html.slice(Math.max(0, m.index - 30), m.index + 30)}`)
+    if (!m[2]) continue
+    const name = m[2].toLowerCase()
+    assert.ok(TAGS.has(name), `${label}: unsupported tag <${name}>`)
+    if (m[1]) assert.equal(stack.pop(), name, `${label}: </${name}> closes the wrong tag`)
+    else stack.push(name)
+  }
+  assert.deepEqual(stack, [], `${label}: unclosed tags`)
+}
+const visible = html => r.htmlToText(html)
+const buttonsOf = msg => (msg.reply_markup?.inline_keyboard ?? []).flat()
+const choicesOf = msg => buttonsOf(msg).map(b => r.decodeCallback(b.callback_data)?.choice)
+function assertMessage(msg, label) {
+  assert.equal(msg.parse_mode, 'HTML', label)
+  assert.equal(typeof msg.disable_notification, 'boolean', label)
+  assert.ok(msg.text.length >= 1 && msg.text.length <= r.TEXT_LIMIT, `${label}: length ${msg.text.length}`)
+  assertTelegramHtml(msg.text, label)
+  for (const b of buttonsOf(msg)) {
+    assert.ok(r.decodeCallback(b.callback_data), `${label}: callback ${b.callback_data}`)
+    assert.ok(Buffer.byteLength(b.callback_data) <= 64)
+    if (b.style) assert.ok(['success', 'danger', 'primary'].includes(b.style))
+  }
+}
+
+// ---- texts ----------------------------------------------------------------------------------------------------
+
+test('texts: German and English have the same keys and the same placeholders, and no markup', () => {
+  const de = texts.TEXTS.de
+  const en = texts.TEXTS.en
+  assert.deepEqual(Object.keys(de).sort(), Object.keys(en).sort())
+  for (const key of Object.keys(de)) {
+    assert.deepEqual(texts.placeholders(de[key]), texts.placeholders(en[key]), key)
+    for (const value of [de[key], en[key]]) {
+      assert.ok(value.trim().length > 0, `${key} is empty`)
+      // render.mjs escapes every text; markup in a text would show up as literal <b>.
+      assert.doesNotMatch(value, /[<>&]/, `${key} holds markup characters`)
+    }
+  }
+  for (const key of Object.keys(de).filter(k => k.endsWith('_one'))) assert.ok(Object.hasOwn(de, key.replace(/_one$/, '_other')), key)
+})
+
+test('texts: button labels stay at 18 characters, so phones do not cut them', () => {
+  for (const lang of texts.LANGS) {
+    for (const [key, value] of Object.entries(texts.TEXTS[lang]).filter(([k]) => k.startsWith('b.'))) {
+      assert.ok([...value].length <= 18, `${lang} ${key}: "${value}" has ${[...value].length}`)
+    }
+  }
+})
+
+test('texts: language resolution, plurals, quotes and missing values', () => {
+  assert.equal(texts.resolveLang('de-DE'), 'de')
+  assert.equal(texts.resolveLang('en_US'), 'en')
+  assert.equal(texts.resolveLang('EN'), 'en')
+  assert.equal(texts.resolveLang('fr'), 'de')
+  assert.equal(texts.resolveLang(undefined), 'de')
+  assert.equal(texts.resolveLang('english'), 'de', 'only real language codes count')
+  assert.equal(texts.tn('de', 'd.batch', 1), '1 Thread fertig')
+  assert.equal(texts.tn('de', 'd.batch', 3), '3 Threads fertig')
+  assert.equal(texts.tn('en', 'd.batch', 0), '0 threads done')
+  assert.equal(texts.quote('de', 'x'), '„x“')
+  assert.equal(texts.quote('en', 'x'), '“x”')
+  assert.equal(texts.t('de', 'rc.failed', {}), 'Konnte nicht an  zustellen.', 'a missing value is a gap, not a crash')
+  assert.throws(() => texts.t('de', 'no.such.key'), /unknown key/)
+  assert.throws(() => texts.t('de', 'toString'), /unknown key/, 'prototype names are not texts')
+})
+
+test('commands: both alias sets work in either language, /neu is not a Phase 1 command', () => {
+  for (const [word, id] of [['/threads', 'threads'], ['/status', 'status'], ['/stopp', 'stop'], ['/stop', 'stop'], ['/stumm', 'mute'], ['/mute', 'mute'],
+    ['/sperren', 'lock'], ['/lock', 'lock'], ['/hilfe', 'help'], ['/help', 'help'], ['/start', 'start'], ['/Stopp@void_k7_bot', 'stop'], ['/stumm 1h', 'mute'], ['mute', 'mute']]) {
+    assert.equal(texts.commandId(word), id, word)
+  }
+  for (const word of ['/neu', '/new', '/fokus', '/', '', '/stop@', '/stop!', 'hallo', null]) assert.equal(texts.commandId(word), null, String(word))
+  assert.equal(texts.commandName('stop', 'de'), 'stopp')
+  assert.equal(texts.commandName('stop', 'en'), 'stop')
+  for (const lang of texts.LANGS) {
+    const menu = texts.commandMenu(lang)
+    assert.deepEqual(menu.map(c => texts.commandId(c.command)), ['threads', 'status', 'stop', 'mute', 'lock', 'help'])
+    for (const c of menu) {
+      assert.match(c.command, /^[a-z0-9_]{1,32}$/)
+      assert.ok(c.description.length >= 1 && c.description.length <= 256)
+    }
+  }
+  assert.equal(texts.commandMenu('de')[2].command, 'stopp')
+  assert.equal(texts.commandMenu('en')[2].command, 'stop')
+})
+
+test('bot profile texts fit Telegram\'s limits', () => {
+  for (const lang of texts.LANGS) {
+    assert.ok(texts.t(lang, 'bot.description').length <= 512)
+    assert.ok(texts.t(lang, 'bot.shortActive', { pc: 'X'.repeat(40) }).length <= 120)
+    assert.ok(texts.t(lang, 'bot.shortInactive', { time: '14:32' }).length <= 120)
+  }
+})
+
+// ---- escaping and text hygiene ----------------------------------------------------------------------------------
+
+test('escapeHtml: the four characters, control characters, lone surrogates, non-strings', () => {
+  assert.equal(r.escapeHtml('<b>"Tom" & Jerry</b>'), '&lt;b&gt;&quot;Tom&quot; &amp; Jerry&lt;/b&gt;')
+  assert.equal(r.escapeHtml('a\u0000b\u0007c\td\r\ne\rf\u007f'), 'abc\td\ne\nf')
+  assert.equal(r.escapeHtml('x\uD800y'), 'x\uFFFDy', 'a lone surrogate would make the request body invalid UTF-8')
+  assert.equal(r.escapeHtml('😀'), '😀')
+  assert.equal(r.escapeHtml(null), '')
+  assert.equal(r.escapeHtml(undefined), '')
+  assert.equal(r.escapeHtml(42), '42')
+  assert.equal(r.escapeHtml('&amp;'), '&amp;amp;', 'never treats input as already escaped')
+})
+
+test('hidden characters are found and revealed; labels drop direction overrides', () => {
+  assert.ok(r.hasHiddenChars('rm -rf /\u202Etxt.exe'))
+  assert.ok(r.hasHiddenChars('ls\u200B'))
+  assert.ok(!r.hasHiddenChars('ls -la | grep "ä"'))
+  assert.equal(r.revealHiddenChars('a\u202Eb'), 'a⟦U+202E⟧b')
+  assert.equal(r.cleanLabel('  Max\u202E  Muster\n'), 'Max Muster')
+})
+
+test('truncate, clip and excerpt cut between graphemes and words', () => {
+  assert.equal(r.truncate('Login-Refactor', 40), 'Login-Refactor')
+  assert.equal(r.truncate('abcdefghij', 5), 'abcd…')
+  assert.equal(r.truncate('👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧', 2), '👨‍👩‍👧…', 'a family emoji is one character')
+  assert.equal(r.truncate('abc', 0), '')
+  const ex = r.excerpt('Die Suche indexiert jetzt auch Unterseiten und alle Tests sind grün', 30)
+  assert.ok(ex.length <= 30 && ex.endsWith('…') && !ex.includes('Unterseit…'), ex)
+  assert.equal(r.excerpt('kurz', 30), 'kurz')
+  const c = r.escapeClip('a&b'.repeat(100), 20)
+  assert.ok(c.clipped && c.html.length <= 20 && !/&[a-z]*…$/.test(c.html), c.html)
+})
+
+// ---- callback data ----------------------------------------------------------------------------------------------
+
+test('callback_data: round trip, 64-byte limit, strict decoding', () => {
+  const data = r.encodeCallback('q', 'req_01HZX9', '0:o2')
+  assert.equal(data, 'v1|q|req_01HZX9|0:o2')
+  assert.deepEqual(r.decodeCallback(data), { kind: 'q', cardId: 'req_01HZX9', choice: '0:o2' })
+  const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e'
+  assert.ok(r.encodeCallback('a', uuid, 'decline').length <= 64)
+  assert.throws(() => r.encodeCallback('a', 'x'.repeat(60), 'accept'), RangeError)
+  assert.throws(() => r.encodeCallback('a', 'id|x', 'accept'), TypeError)
+  assert.throws(() => r.encodeCallback('a', 'id', ''), TypeError)
+  assert.throws(() => r.encodeCallback('a', 'ünï', 'accept'), TypeError)
+  assert.throws(() => r.encodeCallback('QQ', 'id', 'x'), TypeError)
+  assert.deepEqual(r.decodeCallback('v1|pair|n0nce|yes'), { kind: 'pair', cardId: 'n0nce', choice: 'yes' }, 'longer kinds of other modules')
+  for (const bad of ['v2|q|id|x', 'v1|toolongkind|id|x','v1|q|id', 'v1|q|id|x|y', 'v1||id|x', 'v1|q||x', 'v1|q|id|', `v1|q|${'x'.repeat(60)}|x`, 'v1|q|ïd|x', 'v1|q|i d|x', 42, null, '', {}]) {
+    assert.equal(r.decodeCallback(bad), null, String(bad))
+  }
+})
+
+test('question choices carry the step, so a late tap on an older step is recognisable', () => {
+  assert.deepEqual(r.parseQuestionChoice('0:o2'), { step: 0, action: 'option', n: 2 })
+  assert.deepEqual(r.parseQuestionChoice('1:t3'), { step: 1, action: 'toggle', n: 3 })
+  assert.deepEqual(r.parseQuestionChoice('2:next'), { step: 2, action: 'next', n: null })
+  assert.deepEqual(r.parseQuestionChoice('0:own'), { step: 0, action: 'own', n: null })
+  assert.deepEqual(r.parseQuestionChoice('1:pc'), { step: 1, action: 'pc', n: null })
+  assert.deepEqual(r.parseQuestionChoice('2'), { step: null, action: 'option', n: 2 }, 'a bare number is an option without step')
+  for (const bad of ['0:12', '0:onext', 'x:o1', 'o1', '0:o', '1234', '', null]) assert.equal(r.parseQuestionChoice(bad), null, String(bad))
+})
+
+// ---- splitting --------------------------------------------------------------------------------------------------
+
+test('splitHtml: parts fit, stay valid, keep every visible character, and continue open tags', () => {
+  const para = 'Ein Absatz mit <b>fett</b> &amp; Text. '.repeat(20)
+  const html = `${para}\n\n<pre><code class="language-js">${'const x = 1 &lt; 2\n'.repeat(400)}</code></pre>\n\n<blockquote expandable>${'Zitat '.repeat(500)}</blockquote>`
+  for (const limit of [200, 1000, 4096]) {
+    const parts = r.splitHtml(html, limit)
+    assert.ok(parts.length > 1)
+    for (const p of parts) {
+      assert.ok(p.length <= limit, `part ${p.length} > ${limit}`)
+      assertTelegramHtml(p, `limit ${limit}`)
+    }
+    assert.equal(parts.map(visible).join(''), visible(html), 'no character lost or added')
+  }
+  const parts = r.splitHtml(html, 1000)
+  const codeParts = parts.filter(p => p.includes('const x'))
+  assert.ok(codeParts.length > 1)
+  for (const p of codeParts) assert.match(p, /<pre><code class="language-js">[\s\S]*<\/code><\/pre>/, 'the code block continues with its language')
+  assert.ok(parts.filter(p => p.includes('Zitat')).every(p => p.includes('<blockquote expandable>')))
+})
+
+test('splitHtml: prefers paragraph ends, never splits surrogate pairs or entities', () => {
+  const html = `${'a'.repeat(700)}\n\n${'b'.repeat(700)}\n${'c'.repeat(700)}`
+  const parts = r.splitHtml(html, 1000)
+  assert.equal(parts[0], `${'a'.repeat(700)}\n\n`)
+  const emoji = '😀&amp;'.repeat(500)
+  for (const p of r.splitHtml(emoji, 101)) {
+    assert.ok(p.length <= 101)
+    assert.equal(p, p.toWellFormed(), 'no lone surrogate')
+    assert.match(p, /^(😀|&amp;)+$/)
+  }
+})
+
+test('splitHtml: short input, empty input, pathological tags', () => {
+  assert.deepEqual(r.splitHtml('kurz'), ['kurz'])
+  assert.deepEqual(r.splitHtml(''), [])
+  const hugeLink = `<a href="https://example.com/${'x'.repeat(300)}">Link</a> ${'y'.repeat(300)}`
+  const parts = r.splitHtml(hugeLink, 100)
+  for (const p of parts) { assert.ok(p.length <= 100); assertTelegramHtml(p) }
+  assert.equal(parts.map(visible).join(''), visible(hugeLink), 'the text stays even when the tag cannot')
+  assert.throws(() => r.splitHtml('x'.repeat(50), 4), RangeError)
+  const fitted = r.fitHtml(`<b>${'x'.repeat(100)}</b>`, 50)
+  assert.ok(fitted.length <= 50 && fitted.endsWith('…'))
+  assertTelegramHtml(fitted)
+})
+
+test('layoutLong: one message, up to four parts, or a .md document with a short summary', () => {
+  const head = '🟠 <b>Claude</b> · Webshop › Login-Refactor\n📄 Ganze Antwort'
+  const markup = { inline_keyboard: [[{ text: 'x', callback_data: 'v1|f|K7|reply' }]] }
+  const one = r.layoutLong({ head, body: 'kurz', foot: '#K7', reply_markup: markup, loud: true })
+  assert.equal(one.length, 1)
+  assert.equal(one[0].params.text, `${head}\nkurz\n#K7`)
+  assert.equal(one[0].params.disable_notification, false)
+
+  const body = Array.from({ length: 9 }, (_, k) => `Absatz ${k} ${'wort '.repeat(250)}`).join('\n\n')
+  const parts = r.layoutLong({ head, body, foot: '#K7', reply_markup: markup, loud: true })
+  assert.ok(parts.length >= 2 && parts.length <= 4, String(parts.length))
+  parts.forEach((p, k) => {
+    assert.equal(p.method, 'sendMessage')
+    assert.ok(p.params.text.length <= 4096)
+    assertTelegramHtml(p.params.text)
+    assert.ok(p.params.text.endsWith(`(${k + 1}/${parts.length})\n#K7`), 'marker and footer on every part')
+    assert.equal(p.params.text.startsWith(head), k === 0, 'head only on the first part')
+    assert.equal(Boolean(p.params.reply_markup), k === parts.length - 1, 'buttons on the last part')
+    assert.equal(p.params.disable_notification, k !== 0, 'only the first part may ring')
+  })
+
+  const md = `# Bericht\n\n${'Sehr **langer** Text & mehr. '.repeat(1200)}`
+  const doc = r.layoutLong({ head, body: r.markdownToHtml(md), foot: '#K7', fullText: md, filename: 'antwort-K7.md' })
+  assert.equal(doc.length, 1)
+  assert.equal(doc[0].method, 'sendDocument')
+  assert.equal(doc[0].file.data, md, 'the document holds the original text')
+  assert.equal(doc[0].file.filename, 'antwort-K7.md')
+  assert.match(doc[0].file.contentType, /^text\/markdown/)
+  const caption = doc[0].params.caption
+  assert.ok(caption.length <= r.CAPTION_LIMIT)
+  assertTelegramHtml(caption)
+  assert.ok(caption.startsWith(head) && caption.endsWith('#K7'))
+  const summary = visible(caption.slice(head.length + 1).split('\n')[0])
+  assert.ok(summary.length <= 600 && summary.startsWith('Bericht'), summary)
+  assert.ok(!summary.includes('**'), 'summary without Markdown')
+})
+
+test('safeFilename keeps names harmless', () => {
+  assert.equal(r.safeFilename('antwort-K7.md'), 'antwort-K7.md')
+  assert.equal(r.safeFilename('../../etc/passwd'), 'etc-passwd.md')
+  assert.equal(r.safeFilename(''), 'antwort.md')
+  assert.equal(r.safeFilename('freigabe.txt'), 'freigabe.txt')
+})
+
+// ---- Markdown ---------------------------------------------------------------------------------------------------
+
+test('markdownToHtml: code, emphasis, safe links, quotes; everything else escaped', () => {
+  const out = r.markdownToHtml('# Titel\n\nText mit **fett**, *kursiv*, `a<b>` und [Doku](https://x.dev/a?b=1&c=2).\n\n```js\nif (a < b && c) {}\n```\n> zitiert **hier**\n- Punkt\nsnake_case_name bleibt')
+  assert.equal(out, [
+    '<b>Titel</b>',
+    '',
+    'Text mit <b>fett</b>, <i>kursiv</i>, <code>a&lt;b&gt;</code> und <a href="https://x.dev/a?b=1&amp;c=2">Doku</a>.',
+    '',
+    '<pre><code class="language-js">if (a &lt; b &amp;&amp; c) {}</code></pre>',
+    '<blockquote>zitiert hier</blockquote>',
+    '• Punkt',
+    'snake_case_name bleibt',
+  ].join('\n'))
+  assertTelegramHtml(out)
+  assert.equal(r.markdownToHtml('[x](javascript:alert(1))'), '[x](javascript:alert(1))', 'only http(s) links')
+  assert.equal(r.markdownToHtml('<script>'), '&lt;script&gt;')
+  const crossing = r.markdownToHtml('**a *b** c*')
+  assertTelegramHtml(crossing, 'crossing markers fall back to text')
+  assert.equal(visible(crossing), '**a *b** c*')
+  assert.equal(r.markdownToHtml('```\nnot closed <'), '<pre>not closed &lt;</pre>')
+  assert.equal(r.markdownToHtml('**fett `code` fett**'), '**fett <code>code</code> fett**', 'never code inside bold')
+})
+
+test('stripMarkdown gives plain text for summaries', () => {
+  assert.equal(r.stripMarkdown('## Ergebnis\n**Alle** Tests `grün`, siehe [Log](https://x).\n```\ncode\n```\n- a'), 'Ergebnis\nAlle Tests grün, siehe Log.\ncode\n• a')
+  assert.equal(r.countPlanSteps('1. a\n2. b\n   1. sub\n3. c'), 3)
+  assert.equal(r.countPlanSteps('- a\n- b'), 2)
+  assert.equal(r.countPlanSteps('Kein Plan'), 0)
+  assert.equal(r.countPlanSteps('```\n1. code\n```\n1. a'), 1)
+})
+
+test('Markdown that would make the emphasis patterns slow renders fast and keeps its text', () => {
+  // Unmatched markers on one long line make lazy patterns quadratic; an agent can print such output.
+  const oneLine = '**a '.repeat(20_000)
+  const manyLines = `${'**a '.repeat(400)}\n`.repeat(300)
+  const started = performance.now()
+  const html = r.markdownToHtml(oneLine)
+  r.stripMarkdown(manyLines)
+  const done = r.doneCard({ thread: K7, markdown: manyLines, detail: 'full' })
+  const sends = r.fullAnswer({ thread: K7, markdown: oneLine })
+  assert.ok(performance.now() - started < 1500, `took ${Math.round(performance.now() - started)} ms`)
+  assert.equal(visible(html), oneLine.trim())
+  assertMessage(done, 'long full done')
+  assert.ok(visible(done.text).split('\n')[2].length > 1000, 'the card still shows the start of the text')
+  assert.deepEqual(choicesOf(done), ['reply', 'full'])
+  assert.equal(sends[0].method, 'sendDocument')
+})
+
+// ---- identity and footer ----------------------------------------------------------------------------------------
+
+test('identity line, footer and thread labels', () => {
+  assert.equal(r.identityLine(K7), '🟠 <b>Claude</b> · Webshop › Login-Refactor')
+  assert.equal(r.identityLine(Q4), '🔵 <b>Codex</b> · Backend › Migration v3')
+  assert.equal(r.identityLine({ provider: 'opencode', title: 'API-Docs' }), '🟢 <b>OpenCode</b> · API-Docs')
+  assert.equal(r.identityLine({ provider: 'antigravity' }), '🟣 <b>Antigravity</b>')
+  assert.equal(r.identityLine({ provider: 'my-acp', agent: 'Hermes' }), '⚪ <b>Hermes</b>')
+  assert.equal(r.identityLine({ ...K7, model: 'Opus' }, 'topic'), '🟠 <b>Claude</b> · Opus')
+  assert.equal(r.identityLine({ provider: 'codex', project: '<img>', title: 'a\u202Eb & c' }), '🔵 <b>Codex</b> · &lt;img&gt; › ab &amp; c')
+  assert.equal(r.footerLine(K7), '#K7')
+  assert.equal(r.footerLine(K7, { view: 'topic' }), '', 'topic view: only on cards')
+  assert.equal(r.footerLine(K7, { view: 'topic', isCard: true }), '#K7')
+  assert.equal(r.footerLine({ handle: 'k7' }), '#K7')
+  assert.equal(r.footerLine({ handle: '<b>' }), '')
+  assert.equal(r.threadLabel(K7, { dot: true, project: true }), '🟠 #K7 Login-Refactor · Webshop')
+  assert.equal(r.threadLabel(K7, { titleMax: 0 }), '#K7')
+  assert.equal(r.threadLabel({ provider: 'codex' }), 'Codex')
+})
+
+test('times and durations', () => {
+  assert.equal(r.formatTime(AT_1433, { timeZone: TZ }), '14:33')
+  assert.equal(r.formatTime('2026-12-08T13:33:00Z', { timeZone: 'UTC' }), '13:33')
+  assert.equal(r.formatTime('nonsense'), '')
+  const now = Date.UTC(2026, 11, 8, 13, 0)
+  assert.equal(r.formatWhen(Date.UTC(2026, 11, 8, 15, 0), now, { timeZone: TZ }), '16:00')
+  assert.equal(r.formatWhen(Date.UTC(2026, 11, 9, 6, 0), now, { timeZone: TZ }), 'morgen 07:00')
+  assert.equal(r.formatWhen(Date.UTC(2026, 11, 9, 6, 0), now, { timeZone: TZ, lang: 'en' }), 'tomorrow 07:00')
+  assert.equal(r.formatWhen(Date.UTC(2026, 11, 11, 6, 0), now, { timeZone: TZ }), '11.12. 07:00')
+  assert.equal(r.formatDuration(20_000, 'de'), 'unter 1 min')
+  assert.equal(r.formatDuration(12 * 60_000, 'de'), '12 min')
+  assert.equal(r.formatDuration(65 * 60_000, 'de'), '1 h 5 min')
+  assert.equal(r.formatDuration(120 * 60_000, 'en'), '2 h')
+})
+
+// ---- question cards ---------------------------------------------------------------------------------------------
+
+const TOKENS_QUESTION = {
+  question: 'Sollen die alten Session-Tokens beim Deploy ungültig werden?',
+  options: [{ label: 'Ja, alle sofort (empfohlen)' }, { label: 'Nur inaktive, älter als 30 Tage' }, { label: 'Nein, beibehalten' }],
+}
+
+test('question card matches the mockup: options in the text, number buttons, own answer, rings', () => {
+  const msg = r.questionCard({ thread: K7, cardId: 'req1', questions: [TOKENS_QUESTION] })
+  assertMessage(msg, 'question')
+  assert.equal(msg.text, [
+    '🟠 <b>Claude</b> · Webshop › Login-Refactor',
+    '❓ Frage',
+    '',
+    'Sollen die alten Session-Tokens beim Deploy ungültig werden?',
+    '1 · Ja, alle sofort (empfohlen)',
+    '2 · Nur inaktive, älter als 30 Tage',
+    '3 · Nein, beibehalten',
+    'Du kannst auch einfach frei antworten.',
+    '',
+    '#K7',
+  ].join('\n'))
+  assert.equal(msg.disable_notification, false)
+  const rows = msg.reply_markup.inline_keyboard
+  assert.deepEqual(rows.map(row => row.map(b => b.text)), [['1', '2', '3'], ['✏️ Eigene Antwort']])
+  assert.equal(rows[0][0].style, 'primary', 'the recommended option stands out')
+  assert.equal(rows[0][1].style, undefined)
+  assert.deepEqual(r.decodeCallback(rows[0][1].callback_data), { kind: r.CB.question, cardId: 'req1', choice: '0:o2' })
+  assert.equal(r.decodeCallback(rows[1][0].callback_data).choice, '0:own')
+})
+
+test('multi-step, multi-select card: step header, toggles, earlier answers, back/next, rest on the PC', () => {
+  const questions = [TOKENS_QUESTION, { question: 'Welche Umgebungen sollen migriert werden?', multiSelect: true, minSelections: 2, options: [{ label: 'Staging' }, { label: 'Produktion' }, { label: 'Lokal' }] }, { question: 'Wann?' }]
+  const msg = r.questionCard({ thread: K7, cardId: 'req2', questions, step: 1, answers: ['Nur inaktive, älter als 30 Tage'], selected: [2] })
+  assertMessage(msg, 'step card')
+  assert.match(msg.text, /❓ Frage 2 von 3 · Mehrfachauswahl/)
+  assert.match(msg.text, /✓ Frage 1: „Nur inaktive, älter als 30 Tage“/)
+  assert.match(msg.text, /Wähle mindestens 2\./)
+  const labels = buttonsOf(msg).map(b => b.text)
+  assert.deepEqual(labels, ['☐ 1', '☑ 2', '☐ 3', '‹ Zurück', 'Weiter ›', '✏️ Eigene Antwort', 'Rest am PC'])
+  assert.deepEqual(choicesOf(msg), ['1:t1', '1:t2', '1:t3', '1:back', '1:next', '1:own', '1:pc'])
+  // The last step sends instead of going on; a free-text step has no option buttons.
+  const last = r.questionCard({ thread: K7, cardId: 'req2', questions, step: 2, answers: ['a', ['Staging', 'Lokal']] })
+  assert.match(last.text, /✓ Frage 2: „Staging, Lokal“/)
+  assert.match(last.text, /Antworte einfach mit Text\./)
+  assert.deepEqual(choicesOf(last), ['2:back', '2:own', '2:pc'])
+  const lastMulti = r.questionCard({ thread: K7, cardId: 'req2', questions: [questions[1]], step: 0 })
+  assert.equal(buttonsOf(lastMulti).find(b => b.style === 'primary').text, 'Senden')
+})
+
+test('question card: no own answer when not allowed, long and many options stay within limits', () => {
+  const strict = r.questionCard({ thread: K7, cardId: 'r', questions: [{ ...TOKENS_QUESTION, allowCustomAnswer: false }] })
+  assert.ok(!choicesOf(strict).includes('0:own'))
+  assert.doesNotMatch(strict.text, /frei antworten/)
+  const options = Array.from({ length: 30 }, (_, k) => ({ label: `Option ${k} <x> ${'lang '.repeat(40)}`, description: 'Beschreibung & mehr '.repeat(30) }))
+  const big = r.questionCard({ thread: K7, cardId: 'r', questions: [{ question: 'Frage? '.repeat(1000), options }] })
+  assertMessage(big, 'big question')
+  assert.ok(big.text.endsWith('#K7'), 'the footer is never cut away')
+  assert.equal(buttonsOf(big).filter(b => /^\d+$/.test(b.text)).length, 12)
+  assert.ok(visible(big.text).includes('+ 18 weitere Optionen'))
+})
+
+// ---- approval cards ---------------------------------------------------------------------------------------------
+
+test('approval card: command in <pre>, folder, reason; only allow once, deny and deny with note (F2)', () => {
+  const msg = r.approvalCard({
+    thread: Q4, cardId: 'req3', requestKind: 'command', command: 'npm run db:migrate -- --env=staging', cwd: 'D:\\work\\backend',
+    reason: 'Schema für v3 anwenden', supportsFeedback: true,
+    options: ['accept', 'acceptForSession', 'acceptAlways', 'decline', 'cancel'].map(decision => ({ decision, label: decision })),
+  })
+  assertMessage(msg, 'approval')
+  assert.equal(msg.text, [
+    '🔵 <b>Codex</b> · Backend › Migration v3',
+    '🔐 Freigabe nötig · Befehl ausführen',
+    '',
+    '<pre>npm run db:migrate -- --env=staging</pre>',
+    'Ordner  <code>D:\\work\\backend</code>',
+    'Grund   „Schema für v3 anwenden“',
+    'Ohne Antwort passiert nichts.',
+    '',
+    '#Q4',
+  ].join('\n'))
+  assert.equal(msg.disable_notification, false)
+  const buttons = buttonsOf(msg)
+  assert.deepEqual(buttons.map(b => b.text), ['✅ Einmal erlauben', '⛔ Ablehnen', '💬 Ablehnen + Notiz', '■ Stopp'])
+  assert.deepEqual(choicesOf(msg), ['accept', 'decline', 'note', 'stop'])
+  assert.equal(buttons[0].style, 'success')
+  assert.equal(buttons[1].style, 'danger')
+  assert.ok(!choicesOf(msg).some(c => /session|always/i.test(c)), 'never for the session, never always')
+})
+
+test('approval card: what the request does not allow is not offered', () => {
+  const noAccept = r.approvalCard({ thread: Q4, cardId: 'r', command: 'ls', options: [{ decision: 'decline' }] })
+  assert.deepEqual(choicesOf(noAccept), ['decline', 'stop'])
+  const cancelOnly = r.approvalCard({ thread: Q4, cardId: 'r', command: 'ls', options: [{ decision: 'accept' }, { decision: 'cancel' }], supportsFeedback: true })
+  assert.deepEqual(choicesOf(cancelOnly), ['accept', 'cancel', 'stop'], 'deny maps to cancel; a note needs decline')
+  const noFeedback = r.approvalCard({ thread: Q4, cardId: 'r', command: 'ls' })
+  assert.deepEqual(choicesOf(noFeedback), ['accept', 'decline', 'stop'], 'web defaults without options; no note without feedback support')
+  const noStop = r.approvalCard({ thread: Q4, cardId: 'r', command: 'ls', canStop: false })
+  assert.ok(!choicesOf(noStop).includes('stop'))
+})
+
+test('approval card: content that is not fully visible leaves only Ablehnen', () => {
+  const long = r.approvalCard({ thread: Q4, cardId: 'r', command: `echo ${'x'.repeat(5000)}`, supportsFeedback: true })
+  assertMessage(long, 'long command')
+  assert.deepEqual(choicesOf(long), ['decline', 'more', 'stop'])
+  assert.match(long.text, /Zu lang – am PC entscheiden oder 🔎 Mehr zeigen\./)
+  const manyLines = r.approvalCard({ thread: Q4, cardId: 'r', command: Array.from({ length: 60 }, (_, k) => `echo ${k}`).join('\n') })
+  assert.deepEqual(choicesOf(manyLines), ['decline', 'more', 'stop'])
+  const escapedLong = r.approvalCard({ thread: Q4, cardId: 'r', command: '&'.repeat(1000) })
+  assert.ok(!choicesOf(escapedLong).includes('accept'), 'the limit counts the escaped form')
+
+  const shown = r.approvalCard({ thread: Q4, cardId: 'r', command: `echo ${'x'.repeat(5000)}`, shownInFull: true })
+  assert.deepEqual(choicesOf(shown), ['accept', 'decline', 'stop'], 'after 🔎 Mehr zeigen the decision is possible')
+
+  const secret = r.approvalCard({ thread: Q4, cardId: 'r', command: 'curl -H "Authorization: ••••"', redacted: true, shownInFull: true, supportsFeedback: true })
+  assert.deepEqual(choicesOf(secret), ['decline', 'stop'])
+  assert.match(secret.text, /Enthält Geheimnisse – am PC entscheiden\./)
+
+  const trojan = r.approvalCard({ thread: Q4, cardId: 'r', command: 'cat notes\u202Etxt.sh', shownInFull: true })
+  assert.deepEqual(choicesOf(trojan), ['decline', 'stop'])
+  assert.match(trojan.text, /⟦U\+202E⟧/)
+  assert.match(trojan.text, /unsichtbare Zeichen/)
+
+  const files = Array.from({ length: 12 }, (_, k) => ({ path: `src/f${k}.ts`, added: k, removed: 1 }))
+  const fileChange = r.approvalCard({ thread: Q4, cardId: 'r', requestKind: 'file-change', files })
+  assert.match(fileChange.text, /🔐 Freigabe nötig · Dateien ändern/)
+  assert.match(fileChange.text, /<code>src\/f0\.ts<\/code> · \+0 −1/)
+  assert.match(fileChange.text, /\+ 4 weitere Dateien/)
+  assert.deepEqual(choicesOf(fileChange), ['decline', 'more', 'stop'])
+  const fewFiles = r.approvalCard({ thread: Q4, cardId: 'r', requestKind: 'file-change', files: files.slice(0, 3) })
+  assert.ok(choicesOf(fewFiles).includes('accept'))
+
+  const empty = r.approvalCard({ thread: Q4, cardId: 'r', requestKind: 'permission' })
+  assert.deepEqual(choicesOf(empty), ['decline', 'stop'], 'nothing to look at, nothing to allow')
+  assert.match(empty.text, /Details gibt es nur am PC/)
+})
+
+test('approval card: hint detail, repeat after a typed "ja", full-access warning, prompt as quote, English', () => {
+  const hint = r.approvalCard({ thread: Q4, cardId: 'r', command: 'secret stuff', detail: 'hint' })
+  assert.equal(hint.text, '🔐 Freigabe nötig in #Q4 – am PC entscheiden')
+  assert.deepEqual(choicesOf(hint), ['decline'])
+  const repeat = r.approvalCard({ thread: Q4, cardId: 'r', command: 'ls', repeat: true, fullAccess: true })
+  assert.match(repeat.text, /Freigaben gehen nur per Knopf\./)
+  assert.match(repeat.text, /⚠ Dieser Thread hat Vollzugriff\./)
+  const tool = r.approvalCard({ thread: Q4, cardId: 'r', requestKind: 'mcp-elicitation', appName: 'github', prompt: 'Darf ich <Issues> lesen?' })
+  assert.match(tool.text, /🔐 Freigabe nötig · Werkzeug fragt nach · github/)
+  assert.match(tool.text, /<blockquote>Darf ich &lt;Issues&gt; lesen\?<\/blockquote>/)
+  const en = r.approvalCard({ lang: 'en', thread: Q4, cardId: 'r', command: 'ls' })
+  assert.match(en.text, /🔐 Approval needed · Run a command/)
+  assert.deepEqual(buttonsOf(en).map(b => b.text), ['✅ Allow once', '⛔ Deny', '■ Stop'])
+})
+
+test('approvalDetails sends the whole command, as a .txt document when it is very long', () => {
+  const short = r.approvalDetails({ thread: Q4, command: 'echo hi', cwd: 'D:\\w' })
+  assert.equal(short.length, 1)
+  assert.match(short[0].params.text, /🔎 Ganzer Inhalt der Freigabe/)
+  assert.match(short[0].params.text, /<pre>echo hi<\/pre>/)
+  const huge = r.approvalDetails({ thread: Q4, command: 'x'.repeat(30_000) })
+  assert.equal(huge[0].method, 'sendDocument')
+  assert.equal(huge[0].file.filename, 'freigabe-Q4.txt')
+  assert.match(huge[0].file.contentType, /^text\/plain/)
+  assert.ok(huge[0].file.data.startsWith('xxx'))
+})
+
+// ---- plan, done, error, limit -----------------------------------------------------------------------------------
+
+test('plan card: step count, steps visible, the rest expandable, implement and revise', () => {
+  const md = `1. Index-Builder um Unterseiten erweitern\n2. Tests\n3. **Doku** anpassen\n4. Release\n5. Aufräumen\n\n${'Details zu allem. '.repeat(100)}`
+  const msg = r.planCard({ thread: { provider: 'gemini', project: 'Doku-Site', title: 'Suche reparieren', handle: 'M3' }, cardId: 'plan1', markdown: md })
+  assertMessage(msg, 'plan')
+  assert.match(msg.text, /📋 Plan bereit · 5 Schritte/)
+  assert.match(msg.text, /3\. Doku anpassen/)
+  assert.match(msg.text, /<blockquote expandable>Details zu allem\./)
+  assert.deepEqual(choicesOf(msg), ['accept', 'revise'])
+  assert.equal(buttonsOf(msg)[0].style, 'success')
+  const huge = r.planCard({ thread: K7, cardId: 'plan1', markdown: `1. a\n${'Text '.repeat(3000)}` })
+  assert.deepEqual(choicesOf(huge), ['accept', 'revise', 'full'])
+  assert.equal(r.planCard({ thread: K7, cardId: 'p', markdown: 'x', detail: 'hint' }).text, '📋 Plan bereit in #K7 – am PC ansehen')
+})
+
+test('done card: duration, files, summary of ~300 characters, full answer only when something was cut', () => {
+  const thread = { provider: 'gemini', project: 'Doku-Site', title: 'Suche reparieren', handle: 'M3' }
+  const msg = r.doneCard({ thread, durationMs: 12 * 60_000, files: 4, markdown: 'Die Suche indexiert jetzt auch **Unterseiten**; alle 38 Tests grün.' })
+  assertMessage(msg, 'done')
+  assert.equal(msg.text, '🟣 <b>Gemini</b> · Doku-Site › Suche reparieren\n✅ Fertig · 12 min · 4 Dateien\nDie Suche indexiert jetzt auch Unterseiten; alle 38 Tests grün.\n#M3')
+  assert.equal(msg.disable_notification, true, 'silent unless the notifier says otherwise')
+  assert.deepEqual(choicesOf(msg), ['reply'])
+  assert.equal(r.decodeCallback(buttonsOf(msg)[0].callback_data).cardId, 'M3')
+
+  const long = r.doneCard({ thread, markdown: 'Satz. '.repeat(200), loud: true, asksBack: true })
+  assert.match(long.text, /✅ Fertig · fragt nach/)
+  assert.ok(visible(long.text).split('\n')[2].length <= 300)
+  assert.deepEqual(choicesOf(long), ['reply', 'full'])
+  assert.equal(long.disable_notification, false)
+
+  const full = r.doneCard({ thread, detail: 'full', markdown: '**Fertig.** Siehe `out.txt`.' })
+  assert.match(full.text, /<b>Fertig\.<\/b> Siehe <code>out\.txt<\/code>\./)
+  const hint = r.doneCard({ thread, detail: 'hint', markdown: 'Geheimer Inhalt' })
+  assert.doesNotMatch(hint.text, /Geheimer/)
+  assert.deepEqual(choicesOf(hint), ['reply'], 'no full answer when content stays on the PC')
+})
+
+test('fullAnswer and doneBatch', () => {
+  const sends = r.fullAnswer({ thread: K7, markdown: '**Alles** gut' })
+  assert.equal(sends.length, 1)
+  assert.match(sends[0].params.text, /📄 Ganze Antwort\n<b>Alles<\/b> gut\n#K7$/)
+  const doc = r.fullAnswer({ thread: K7, markdown: 'lang '.repeat(5000) })
+  assert.equal(doc[0].method, 'sendDocument')
+  assert.equal(doc[0].file.filename, 'antwort-K7.md')
+  const batch = r.doneBatch({ items: [{ thread: K7, durationMs: 18 * 60_000 }, { thread: Q4, durationMs: 4 * 60_000 }] })
+  assertMessage(batch, 'batch')
+  assert.equal(batch.text, '✅ 2 Threads fertig\n#K7 Login-Refactor · 18 min\n#Q4 Migration v3 · 4 min')
+  assert.equal(batch.disable_notification, false)
+  assert.deepEqual(r.decodeCallback(buttonsOf(batch)[0].callback_data), { kind: 'o', cardId: 'ov', choice: 'show' })
+})
+
+test('error and limit cards', () => {
+  const err = r.errorCard({ thread: K7, errorClass: 'transport_error', message: 'socket hang up <eof>' })
+  assertMessage(err, 'error')
+  assert.match(err.text, /⚠ Fehler · Verbindung abgebrochen\n<blockquote>socket hang up &lt;eof&gt;<\/blockquote>/)
+  assert.equal(err.disable_notification, false)
+  assert.doesNotMatch(r.errorCard({ thread: K7, message: 'x', detail: 'hint' }).text, /blockquote/)
+  const limit = r.limitCard({ thread: K7, resetAt: Date.UTC(2026, 11, 8, 15, 0), now: Date.UTC(2026, 11, 8, 13, 0), timeZone: TZ, autoResume: true })
+  assert.equal(limit.text, '🟠 <b>Claude</b> · Webshop › Login-Refactor\n⏸ Limit erreicht · wieder frei ca. 16:00\nLäuft danach von selbst weiter.\n#K7')
+  assert.equal(r.limitCard({ lang: 'en', thread: K7 }).text.split('\n')[1], '⏸ Usage limit reached')
+})
+
+test('closed card is a silent edit with the outcome', () => {
+  const msg = r.closedCard({ thread: K7, state: 'answered', answer: 'Nur inaktive, älter als 30 Tage', via: 'telegram', at: AT_1433, timeZone: TZ })
+  assert.equal(msg.text, '🟠 <b>Claude</b> · Webshop › Login-Refactor\n✓ Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram · 14:33\n#K7')
+  assert.equal(msg.disable_notification, true)
+  assert.equal(msg.reply_markup, undefined, 'buttons are gone')
+  assert.match(r.closedCard({ thread: K7, state: 'answeredPc', at: AT_1433, timeZone: TZ }).text, /✓ Am PC beantwortet · 14:33/)
+  assert.match(r.closedCard({ thread: Q4, state: 'declined', answer: 'Bitte pnpm', via: 'telegram' }).text, /⛔ Abgelehnt: „Bitte pnpm“ · Telegram/)
+  assert.match(r.closedCard({ thread: K7, state: 'bogus' }).text, /✗ Abgebrochen/)
+})
+
+test('secret notice and reminder', () => {
+  assert.equal(r.secretNotice({ thread: K7 }).text, '🔑 #K7 Login-Refactor braucht ein Geheimnis – bitte in Void Code eingeben.')
+  assert.equal(r.reminderCard({ thread: Q4 }).text, '⏰ Noch offen: Freigabe in #Q4 Migration v3')
+  assert.equal(r.reminderCard({ thread: Q4 }).disable_notification, false)
+})
+
+// ---- receipts, picker, asks -------------------------------------------------------------------------------------
+
+test('receipts are silent, offer undo for 5 s, and say where the text went', () => {
+  const pending = r.receiptPending({ thread: K7, cardId: 'hold1', reason: 'only' })
+  assert.equal(pending.text, '↪ an 🟠 #K7 Login-Refactor · Webshop – einzige offene Frage · in 5 s')
+  assert.equal(pending.disable_notification, true)
+  assert.deepEqual(choicesOf(pending), ['other', 'discard'])
+  assert.equal(r.decodeCallback(buttonsOf(pending)[0].callback_data).kind, r.CB.receipt)
+  assert.equal(r.receiptPending({ lang: 'en', thread: K7, cardId: 'h', reason: 'nope' }).text, '↪ to 🟠 #K7 Login-Refactor · Webshop · in 5 s')
+
+  const decision = r.receiptDecision({ thread: Q4, cardId: 'hold2', decision: 'accept' })
+  assert.equal(decision.text, '🔐 Erlauben für #Q4 Migration v3 · in 5 s')
+  assert.deepEqual(choicesOf(decision), ['undo'])
+
+  assert.equal(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'sent' }).text, '↪ an #K7 ✓ zugestellt')
+  assert.deepEqual(choicesOf(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'queued' })), ['recall'])
+  assert.deepEqual(choicesOf(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'steered' })), ['ignore'])
+  assert.deepEqual(choicesOf(r.receiptDelivered({ thread: K7, cardId: 'h', mode: 'queued', recallable: false })), [])
+  assert.equal(r.receiptDelivered({ thread: Q4, decision: 'decline' }).text, '🔐 Abgelehnt für #Q4')
+  assert.equal(r.receiptSure({ thread: K7 }).text, '→ #K7')
+  assert.equal(r.receiptFinal({ state: 'undone' }).text, '↪ Rückgängig gemacht – nichts gesendet.')
+  assert.deepEqual(choicesOf(r.receiptFinal({ state: 'failed', thread: K7, cardId: 'h' })), ['retry'])
+  for (const m of [pending, decision]) assertMessage(m, 'receipt')
+})
+
+test('picker: held text quoted, at most six threads, indexes as choices, discard', () => {
+  const candidates = Array.from({ length: 8 }, (_, k) => ({ thread: { provider: k % 2 ? 'codex' : 'claudeAgent', title: `Thread ${k}`, project: 'P', handle: `A${k + 2}` }, badge: k === 0 ? 'question' : null }))
+  const msg = r.picker({ cardId: 'park1', excerpt: 'Nimm lieber Variante 2 und lass Admin-Sessions in Ruhe, das ist wichtig', candidates, more: true })
+  assertMessage(msg, 'picker')
+  assert.equal(msg.text, 'Für welchen Thread ist das?\n„Nimm lieber Variante 2 und lass Admin-Sessions in Ruhe, das…“')
+  assert.deepEqual(choicesOf(msg), ['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'more', 'discard'])
+  assert.equal(buttonsOf(msg)[0].text, '🟠 #A2 Thread 0 · P ❓')
+  assert.equal(msg.disable_notification, true)
+  const backlog = r.picker({ cardId: 'p', heading: 'backlog', backlog: 2, candidates: [], allowNew: true })
+  assert.match(backlog.text, /Während Void Code offline war, kamen 2 Nachrichten\./)
+  assert.deepEqual(choicesOf(backlog), ['new', 'discard'])
+})
+
+test('closed-elsewhere ask never sends by itself', () => {
+  const msg = r.closedElsewhereAsk({ cardId: 'ask1', thread: K7, reason: 'answeredPc', answer: 'Nur inaktive', at: Date.UTC(2026, 11, 8, 13, 31), timeZone: TZ })
+  assert.equal(msg.text, '#K7: schon am PC beantwortet („Nur inaktive“, 14:31).\nTrotzdem als neue Nachricht an #K7 senden?')
+  assert.deepEqual(choicesOf(msg), ['send', 'discard'])
+  assert.equal(r.closedElsewhereAsk({ cardId: 'a', thread: K7, reason: 'expired' }).text.split('\n')[0], '#K7: Die Frage ist abgelaufen.')
+  assert.equal(r.closedElsewhereAsk({ lang: 'en', cardId: 'a', thread: K7, reason: 'runEnded' }).text.split('\n')[0], '#K7: The run has already ended.')
+})
+
+test('ForceReply prompt has no buttons and a placeholder within 64 characters', () => {
+  const msg = r.forceReplyPrompt({ thread: K7, purpose: 'answer' })
+  assert.equal(msg.text, '✏️ Deine Antwort an #K7 Login-Refactor:')
+  assert.deepEqual(msg.reply_markup, { force_reply: true, input_field_placeholder: 'Antwort an #K7 …' })
+  const note = r.forceReplyPrompt({ lang: 'en', thread: Q4, purpose: 'note' })
+  assert.equal(note.reply_markup.input_field_placeholder, 'Note to #Q4 …')
+  assert.ok(r.forceReplyPrompt({ thread: {} }).reply_markup.input_field_placeholder.length <= 64)
+})
+
+// ---- overview, status, notices ----------------------------------------------------------------------------------
+
+test('overview: header with time and presence, waiting threads, counts, quiet hours; offline header', () => {
+  const now = Date.UTC(2026, 11, 8, 13, 32)
+  const msg = r.overviewCard({
+    pcName: 'DESKTOP-VPEX', now, timeZone: TZ, presence: 'away',
+    waiting: [{ thread: K7, kind: 'question', since: now - 3 * 60_000 }, { thread: Q4, kind: 'approval', since: now - 9 * 60_000 }],
+    working: 1, doneToday: 4, quietUntil: Date.UTC(2026, 11, 9, 6, 0),
+  })
+  assertMessage(msg, 'overview')
+  assert.equal(msg.text, [
+    '✦ Void Code · DESKTOP-VPEX   Stand 14:32 · PC: weg',
+    '❗ Wartet auf dich (2)',
+    '  #K7 🟠 Login-Refactor · Webshop – Frage (vor 3 min)',
+    '  #Q4 🔵 Migration v3 · Backend – Freigabe (vor 9 min)',
+    '▶ Arbeitet (1)    ✓ Heute fertig (4)    🌙 Ruhezeit bis 07:00',
+  ].join('\n'))
+  assert.equal(msg.disable_notification, true, 'the overview never rings')
+  assert.deepEqual(choicesOf(msg), ['hK7', 'hQ4'])
+  const offline = r.overviewCard({ now, timeZone: TZ, offlineSince: now, waiting: [] })
+  assert.equal(offline.text, '✦ Void Code · offline seit 14:32\nGerade wartet nichts auf dich.')
+})
+
+test('status answers from local data', () => {
+  const msg = r.statusCard({ pcName: 'PC1', t3State: 'ready', presence: 'away', mode: 'away', quiet: { from: '22:00', to: '07:00', active: true }, openRequests: 2, working: 1, mutedUntil: AT_1433, locked: true, timeZone: TZ })
+  assertMessage(msg, 'status')
+  assert.equal(msg.text, [
+    '✦ Status · PC1',
+    'Void Code: verbunden',
+    'PC: weg',
+    'Meldet sich, wenn du nicht am PC bist',
+    'Ruhezeit: jetzt, bis 07:00',
+    '2 offene Anfragen',
+    '1 Thread arbeitet',
+    'Stumm bis 14:33',
+    '🔒 Gesperrt – entsperren geht nur am PC.',
+  ].join('\n'))
+  assert.match(r.statusCard({ lang: 'en' }).text, /Void Code: not reachable\nPC: unknown\nQuiet hours: off\nNo open requests/)
+})
+
+test('stranger notice: silent, name cleaned of tricks and markup', () => {
+  const msg = r.strangerNotice({ firstName: '<b>Evil</b>\u202E', lastName: 'Corp', username: 'evil_corp', count: 3 })
+  assertMessage(msg, 'stranger')
+  assert.equal(msg.text, '👤 Jemand anderes hat deinem Bot geschrieben: &lt;b&gt;Evil&lt;/b&gt; Corp (@evil_corp) (3 Versuche). Ignoriert – nur du kannst ihn nutzen.')
+  assert.equal(msg.disable_notification, true)
+  assert.match(r.strangerNotice({ username: 'bad name!' }).text, /geschrieben: unbekannt\./)
+})
+
+test('welcome, help, takeover, offline, online, away, morning summary, notices', () => {
+  const welcome = r.welcomeCard({ pcName: 'DESKTOP-VPEX' })
+  assert.equal(welcome.text.split('\n')[0], '✦ Verbunden mit Void Code auf DESKTOP-VPEX')
+  assert.ok(welcome.text.endsWith('/threads · /status · /hilfe'))
+  assert.equal(r.helpCard({ lang: 'de' }).text.split('\n').length, 6)
+  assert.equal(r.helpCard({ lang: 'en' }).text.split('\n').length, 6)
+  const takeover = r.takeoverAsk({ cardId: 'tk1' })
+  assert.match(takeover.text, /✦ Void Code möchte diesen Bot übernehmen/)
+  assert.deepEqual(choicesOf(takeover), ['yes', 'no'])
+  assert.equal(r.offlineLine({ reason: 'suspend' }).text, '💤 PC schläft – Nachrichten kommen an, sobald Void Code wieder läuft.')
+  assert.equal(r.offlineLine({ reason: 'suspend' }).disable_notification, true)
+  assert.equal(r.offlineLine({ lang: 'en', reason: 'disabled' }).text, '⏻ Telegram was switched off in Void Code.')
+  assert.equal(r.onlineAgain({ caughtUp: 3, expired: true }).text, '✦ Wieder da – 3 Nachrichten nachgeholt.\nÄltere Nachrichten sind bei Telegram verfallen.')
+  assert.equal(r.awayLine({ running: [K7, Q4] }).text, 'Du bist weg · 2 Threads laufen: #K7 Login-Refactor, #Q4 Migration v3')
+  assert.equal(r.awayLine({ running: [K7, Q4] }).disable_notification, true)
+  const morning = r.morningSummary({ open: [{ thread: K7, kind: 'question' }, { thread: Q4, kind: 'question' }], done: [{ thread: K7 }, { thread: Q4 }, { thread: { title: 'API-Docs', handle: 'P2' } }] })
+  assert.equal(morning.text.split('\n')[0], '🌅 Über Nacht: 2 Fragen offen, 3 fertig')
+  assert.equal(morning.disable_notification, false, 'the one loud message after quiet hours')
+  assert.match(r.morningSummary({ lang: 'en' }).text, /Overnight: nothing new/)
+  assert.equal(r.notice({ key: 'c.unknown' }).text, 'Kenne ich nicht · /hilfe')
+  assert.equal(r.notice({ lang: 'en', key: 'm.sticker' }).text, 'I can’t pass on stickers – write briefly what you mean.')
+  assert.equal(r.notice({ key: 'c.stopSent', params: { who: '#K7 <x>' } }).text, 'Stopp an #K7 &lt;x&gt; geschickt.')
+  assert.deepEqual(choicesOf(r.editedNotice({ cardId: 'n1' })), ['send'])
+})
+
+// ---- every builder, both languages, hostile input ---------------------------------------------------------------
+
+test('every card stays valid and within limits with hostile, huge input in both languages', () => {
+  const evil = `<script>&amp;"\u202E\u0000\uD800${'😀'.repeat(50)}${'x'.repeat(6000)}`
+  const thread = { provider: evil, agent: evil, project: evil, title: evil, handle: 'Z9', model: evil }
+  const now = Date.UTC(2026, 11, 8, 12)
+  for (const lang of ['de', 'en']) {
+    const cards = {
+      question: r.questionCard({ lang, thread, cardId: 'c', questions: [{ question: evil, header: evil, multiSelect: true, options: Array.from({ length: 20 }, () => ({ label: evil, description: evil })) }, { question: evil }], answers: [evil], selected: [1] }),
+      approval: r.approvalCard({ lang, thread, cardId: 'c', requestKind: 'command', command: evil, cwd: evil, reason: evil, prompt: evil, files: [{ path: evil }], appName: evil }),
+      plan: r.planCard({ lang, thread, cardId: 'c', markdown: `1. ${evil}\n${evil}` }),
+      done: r.doneCard({ lang, thread, markdown: evil, detail: 'full', durationMs: 1e7, files: 3 }),
+      message: r.messageCard({ lang, thread, markdown: evil }),
+      error: r.errorCard({ lang, thread, message: evil, errorClass: 'provider_error' }),
+      limit: r.limitCard({ lang, thread, resetAt: now + 1e8, now }),
+      closed: r.closedCard({ lang, thread, state: 'answered', answer: evil, via: 'telegram', at: now }),
+      secret: r.secretNotice({ lang, thread }),
+      reminder: r.reminderCard({ lang, thread, what: 'question' }),
+      pending: r.receiptPending({ lang, thread, cardId: 'c', reason: 'only' }),
+      decision: r.receiptDecision({ lang, thread, cardId: 'c', decision: 'decline' }),
+      delivered: r.receiptDelivered({ lang, thread, cardId: 'c', mode: 'started' }),
+      final: r.receiptFinal({ lang, thread, cardId: 'c', state: 'failed' }),
+      picker: r.picker({ lang, cardId: 'c', excerpt: evil, candidates: [{ thread, badge: 'running' }] }),
+      ask: r.closedElsewhereAsk({ lang, cardId: 'c', thread, reason: 'answeredPc', answer: evil, at: now }),
+      force: r.forceReplyPrompt({ lang, thread, purpose: 'reply' }),
+      overview: r.overviewCard({ lang, pcName: evil, now, waiting: Array.from({ length: 12 }, () => ({ thread, kind: 'plan', since: now - 1e7 })), working: 2 }),
+      status: r.statusCard({ lang, pcName: evil, t3State: 'no-access', presence: 'here', mode: 'followed' }),
+      stranger: r.strangerNotice({ lang, firstName: evil, lastName: evil, username: evil }),
+      welcome: r.welcomeCard({ lang, pcName: evil }),
+      batch: r.doneBatch({ lang, items: Array.from({ length: 14 }, () => ({ thread, durationMs: 1 })) }),
+      away: r.awayLine({ lang, running: Array.from({ length: 9 }, () => thread) }),
+      morning: r.morningSummary({ lang, open: Array.from({ length: 10 }, () => ({ thread, kind: 'approval' })), done: Array.from({ length: 10 }, () => ({ thread })) }),
+      takeover: r.takeoverAsk({ lang, cardId: 'c' }),
+      online: r.onlineAgain({ lang, caughtUp: 1 }),
+    }
+    for (const [name, msg] of Object.entries(cards)) {
+      assertMessage(msg, `${lang} ${name}`)
+      assert.doesNotMatch(msg.text, /<script|\u202E|\u0000/, `${lang} ${name}`)
+      assert.equal(msg.text, msg.text.toWellFormed(), `${lang} ${name}`)
+      for (const b of buttonsOf(msg)) assert.ok([...b.text].length <= 48, `${lang} ${name} button`)
+    }
+    for (const send of [...r.fullAnswer({ lang, thread, markdown: evil.repeat(3) }), ...r.approvalDetails({ lang, thread, command: evil, prompt: evil })]) {
+      const body = send.params.text ?? send.params.caption
+      assert.ok(body.length <= (send.method === 'sendDocument' ? r.CAPTION_LIMIT : r.TEXT_LIMIT))
+      assertTelegramHtml(body, `${lang} ${send.method}`)
+    }
+  }
+})

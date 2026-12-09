@@ -1,0 +1,1643 @@
+// Turns what the bot wants to say into Telegram messages. Pure functions: no I/O, no clock (times come in as
+// arguments), so every card can be tested on its own.
+//
+// Telegram HTML (parse_mode 'HTML') with our own escaper, never MarkdownV2: only <, >, & and " need escaping, and a
+// stray character can never break the parser. Every builder returns
+//   { text /* HTML */, parse_mode: 'HTML', disable_notification, reply_markup? }
+// and keeps text within 4096 UTF-16 units. Lengths are measured on the HTML source, which is never shorter than
+// what Telegram counts (it counts after entity parsing), so a message that fits here always fits there.
+//
+// Message shape (plan 4.2):
+//   line 1  identity   🟠 <b>Claude</b> · Webshop › Login-Refactor      (flat view)
+//   line 2  intent     ❓ Frage · 🔐 Freigabe nötig · 📋 Plan bereit · ✅ Fertig · ⚠ Fehler · ⏸ Limit …
+//   body               short; long parts in <blockquote expandable>; commands in <pre>
+//   footer             #K7 (flat view: on every message; topic view: only on cards)
+//
+// Buttons carry callback_data `v1|<kind>|<cardId>|<choice>` (≤ 64 bytes, see encodeCallback). The router never
+// trusts it: it checks owner, card and request state before acting on a tap.
+
+import { format, pluralKey, quote, resolveLang, t, template, tn } from './texts.mjs'
+
+export const TEXT_LIMIT = 4096
+export const CAPTION_LIMIT = 1024
+export const CALLBACK_LIMIT = 64
+export const SUMMARY_LIMIT = 600
+export const MAX_PARTS = 4
+export const PLACEHOLDER_LIMIT = 64
+/** How long an inferred route or a typed "ja" waits before it is sent (plan K6, K7). Fixed, not a setting. */
+export const UNDO_SECONDS = 5
+
+// Sizes inside cards. They keep every card far below 4096 and leave room for identity and footer.
+const COMMAND_MAX = 1800 // escaped length of the command shown in <pre>
+const COMMAND_LINES = 40
+const QUESTION_MAX = 1200
+const OPTION_LABEL_MAX = 120
+const OPTION_DESC_MAX = 160
+const OPTIONS_BLOCK_MAX = 1800
+const OPTIONS_SHOWN = 12
+const FILES_SHOWN = 8
+const SUMMARY_DETAIL = 300 // plan 8.7: "Zusammenfassung" = the first ~300 characters without Markdown
+const FULL_BODY_MAX = 3000
+const SUMMARY_SOURCE_MAX = 20_000 // summaries look at the start of a text only
+const PICKER_MAX = 6
+const BUTTON_LABEL_MAX = 48
+
+// ---- text hygiene -------------------------------------------------------------------------------------------------
+
+// C0 controls except tab and newline, and DEL: Telegram rejects or drops them, and they have no meaning in a chat.
+const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g
+// Direction overrides can make a title or name read differently from what it is (Trojan Source). Labels drop them.
+const BIDI_CHARS = /[؜‎‏‪-‮⁦-⁩]/g
+// Characters that hide what a command really does: bidi controls plus zero-width and invisible format characters.
+const HIDDEN_CHAR = /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/
+const HIDDEN_CHARS = new RegExp(HIDDEN_CHAR.source, 'g')
+// Direction overrides and isolates have no place in what we show; the plain marks (LRM, RLM, ALM) stay, because
+// right-to-left text needs them. A command is checked for them before escaping and shows them as ⟦U+202E⟧.
+const BIDI_OVERRIDES = /[‪-‮⁦-⁩]/g
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
+const escapePiece = s => s.replace(BIDI_OVERRIDES, '').replace(/[&<>"]/g, c => HTML_ESCAPES[c])
+
+/**
+ * Any value as clean text: well-formed UTF-16 (a lone surrogate would make the JSON body invalid UTF-8), \n line
+ * ends, no control characters. null/undefined → ''.
+ * @param {unknown} value
+ */
+export function cleanText(value) {
+  if (value === null || value === undefined) return ''
+  const s = typeof value === 'string' ? value : String(value)
+  return s.toWellFormed().replace(/\r\n?/g, '\n').replace(CONTROL_CHARS, '')
+}
+
+/** Text for one line (titles, names, labels): no direction tricks, whitespace collapsed. */
+export function cleanLabel(value) {
+  return cleanText(value).replace(BIDI_CHARS, '').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Escapes text for Telegram HTML. Telegram knows only &lt; &gt; &amp; &quot; as named entities, which is all
+ * this needs. Safe inside element content and inside double-quoted attributes. Drops direction overrides.
+ * @param {unknown} value
+ */
+export function escapeHtml(value) {
+  return escapePiece(cleanText(value))
+}
+
+/** True when the text holds characters that change how it reads without being seen. */
+export function hasHiddenChars(value) {
+  return HIDDEN_CHAR.test(cleanText(value))
+}
+
+/** Makes hidden characters visible as ⟦U+202E⟧, so an approval shows what would really run. */
+export function revealHiddenChars(value) {
+  return cleanText(value).replace(HIDDEN_CHARS, c => `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟧`)
+}
+
+const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' })
+
+/** User-perceived characters, so a cut never splits an emoji, a flag or a letter with its accent. */
+function graphemes(s) {
+  return Array.from(segmenter.segment(s), x => x.segment)
+}
+
+/**
+ * Cuts text to at most `max` UTF-16 units of `measure(text)` and adds '…'. Cuts between graphemes and, when a
+ * space is near the end, between words.
+ * @param {string} s clean text
+ * @param {number} max
+ * @param {(piece: string) => string} [map] how a piece is written out (escapeHtml for HTML)
+ * @returns {{ out: string, clipped: boolean }}
+ */
+function clipWith(s, max, map = x => x) {
+  const full = map(s)
+  if (full.length <= max) return { out: full, clipped: false }
+  const ellipsis = '…'
+  // Each piece is at least as long written out as raw, so no more than `max` raw units can ever fit.
+  const pieces = graphemes(s.slice(0, max + 8))
+  let used = 0
+  let n = 0
+  for (; n < pieces.length; n++) {
+    const len = map(pieces[n]).length
+    if (used + len + ellipsis.length > max) break
+    used += len
+  }
+  let cut = pieces.slice(0, n).join('')
+  const space = cut.search(/\s\S*$/)
+  if (space > cut.length * 0.8) cut = cut.slice(0, space)
+  cut = cut.trimEnd()
+  return { out: map(cut) + ellipsis, clipped: true }
+}
+
+/** Plain text cut to `max` UTF-16 units with '…'. */
+export function clip(value, max) {
+  return clipWith(cleanText(value), max).out
+}
+
+/** Escaped HTML cut so that the escaped form is at most `max` units long. */
+export function escapeClip(value, max) {
+  const r = clipWith(cleanText(value), max, escapePiece)
+  return { html: r.out, clipped: r.clipped }
+}
+
+/** A one-line label cut to `max` graphemes (button labels, titles). */
+export function truncate(value, max) {
+  const s = cleanLabel(value)
+  if (!(max > 0)) return ''
+  if (s.length <= max) return s
+  const g = graphemes(s.slice(0, max * 8 + 8))
+  if (g.length <= max) return g.join('')
+  return g.slice(0, Math.max(0, max - 1)).join('').trimEnd() + '…'
+}
+
+/**
+ * A short plain excerpt for summaries: whitespace runs tamed, cut at a word with '…'.
+ * @param {unknown} value
+ * @param {number} max UTF-16 units
+ */
+export function excerpt(value, max) {
+  return excerptInfo(value, max).out
+}
+
+/** excerpt() plus whether something was left out. */
+function excerptInfo(value, max) {
+  const s = cleanText(value).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  return clipWith(s, max)
+}
+
+// ---- Markdown from agents -----------------------------------------------------------------------------------------
+
+// Lines longer than this skip the emphasis patterns: their lazy matching is quadratic in the worst case, and an
+// agent can print a megabyte on one line. Such lines lose formatting, never content.
+const INLINE_MAX = 2000
+
+function stripInline(s) {
+  if (s.length > INLINE_MAX) return s.replace(/\*\*|__|~~|`/g, '')
+  return s
+    .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2')
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
+    .replace(/(?<![\p{L}\p{N}*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\p{L}\p{N}*])/gu, '$1')
+    .replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, '$1')
+}
+
+const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/
+const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
+
+/**
+ * Agent Markdown as plain text: for summaries, documents' captions and the "Zusammenfassung" detail level.
+ * @param {unknown} md
+ */
+export function stripMarkdown(md) {
+  const out = []
+  let fence = null
+  for (const line of cleanText(md).split('\n')) {
+    const f = FENCE.exec(line)
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2]) fence = null
+      else out.push(line)
+      continue
+    }
+    if (f) { fence = f[1]; continue }
+    if (RULE.test(line)) { out.push(''); continue }
+    out.push(stripInline(line
+      .replace(/^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/, '$1')
+      .replace(/^\s{0,3}>\s?/, '')
+      .replace(/^(\s*)[-*+]\s+(?=\S)/, '$1• ')))
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/** Emphasis and links in a piece of text that holds no code span (Telegram forbids code inside bold and the like). */
+function emphasisHtml(text) {
+  if (text.length > INLINE_MAX) return escapeHtml(text)
+  const links = []
+  // \u0000 cannot occur in escaped text (cleanText drops it), so the placeholders cannot collide with content.
+  const escaped = escapeHtml(text).replace(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s()]{1,2000})\)/g, (_, label, url) => {
+    links.push(`<a href="${url}">${label}</a>`)
+    return `\u0000${links.length - 1}\u0000`
+  })
+  let s = escaped
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '<b>$1</b>')
+    .replace(/__(?=\S)(.+?)(?<=\S)__/g, '<b>$1</b>')
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '<s>$1</s>')
+    .replace(/(?<![\p{L}\p{N}*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\p{L}\p{N}*])/gu, '<i>$1</i>')
+    .replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, '<i>$1</i>')
+  // Overlapping markers ("**a *b** c*") would give crossing tags, which Telegram rejects with "can't parse
+  // entities" and the whole message is lost. Plain text is the safe fallback.
+  if (!isBalancedHtml(s)) s = escaped
+  return s.replace(/\u0000(\d+)\u0000/g, (_, k) => links[Number(k)])
+}
+
+function inlineHtml(line) {
+  let out = ''
+  let last = 0
+  for (const m of line.matchAll(/`([^`\n]+)`/g)) {
+    out += emphasisHtml(line.slice(last, m.index)) + `<code>${escapeHtml(m[1])}</code>`
+    last = m.index + m[0].length
+  }
+  return out + emphasisHtml(line.slice(last))
+}
+
+/**
+ * Agent Markdown as Telegram HTML: code blocks → <pre><code class="language-x">, `code`, **bold**, *italic*,
+ * ~~strike~~, [links](https://…) (http and https only), headings bold, > quotes, list bullets. Everything else is
+ * escaped text. The result is always balanced HTML.
+ * @param {unknown} md
+ */
+export function markdownToHtml(md) {
+  const lines = cleanText(md).split('\n')
+  const out = []
+  let quoteLines = null
+  const flushQuote = () => {
+    if (quoteLines && quoteLines.some(l => l.trim())) out.push(`<blockquote>${quoteLines.join('\n')}</blockquote>`)
+    quoteLines = null
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const f = FENCE.exec(line)
+    if (f) {
+      flushQuote()
+      const body = []
+      for (i++; i < lines.length; i++) {
+        const close = FENCE.exec(lines[i])
+        if (close && close[1][0] === f[1][0] && close[1].length >= f[1].length && !close[2]) break
+        body.push(lines[i])
+      }
+      const code = escapeHtml(body.join('\n'))
+      if (!code.trim()) continue
+      const lang = /^[\w+#.-]{1,24}$/.test(f[2]) ? f[2] : ''
+      out.push(lang ? `<pre><code class="language-${lang}">${code}</code></pre>` : `<pre>${code}</pre>`)
+      continue
+    }
+    const q = /^\s{0,3}>\s?(.*)$/.exec(line)
+    // Plain text inside quotes: Telegram's rules for entities inside a blockquote are not clear enough to risk a
+    // rejected message (which loses the whole message, not just its formatting).
+    if (q) { (quoteLines ??= []).push(escapeHtml(stripInline(q[1]))); continue }
+    flushQuote()
+    const h = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(line)
+    if (h) out.push(h[1] ? `<b>${escapeHtml(stripInline(h[1]))}</b>` : '')
+    else if (RULE.test(line)) out.push('')
+    else out.push(inlineHtml(line.replace(/^(\s*)[-*+]\s+(?=\S)/, '$1• ')))
+  }
+  flushQuote()
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+// ---- HTML structure -----------------------------------------------------------------------------------------------
+
+const TOKEN = /<\/?([a-zA-Z][\w-]*)(?:\s[^<>]*)?\/?>|&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[a-zA-Z]{2,8});|[\s\S]/gu
+
+/** Tags, entities and single code points. A cut between tokens never splits a tag, an entity or a surrogate pair. */
+function tokenize(html) {
+  const out = []
+  for (const m of html.matchAll(TOKEN)) {
+    const raw = m[0]
+    if (m[1]) out.push({ type: raw[1] === '/' ? 'close' : raw.endsWith('/>') ? 'self' : 'open', name: m[1].toLowerCase(), raw })
+    else out.push({ type: 'text', name: '', raw })
+  }
+  return out
+}
+
+/** True when every tag is closed in the right order (what Telegram needs to accept the text). */
+export function isBalancedHtml(html) {
+  const stack = []
+  for (const tok of tokenize(String(html ?? ''))) {
+    if (tok.type === 'open') stack.push(tok.name)
+    else if (tok.type === 'close' && stack.pop() !== tok.name) return false
+  }
+  return stack.length === 0
+}
+
+/** Telegram HTML back to plain text (for .md documents and summaries). */
+export function htmlToText(html) {
+  const named = { lt: '<', gt: '>', amp: '&', quot: '"' }
+  return String(html ?? '')
+    .replace(/<\/?[a-zA-Z][^<>]*>/g, '')
+    .replace(/&(#\d{1,7}|#[xX][\da-fA-F]{1,6}|[a-zA-Z]{2,8});/g, (m, e) => {
+      if (e[0] !== '#') return named[e] ?? m
+      const cp = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
+      return cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m
+    })
+}
+
+const closeTags = stack => stack.toReversed().map(s => `</${s.name}>`).join('')
+const openTags = stack => stack.map(s => s.raw).join('')
+
+/** One token applied to the open-tag stack. Stacks are never mutated: split candidates keep references to them. */
+function applyToken(stack, tok) {
+  if (tok.type === 'open') return { stack: [...stack, tok], emit: tok.raw }
+  if (tok.type === 'close') {
+    const k = stack.findLastIndex(s => s.name === tok.name)
+    // A close tag without an opener would make the part invalid; drop it. (Our own HTML never has one.)
+    if (k < 0) return { stack, emit: '' }
+    return { stack: stack.slice(0, k), emit: closeTags(stack.slice(k + 1)) + tok.raw }
+  }
+  if (tok.type === 'skip') return { stack, emit: '' }
+  return { stack, emit: tok.raw }
+}
+
+/** How good a cut right after token j is: 3 paragraph or block end, 2 line end, 1 space, 0 anywhere else. */
+function breakPriority(tokens, j) {
+  const tok = tokens[j]
+  if (tok.type === 'close' && (tok.name === 'pre' || tok.name === 'blockquote')) return 3
+  if (tok.raw === '\n') return tokens[j - 1]?.raw === '\n' ? 3 : 2
+  if (tok.raw === ' ' || tok.raw === '\t') return 1
+  return 0
+}
+
+/**
+ * Splits Telegram HTML into parts of at most `limit` UTF-16 units each. Every part is valid on its own: tags open at
+ * a cut are closed at the end of the part and opened again, with their attributes, at the start of the next one
+ * (a <pre> block simply continues). Cuts prefer paragraph ends, then line ends, then spaces, and never split a tag,
+ * an entity or a surrogate pair. The visible text of all parts together is exactly the input's.
+ * @param {string} html balanced Telegram HTML
+ * @param {number} [limit]
+ * @returns {string[]}
+ */
+export function splitHtml(html, limit = TEXT_LIMIT) {
+  const src = String(html ?? '')
+  if (!src) return []
+  if (src.length <= limit) return [src]
+  if (!(limit >= 16)) throw new RangeError('splitHtml: limit too small')
+  const tokens = tokenize(src)
+  const parts = []
+  let i = 0
+  let stack = []
+  while (i < tokens.length) {
+    // Deeply nested tags with long attributes could leave no room for text; drop the formatting then.
+    if (openTags(stack).length + closeTags(stack).length > limit / 2) stack = []
+    let body = openTags(stack)
+    let cur = stack
+    const candidates = []
+    let j = i
+    for (; j < tokens.length; j++) {
+      const { stack: next, emit } = applyToken(cur, tokens[j])
+      if (body.length + emit.length + closeTags(next).length > limit) break
+      body += emit
+      cur = next
+      const prio = breakPriority(tokens, j)
+      if (prio) candidates.push({ j: j + 1, body, stack: cur, prio })
+    }
+    if (j >= tokens.length) {
+      if (htmlToText(body).length) parts.push(body + closeTags(cur))
+      break
+    }
+    if (j === i) {
+      // Not even one token fits: an opening tag with a huge attribute. Keep its text, lose the tag.
+      if (tokens[i].type === 'open' || tokens[i].type === 'self') tokens[i] = { type: 'skip', name: tokens[i].name, raw: '' }
+      else stack = []
+      continue
+    }
+    let pick = null
+    for (const c of candidates) if (c.body.length >= limit / 2 && (!pick || c.prio >= pick.prio)) pick = c
+    pick ??= { j, body, stack: cur }
+    if (htmlToText(pick.body).length) parts.push(pick.body + closeTags(pick.stack))
+    i = pick.j
+    stack = pick.stack
+  }
+  return parts
+}
+
+/** Cuts HTML to one part of at most `limit` units, ending in '…' when something was cut. Stays balanced. */
+export function fitHtml(html, limit = TEXT_LIMIT) {
+  const src = String(html ?? '')
+  if (src.length <= limit) return src
+  return (splitHtml(src, limit - 1)[0] ?? '') + '…'
+}
+
+// ---- callback_data ------------------------------------------------------------------------------------------------
+
+/**
+ * Kinds of cards that carry buttons. The router maps them to its targets; the choices per kind are listed in
+ * CHOICES (question choices are `<step>:<action>` so a late tap on an older step is recognised as stale).
+ */
+export const CB = Object.freeze({
+  question: 'q', // cardId = request id; choice `<step>:o<n>` option n (1-based), `<step>:t<n>` toggle, `<step>:next`,
+  //                `<step>:back`, `<step>:own` (own answer → ForceReply), `<step>:pc` (rest on the PC)
+  approval: 'a', // cardId = request id; choice accept | decline | cancel | note | more | stop
+  plan: 'p', //     cardId = request id; choice accept | revise | full
+  finished: 'f', // cardId = thread handle (or caller's id) of done/error/limit/info cards; choice reply | full
+  receipt: 'r', //  cardId = pending_input id; choice other | discard | recall | ignore | undo | retry
+  picker: 'k', //   cardId = pending_input id; choice c<i> (candidate index, 0-based) | new | more | discard
+  closed: 'e', //   cardId = pending_input id; choice send | discard  ("closed elsewhere" ask)
+  overview: 'o', // cardId = 'ov'; choice h<handle> (show that thread's open card) | show (post the overview)
+  takeover: 'w', // cardId = caller's id; choice yes | no
+  notice: 'n', //   cardId = caller's id; choice send (edited message: send again)
+})
+
+// Kinds are short lowercase words: render uses one letter (CB), other modules may use longer ones (pairing).
+const KIND_RE = /^[a-z]{1,8}$/
+const PART_RE = /^[A-Za-z0-9_.:-]+$/
+
+/**
+ * Builds callback_data. Throws when a part has characters outside [A-Za-z0-9_.:-] or the result is over 64 bytes:
+ * both are programming errors (ids are short, choices fixed) and must not reach Telegram, which would reject the
+ * whole message with BUTTON_DATA_INVALID.
+ * @param {string} kind one of CB
+ * @param {string} cardId
+ * @param {string} choice
+ */
+export function encodeCallback(kind, cardId, choice) {
+  const k = String(kind ?? '')
+  const id = String(cardId ?? '')
+  const c = String(choice ?? '')
+  if (!KIND_RE.test(k) || !PART_RE.test(id) || !PART_RE.test(c)) {
+    throw new TypeError(`callback_data parts must match [A-Za-z0-9_.:-]: ${JSON.stringify([k, id, c])}`)
+  }
+  const data = `v1|${k}|${id}|${c}`
+  if (Buffer.byteLength(data, 'utf8') > CALLBACK_LIMIT) throw new RangeError(`callback_data over ${CALLBACK_LIMIT} bytes: ${data}`)
+  return data
+}
+
+/**
+ * Reads callback_data. Returns null for anything that is not exactly `v1|kind|cardId|choice` within 64 bytes,
+ * including data from old bot versions or other programs that used the same bot.
+ * @param {unknown} data
+ * @returns {{ kind: string, cardId: string, choice: string } | null}
+ */
+export function decodeCallback(data) {
+  if (typeof data !== 'string' || !data || Buffer.byteLength(data, 'utf8') > CALLBACK_LIMIT) return null
+  const parts = data.split('|')
+  if (parts.length !== 4 || parts[0] !== 'v1') return null
+  const [, kind, cardId, choice] = parts
+  if (!KIND_RE.test(kind) || !PART_RE.test(cardId) || !PART_RE.test(choice)) return null
+  return { kind, cardId, choice }
+}
+
+/**
+ * Splits a question choice `<step>:<action>` → { step, action, n } (n for o<n>/t<n>), or null. A bare number ("2")
+ * reads as option 2 without a step (step null), so a caller that does not track steps still understands it.
+ */
+export function parseQuestionChoice(choice) {
+  const s = String(choice ?? '')
+  if (/^\d{1,3}$/.test(s)) return { step: null, action: 'option', n: Number(s) }
+  const m = /^(\d{1,3}):(o|t)?(\d{1,3}|next|back|own|pc)$/.exec(s)
+  if (!m) return null
+  if (m[2]) return /^\d+$/.test(m[3]) ? { step: Number(m[1]), action: m[2] === 'o' ? 'option' : 'toggle', n: Number(m[3]) } : null
+  return /^\d+$/.test(m[3]) ? null : { step: Number(m[1]), action: m[3], n: null }
+}
+
+// ---- building blocks ----------------------------------------------------------------------------------------------
+
+const RAW = Symbol('html')
+/** Marks a value as ready HTML so ht() does not escape it again. */
+const html = s => ({ [RAW]: s })
+const mapParam = v => (v !== null && typeof v === 'object' && RAW in v ? v[RAW] : escapeHtml(v))
+
+/** A text as HTML: the template and every value escaped, except values wrapped in html(). */
+function ht(lang, key, params) {
+  return format(escapeHtml(template(lang, key)), params, mapParam)
+}
+function htn(lang, key, n, params = {}) {
+  return ht(lang, pluralKey(key, n), { n, ...params })
+}
+
+/**
+ * Agent names and the colour dot of the identity line (plan K3: Claude coral, Codex blue, Gemini and Antigravity
+ * purple, OpenCode green; others a neutral dot, gold stays Void Code's own ✦).
+ */
+const AGENTS = {
+  claudeagent: ['Claude', '🟠'], claude: ['Claude', '🟠'],
+  codex: ['Codex', '🔵'],
+  gemini: ['Gemini', '🟣'], antigravity: ['Antigravity', '🟣'],
+  opencode: ['OpenCode', '🟢'],
+  cursor: ['Cursor', '⚪'], grok: ['Grok', '⚪'], fx: ['fx', '⚪'], kiro: ['Kiro', '⚪'], muse: ['Muse', '⚪'], pi: ['Pi', '⚪'],
+}
+
+/**
+ * Display name and dot for a provider instance id ('claudeAgent', 'codex', …). A custom instance keeps the name the
+ * caller passes (`name`), or its id.
+ * @param {unknown} provider
+ * @param {unknown} [name]
+ */
+export function agentInfo(provider, name) {
+  const known = AGENTS[String(provider ?? '').toLowerCase()]
+  const label = cleanLabel(name) || known?.[0] || cleanLabel(provider) || 'Agent'
+  return { name: truncate(label, 24), dot: known?.[1] ?? '⚪' }
+}
+
+/**
+ * @typedef {object} ThreadRef what a card says about its thread
+ * @property {string} [provider] providerInstanceId ('claudeAgent', 'codex', …)
+ * @property {string} [agent] display name override (custom providers)
+ * @property {string} [model] shown in the topic view instead of project › title
+ * @property {string} [project] project title
+ * @property {string} [title] thread title
+ * @property {string} [handle] two-character handle like 'K7' (without #)
+ * @property {number|null} [topicId] forum topic, null in the flat view (render does not use it; outbox does)
+ */
+
+/** The handle if it looks like one, else ''. Handles come from the store alphabet; anything else is not shown. */
+export function validHandle(handle) {
+  const h = String(handle ?? '').trim().replace(/^#/, '').toUpperCase()
+  return /^[A-Z0-9]{2,4}$/.test(h) ? h : ''
+}
+
+/**
+ * Line 1: `🟠 <b>Claude</b> · Webshop › Login-Refactor` (flat) or `🟠 <b>Claude</b> · Opus` (topic view, where the
+ * topic already names the thread).
+ * @param {ThreadRef} [thread]
+ * @param {'flat'|'topic'} [view]
+ */
+export function identityLine(thread = {}, view = 'flat') {
+  const { name, dot } = agentInfo(thread.provider, thread.agent)
+  const head = `${dot} <b>${escapeHtml(name)}</b>`
+  if (view === 'topic') {
+    const model = truncate(thread.model, 32)
+    return model ? `${head} · ${escapeHtml(model)}` : head
+  }
+  const where = [truncate(thread.project, 28), truncate(thread.title, 48)].filter(Boolean)
+  return where.length ? `${head} · ${where.map(escapeHtml).join(' › ')}` : head
+}
+
+/**
+ * The footer `#K7`: in the flat view on every message, in the topic view only on cards (plan K5). Telegram shows it
+ * as a hashtag, so one tap lists every message of the thread.
+ * @param {ThreadRef} [thread]
+ * @param {{ view?: 'flat'|'topic', isCard?: boolean }} [opts]
+ */
+export function footerLine(thread, { view = 'flat', isCard = false } = {}) {
+  const h = validHandle(thread?.handle)
+  if (!h || (view === 'topic' && !isCard)) return ''
+  return `#${h}`
+}
+
+/** A thread named in running text: `#K7 Login-Refactor`, with the dot and project when asked for. Plain text. */
+export function threadLabel(thread = {}, { dot = false, project = false, titleMax = 40 } = {}) {
+  const h = validHandle(thread.handle)
+  const title = truncate(thread.title, titleMax)
+  const parts = []
+  if (dot) parts.push(agentInfo(thread.provider, thread.agent).dot)
+  if (h) parts.push(`#${h}`)
+  if (title) parts.push(title)
+  if (!h && !title) parts.push(agentInfo(thread.provider, thread.agent).name)
+  let label = parts.join(' ')
+  const proj = project ? truncate(thread.project, 24) : ''
+  if (proj) label += ` · ${proj}`
+  return label
+}
+
+/**
+ * A time of day like 14:32 in the given (or the system's) time zone.
+ * @param {number|string|Date} at
+ * @param {{ timeZone?: string }} [opts]
+ */
+export function formatTime(at, { timeZone } = {}) {
+  const d = toDate(at)
+  if (!d) return ''
+  return new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(d)
+}
+
+/** A point in time relative to `now`: '16:00' today, 'morgen 07:00', else '09.12. 16:00' / 'Dec 9, 16:00'. */
+export function formatWhen(at, now, { lang, timeZone } = {}) {
+  const d = toDate(at)
+  const n = toDate(now) ?? new Date()
+  if (!d) return ''
+  const l = resolveLang(lang)
+  const day = x => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(x)
+  const time = formatTime(d, { timeZone })
+  if (day(d) === day(n)) return time
+  if (day(d) === day(new Date(n.getTime() + 86_400_000))) return t(l, 'time.tomorrow', { time })
+  const date = new Intl.DateTimeFormat(l === 'en' ? 'en-US' : 'de-DE', { day: l === 'en' ? 'numeric' : '2-digit', month: l === 'en' ? 'short' : '2-digit', timeZone }).format(d)
+  return l === 'en' ? `${date}, ${time}` : `${date} ${time}`
+}
+
+/** A run's duration: '< 1 min', '12 min', '1 h 5 min'. */
+export function formatDuration(ms, lang) {
+  const l = resolveLang(lang)
+  const m = Math.floor(Math.max(0, Number(ms) || 0) / 60_000)
+  if (m < 1) return t(l, 'dur.lt1')
+  if (m < 60) return t(l, 'dur.min', { m })
+  const h = Math.floor(m / 60)
+  return m % 60 ? t(l, 'dur.hmin', { h, m: m % 60 }) : t(l, 'dur.h', { h })
+}
+
+function ago(at, now, lang) {
+  const d = toDate(at)
+  const n = toDate(now)
+  if (!d || !n) return ''
+  const m = Math.floor((n.getTime() - d.getTime()) / 60_000)
+  if (m < 1) return t(lang, 'o.agoNow')
+  if (m < 120) return t(lang, 'o.agoMin', { n: m })
+  return t(lang, 'o.agoH', { n: Math.floor(m / 60) })
+}
+
+function toDate(at) {
+  if (at === null || at === undefined || at === '') return null
+  const d = at instanceof Date ? at : new Date(typeof at === 'number' ? at : String(at))
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+/** An inline button; style is one of 'success' (green), 'danger' (red), 'primary' (blue) (Bot API 9.4). */
+function button(text, data, style) {
+  const b = { text: truncate(text, BUTTON_LABEL_MAX) || '·', callback_data: data }
+  if (style) b.style = style
+  return b
+}
+
+function chunk(list, size) {
+  const rows = []
+  for (let k = 0; k < list.length; k += size) rows.push(list.slice(k, k + size))
+  return rows
+}
+
+/**
+ * Puts a message together: head lines, body lines (cut to fit if needed, never the head or footer) and the footer.
+ * null/false lines are left out; '' is a blank line; blank lines never pile up.
+ */
+function assemble({ head = [], body = [], foot = [], rows = [], loud = false, limit = TEXT_LIMIT }) {
+  // '' entries are blank lines we add; they are dropped at the start, at the end and after another blank line.
+  // Content lines are never touched (a command in <pre> keeps its own blank lines).
+  const kept = []
+  for (const [part, list] of [['h', head], ['b', body], ['f', foot]]) {
+    for (const line of list) {
+      if (line === null || line === undefined || line === false) continue
+      const s = String(line)
+      if (s === '' && (!kept.length || kept.at(-1).s === '')) continue
+      kept.push({ part, s })
+    }
+  }
+  while (kept.length && kept.at(-1).s === '') kept.pop()
+  const textOf = items => items.map(x => x.s).join('\n')
+  const bodyItems = kept.filter(x => x.part === 'b')
+  const bodyText = textOf(bodyItems)
+  const budget = limit - (textOf(kept).length - bodyText.length)
+  if (bodyText.length > budget && bodyItems.length) {
+    kept.splice(kept.indexOf(bodyItems[0]), bodyItems.length, { part: 'b', s: fitHtml(bodyText, Math.max(32, budget)) })
+  }
+  let text = textOf(kept).trim() || '…'
+  if (text.length > limit) text = fitHtml(text, limit)
+  const msg = { text, parse_mode: 'HTML', disable_notification: !loud }
+  const keyboard = rows.filter(r => Array.isArray(r) && r.length)
+  if (keyboard.length) msg.reply_markup = { inline_keyboard: keyboard }
+  return msg
+}
+
+/** Body text from agent Markdown at a detail level. Returns the HTML and whether something was left out. */
+function detailBody(markdown, detail) {
+  const md = cleanText(markdown).trim()
+  // 'hint' keeps the content on the PC, so there is no "📄 Ganze Antwort" either: that would undo the setting.
+  if (!md || detail === 'hint') return { html: '', clipped: false }
+  if (detail === 'full') {
+    // Markdown three times the card's room will not fit as HTML either; skip the conversion.
+    const full = md.length <= FULL_BODY_MAX * 3 ? markdownToHtml(md) : ''
+    if (full && full.length <= FULL_BODY_MAX) return { html: full, clipped: false }
+    return { html: escapeClip(excerpt(stripMarkdown(md.slice(0, SUMMARY_SOURCE_MAX)), 1400), 1500).html, clipped: true }
+  }
+  const short = excerptInfo(stripMarkdown(md.slice(0, SUMMARY_SOURCE_MAX)), SUMMARY_DETAIL)
+  if (md.length > SUMMARY_SOURCE_MAX) short.clipped = true
+  return { html: escapeHtml(short.out), clipped: short.clipped }
+}
+
+const isRecommended = opt => /\((?:empfohlen|recommended)\)/i.test(cleanText(opt?.label))
+
+function answerText(lang, answer) {
+  const s = Array.isArray(answer) ? answer.map(cleanLabel).filter(Boolean).join(', ') : cleanLabel(answer)
+  return s ? quote(lang, truncate(s, 60)) : ''
+}
+
+// ---- cards: requests ----------------------------------------------------------------------------------------------
+
+/**
+ * @typedef {object} Question one question of a T3 user_input request (UserInputQuestion)
+ * @property {string} [id]
+ * @property {string} [header]
+ * @property {string} question
+ * @property {{ label: string, description?: string, value?: string }[]} [options]
+ * @property {boolean} [multiSelect]
+ * @property {number} [minSelections]
+ * @property {boolean} [allowCustomAnswer]
+ */
+
+/**
+ * A question card (rings by default). With several questions it is a step card that is edited in place: the
+ * current step, earlier answers as ✓ lines, ‹ Zurück / Weiter ›, and "Rest am PC" (plan 4.3).
+ * Multi-select steps show toggles ☐/☑ and send with Weiter ›/Senden.
+ * @param {object} o
+ * @param {string} [o.lang]
+ * @param {ThreadRef} o.thread
+ * @param {string} o.cardId request id used in callback_data
+ * @param {Question[]} o.questions
+ * @param {number} [o.step] current question (0-based)
+ * @param {Array<string|string[]|undefined>} [o.answers] answers given so far, by step
+ * @param {number[]} [o.selected] toggled options of the current multi-select step (1-based)
+ * @param {boolean} [o.allowCustom] own answer allowed (default: question.allowCustomAnswer !== false)
+ * @param {'flat'|'topic'} [o.view]
+ * @param {boolean} [o.loud]
+ */
+export function questionCard(o) {
+  const lang = resolveLang(o.lang)
+  const questions = Array.isArray(o.questions) && o.questions.length ? o.questions : [{ question: '' }]
+  const total = questions.length
+  const step = Math.min(Math.max(0, Math.trunc(Number(o.step) || 0)), total - 1)
+  const q = questions[step] ?? {}
+  const options = Array.isArray(q.options) ? q.options.filter(Boolean) : []
+  const multi = q.multiSelect === true && options.length > 0
+  const selected = new Set((o.selected ?? []).map(Number))
+  const allowCustom = o.allowCustom ?? q.allowCustomAnswer !== false
+  const view = o.view ?? 'flat'
+  const id = o.cardId
+  const cb = action => encodeCallback(CB.question, id, `${step}:${action}`)
+
+  const intent = [total > 1 ? t(lang, 'intent.questionStep', { n: step + 1, total }) : t(lang, 'intent.question')]
+  if (multi) intent.push(t(lang, 'intent.multi'))
+
+  const body = ['']
+  const text = cleanText(q.question).trim() || cleanLabel(q.header)
+  if (text) body.push(escapeClip(text, QUESTION_MAX).html)
+  const shown = options.slice(0, OPTIONS_SHOWN)
+  // The option list gets a fixed share of the card. Descriptions go first when it would not fit, then long labels
+  // get shorter: the numbers and labels are what the user answers with.
+  const optionLines = (labelMax, withDesc) => shown.map((opt, k) => {
+    const desc = withDesc ? cleanLabel(opt.description) : ''
+    return `${k + 1} · ${escapeClip(cleanLabel(opt.label ?? opt.value ?? ''), labelMax).html}${desc ? ` – ${escapeClip(desc, OPTION_DESC_MAX).html}` : ''}`
+  })
+  let lines = optionLines(OPTION_LABEL_MAX, true)
+  if (lines.join('\n').length > OPTIONS_BLOCK_MAX) lines = optionLines(OPTION_LABEL_MAX, false)
+  if (lines.join('\n').length > OPTIONS_BLOCK_MAX) lines = optionLines(Math.floor(OPTIONS_BLOCK_MAX / Math.max(1, shown.length)) - 8, false)
+  body.push(...lines)
+  if (options.length > shown.length) body.push(htn(lang, 'q.moreOptions', options.length - shown.length))
+  if (multi && Number(q.minSelections) > 1) body.push(ht(lang, 'q.minSelect', { n: Math.trunc(Number(q.minSelections)) }))
+  // Earlier answers of a long form: the last five are enough to see where one is.
+  for (let k = Math.max(0, step - 5); k < step; k++) {
+    const a = answerText(lang, o.answers?.[k])
+    if (a) body.push(`✓ ${ht(lang, 'q.prev', { n: k + 1, answer: a })}`)
+  }
+  if (allowCustom) body.push(ht(lang, options.length ? 'q.freeHint' : 'q.textOnly'))
+
+  const rows = []
+  if (multi) {
+    rows.push(...chunk(shown.map((_, k) => button(`${selected.has(k + 1) ? '☑' : '☐'} ${k + 1}`, cb(`t${k + 1}`))), 4))
+  } else {
+    rows.push(...chunk(shown.map((opt, k) => button(String(k + 1), cb(`o${k + 1}`), isRecommended(opt) ? 'primary' : undefined)), 5))
+  }
+  const nav = []
+  if (step > 0) nav.push(button(t(lang, 'b.back'), cb('back')))
+  if (multi) nav.push(button(t(lang, step === total - 1 ? 'b.send' : 'b.next'), cb('next'), 'primary'))
+  rows.push(nav)
+  if (allowCustom) rows.push([button(t(lang, 'b.own'), cb('own'))])
+  if (total > 1) rows.push([button(t(lang, 'b.restPc'), cb('pc'))])
+
+  return assemble({
+    head: [identityLine(o.thread, view), `❓ ${escapeHtml(intent.join(' · '))}`],
+    body,
+    foot: ['', footerLine(o.thread, { view, isCard: true })],
+    rows,
+    loud: o.loud ?? true,
+  })
+}
+
+const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession', 'accept'])
+
+/**
+ * An approval card (rings by default). Per decision F2 the phone only ever offers "Einmal erlauben" (accept),
+ * "Ablehnen" (decline, or cancel when the request has no decline) and "Ablehnen + Notiz" (decline with feedback,
+ * only when the provider supports feedback). acceptForSession and acceptAlways are never offered.
+ *
+ * Allow appears only when everything that would run is visible on the card: a cut, redacted or hidden-character
+ * command, a cut file list or prompt, or a request without any details leave only Ablehnen (plan 4.3, 8.4).
+ * "🔎 Mehr zeigen" (choice 'more') sends the whole content (approvalDetails); after that the caller may render the
+ * card again with shownInFull to offer Allow. Redacted or hidden-character content never gets Allow.
+ * @param {object} o
+ * @param {string} [o.lang]
+ * @param {ThreadRef} o.thread
+ * @param {string} o.cardId
+ * @param {string} [o.requestKind] command | file-change | file-read | permission | mcp-elicitation | dynamic_tool_call
+ * @param {string} [o.command]
+ * @param {string} [o.cwd]
+ * @param {string} [o.reason]
+ * @param {string} [o.prompt] the request's own text (permission, tool question); shown as a quote
+ * @param {{ path: string, added?: number, removed?: number }[]} [o.files]
+ * @param {string} [o.appName] tool or MCP server that asks
+ * @param {{ decision: string }[]} [o.options] decisions the request allows (T3 approval options)
+ * @param {boolean} [o.supportsFeedback] the live approval accepts a note with decline
+ * @param {boolean} [o.redacted] the redactor removed secrets from the content
+ * @param {'full'|'summary'|'hint'} [o.detail] 'hint' = "Freigabe nötig in #Q4 – am PC entscheiden" with Ablehnen only
+ * @param {boolean} [o.fullAccess] the thread runs in full-access mode (warning line)
+ * @param {boolean} [o.shownInFull] the whole content was already sent (approvalDetails)
+ * @param {boolean} [o.repeat] re-sent because a typed "ja" cannot approve (plan K6)
+ * @param {boolean} [o.canStop] show ■ Stopp (default true)
+ * @param {'flat'|'topic'} [o.view]
+ * @param {boolean} [o.loud]
+ */
+export function approvalCard(o) {
+  const lang = resolveLang(o.lang)
+  const view = o.view ?? 'flat'
+  const cb = choice => encodeCallback(CB.approval, o.cardId, choice)
+  const decisions = Array.isArray(o.options) && o.options.length ? o.options.map(x => x?.decision) : DEFAULT_DECISIONS
+  const canAccept = decisions.includes('accept')
+  const deny = decisions.includes('decline') ? 'decline' : decisions.includes('cancel') ? 'cancel' : null
+  const foot = ['', footerLine(o.thread, { view, isCard: true })]
+
+  if (o.detail === 'hint') {
+    const h = validHandle(o.thread?.handle)
+    return assemble({
+      head: [`🔐 ${h ? ht(lang, 'a.hint', { handle: h }) : ht(lang, 'a.hintNoHandle')}`],
+      foot: view === 'topic' ? foot : [],
+      rows: deny ? [[button(t(lang, 'b.deny'), cb(deny), 'danger')]] : [],
+      loud: o.loud ?? true,
+    })
+  }
+
+  const known = ['command', 'file-change', 'file-read', 'permission', 'mcp-elicitation', 'dynamic_tool_call']
+  const kind = known.includes(o.requestKind) ? o.requestKind : cleanText(o.command).trim() ? 'command' : 'other'
+  const intent = [t(lang, 'intent.approval'), t(lang, `kind.${kind}`)]
+  const app = truncate(o.appName, 32)
+  if (app) intent.push(app)
+
+  const body = ['']
+  if (o.repeat) body.push(ht(lang, 'a.buttonsOnly'), '')
+  let truncated = false
+  let hidden = false
+  let hasContent = false
+  const command = cleanText(o.command).trim()
+  if (command) {
+    hasContent = true
+    hidden = hasHiddenChars(command)
+    const shown = hidden ? revealHiddenChars(command) : command
+    const lines = shown.split('\n')
+    const firstLines = lines.length > COMMAND_LINES ? lines.slice(0, COMMAND_LINES).join('\n') : shown
+    const c = escapeClip(firstLines, COMMAND_MAX)
+    truncated ||= c.clipped || lines.length > COMMAND_LINES
+    body.push(`<pre>${c.html}${lines.length > COMMAND_LINES && !c.clipped ? '\n…' : ''}</pre>`)
+  }
+  const files = Array.isArray(o.files) ? o.files.filter(f => f && cleanText(f.path).trim()) : []
+  if (files.length) {
+    hasContent = true
+    for (const f of files.slice(0, FILES_SHOWN)) {
+      hidden ||= hasHiddenChars(f.path)
+      const p = escapeClip(revealHiddenChars(cleanText(f.path).trim()), 200)
+      truncated ||= p.clipped
+      const counts = [Number.isFinite(f.added) ? `+${f.added}` : '', Number.isFinite(f.removed) ? `−${f.removed}` : ''].filter(Boolean).join(' ')
+      body.push(`<code>${p.html}</code>${counts ? ` · ${counts}` : ''}`)
+    }
+    if (files.length > FILES_SHOWN) {
+      truncated = true
+      body.push(htn(lang, 'a.moreFiles', files.length - FILES_SHOWN))
+    }
+  }
+  const prompt = cleanText(o.prompt).trim()
+  if (prompt && prompt !== command) {
+    hasContent = true
+    hidden ||= hasHiddenChars(prompt)
+    const p = escapeClip(revealHiddenChars(prompt), 1200)
+    truncated ||= p.clipped
+    body.push(`<blockquote>${p.html}</blockquote>`)
+  }
+  const cwd = cleanText(o.cwd).trim()
+  if (cwd) {
+    hidden ||= hasHiddenChars(cwd)
+    const p = escapeClip(revealHiddenChars(cwd), 300)
+    truncated ||= p.clipped
+    body.push(`${ht(lang, 'a.folder')}  <code>${p.html}</code>`)
+  }
+  const reason = cleanText(o.reason).trim()
+  if (reason) body.push(`${ht(lang, 'a.reason')}   ${escapeHtml(quote(lang, clip(reason, 300)))}`)
+  if (o.fullAccess) body.push(`⚠ ${ht(lang, 'a.fullAccess')}`)
+
+  const redacted = o.redacted === true
+  const needsFull = truncated && !o.shownInFull
+  const denyOnly = redacted || hidden || needsFull || !hasContent
+  if (redacted) body.push(ht(lang, 'a.secret'))
+  else if (hidden) body.push(ht(lang, 'a.hidden'))
+  else if (needsFull) body.push(ht(lang, 'a.tooLong'))
+  else if (!hasContent) body.push(ht(lang, 'a.noDetails'))
+  body.push(ht(lang, 'a.noAnswer'))
+
+  const row1 = []
+  if (canAccept && !denyOnly) row1.push(button(t(lang, 'b.allowOnce'), cb('accept'), 'success'))
+  if (deny) row1.push(button(t(lang, 'b.deny'), cb(deny), 'danger'))
+  const row2 = []
+  if (!denyOnly && deny === 'decline' && o.supportsFeedback === true) row2.push(button(t(lang, 'b.denyNote'), cb('note')))
+  if (truncated && !redacted && !o.shownInFull) row2.push(button(t(lang, 'b.more'), cb('more')))
+  const row3 = o.canStop === false ? [] : [button(t(lang, 'b.stop'), cb('stop'))]
+
+  return assemble({
+    head: [identityLine(o.thread, view), `🔐 ${escapeHtml(intent.join(' · '))}`],
+    body,
+    foot,
+    rows: [row1, row2, row3],
+    loud: o.loud ?? true,
+  })
+}
+
+/**
+ * The whole content of an approval after "🔎 Mehr zeigen": as messages, or as a .txt document when it is long.
+ * Returns sends (see layoutLong). No buttons: the decision stays on the card.
+ */
+export function approvalDetails({ lang: l, thread, view = 'flat', command, prompt, files, cwd } = {}) {
+  const lang = resolveLang(l)
+  const pieces = []
+  const plain = []
+  const cmd = cleanText(command).trim()
+  if (cmd) {
+    const shown = hasHiddenChars(cmd) ? revealHiddenChars(cmd) : cmd
+    pieces.push(`<pre>${escapeHtml(shown)}</pre>`)
+    plain.push(shown)
+  }
+  for (const f of Array.isArray(files) ? files : []) {
+    const p = revealHiddenChars(cleanText(f?.path).trim())
+    if (!p) continue
+    const counts = [Number.isFinite(f.added) ? `+${f.added}` : '', Number.isFinite(f.removed) ? `−${f.removed}` : ''].filter(Boolean).join(' ')
+    pieces.push(`<code>${escapeHtml(p)}</code>${counts ? ` · ${counts}` : ''}`)
+    plain.push(counts ? `${p} · ${counts}` : p)
+  }
+  const pr = cleanText(prompt).trim()
+  if (pr && pr !== cmd) {
+    pieces.push(escapeHtml(revealHiddenChars(pr)))
+    plain.push(revealHiddenChars(pr))
+  }
+  const dir = cleanText(cwd).trim()
+  if (dir) {
+    pieces.push(`${ht(lang, 'a.folder')}  <code>${escapeHtml(revealHiddenChars(dir))}</code>`)
+    plain.push(`${t(lang, 'a.folder')}: ${revealHiddenChars(dir)}`)
+  }
+  const h = validHandle(thread?.handle)
+  return layoutLong({
+    lang,
+    head: [identityLine(thread, view), `🔎 ${ht(lang, 'intent.details')}`].join('\n'),
+    body: pieces.join('\n'),
+    foot: footerLine(thread, { view, isCard: true }),
+    fullText: plain.join('\n\n'),
+    filename: `freigabe${h ? `-${h}` : ''}.txt`,
+  })
+}
+
+/**
+ * A plan card (rings by default): "📋 Plan bereit · 5 Schritte", the plan as plain text (the first lines visible,
+ * the rest in an expandable quote), ✅ Umsetzen / ✏️ Ändern …, and 📄 Ganzer Plan when it had to be cut.
+ * Plain text inside the quote on purpose: Telegram does not allow every entity inside a blockquote.
+ * @param {{ lang?: string, thread: ThreadRef, cardId: string, markdown: string, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean }} o
+ */
+export function planCard(o) {
+  const lang = resolveLang(o.lang)
+  const view = o.view ?? 'flat'
+  const cb = choice => encodeCallback(CB.plan, o.cardId, choice)
+  const foot = ['', footerLine(o.thread, { view, isCard: true })]
+  if (o.detail === 'hint') {
+    const h = validHandle(o.thread?.handle)
+    return assemble({ head: [`📋 ${h ? ht(lang, 'p.hint', { handle: h }) : ht(lang, 'p.hintNoHandle')}`], foot: view === 'topic' ? foot : [], loud: o.loud ?? true })
+  }
+  const md = cleanText(o.markdown)
+  const steps = countPlanSteps(md)
+  const intent = [t(lang, 'intent.plan')]
+  if (steps) intent.push(tn(lang, 'p.steps', steps))
+  const plain = stripMarkdown(md)
+  const lines = plain.split('\n')
+  const visible = []
+  let used = 0
+  for (const line of lines) {
+    if (visible.length >= 8 || used + line.length > 600) break
+    visible.push(line)
+    used += line.length + 1
+  }
+  const rest = lines.slice(visible.length).join('\n').trim()
+  const body = ['', escapeHtml(visible.join('\n'))]
+  let clipped = false
+  if (rest) {
+    const r = escapeClip(rest, 2400)
+    clipped = r.clipped
+    body.push(`<blockquote expandable>${r.html}</blockquote>`)
+  }
+  const rows = [[button(t(lang, 'b.implement'), cb('accept'), 'success'), button(t(lang, 'b.revise'), cb('revise'))]]
+  if (clipped) rows.push([button(t(lang, 'b.fullPlan'), cb('full'))])
+  return assemble({
+    head: [identityLine(o.thread, view), `📋 ${escapeHtml(intent.join(' · '))}`],
+    body,
+    foot,
+    rows,
+    loud: o.loud ?? true,
+  })
+}
+
+/** Top-level steps of a plan: numbered items, else bullet items, at the left margin. 0 when none. */
+export function countPlanSteps(markdown) {
+  const lines = cleanText(markdown).split('\n')
+  let fence = false
+  let numbered = 0
+  let bullets = 0
+  for (const line of lines) {
+    if (FENCE.test(line)) { fence = !fence; continue }
+    if (fence) continue
+    if (/^\d{1,3}[.)]\s+\S/.test(line)) numbered++
+    else if (/^[-*+]\s+\S/.test(line)) bullets++
+  }
+  return numbered || bullets
+}
+
+/**
+ * A closed card, edited in place over the original (edits never ring): identity, one status line, footer, no
+ * buttons. Example: `✓ Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram · 14:33`.
+ * @param {object} o
+ * @param {string} [o.lang]
+ * @param {ThreadRef} o.thread
+ * @param {'answered'|'answeredPc'|'decidedPc'|'approved'|'declined'|'planAccepted'|'planRevised'|'expired'|'cancelled'|'superseded'|'restPc'|'undeliverable'} o.state
+ * @param {string|string[]} [o.answer] the answer or note to quote
+ * @param {'telegram'|'pc'} [o.via]
+ * @param {number|string|Date} [o.at]
+ * @param {string} [o.timeZone]
+ * @param {'flat'|'topic'} [o.view]
+ */
+export function closedCard(o) {
+  const lang = resolveLang(o.lang)
+  const view = o.view ?? 'flat'
+  const marks = { answered: '✓', answeredPc: '✓', decidedPc: '✓', approved: '✓', declined: '⛔', planAccepted: '✓', planRevised: '✏️', expired: '⌛', cancelled: '✗', superseded: '↻', restPc: '↪', undeliverable: '⚠' }
+  const state = Object.hasOwn(marks, o.state) ? o.state : 'cancelled'
+  let line = ht(lang, `closed.${state}`)
+  const a = answerText(lang, o.answer)
+  if (a) line += `: ${escapeHtml(a)}`
+  const extra = []
+  if (o.via === 'telegram' || o.via === 'pc') extra.push(ht(lang, `via.${o.via}`))
+  const time = formatTime(o.at, { timeZone: o.timeZone })
+  if (time) extra.push(escapeHtml(time))
+  if (extra.length) line += ` · ${extra.join(' · ')}`
+  return assemble({
+    head: [identityLine(o.thread, view), `${marks[state]} ${line}`],
+    foot: [footerLine(o.thread, { view, isCard: true })],
+    loud: false,
+  })
+}
+
+/** "🔑 #K7 Login-Refactor braucht ein Geheimnis – bitte in Void Code eingeben." Secrets never travel over Telegram. */
+export function secretNotice({ lang: l, thread, loud = true } = {}) {
+  const lang = resolveLang(l)
+  return assemble({ head: [`🔑 ${ht(lang, 's.notice', { who: threadLabel(thread) })}`], loud })
+}
+
+/** One loud reminder for a blocking request that is still open (plan K20), sent as a reply to the card. */
+export function reminderCard({ lang: l, thread, what = 'approval', loud = true } = {}) {
+  const lang = resolveLang(l)
+  const w = ['question', 'approval', 'plan', 'secret'].includes(what) ? what : 'approval'
+  return assemble({ head: [`⏰ ${ht(lang, 'r.open', { what: t(lang, `what.${w}`), who: threadLabel(thread) })}`], loud })
+}
+
+// ---- cards: results -----------------------------------------------------------------------------------------------
+
+/**
+ * A finished run: "✅ Fertig · 12 min · 4 Dateien" (or "✅ Fertig · fragt nach" for a soft question) and the
+ * answer at the detail level: 'summary' (default, ~300 characters without Markdown), 'full' (formatted, cut at
+ * ~3000) or 'hint' (no text). Buttons: 💬 Antworten, and 📄 Ganze Antwort when text was left out.
+ * Silent by default; the notifier decides when it rings (plan K9).
+ * @param {{ lang?: string, thread: ThreadRef, cardId?: string, markdown?: string, durationMs?: number, files?: number,
+ *   asksBack?: boolean, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean }} o
+ */
+export function doneCard(o) {
+  const lang = resolveLang(o.lang)
+  const intent = [t(lang, 'intent.done')]
+  if (o.asksBack) intent.push(t(lang, 'intent.doneAsks'))
+  if (Number.isFinite(o.durationMs)) intent.push(formatDuration(o.durationMs, lang))
+  if (Number(o.files) > 0) intent.push(tn(lang, 'd.files', Math.trunc(Number(o.files))))
+  return resultCard(o, lang, `✅ ${escapeHtml(intent.join(' · '))}`)
+}
+
+/** An agent message relayed while the thread is followed with "Alles" (💬 Nachricht). Silent by default. */
+export function messageCard(o) {
+  const lang = resolveLang(o.lang)
+  return resultCard(o, lang, `💬 ${ht(lang, 'intent.message')}`)
+}
+
+function resultCard(o, lang, intentLine) {
+  const view = o.view ?? 'flat'
+  const id = o.cardId ?? (validHandle(o.thread?.handle) || 'x')
+  const { html: text, clipped } = detailBody(o.markdown, o.detail ?? 'summary')
+  const rows = [[button(t(lang, 'b.reply'), encodeCallback(CB.finished, id, 'reply'))]]
+  if (clipped) rows[0].push(button(t(lang, 'b.fullAnswer'), encodeCallback(CB.finished, id, 'full')))
+  return assemble({
+    head: [identityLine(o.thread, view), intentLine],
+    body: text ? [text] : [],
+    foot: [footerLine(o.thread, { view, isCard: false })],
+    rows,
+    loud: o.loud ?? false,
+  })
+}
+
+/**
+ * The whole answer after "📄 Ganze Antwort": formatted messages, or a .md document with a summary when it would
+ * take more than four messages (plan K18). Returns sends (see layoutLong).
+ */
+export function fullAnswer({ lang: l, thread, markdown, view = 'flat', kind = 'answer' } = {}) {
+  const lang = resolveLang(l)
+  const h = validHandle(thread?.handle)
+  const isPlan = kind === 'plan'
+  return layoutLong({
+    lang,
+    head: [identityLine(thread, view), `📄 ${ht(lang, isPlan ? 'intent.fullPlan' : 'intent.fullAnswer')}`].join('\n'),
+    // Text this long becomes a document anyway; converting it would only cost time.
+    body: cleanText(markdown).length > TEXT_LIMIT * MAX_PARTS ? escapeHtml(markdown) : markdownToHtml(markdown),
+    foot: footerLine(thread, { view }),
+    fullText: cleanText(markdown),
+    filename: `${isPlan ? 'plan' : 'antwort'}${h ? `-${h}` : ''}.md`,
+  })
+}
+
+/** Several runs finished close together while the user was away: one loud message (plan K9). */
+export function doneBatch({ lang: l, items = [], loud = true } = {}) {
+  const lang = resolveLang(l)
+  const list = items.filter(Boolean)
+  const body = list.slice(0, 10).map(it => {
+    const d = Number.isFinite(it.durationMs) ? ` · ${formatDuration(it.durationMs, lang)}` : ''
+    return escapeHtml(threadLabel(it.thread) + d)
+  })
+  if (list.length > 10) body.push(htn(lang, 'd.more', list.length - 10))
+  return assemble({
+    head: [`✅ ${htn(lang, 'd.batch', list.length)}`],
+    body,
+    rows: [[button(t(lang, 'b.overview'), encodeCallback(CB.overview, 'ov', 'show'))]],
+    loud,
+  })
+}
+
+/**
+ * A failed run: "⚠ Fehler · Verbindung abgebrochen" and the error text in a quote (not at detail 'hint').
+ * @param {{ lang?: string, thread: ThreadRef, cardId?: string, errorClass?: string, message?: string,
+ *   detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean }} o
+ */
+export function errorCard(o) {
+  const lang = resolveLang(o.lang)
+  const view = o.view ?? 'flat'
+  const id = o.cardId ?? (validHandle(o.thread?.handle) || 'x')
+  const intent = [t(lang, 'intent.error')]
+  if (['provider_error', 'transport_error', 'permission_error', 'validation_error'].includes(o.errorClass)) intent.push(t(lang, `e.${o.errorClass}`))
+  const msg = o.detail === 'hint' ? '' : excerpt(o.message, 400)
+  return assemble({
+    head: [identityLine(o.thread, view), `⚠ ${escapeHtml(intent.join(' · '))}`],
+    body: msg ? [`<blockquote>${escapeHtml(msg)}</blockquote>`] : [],
+    foot: [footerLine(o.thread, { view, isCard: false })],
+    rows: [[button(t(lang, 'b.reply'), encodeCallback(CB.finished, id, 'reply'))]],
+    loud: o.loud ?? true,
+  })
+}
+
+/**
+ * A usage limit: "⏸ Limit erreicht · wieder frei ca. 16:00" and, when T3 resumes on its own, a line saying so.
+ * @param {{ lang?: string, thread: ThreadRef, resetAt?: number|string|Date, autoResume?: boolean, now?: number|Date,
+ *   timeZone?: string, view?: 'flat'|'topic', loud?: boolean }} o
+ */
+export function limitCard(o) {
+  const lang = resolveLang(o.lang)
+  const view = o.view ?? 'flat'
+  const intent = [t(lang, 'intent.limit')]
+  const when = formatWhen(o.resetAt, o.now, { lang, timeZone: o.timeZone })
+  if (when) intent.push(t(lang, 'l.freeAt', { time: when }))
+  return assemble({
+    head: [identityLine(o.thread, view), `⏸ ${escapeHtml(intent.join(' · '))}`],
+    body: o.autoResume ? [ht(lang, 'l.autoResume')] : [],
+    foot: [footerLine(o.thread, { view, isCard: false })],
+    loud: o.loud ?? true,
+  })
+}
+
+// ---- receipts (always silent, sent as a reply to the user's message) ---------------------------------------------
+
+const RECEIPT_REASONS = ['only', 'handle', 'answer', 'oldest', 'olderCard', 'soft', 'picked']
+
+/**
+ * An inferred route waits 5 s before it is sent (plan 5.5):
+ * "↪ an 🟠 #K7 Login-Refactor · Webshop – einzige offene Frage · in 5 s" [Anderer Thread] [Verwerfen].
+ * @param {{ lang?: string, cardId: string, thread: ThreadRef, reason?: string, seconds?: number }} o
+ */
+export function receiptPending(o) {
+  const lang = resolveLang(o.lang)
+  const who = threadLabel(o.thread, { dot: true, project: true })
+  const s = o.seconds ?? UNDO_SECONDS
+  const line = RECEIPT_REASONS.includes(o.reason)
+    ? ht(lang, 'rc.pending', { who, reason: t(lang, `rc.reason.${o.reason}`), s })
+    : ht(lang, 'rc.pendingPlain', { who, s })
+  const cb = choice => encodeCallback(CB.receipt, o.cardId, choice)
+  return assemble({
+    head: [`↪ ${line}`],
+    rows: [[button(t(lang, 'b.otherThread'), cb('other')), button(t(lang, 'b.discard'), cb('discard'))]],
+  })
+}
+
+/**
+ * A typed "ja"/"nein" that may decide an approval (only under the K6 conditions) waits 5 s with ↩ Rückgängig.
+ * @param {{ lang?: string, cardId: string, thread: ThreadRef, decision: 'accept'|'decline', seconds?: number }} o
+ */
+export function receiptDecision(o) {
+  const lang = resolveLang(o.lang)
+  const d = o.decision === 'accept' ? 'accept' : 'decline'
+  return assemble({
+    head: [`🔐 ${ht(lang, `rc.decision.${d}`, { who: threadLabel(o.thread), s: o.seconds ?? UNDO_SECONDS })}`],
+    rows: [[button(t(lang, 'b.undo'), encodeCallback(CB.receipt, o.cardId, 'undo'))]],
+  })
+}
+
+/**
+ * After the wait, edited into: "↪ an #K7 ✓ zugestellt". A queued message can be taken back (↩ Zurückholen, 2 min);
+ * once the agent read it (steered or started) only "Bitte ignorieren" can follow (plan K7).
+ * A decided approval reads "Erlaubt für #Q4" / "Abgelehnt für #Q4".
+ * @param {{ lang?: string, cardId?: string, thread: ThreadRef, mode?: 'sent'|'queued'|'steered'|'started',
+ *   decision?: 'accept'|'decline', recallable?: boolean }} o
+ */
+export function receiptDelivered(o) {
+  const lang = resolveLang(o.lang)
+  const who = threadLabel(o.thread, { titleMax: 0 })
+  if (o.decision === 'accept' || o.decision === 'decline') {
+    return assemble({ head: [`🔐 ${ht(lang, `rc.decided.${o.decision}`, { who })}`] })
+  }
+  const mode = ['queued', 'steered', 'started'].includes(o.mode) ? o.mode : 'sent'
+  const rows = []
+  if (o.cardId && mode === 'queued' && o.recallable !== false) rows.push([button(t(lang, 'b.recall'), encodeCallback(CB.receipt, o.cardId, 'recall'))])
+  if (o.cardId && (mode === 'steered' || mode === 'started')) rows.push([button(t(lang, 'b.ignore'), encodeCallback(CB.receipt, o.cardId, 'ignore'))])
+  return assemble({ head: [`↪ ${ht(lang, `rc.${mode}`, { who })}`], rows })
+}
+
+/** A certain route (reply, tag, topic) only gets "→ #K7" (plan 4.3). */
+export function receiptSure({ thread } = {}) {
+  return assemble({ head: [`→ ${escapeHtml(threadLabel(thread, { titleMax: 0 }))}`] })
+}
+
+/**
+ * Final receipt states: 'discarded', 'recalled', 'undone', 'ignoreSent', or 'failed' with [Erneut].
+ * @param {{ lang?: string, state: 'discarded'|'recalled'|'undone'|'ignoreSent'|'failed', thread?: ThreadRef, cardId?: string }} o
+ */
+export function receiptFinal(o) {
+  const lang = resolveLang(o.lang)
+  const state = ['discarded', 'recalled', 'undone', 'ignoreSent', 'failed'].includes(o.state) ? o.state : 'discarded'
+  const who = threadLabel(o.thread ?? {}, { titleMax: 0 })
+  const rows = state === 'failed' && o.cardId ? [[button(t(lang, 'b.retry'), encodeCallback(CB.receipt, o.cardId, 'retry'))]] : []
+  const mark = state === 'failed' ? '⚠' : '↪'
+  return assemble({ head: [`${mark} ${ht(lang, `rc.${state}`, { who })}`], rows })
+}
+
+// ---- picker and asks ----------------------------------------------------------------------------------------------
+
+const BADGES = { question: '❓', approval: '🔐', plan: '📋', running: '▶' }
+
+/**
+ * "Für welchen Thread ist das?" with the held text as a quote and one button per candidate (at most 6, then
+ * "Mehr …"). The text stays held until a tap (plan 5.5). Candidates are addressed by index (choice c<i>) into the
+ * list the caller stores with the pending input, because thread ids are too long for callback_data.
+ * @param {object} o
+ * @param {string} [o.lang]
+ * @param {string} o.cardId pending_input id
+ * @param {string} [o.excerpt] the held text (shown quoted, cut)
+ * @param {{ thread: ThreadRef, badge?: 'question'|'approval'|'plan'|'running'|null }[]} o.candidates
+ * @param {boolean} [o.more] there are more candidates than shown
+ * @param {boolean} [o.allowNew] offer ➕ Neuer Thread … (not in Phase 1)
+ * @param {'title'|'none'|'nudge'|'stop'|'backlog'} [o.heading]
+ * @param {number} [o.backlog] number of held messages for heading 'backlog'
+ * @param {boolean} [o.loud]
+ */
+export function picker(o) {
+  const lang = resolveLang(o.lang)
+  const cb = choice => encodeCallback(CB.picker, o.cardId, choice)
+  const heading = o.heading === 'backlog'
+    ? htn(lang, 'k.backlog', Math.max(1, Math.trunc(Number(o.backlog) || 1)))
+    : ht(lang, { none: 'k.none', nudge: 'k.nudge', stop: 'k.stop' }[o.heading] ?? 'k.title')
+  const body = []
+  const ex = cleanText(o.excerpt).replace(/\s+/g, ' ').trim()
+  if (ex) body.push(escapeHtml(quote(lang, truncate(ex, 60))))
+  const rows = (o.candidates ?? []).slice(0, PICKER_MAX).map((c, i) => {
+    const badge = BADGES[c?.badge] ? ` ${BADGES[c.badge]}` : ''
+    return [button(threadLabel(c?.thread, { dot: true, project: true, titleMax: 28 }) + badge, cb(`c${i}`))]
+  })
+  if (o.more) rows.push([button(t(lang, 'b.moreThreads'), cb('more'))])
+  const last = []
+  if (o.allowNew) last.push(button(t(lang, 'b.newThread'), cb('new')))
+  last.push(button(t(lang, 'b.discardIcon'), cb('discard')))
+  rows.push(last)
+  return assemble({ head: [heading], body, rows, loud: o.loud ?? false })
+}
+
+/**
+ * The user replied to a card that is closed already: ask, never send on our own (plan 5.2 fixed rules):
+ * "#K7: schon am PC beantwortet („Nur inaktive…“, 14:31). Trotzdem als neue Nachricht an #K7 senden?" [Senden] [Verwerfen]
+ * @param {{ lang?: string, cardId: string, thread: ThreadRef, reason: 'answeredPc'|'expired'|'cancelled'|'runEnded',
+ *   answer?: string|string[], at?: number|string|Date, timeZone?: string }} o
+ */
+export function closedElsewhereAsk(o) {
+  const lang = resolveLang(o.lang)
+  const reason = ['answeredPc', 'expired', 'cancelled', 'runEnded'].includes(o.reason) ? o.reason : 'answeredPc'
+  const tag = threadLabel(o.thread, { titleMax: 0 })
+  const bits = []
+  if (reason === 'answeredPc') {
+    const a = Array.isArray(o.answer) ? o.answer.map(cleanLabel).join(', ') : cleanLabel(o.answer)
+    if (a) bits.push(quote(lang, truncate(a, 24)))
+  }
+  const time = formatTime(o.at, { timeZone: o.timeZone })
+  if (time) bits.push(time)
+  const detail = bits.length ? ` (${bits.join(', ')})` : ''
+  const cb = choice => encodeCallback(CB.closed, o.cardId, choice)
+  return assemble({
+    head: [ht(lang, `x.${reason}`, { who: tag, detail }), ht(lang, 'x.ask', { who: tag })],
+    rows: [[button(t(lang, 'b.send'), cb('send'), 'primary'), button(t(lang, 'b.discard'), cb('discard'))]],
+  })
+}
+
+/**
+ * A ForceReply prompt after "✏️ Eigene Antwort", "💬 Ablehnen + Notiz" or "💬 Antworten": its own message, no
+ * buttons, with a placeholder in the input field (plan 4.3; force_reply inside an inline keyboard has none).
+ * @param {{ lang?: string, thread: ThreadRef, purpose?: 'answer'|'note'|'reply' }} o
+ */
+export function forceReplyPrompt(o) {
+  const lang = resolveLang(o.lang)
+  const purpose = ['answer', 'note', 'reply'].includes(o.purpose) ? o.purpose : 'answer'
+  const h = validHandle(o.thread?.handle)
+  const icon = purpose === 'answer' ? '✏️' : '💬'
+  const placeholder = truncate(h ? t(lang, `fr.ph.${purpose}`, { handle: h }) : t(lang, 'fr.ph.plain'), PLACEHOLDER_LIMIT)
+  const msg = assemble({ head: [`${icon} ${ht(lang, `fr.${purpose}`, { who: threadLabel(o.thread) })}`] })
+  msg.reply_markup = { force_reply: true, input_field_placeholder: placeholder }
+  return msg
+}
+
+// ---- overview, status and notices ---------------------------------------------------------------------------------
+
+/**
+ * The overview (pinned, edited in place, never rings):
+ *   ✦ Void Code · <PC>   Stand 14:32 · PC: weg        (or "✦ Void Code · offline seit 14:32")
+ *   ❗ Wartet auf dich (2)
+ *     #K7 🟠 Login-Refactor · Webshop – Frage (vor 3 min)
+ *   ▶ Arbeitet (1)    ✓ Heute fertig (4)    🌙 Ruhezeit bis 07:00
+ * In the flat view the buttons re-post a waiting thread's card (choice h<handle>).
+ * @param {object} o
+ * @param {string} [o.lang]
+ * @param {string} [o.pcName]
+ * @param {number|Date} o.now
+ * @param {string} [o.timeZone]
+ * @param {'here'|'away'|'unknown'} [o.presence]
+ * @param {number|string|Date|null} [o.offlineSince] set → offline header
+ * @param {{ thread: ThreadRef, kind: 'question'|'approval'|'plan', since?: number|string|Date }[]} [o.waiting]
+ * @param {number} [o.working]
+ * @param {number} [o.doneToday]
+ * @param {number|string|Date|null} [o.quietUntil] set while quiet hours are on
+ */
+export function overviewCard(o) {
+  const lang = resolveLang(o.lang)
+  const tz = { timeZone: o.timeZone }
+  const pc = truncate(o.pcName, 32) || 'PC'
+  let head
+  if (o.offlineSince) head = `✦ ${ht(lang, 'o.offline', { time: formatTime(o.offlineSince, tz) })}`
+  else {
+    const extra = [ht(lang, 'o.stand', { time: formatTime(o.now, tz) })]
+    if (o.presence === 'here' || o.presence === 'away') extra.push(ht(lang, o.presence === 'here' ? 'o.pcHere' : 'o.pcAway'))
+    head = `✦ ${ht(lang, 'o.head', { pc })}   ${extra.join(' · ')}`
+  }
+  const waiting = (o.waiting ?? []).filter(Boolean)
+  const body = []
+  if (waiting.length) {
+    body.push(`❗ ${ht(lang, 'o.waiting', { n: waiting.length })}`)
+    for (const w of waiting.slice(0, 8)) {
+      const h = validHandle(w.thread?.handle)
+      const { dot } = agentInfo(w.thread?.provider, w.thread?.agent)
+      const what = t(lang, `what.${['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question'}`)
+      const since = ago(w.since, o.now, lang)
+      const name = [truncate(w.thread?.title, 36), truncate(w.thread?.project, 20)].filter(Boolean).join(' · ')
+      body.push(`  ${escapeHtml([h ? `#${h}` : '', dot, name].filter(Boolean).join(' '))} – ${escapeHtml(what)}${since ? ` (${escapeHtml(since)})` : ''}`)
+    }
+    if (waiting.length > 8) body.push(`  ${htn(lang, 'o.more', waiting.length - 8)}`)
+  } else body.push(ht(lang, 'o.nothing'))
+  const status = []
+  if (Number(o.working) > 0) status.push(`▶ ${ht(lang, 'o.working', { n: Math.trunc(Number(o.working)) })}`)
+  if (Number(o.doneToday) > 0) status.push(`✓ ${ht(lang, 'o.doneToday', { n: Math.trunc(Number(o.doneToday)) })}`)
+  if (o.quietUntil) status.push(`🌙 ${ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) })}`)
+  if (status.length) body.push(status.join('    '))
+  const buttons = waiting.slice(0, 6).map(w => validHandle(w.thread?.handle)).filter(Boolean)
+    .map(h => button(t(lang, 'o.show', { handle: h }), encodeCallback(CB.overview, 'ov', `h${h}`)))
+  return assemble({ head: [head], body, rows: chunk(buttons, 2), loud: false })
+}
+
+/**
+ * /status, answered from local data only (zero tokens).
+ * @param {{ lang?: string, pcName?: string, t3State?: 'ready'|'connecting'|'offline'|'no-access',
+ *   presence?: 'here'|'away'|'unknown', mode?: 'away'|'always'|'followed', quiet?: { from: string, to: string, active?: boolean }|null,
+ *   openRequests?: number, working?: number, mutedUntil?: number|string|Date|null, locked?: boolean,
+ *   lastContact?: number|string|Date|null, timeZone?: string }} o
+ */
+export function statusCard(o) {
+  const lang = resolveLang(o.lang)
+  const tz = { timeZone: o.timeZone }
+  const lines = []
+  const t3 = ['ready', 'connecting', 'offline', 'no-access'].includes(o.t3State) ? o.t3State : 'offline'
+  lines.push(ht(lang, `st.t3.${t3}`))
+  lines.push(ht(lang, o.presence === 'here' ? 'st.pcHere' : o.presence === 'away' ? 'st.pcAway' : 'st.pcUnknown'))
+  if (['away', 'always', 'followed'].includes(o.mode)) lines.push(ht(lang, `st.mode.${o.mode}`))
+  if (o.quiet && o.quiet.from && o.quiet.to) {
+    lines.push(o.quiet.active ? ht(lang, 'st.quietActive', { to: o.quiet.to }) : ht(lang, 'st.quiet', { from: o.quiet.from, to: o.quiet.to }))
+  } else lines.push(ht(lang, 'st.quietOff'))
+  const open = Math.max(0, Math.trunc(Number(o.openRequests) || 0))
+  lines.push(open ? htn(lang, 'st.open', open) : ht(lang, 'st.openNone'))
+  const working = Math.max(0, Math.trunc(Number(o.working) || 0))
+  if (working) lines.push(htn(lang, 'st.working', working))
+  if (o.mutedUntil) lines.push(ht(lang, 'st.mutedUntil', { time: formatTime(o.mutedUntil, tz) }))
+  if (o.lastContact) lines.push(ht(lang, 'st.lastSeen', { time: formatTime(o.lastContact, tz) }))
+  if (o.locked) lines.push(`🔒 ${ht(lang, 'st.locked')}`)
+  return assemble({ head: [`✦ ${ht(lang, 'st.title', { pc: truncate(o.pcName, 32) || 'PC' })}`], body: lines })
+}
+
+/**
+ * Someone else wrote to the bot: one silent notice to the owner (at most one per stranger and day; the caller
+ * counts). The name is the stranger's own text, so it is cleaned of direction tricks and cut short.
+ * @param {{ lang?: string, firstName?: string, lastName?: string, username?: string, count?: number }} o
+ */
+export function strangerNotice(o) {
+  const lang = resolveLang(o.lang)
+  const full = truncate([o.firstName, o.lastName].map(cleanLabel).filter(Boolean).join(' '), 40)
+  const user = /^[A-Za-z0-9_]{3,32}$/.test(String(o.username ?? '')) ? `@${o.username}` : ''
+  const name = [full, user && `(${user})`].filter(Boolean).join(' ') || t(lang, 'sg.unknown')
+  const count = Math.trunc(Number(o.count) || 0)
+  return assemble({ head: [`👤 ${count > 1 ? ht(lang, 'sg.noticeCount', { name, n: count }) : ht(lang, 'sg.notice', { name })}`] })
+}
+
+/** The welcome after pairing (plan 4.3). */
+export function welcomeCard({ lang: l, pcName } = {}) {
+  const lang = resolveLang(l)
+  return assemble({
+    head: [`✦ ${ht(lang, 'w.title', { pc: truncate(pcName, 32) || 'PC' })}`],
+    body: [ht(lang, 'w.l1'), ...['w.l2', 'w.l3', 'w.l4', 'w.l5'].map(k => `• ${ht(lang, k)}`), ht(lang, 'w.cmds')],
+    loud: true,
+  })
+}
+
+/** /hilfe in six lines. */
+export function helpCard({ lang: l } = {}) {
+  const lang = resolveLang(l)
+  return assemble({ head: ['h.l1', 'h.l2', 'h.l3', 'h.l4', 'h.l5', 'h.l6'].map(k => ht(lang, k)) })
+}
+
+/**
+ * Taking over a bot that another program used (plan 9), sent into the existing chat:
+ * "✦ Void Code möchte diesen Bot übernehmen …" [✓ Ja, das bin ich] [✗ Nein].
+ */
+export function takeoverAsk({ lang: l, cardId } = {}) {
+  const lang = resolveLang(l)
+  const cb = choice => encodeCallback(CB.takeover, cardId, choice)
+  return assemble({
+    head: [`✦ ${ht(lang, 'to.title')}`],
+    body: [ht(lang, 'to.l1'), ht(lang, 'to.l2')],
+    rows: [[button(t(lang, 'b.yesMe'), cb('yes'), 'success'), button(t(lang, 'b.no'), cb('no'))]],
+    loud: true,
+  })
+}
+
+/** An edit of a message that was already sent is not applied on its own: say so and offer [Neu senden]. */
+export function editedNotice({ lang: l, cardId } = {}) {
+  const lang = resolveLang(l)
+  return assemble({ head: [ht(lang, 'm.edited')], rows: [[button(t(lang, 'b.sendAgain'), encodeCallback(CB.notice, cardId, 'send'))]] })
+}
+
+/**
+ * "💤 PC schläft – Nachrichten kommen an, sobald Void Code wieder läuft." (silent). reason 'disabled' when the
+ * extension is switched off.
+ * @param {{ lang?: string, reason?: 'suspend'|'quit'|'disabled' }} o
+ */
+export function offlineLine({ lang: l, reason = 'quit' } = {}) {
+  const lang = resolveLang(l)
+  const r = ['suspend', 'quit', 'disabled'].includes(reason) ? reason : 'quit'
+  return assemble({ head: [`${r === 'disabled' ? '⏻' : '💤'} ${ht(lang, `off.${r}`)}`] })
+}
+
+/** "Wieder da – 3 Nachrichten nachgeholt." (silent), plus a line when Telegram dropped older updates (> 24 h). */
+export function onlineAgain({ lang: l, caughtUp = 0, expired = false } = {}) {
+  const lang = resolveLang(l)
+  const n = Math.max(0, Math.trunc(Number(caughtUp) || 0))
+  return assemble({ head: [`✦ ${n ? htn(lang, 'on.caughtUp', n) : ht(lang, 'on.back')}`], body: expired ? [ht(lang, 'on.expired')] : [] })
+}
+
+/** "Du bist weg · 2 Threads laufen: #K7 Login-Refactor, #Q4 Migration v3" (silent, once per change to away). */
+export function awayLine({ lang: l, running = [] } = {}) {
+  const lang = resolveLang(l)
+  const list = running.filter(Boolean)
+  const names = list.slice(0, 5).map(th => threadLabel(th, { titleMax: 28 }))
+  let text = names.join(', ')
+  if (list.length > 5) text += `, ${tn(lang, 'd.more', list.length - 5)}`
+  return assemble({ head: [htn(lang, 'away.running', list.length, { list: text })] })
+}
+
+/**
+ * One loud message at the end of quiet hours: "🌅 Über Nacht: 2 Fragen offen, 3 fertig" with the threads listed.
+ * @param {{ lang?: string, open?: { thread: ThreadRef, kind: 'question'|'approval'|'plan' }[],
+ *   done?: { thread: ThreadRef, durationMs?: number }[], loud?: boolean }} o
+ */
+export function morningSummary(o) {
+  const lang = resolveLang(o.lang)
+  const open = (o.open ?? []).filter(Boolean)
+  const done = (o.done ?? []).filter(Boolean)
+  const count = kind => open.filter(x => x.kind === kind).length
+  const parts = []
+  const q = count('question') + open.filter(x => !['question', 'approval', 'plan'].includes(x.kind)).length
+  if (q) parts.push(tn(lang, 'mo.q', q))
+  if (count('approval')) parts.push(tn(lang, 'mo.a', count('approval')))
+  if (count('plan')) parts.push(tn(lang, 'mo.p', count('plan')))
+  if (done.length) parts.push(tn(lang, 'mo.d', done.length))
+  const body = []
+  for (const x of open.slice(0, 8)) {
+    const what = t(lang, `what.${['question', 'approval', 'plan'].includes(x.kind) ? x.kind : 'question'}`)
+    body.push(`❗ ${escapeHtml(`${threadLabel(x.thread)} – ${what}`)}`)
+  }
+  if (open.length > 8) body.push(htn(lang, 'd.more', open.length - 8))
+  for (const x of done.slice(0, 8)) {
+    const d = Number.isFinite(x.durationMs) ? ` · ${formatDuration(x.durationMs, lang)}` : ''
+    body.push(`✓ ${escapeHtml(threadLabel(x.thread) + d)}`)
+  }
+  if (done.length > 8) body.push(htn(lang, 'd.more', done.length - 8))
+  return assemble({
+    head: [`🌅 ${ht(lang, 'mo.title', { parts: parts.join(', ') || t(lang, 'mo.nothing') })}`],
+    body,
+    rows: [[button(t(lang, 'b.overview'), encodeCallback(CB.overview, 'ov', 'show'))]],
+    loud: o.loud ?? true,
+  })
+}
+
+/**
+ * A short line from the texts table, for command answers and media replies ('c.unknown', 'm.voice', 'pair.ok' …).
+ * @param {{ lang?: string, key: string, params?: Record<string, unknown>, icon?: string, loud?: boolean }} o
+ */
+export function notice({ lang: l, key, params, icon, loud = false } = {}) {
+  const lang = resolveLang(l)
+  const text = ht(lang, key, params)
+  return assemble({ head: [icon ? `${icon} ${text}` : text], loud })
+}
+
+// ---- long texts ---------------------------------------------------------------------------------------------------
+
+/**
+ * @typedef {{ method: 'sendMessage', params: { text: string, parse_mode: 'HTML', disable_notification: boolean, reply_markup?: object } }
+ *   | { method: 'sendDocument', params: { caption: string, parse_mode: 'HTML', disable_notification: boolean, reply_markup?: object },
+ *       file: { field: 'document', filename: string, contentType: string, data: string } }} Send
+ * One Bot API call. The outbox adds chat_id (and message_thread_id) and passes `file` as the multipart upload.
+ */
+
+/**
+ * Lays out a message whose body may be long (plan K18):
+ * - fits → one message;
+ * - up to `maxParts` messages → split with tag continuation, "(1/3)" markers, the head on the first part, the
+ *   footer on every part (so a reply to any part finds the thread), buttons on the last part, and only the first
+ *   part may ring;
+ * - more → one .md (or .txt) document whose caption is head + a summary of at most 600 characters + footer.
+ * @param {object} o
+ * @param {string} [o.lang]
+ * @param {string} [o.head] HTML (identity and intent)
+ * @param {string} o.body HTML
+ * @param {string} [o.foot] HTML (#K7)
+ * @param {string} [o.fullText] the original text for the document (Markdown); default: the body as plain text
+ * @param {string} [o.filename]
+ * @param {object} [o.reply_markup]
+ * @param {boolean} [o.loud]
+ * @param {number} [o.limit]
+ * @param {number} [o.maxParts]
+ * @param {number} [o.summaryMax]
+ * @returns {Send[]}
+ */
+export function layoutLong(o) {
+  const lang = resolveLang(o.lang)
+  const limit = o.limit ?? TEXT_LIMIT
+  const maxParts = o.maxParts ?? MAX_PARTS
+  const head = fitHtml(String(o.head ?? ''), 600)
+  const foot = fitHtml(String(o.foot ?? ''), 200)
+  const body = String(o.body ?? '')
+  const loud = o.loud === true
+  const glue = (...xs) => xs.filter(Boolean).join('\n')
+  const message = (text, markup, ring) => {
+    const params = { text, parse_mode: 'HTML', disable_notification: !ring }
+    if (markup) params.reply_markup = markup
+    return { method: 'sendMessage', params }
+  }
+
+  const whole = glue(head, body, foot)
+  if (whole.length <= limit) return [message(whole || '…', o.reply_markup, loud)]
+
+  const budget = limit - head.length - foot.length - 2 - ' (9/9)'.length
+  // Each part holds at most `budget` units of body, so a body this long needs more parts than allowed anyway.
+  const chunks = body.length > budget * maxParts ? null : splitHtml(body, budget)
+  if (chunks && chunks.length <= maxParts) {
+    const n = chunks.length
+    return chunks.map((c, k) => message(
+      glue(k === 0 ? head : '', c + (n > 1 ? ` (${k + 1}/${n})` : ''), foot),
+      k === n - 1 ? o.reply_markup : undefined,
+      loud && k === 0,
+    ))
+  }
+
+  const data = o.fullText !== undefined ? cleanText(o.fullText) : htmlToText(body)
+  const plain = o.fullText !== undefined ? stripMarkdown(data.slice(0, SUMMARY_SOURCE_MAX)) : data
+  const fileLine = `📄 ${ht(lang, 'long.asFile')}`
+  const room = CAPTION_LIMIT - glue(head, '', fileLine, foot).length - 4
+  let max = Math.max(0, Math.min(o.summaryMax ?? SUMMARY_LIMIT, room))
+  let caption
+  for (;;) {
+    const summary = max > 0 ? escapeHtml(excerpt(plain, max)) : ''
+    caption = glue(head, summary, fileLine, foot)
+    if (caption.length <= CAPTION_LIMIT || max === 0) break
+    max = Math.max(0, max - (caption.length - CAPTION_LIMIT) - 1)
+  }
+  if (caption.length > CAPTION_LIMIT) caption = fitHtml(caption, CAPTION_LIMIT)
+  const filename = safeFilename(o.filename)
+  const params = { caption, parse_mode: 'HTML', disable_notification: !loud }
+  if (o.reply_markup) params.reply_markup = o.reply_markup
+  return [{
+    method: 'sendDocument',
+    params,
+    file: { field: 'document', filename, contentType: filename.endsWith('.txt') ? 'text/plain; charset=utf-8' : 'text/markdown; charset=utf-8', data },
+  }]
+}
+
+/** A file name Telegram and Windows both accept: letters, digits, dot, dash, underscore; .md unless .txt. */
+export function safeFilename(name) {
+  let base = cleanLabel(name).replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60)
+  if (!base) base = 'antwort.md'
+  if (!/\.(md|txt)$/i.test(base)) base += '.md'
+  return base
+}
