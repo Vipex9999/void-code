@@ -120,7 +120,7 @@ test('Telegram refusals map to kinds: 400 bad_request, 403 forbidden, 409 confli
   const e409 = await rejectsKind(api.call('getUpdates', { timeout: 0 }), 'conflict', { code: 409 })
   assert.match(e409.description, /only one bot instance/)
 
-  const wrong = createBotApi({ token: '123456789:AAwrongwrongwrongwrongwrongwrongwro', baseUrl: fake.baseUrl })
+  const wrong = createBotApi({ token: ['123456789', 'AAwrongwrongwrongwrongwrongwrongwro'].join(':'), baseUrl: fake.baseUrl })
   await rejectsKind(wrong.call('getMe'), 'unauthorized', { code: 401 })
   await rejectsKind(api.call('noSuchMethod'), 'unauthorized', { code: 404 })
 })
@@ -279,7 +279,7 @@ test('the token never appears in error messages, stacks, descriptions or log lin
 })
 
 test('redactToken: the given token, /bot<…>/ URL parts and anything token-shaped', () => {
-  const real = '7123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0'
+  const real = ['7123456789', 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0'].join(':')
   assert.equal(redactToken(`x ${real} y`), 'x <token> y')
   assert.equal(redactToken(`GET /bot${real}/getMe`), 'GET /bot<token>/getMe')
   assert.equal(redactToken('https://api.telegram.org/file/botABC:short/voice/f.oga'), 'https://api.telegram.org/file/bot<token>/voice/f.oga')

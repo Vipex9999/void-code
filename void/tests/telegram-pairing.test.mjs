@@ -418,7 +418,7 @@ describe('import from file', () => {
     return file
   }
 
-  test('a ClaudeControl-style telegram.local.json gives token and chat id, nothing else', () => {
+  test('a telegram.local.json from another bot program gives token and chat id, nothing else', () => {
     const json = JSON.stringify({ bot_token: FAKE_TOKEN, chat_id: 123456789, openai_key: 'sk-not-ours', autopilot: true }, null, 2)
     const r = extractCredentials(Buffer.from(json))
     assert.equal(r.ok, true)

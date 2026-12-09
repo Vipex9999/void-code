@@ -294,7 +294,7 @@ export function createPoller({
   }
 
   /**
-   * K16: the first poll for a bot that may have been used before (ClaudeControl, Hermes, an earlier pairing). offset=-1
+   * K16: the first poll for a bot that may have been used before (another bot program, an earlier pairing). offset=-1
    * makes Telegram forget everything but the newest update; that one is skipped too by storing an offset past it.
    * An empty queue stores offset 1, which confirms nothing (update ids are positive) but marks the bot as adopted,
    * so a restart before the first real update does not drop what arrived in the meantime.

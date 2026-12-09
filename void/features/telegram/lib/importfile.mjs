@@ -1,6 +1,6 @@
 // "Aus Datei übernehmen…": take a bot token (and, if present, the chat it talked to) from another program's file.
 //
-// Accepted: JSON (e.g. ClaudeControl's telegram.local.json with `bot_token` and `chat_id`), .env files and plain
+// Accepted: JSON (e.g. another bot program's telegram.local.json with `bot_token` and `chat_id`), .env files and plain
 // text (a pasted BotFather message). Only two things are read: a bot token matching TOKEN_RE and one positive
 // chat id. Everything else in the file is ignored, and nothing from it is ever logged or put into an error: a
 // file like this usually holds other secrets too. The file is only read, never changed, moved or deleted.

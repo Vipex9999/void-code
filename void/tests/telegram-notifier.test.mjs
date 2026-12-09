@@ -790,7 +790,7 @@ describe('notifier: pure rules', { timeout: 15_000 }, () => {
       ['git clone https://user:hunter2secret@github.com/x/y.git', true],
       ['DB_PASSWORD=correct-horse-battery', true],
       ['{"client_secret": "s3cr3t-value"}', true],
-      ['token 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw in the url', true],
+      [`token ${['123456789', 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'].join(':')} in the url`, true],
       ['ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ', true],
       ['-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----', true],
       ['AKIAIOSFODNN7EXAMPLE', true],

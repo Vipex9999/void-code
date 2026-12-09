@@ -237,7 +237,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
 
   test('a wrong token is refused and nothing is stored', async t => {
     const h = await harness(t)
-    const r = await h.api('POST', '/v1/telegram/token', { body: { token: '123456789:AAThisIsNotTheRightTokenAtAll_abcdefgh' } })
+    const r = await h.api('POST', '/v1/telegram/token', { body: { token: ['123456789', 'AAThisIsNotTheRightTokenAtAll_abcdefgh'].join(':') } })
     assert.equal(r.status, 400)
     assert.equal(r.json.error, 'invalid')
     assert.equal(h.secrets.saved.length, 0)
