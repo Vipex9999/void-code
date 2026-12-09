@@ -17,6 +17,9 @@
   const QUALITY_FLOOR = 70
   const LIMIT_WARN = 90
   const CACHE_WARNING_MS = 5 * 60_000
+  // T3 Code reads limits again only every 5 minutes and only while its window is in front, so they stand still
+  // while agents work in the background. Older than this while the bar is on screen: ask for a fresh read.
+  const LIMITS_STALE_MS = 5 * 60_000
 
   let data = null
   let pictures = null
@@ -299,7 +302,9 @@
     const from =
       lim?.source === 'codex-files'
         ? `From Codex's own session files, as its last reply on this PC saw them${lim.checkedAt ? `, ${esc(clock(lim.checkedAt))}` : ''}.`
-        : lim?.checkedAt ? `As T3 Code's limit tracker last read it, ${esc(clock(lim.checkedAt))}.` : ''
+        : lim?.checkedAt
+          ? `As T3 Code's limit tracker last read it, ${esc(clock(lim.checkedAt))}${Date.now() - lim.checkedAt > LIMITS_STALE_MS ? ` (${span(Date.now() - lim.checkedAt)} ago; a fresh reading is on its way)` : ''}.`
+          : ''
     // Every window that limits this model (Claude: 5h and week; Antigravity: Gemini or Claude & GPT; Codex,
     // Cursor and others as T3 Code reports them), at most four.
     for (const w of wins.slice(0, 4)) {
@@ -540,6 +545,20 @@
     } catch {}
     if (bar) render(bar)
   }
+  /**
+   * The limits on screen are older than LIMITS_STALE_MS (or not read yet): ask T3 Code to read them again.
+   * VoidLimitsRefresh (void/web) hears the event and calls T3 Code's own limit refresh, the one its usage page
+   * uses; it also keeps the asks for one provider at least a few minutes apart. Codex limits read from Codex's
+   * own files are not T3 Code's to refresh.
+   */
+  function askForFreshLimits() {
+    if (!bar?.isConnected || document.visibilityState !== 'visible') return
+    const v = view()
+    const lim = v?.limits
+    if (!v?.instance || !lim || lim.source === 'codex-files') return
+    const stale = lim.kind === 'limits' ? !lim.checkedAt || Date.now() - lim.checkedAt > LIMITS_STALE_MS : lim.pending === true
+    if (stale) window.dispatchEvent(new CustomEvent('void:refresh-limits', { detail: { instance: v.instance } }))
+  }
   async function poll() {
     try {
       const r = await fetch(`${BASE}/status`, { cache: 'no-store' })
@@ -548,9 +567,14 @@
     place()
     if (bar?.isConnected) render(bar)
     if (!pictures && !switchedOff()) loadPictures()
+    askForFreshLimits()
   }
   loadPictures()
   place()
   poll()
   setInterval(poll, POLL_MS)
+  // Back at the window after a while: fresh figures at once, not at the next poll.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') poll()
+  })
 })()

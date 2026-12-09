@@ -157,12 +157,13 @@ edit('apps/web/src/components/chat/MessagesTimeline.tsx',
     'import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";\nimport { VoidComputerWindowCards } from "./VoidComputerWindowCards";\n'],
   ['      {footer}\n      {unmatchedPendingApprovals.length > 0 ? (',
     '      {footer}\n      <VoidComputerWindowCards\n        key={routeThreadKey}\n        threadKey={routeThreadKey}\n        canOperate={canOperateThread}\n      />\n      {unmatchedPendingApprovals.length > 0 ? ('])
-// "New in Void Code": once after an update, next to T3 Code's own dialog hosts.
+// "New in Void Code": once after an update, next to T3 Code's own dialog hosts. Beside it, VoidLimitsRefresh:
+// the Token Optimizer bar's ask for fresh usage limits goes to T3 Code's own limit refresh.
 // The import sits under CommandPalette's: T3 Code 0.1.15 moved the dialog hosts' imports (LazyRootDialogs).
 edit('apps/web/src/routes/__root.tsx',
   ['import { CommandPalette } from "../components/CommandPalette";\n',
-    'import { CommandPalette } from "../components/CommandPalette";\nimport { VoidWhatsNew } from "../components/void/VoidWhatsNew";\n'],
-  ['      <UseInAnotherAppDialogHost />\n', '      <UseInAnotherAppDialogHost />\n      <VoidWhatsNew />\n'])
+    'import { CommandPalette } from "../components/CommandPalette";\nimport { VoidWhatsNew } from "../components/void/VoidWhatsNew";\nimport { VoidLimitsRefresh } from "../components/void/VoidLimitsRefresh";\n'],
+  ['      <UseInAnotherAppDialogHost />\n', '      <UseInAnotherAppDialogHost />\n      <VoidWhatsNew />\n      <VoidLimitsRefresh />\n'])
 
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.
 const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])

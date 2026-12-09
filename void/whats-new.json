@@ -9,6 +9,16 @@
         "en": "The page used to show \"Checking extensions…\" first, every time, because it waited for all checks. Now it opens straight away like every other page and renews the checks in the background.",
         "de": "Die Seite zeigte jedes Mal zuerst „Erweiterungen werden geprüft…“, weil sie auf alle Prüfungen wartete. Jetzt öffnet sie sofort wie jede andere Seite und prüft im Hintergrund nach."
       }
+    },
+    {
+      "title": {
+        "en": "Token Optimizer bar: limits stay current",
+        "de": "Token-Optimizer-Leiste: Limits bleiben aktuell"
+      },
+      "text": {
+        "en": "T3 Code reads Claude's 5-hour and weekly limits again only while its window is in front, so the bar could show the same figures for hours while agents worked in the background. Now the bar asks for a fresh reading as soon as it is on screen and its figures are older than five minutes, and its card says how old they are.",
+        "de": "T3 Code liest die 5-Stunden- und Wochenlimits von Claude nur neu, solange sein Fenster vorne ist. Darum zeigte die Leiste stundenlang dieselben Werte, während Agenten im Hintergrund arbeiteten. Jetzt holt die Leiste frische Werte, sobald sie zu sehen ist und ihre Werte älter als fünf Minuten sind, und ihre Karte sagt, wie alt sie sind."
+      }
     }
   ],
   "released": [
