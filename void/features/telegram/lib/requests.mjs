@@ -201,7 +201,9 @@ export function createRequests({ store, clock = { now: () => Date.now() }, log, 
     const row = store.updateRequest(req.id, {
       kind: patch.kind,
       blocking: patch.blocking,
-      steps_json: patch.steps_json,
+      // Approvals and plans keep the card inputs the notifier stored (notifier.cardInputs); only questions carry
+      // their steps here.
+      ...(d.cls === 'question' ? { steps_json: patch.steps_json } : {}),
       allowed_decisions_json: patch.allowed_decisions_json,
     })
     return [{ type: 'changed', request: row, detail: d }]

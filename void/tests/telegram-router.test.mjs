@@ -198,6 +198,16 @@ describe('plan 5.10 worked cases', () => {
     assert.equal(r.target.preselect, null)
   })
 
+  test('nur eine Freigabe offen, freier Text → Auswahl, aber nicht „gerade wartet kein Thread“', () => {
+    // An approval never takes free text (no level 7 candidate), yet a thread does wait for the user.
+    const r = route(msg('mach noch die Farben'), snap({ requests: [approval('A1', 't-k7')] }))
+    assert.equal(r.target.kind, 'picker')
+    assert.equal(r.target.reason, 'ambiguous')
+    // A secret prompt alone is the user's business at the PC and does not count.
+    const s = route(msg('mach noch die Farben'), snap({ requests: [approval('S1', 't-k7', { kind: 'secret', source: 'secret' })] }))
+    assert.equal(s.target.reason, 'none')
+  })
+
   test('Agent fragte vor 40 min „Welches Format: A oder B?" → weiche Frage, aber älter als 30 min → Auswahl, #K7 vorgewählt', () => {
     assert.equal(classifySoftQuestion('Ich habe beide Varianten gebaut.\n\nWelches Format: A oder B?').soft, true)
     const soft = { id: 'S1', thread_id: 't-k7', source: 'soft', kind: 'soft', state: 'open', created_at: NOW - 40 * MIN, card_message_id: 560 }

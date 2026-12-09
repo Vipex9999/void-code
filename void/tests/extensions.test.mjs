@@ -368,3 +368,20 @@ test('Computer Use serves app icons only for apps a request for access found, so
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('feature.json "panel" reaches the page as a plain name; anything else is left out (the window has a fixed list)', async () => {
+  const list = async features => {
+    const { host } = fixture('export default { defaultEnabled: () => false }', { features })
+    await host.load()
+    return (await host.handle('GET', '/v1/extensions'))[1].extensions.map(e => e.panel)
+  }
+  const meta = over => ({ id: 'demo', extension: 'extension.mjs', name: 'Demo', description: { en: 'Demo' }, ...over })
+  assert.deepEqual(await list([meta({ panel: 'telegram' })]), ['telegram'])
+  assert.deepEqual(await list([meta({})]), [null])
+  for (const panel of ['../x', '<b>', 'Telegram', 42, { name: 'telegram' }, '', 'a'.repeat(40)]) {
+    assert.deepEqual(await list([meta({ panel })]), [null], `panel ${JSON.stringify(panel)}`)
+  }
+  // The shipped Telegram feature asks for its own panel; the window maps that name (ExtensionsSettingsPanel.tsx).
+  const shipped = JSON.parse(fs.readFileSync(new URL('../features/telegram/feature.json', import.meta.url), 'utf8'))
+  assert.equal(shipped.panel, 'telegram')
+})

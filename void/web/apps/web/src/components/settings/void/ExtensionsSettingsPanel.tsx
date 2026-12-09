@@ -1,8 +1,10 @@
 // Void Code: Settings → Extensions. Features that come with Void Code, each with a switch, built like the
 // SnapShots page: the switch row says what is missing and opens the setup dialog; once on, more rows follow.
+// An extension with a panel of its own (feature.json "panel") shows that panel in its details instead of the
+// option and step rows, and its own setup instead of the setup dialog.
 import { useGT, useLocale } from "gt-react";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ComponentType, type ReactNode, useState } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -27,13 +29,51 @@ import {
   type ExtensionOption,
   type ExtensionView,
 } from "./extensions.logic";
+import { TelegramSettingsPanel } from "./TelegramSettingsPanel";
+import { TelegramSetupWizard } from "./TelegramSetupWizard";
 import { useExtensions, type ExtensionsHandle } from "./useExtensions";
+
+interface ExtensionPanel {
+  readonly Settings: ComponentType<{
+    extension: ExtensionView;
+    handle: ExtensionsHandle;
+    onOpenSetup: (kind?: string) => void;
+  }>;
+  readonly Setup: ComponentType<{
+    extension: ExtensionView;
+    handle: ExtensionsHandle;
+    kind: string;
+    onClose: (customize?: boolean) => void;
+  }>;
+}
+
+// The panels this window knows, by the name in feature.json. Static imports only: the window is one bundle.
+const PANELS: Readonly<Record<string, ExtensionPanel>> = {
+  telegram: { Settings: TelegramSettingsPanel, Setup: TelegramSetupWizard },
+};
+
+/** Own keys only, so a name like "constructor" never picks up something of Object. */
+function panelOf(extension: ExtensionView): ExtensionPanel | null {
+  const name = extension.panel;
+  return name && Object.hasOwn(PANELS, name) ? (PANELS[name] ?? null) : null;
+}
 
 export function ExtensionsSettingsPanel() {
   const gt = useGT();
   const handle = useExtensions(isElectron);
-  const [wizardId, setWizardId] = useState<string | null>(null);
+  const [setup, setSetup] = useState<{ readonly id: string; readonly kind: string } | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const wizardId = setup?.id ?? null;
   const wizard = handle.extensions?.find((extension) => extension.id === wizardId) ?? null;
+  // An extension that failed to load gets the plain dialog, which says so.
+  const wizardPanel = wizard && !wizard.loadError ? panelOf(wizard) : null;
+  const setOpen = (id: string, open: boolean) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const unavailable = !isElectron
     ? gt`Extensions run in the Void Code desktop app on this computer. Open the app to manage them.`
     : handle.unreachable
@@ -80,16 +120,28 @@ export function ExtensionsSettingsPanel() {
               extension={extension}
               handle={handle}
               wizardOpen={wizardId === extension.id}
-              onOpenSetup={() => setWizardId(extension.id)}
+              open={expanded.has(extension.id)}
+              onOpenChange={(open) => setOpen(extension.id, open)}
+              onOpenSetup={(kind = "setup") => setSetup({ id: extension.id, kind })}
             />
           ))
         )}
       </SettingsSection>
-      {wizard ? (
+      {wizard && wizardPanel && setup ? (
+        <wizardPanel.Setup
+          extension={wizard}
+          handle={handle}
+          kind={setup.kind}
+          onClose={(customize) => {
+            setSetup(null);
+            if (customize) setOpen(wizard.id, true);
+          }}
+        />
+      ) : wizard ? (
         <ExtensionSetupDialogContainer
           extension={wizard}
           handle={handle}
-          onClose={() => setWizardId(null)}
+          onClose={() => setSetup(null)}
         />
       ) : null}
     </SettingsPageContainer>
@@ -124,12 +176,16 @@ function ExtensionRows({
   extension,
   handle,
   wizardOpen,
+  open,
+  onOpenChange,
   onOpenSetup,
 }: {
   extension: ExtensionView;
   handle: ExtensionsHandle;
   wizardOpen: boolean;
-  onOpenSetup: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onOpenSetup: (kind?: string) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -137,7 +193,7 @@ function ExtensionRows({
   const statusLine = useStatusLine(extension);
   const busy = extensionBusy(extension);
   const [switching, setSwitching] = useState(false);
-  const [open, setOpen] = useState(false);
+  const panel = extension.loadError ? null : panelOf(extension);
   const needsSetup = status.kind === "setup" || status.kind === "failed";
   const detailsId = `extension-${extension.id}-details`;
 
@@ -165,7 +221,7 @@ function ExtensionRows({
           className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           aria-expanded={open}
           aria-controls={detailsId}
-          onClick={() => setOpen((current) => !current)}
+          onClick={() => onOpenChange(!open)}
         >
           <ChevronRightIcon
             aria-hidden
@@ -190,7 +246,7 @@ function ExtensionRows({
       control={
         <>
           {needsSetup && !extension.loadError ? (
-            <Button size="xs" variant="outline" disabled={switching} onClick={onOpenSetup}>
+            <Button size="xs" variant="outline" disabled={switching} onClick={() => onOpenSetup()}>
               {busy ? gt`Show progress` : gt`Set up`}
             </Button>
           ) : null}
@@ -211,21 +267,27 @@ function ExtensionRows({
           <p className="px-3 py-2.5 text-pretty text-muted-foreground text-xs leading-normal">
             {hostText(extension.description, locale)}
           </p>
-          {(extension.options ?? []).map((option) => (
-            <OptionRow key={option.id} extension={extension} option={option} handle={handle} />
-          ))}
-          {extension.enabled
-            ? rowActions(extension)
-                .filter((action) => action.kind !== "danger")
-                .map((action) => (
-                  <ActionRow
-                    key={action.id}
-                    extension={extension}
-                    action={action}
-                    handle={handle}
-                  />
-                ))
-            : null}
+          {panel ? (
+            <panel.Settings extension={extension} handle={handle} onOpenSetup={onOpenSetup} />
+          ) : (
+            <>
+              {(extension.options ?? []).map((option) => (
+                <OptionRow key={option.id} extension={extension} option={option} handle={handle} />
+              ))}
+              {extension.enabled
+                ? rowActions(extension)
+                    .filter((action) => action.kind !== "danger")
+                    .map((action) => (
+                      <ActionRow
+                        key={action.id}
+                        extension={extension}
+                        action={action}
+                        handle={handle}
+                      />
+                    ))
+                : null}
+            </>
+          )}
           <InnerRow
             title={gt`Setup`}
             description={
@@ -234,7 +296,7 @@ function ExtensionRows({
                 : (statusLine ?? gt`What ${{ name: extension.name }} needs on this computer.`)
             }
             control={
-              <Button size="xs" variant="outline" disabled={busy} onClick={onOpenSetup}>
+              <Button size="xs" variant="outline" disabled={busy} onClick={() => onOpenSetup()}>
                 {gt`Details`}
               </Button>
             }

@@ -2,6 +2,17 @@
   "next": [
     {
       "title": {
+        "en": "Telegram: your agents reach you when you are away",
+        "de": "Telegram: deine Agents erreichen dich, wenn du weg bist"
+      },
+      "text": {
+        "en": "Pair a bot of your own and Void Code sends questions, approvals and plans from your threads to Telegram while you are away from the PC. Answer with a tap or a reply; a loose \"yes\" never approves anything. Only your own account can use the bot, and when the PC sleeps or Void Code closes, the chat says so.",
+        "de": "Koppel einen eigenen Bot, und Void Code schickt Fragen, Freigaben und Pläne aus deinen Threads an Telegram, solange du nicht am PC bist. Antworte mit einem Tipp oder einer Antwort; ein loses „ja“ gibt nie etwas frei. Nur dein eigenes Konto kann den Bot nutzen, und wenn der PC schläft oder Void Code schließt, steht das im Chat."
+      },
+      "extension": "telegram"
+    },
+    {
+      "title": {
         "en": "Settings → Extensions opens at once",
         "de": "Einstellungen → Erweiterungen öffnet sofort"
       },

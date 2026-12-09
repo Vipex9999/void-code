@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as texts from '../features/telegram/lib/texts.mjs'
 import * as r from '../features/telegram/lib/render.mjs'
+import { RESPONDER_TEXTS } from '../features/telegram/lib/responder.mjs'
 
 const K7 = { provider: 'claudeAgent', project: 'Webshop', title: 'Login-Refactor', handle: 'K7' }
 const Q4 = { provider: 'codex', project: 'Backend', title: 'Migration v3', handle: 'Q4' }
@@ -60,7 +61,9 @@ test('texts: German and English have the same keys and the same placeholders, an
 
 test('texts: button labels stay at 18 characters, so phones do not cut them', () => {
   for (const lang of texts.LANGS) {
-    for (const [key, value] of Object.entries(texts.TEXTS[lang]).filter(([k]) => k.startsWith('b.'))) {
+    // The responder's own few labels (RESPONDER_TEXTS) follow the same rule.
+    const labels = { ...texts.TEXTS[lang], ...RESPONDER_TEXTS[lang] }
+    for (const [key, value] of Object.entries(labels).filter(([k]) => k.startsWith('b.'))) {
       assert.ok([...value].length <= 18, `${lang} ${key}: "${value}" has ${[...value].length}`)
     }
   }

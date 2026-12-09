@@ -57,6 +57,8 @@ export interface ExtensionView {
   readonly builtIn?: boolean;
   /** Older hosts leave it out. */
   readonly options?: readonly ExtensionOption[];
+  /** Its own settings panel in the window (feature.json "panel", e.g. "telegram"). Older hosts leave it out. */
+  readonly panel?: string | null;
   readonly name: string;
   readonly description: HostText;
   readonly author: { readonly name: string; readonly url?: string } | null;

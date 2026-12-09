@@ -234,6 +234,8 @@ const de = {
   'c.stopSent': 'Stopp an {who} geschickt.',
   'c.stopNothing': 'Gerade läuft nichts.',
   'c.tooMany': 'Zu viele Nachrichten auf einmal – kurz warten, dann geht es weiter.',
+  'c.fullOffline': 'Die ganze Antwort kommt gerade nicht an Void Code heran – versuch es gleich noch einmal.',
+  'c.fullUnavailable': 'Die ganze Antwort gibt es nur am PC.',
   'c.startPaired': 'Schon verbunden. /hilfe zeigt, wie es geht.',
 
   // media and other input the bot cannot pass on yet (never stay silent)
@@ -538,6 +540,8 @@ const en = {
   'c.stopSent': 'Stop sent to {who}.',
   'c.stopNothing': 'Nothing is running right now.',
   'c.tooMany': 'Too many messages at once – wait a moment, then it goes on.',
+  'c.fullOffline': 'The full answer cannot be fetched from Void Code right now – try again in a moment.',
+  'c.fullUnavailable': 'The full answer is only available on the PC.',
   'c.startPaired': 'Already connected. /help shows how it works.',
 
   'm.sticker': 'I can’t pass on stickers – write briefly what you mean.',

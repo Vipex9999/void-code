@@ -21,6 +21,9 @@ import {
   toRouterRequest, storeOutbox, outboxSink, applySentLink, linkKey, HOLD_LATE_MS,
 } from '../features/telegram/lib/responder.mjs'
 import { createCommands, parseMute, pairingReply, KV } from '../features/telegram/lib/commands.mjs'
+import { createRequests } from '../features/telegram/lib/requests.mjs'
+import { createNotifier } from '../features/telegram/lib/notifier.mjs'
+import { requestKey } from '../features/telegram/lib/watcher.mjs'
 import { startFakeBotApi } from './fixtures/telegram/fake-bot-api.mjs'
 import { createFakeT3 } from './fixtures/telegram/fake-t3.mjs'
 
@@ -1195,3 +1198,119 @@ describe('against the fake T3 and the fake Bot API', () => {
     assert.ok(bot.callsOf('sendMessage').length >= 8)
   })
 })
+
+// ─── integration findings: edits, follow-ups, claims ─────────────────────────────────────────────────────────────
+
+describe('edits during a hold, follow-ups, and claims shared with requests.mjs', () => {
+  let nextEdit = 50_000
+  const edited = (u, text) => ({ update_id: nextEdit++, edited_message: { ...u.message, text, edit_date: u.message.date + 2 } })
+
+  test('"ja" on the approval card edited to "nein" within the 5 s: nothing is decided, the card comes back', async () => {
+    const h = setup()
+    h.thread('t-q4', { provider: 'codex' })
+    const a = h.approval('t-q4')
+    const u = h.say('ja', { replyTo: a.card_message_id })
+    const first = await h.send(u)
+    assert.equal(first.out.action, 'hold')
+    const cardsBefore = h.outbox.of('sendMessage').filter(i => i.record?.kind === 'card').length
+    const { r, out } = await h.send(edited(u, 'nein'))
+    assert.equal(r.target.kind, 'hold')
+    assert.equal(out.action, 'edit_cancelled')
+    await h.advance(HOLD_MS * 2)
+    assert.equal(h.t3.of('runtime-request.respond').length, 0, 'the correction never turns into an approval')
+    const cards = h.outbox.of('sendMessage').filter(i => i.record?.kind === 'card')
+    assert.equal(cards.length, cardsBefore + 1, 'the card is shown again so the user taps what they mean')
+    assert.match(cards.at(-1).params.text, /npm run db:migrate/)
+    assert.equal(h.store.getRequest(a.id).state, 'open')
+  })
+
+  test('"ja" edited to "Ja!" keeps the hold: still the same decision', async () => {
+    const h = setup()
+    h.thread('t-q4', { provider: 'codex' })
+    const a = h.approval('t-q4')
+    const u = h.say('ja', { replyTo: a.card_message_id })
+    await h.send(u)
+    const { out } = await h.send(edited(u, 'Ja!'))
+    assert.equal(out.action, 'replaced')
+    await h.advance(HOLD_MS)
+    assert.equal(h.t3.of('runtime-request.respond')[0]?.decision, 'accept')
+  })
+
+  test('"2" edited to "3" during the hold answers option 3', async () => {
+    const h = setup()
+    h.thread('t-k7')
+    h.question('t-k7')
+    const u = h.say('2')
+    const first = await h.send(u)
+    assert.equal(first.out.action, 'hold')
+    const { out } = await h.send(edited(u, '3'))
+    assert.equal(out.action, 'replaced')
+    await h.advance(HOLD_MS)
+    const [cmd] = h.t3.of('runtime-request.respond')
+    assert.deepEqual(cmd.answers, { q1: 'Nein, beibehalten' })
+  })
+
+  test('"2" and a follow-up text: the question gets the option and the text, nothing is lost', async () => {
+    const h = setup()
+    h.thread('t-k7')
+    h.question('t-k7')
+    await h.send(h.say('2'))
+    const second = await h.send(h.say('und lass die Admin-Sessions in Ruhe'))
+    assert.equal(second.out.action, 'joined')
+    await h.advance(HOLD_MS * 2)
+    const [cmd] = h.t3.of('runtime-request.respond')
+    assert.equal(cmd.answers.q1, 'Nur inaktive, älter als 30 Tage\n\nund lass die Admin-Sessions in Ruhe')
+  })
+
+  test('a follow-up to an option of a question without free text: option answered, the text follows as a queued message', async () => {
+    const h = setup()
+    h.thread('t-k7')
+    h.t3.projections.set('t-k7', idle('t-k7'))
+    h.question('t-k7', [{ id: 'q1', header: 'Tokens', question: 'Welche?', options: OPTIONS, allowCustomAnswer: false }])
+    await h.send(h.say('2'))
+    await h.send(h.say('und lass die Admin-Sessions in Ruhe'))
+    await h.advance(HOLD_MS * 2)
+    const [cmd] = h.t3.of('runtime-request.respond')
+    assert.deepEqual(cmd.answers, { q1: 'Nur inaktive, älter als 30 Tage' })
+    const [msg] = h.t3.of('message.dispatch')
+    assert.ok(msg, 'the extra text reaches the thread')
+    assert.match(msg.text, /und lass die Admin-Sessions in Ruhe$/)
+    assert.equal(msg.commandId, `${cmd.commandId}:more`)
+  })
+
+  test('a claim in flight survives the notifier\'s sweep; a closure T3 noted meanwhile wins over a transient failure', async () => {
+    const h = setup()
+    h.thread('t-k7')
+    const q = h.question('t-k7')
+    let fail
+    const dispatch = h.t3.dispatch
+    h.t3.dispatch = cmd => (cmd.type === 'runtime-request.respond' ? new Promise((_, reject) => (fail = reject)) : dispatch(cmd))
+    const card = h.store.getRequest(q.id).card_message_id
+    const pending = h.send(h.tap(card, CB.question, q.id, '0:o1'))
+    await until(() => fail, 'the answer in flight')
+    assert.equal(h.store.getRequest(q.id).state, 'claiming')
+    // The notifier's tick runs the stale-claim sweep every 5 s; a claim of a few seconds is not stale.
+    const requests = createRequests({ store: h.store, clock: h.clock })
+    h.clock.advance(6000)
+    createNotifier({ store: h.store, requests, clock: h.clock }).tick()
+    assert.equal(h.store.getRequest(q.id).state, 'claiming', 'the claim stays while T3 has not answered')
+    // T3 reports the request closed (answered at the PC) while our dispatch is still out.
+    requests.apply({ type: 'request.closed', threadId: 't-k7', key: requestKey('runtime', q.t3_request_id), closure: { status: 'resolved' } })
+    assert.equal(h.store.getRequest(q.id).state, 'claiming')
+    fail(new T3Error('offline', 'T3 went away'))
+    await pending
+    const after = h.store.getRequest(q.id)
+    assert.equal(after.state, 'done', 'not back to open: T3 closed it, so no phantom open request stays')
+    assert.equal(after.resolved_by, 'pc')
+  })
+})
+
+async function until(fn, what, timeoutMs = 2000) {
+  const end = Date.now() + timeoutMs
+  for (;;) {
+    const v = fn()
+    if (v) return v
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`)
+    await new Promise(r => setTimeout(r, 5))
+  }
+}

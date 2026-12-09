@@ -329,8 +329,18 @@ export function createPoller({
     // A loop replaced by the watchdog must not store or deliver: the new loop fetches the same batch again.
     if (!alive(myGen)) return
     if (!Array.isArray(updates)) throw new TelegramError({ kind: 'network', method: 'getUpdates', description: 'getUpdates returned no list' })
+    // The store may have switched bots while this long poll ran (a new token in the panel): the batch belongs to the
+    // old bot and must neither be stored as the new bot's inbound nor move the new bot's offset. The check and the
+    // save run in one synchronous stretch (no await between them), so a switchBot in this process cannot slip in.
+    const expected = store.getBot()?.bot_id ?? null
+    const foreign = expected != null && me?.id != null && expected !== me.id
     let fresh = []
-    if (updates.length) fresh = store.saveUpdates(updates).fresh
+    if (!foreign && updates.length) fresh = store.saveUpdates(updates).fresh
+    if (foreign) {
+      L.warn(`the store switched to bot ${safeRead(() => store.getBot()?.bot_id)} while polling bot ${me?.id}; dropping the batch`)
+      setState('bot_mismatch', { reason: 'bot_mismatch', extra: { tokenBotId: me?.id ?? null, storeBotId: safeRead(() => store.getBot()?.bot_id ?? null) } })
+      return
+    }
     // Only now may the next getUpdates acknowledge the batch.
     consecutiveConflicts = 0
     backoffIndex = 0

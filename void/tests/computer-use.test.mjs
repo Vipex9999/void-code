@@ -767,3 +767,30 @@ test("MCP: finds the service of the Void Code that copied it (service.json next 
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('service: a request target that URL cannot parse gets a 400 and does not end the server', async () => {
+  const net = await import('node:net')
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-url-'))
+  const svc = createService({ engineExe: () => path.join(dir, 'none.exe'), enabled: () => true, dataDir: dir, t3Db: null })
+  const server = svc.listen(0)
+  await new Promise(resolve => server.once('listening', resolve))
+  const port = server.address().port
+  try {
+    // Node's HTTP parser accepts this absolute-form target; WHATWG URL throws on it.
+    const raw = await new Promise((resolve, reject) => {
+      const sock = net.connect(port, '127.0.0.1', () => sock.end('GET http://[/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n'))
+      let text = ''
+      sock.setEncoding('utf8')
+      sock.on('data', c => (text += c))
+      sock.on('end', () => resolve(text))
+      sock.on('error', reject)
+    })
+    assert.match(raw, /^HTTP\/1\.1 400/)
+    const again = await fetch(`http://127.0.0.1:${port}/v1/selection`, { method: 'POST', headers: { Origin: 'https://evil.example' }, body: '{}' })
+    assert.equal(again.status, 403)
+  } finally {
+    server.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

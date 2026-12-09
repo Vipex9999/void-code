@@ -1245,8 +1245,10 @@ function routeMessage(v, msg, edited) {
     return r
   }
 
-  // Level 10: nothing certain → park and ask.
-  return picker(v, '10', candidates.length ? 'ambiguous' : 'none', content)
+  // Level 10: nothing certain → park and ask. 'none' heads the picker with "no thread is waiting for you", so it
+  // only fits when nothing at all is open: an open approval or plan (never a text target) still waits for the user.
+  const waiting = candidates.length > 0 || v.open.some(r => requestClass(r) !== 'secret' && threadUsable(v.threads.get(r.thread_id)))
+  return picker(v, '10', waiting ? 'ambiguous' : 'none', content)
 }
 
 function latest(list, key) {

@@ -443,6 +443,23 @@ describe('poller', () => {
     assert.equal(getUpdatesCalls().length, 0)
   })
 
+  test('a batch that arrives after the store switched bots is dropped, not stored as the new bot\'s', async () => {
+    const s = store()
+    const p = poller(s)
+    p.start()
+    await until(() => p.state === 'polling', 'polling')
+    const before = getUpdatesCalls().length
+    await until(() => getUpdatesCalls().length > before, 'a long poll in flight')
+    // A new token in the panel switched the store to another bot while the old bot's long poll still runs.
+    s.switchBot({ bot_id: 999, username: 'other_bot' })
+    push('for the old bot')
+    await until(() => p.state === 'bot_mismatch', 'bot_mismatch')
+    assert.equal(s.listInbound({ state: 'new' }).length, 0)
+    assert.equal(p.delivered.length, 0)
+    // The offset stays where switchBot put it, so the new bot's first poll adopts (K16) instead of skipping ahead.
+    assert.equal(s.getPollState().offset, 0)
+  })
+
   test('a failing update handler does not stop polling; the rows stay new', async () => {
     const s = store()
     const p = poller(s, { onUpdates: () => { throw new Error('intake broke') } })

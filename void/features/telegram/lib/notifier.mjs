@@ -237,6 +237,72 @@ export function redactQuestions(questions) {
   return { questions: list, redacted }
 }
 
+// ---- card inputs kept in the store ----
+
+/**
+ * The redacted texts an approval or plan card is built from, kept in request.steps_json, so the card can be built
+ * again later without the watcher's detail (which lives in memory only): shown again after a loose "ja" (K6),
+ * "🔎 Mehr zeigen", "📄 Ganzer Plan", a tap in the overview, or a card that waited across a restart or while the
+ * switch was off. Questions keep their own steps_json (the question list). Texts are redacted before they are
+ * stored, so every later reader gets what may leave the PC. If redaction fails nothing but the kind is kept and the
+ * card stays deny-only (`redacted`).
+ * @param {object|null} detail watcher RequestDetail
+ * @returns {object|null} null for questions, secrets and unknown details
+ */
+export function cardInputs(detail) {
+  if (!detail || (detail.cls !== 'approval' && detail.cls !== 'plan')) return null
+  try {
+    if (detail.cls === 'plan') {
+      const red = redactSecrets(detail.markdown ?? '')
+      return { markdown: red.text, redacted: red.redacted }
+    }
+    const a = detail.approval ?? {}
+    const kind = a.requestKind ?? detail.kind ?? null
+    const prompt = redactSecrets(a.prompt ?? '')
+    const reason = redactSecrets(a.reason ?? '')
+    return {
+      requestKind: kind,
+      // Codex puts the command (plus "cwd …" lines) into the prompt; for other kinds the prompt is a description.
+      ...(kind === 'command' ? { command: prompt.text } : { prompt: prompt.text }),
+      reason: reason.text,
+      appName: a.appName ?? null,
+      supportsFeedback: detail.supportsFeedback === true,
+      redacted: prompt.redacted || reason.redacted,
+    }
+  } catch {
+    return detail.cls === 'plan' ? { markdown: '', redacted: true } : { requestKind: detail.approval?.requestKind ?? detail.kind ?? null, redacted: true }
+  }
+}
+
+/** Stores cardInputs(detail) on the request when they changed. Never throws. */
+export function storeCardInputs(store, request, detail) {
+  try {
+    const inputs = cardInputs(detail)
+    if (!inputs || !request?.id) return request
+    if (JSON.stringify(request.steps_json ?? null) === JSON.stringify(inputs)) return request
+    return store.updateRequest(request.id, { steps_json: inputs }) ?? request
+  } catch {
+    return request
+  }
+}
+
+/** What renderRequestCard reads when the watcher's detail is gone: the stored inputs as a detail. */
+function storedDetail(r) {
+  const s = r?.steps_json
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null
+  const cls = classOf(r)
+  if (cls === 'plan') return { cls, markdown: typeof s.markdown === 'string' ? s.markdown : '', stored: true, redacted: s.redacted === true }
+  if (cls !== 'approval') return null
+  return {
+    cls,
+    kind: s.requestKind ?? r.kind,
+    approval: { requestKind: s.requestKind ?? r.kind, prompt: s.command ?? s.prompt ?? '', reason: s.reason ?? '', appName: s.appName ?? undefined },
+    supportsFeedback: s.supportsFeedback === true,
+    stored: true,
+    redacted: s.redacted === true,
+  }
+}
+
 // ---- involvement (K9) ----
 
 /**
@@ -401,7 +467,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
    * Renders the card for a request. Never throws: if redaction or rendering fails, a content-free hint is returned.
    * @returns {{ msg: object, redacted: boolean, excerpt: string }}
    */
-  function renderRequestCard(r, d, s, link) {
+  function renderRequestCard(r, d0, s, link) {
+    const d = d0 ?? storedDetail(r)
     const lang = s.lang
     const view = s.view
     const thread = threadRef(r.thread_id, link)
@@ -418,7 +485,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       }
       if (cls === 'plan') {
         const red = redactSecrets(d?.markdown ?? '')
-        return { msg: planCard({ lang, thread, cardId, markdown: red.text, detail, view }), redacted: red.redacted, excerpt: excerpt(stripMarkdown(red.text), 120) }
+        return { msg: planCard({ lang, thread, cardId, markdown: red.text, detail, view }), redacted: red.redacted || d?.redacted === true, excerpt: excerpt(stripMarkdown(red.text), 120) }
       }
       const a = d?.approval ?? {}
       const kind = a.requestKind ?? r.kind
@@ -436,7 +503,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         appName: a.appName ?? undefined,
         options: decisions.map(decision => ({ decision })),
         supportsFeedback: d?.supportsFeedback === true,
-        redacted: prompt.redacted || reason.redacted,
+        // Stored inputs are redacted already; their flag says whether the original had secrets.
+        redacted: prompt.redacted || reason.redacted || d?.redacted === true,
         detail,
         fullAccess: watcher?.thread?.(r.thread_id)?.runtimeMode === 'full-access',
         view,
@@ -558,12 +626,18 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     if (!eff?.request) return
     const r = eff.request
     if (eff.type === 'opened') {
-      if (eff.detail) details.set(r.id, eff.detail)
+      if (eff.detail) {
+        details.set(r.id, eff.detail)
+        storeCardInputs(store, r, eff.detail)
+      }
       if (eff.created || eff.reopened || r.state === 'created') considerCard(r, { detail: eff.detail })
       return
     }
     if (eff.type === 'changed') {
-      if (eff.detail) details.set(r.id, eff.detail)
+      if (eff.detail) {
+        details.set(r.id, eff.detail)
+        storeCardInputs(store, r, eff.detail)
+      }
       if (r.state === 'open' && r.card_message_id) {
         const s = cfg()
         const card = renderRequestCard(r, eff.detail, s, store.getThreadLink(r.thread_id))

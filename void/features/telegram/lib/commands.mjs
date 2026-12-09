@@ -110,7 +110,7 @@ export function pairingReply(outcome, lang) {
  * @param {(threadId: string) => ({status?:string, archived?:boolean, deleted?:boolean, last_activity_at?:number}|null)} [deps.live]
  * @param {() => object} [deps.status]                       {pcName, presence, mode, quiet, lastContact, doneToday, quietUntil}
  * @param {{ fullAnswer?(threadId:string, o:object): any }} [deps.cards]
- * @param {string} [deps.timeZone]
+ * @param {string|(() => string|undefined)} [deps.timeZone]
  * @param {number} [deps.morningHour]
  */
 export function createCommands(deps) {
@@ -121,7 +121,9 @@ export function createCommands(deps) {
   const clock = deps.clock ?? { now: () => Date.now() }
   const now = () => clock.now()
   const lang = () => resolveLang(typeof deps.lang === 'function' ? deps.lang() : deps.lang)
-  const timeZone = deps.timeZone
+  const zone = () => {
+    try { return typeof deps.timeZone === 'function' ? deps.timeZone() ?? undefined : deps.timeZone } catch { return undefined }
+  }
   const refOf = threadId => threadRef(threadId ? store.getThreadLink(threadId) : null, threadId)
   const liveOf = threadId => {
     try { return deps.live?.(threadId) ?? null } catch { return null }
@@ -164,7 +166,7 @@ export function createCommands(deps) {
     const waitingIds = new Set(waiting.map(r => r.thread_id))
     const running = runningThreads().filter(id => !waitingIds.has(id))
     const msg = overviewCard({
-      lang: l, pcName: info.pcName, now: now(), timeZone, presence: info.presence,
+      lang: l, pcName: info.pcName, now: now(), timeZone: zone(), presence: info.presence,
       waiting: waiting.map(r => ({ thread: refOf(r.thread_id), kind: r.cls === 'soft' ? 'question' : r.cls, since: r.created_at })),
       working: running.length, doneToday: info.doneToday, quietUntil: info.quietUntil,
     })
@@ -189,7 +191,7 @@ export function createCommands(deps) {
     const msg = statusCard({
       lang: lang(), pcName: info.pcName, t3State: deps.t3?.state ?? 'offline', presence: info.presence, mode: info.mode,
       quiet: info.quiet ?? null, openRequests: open, working: runningThreads().length,
-      mutedUntil: muted > now() ? muted : null, locked: !!store.kvGet(KV.locked, null), lastContact: info.lastContact ?? null, timeZone,
+      mutedUntil: muted > now() ? muted : null, locked: !!store.kvGet(KV.locked, null), lastContact: info.lastContact ?? null, timeZone: zone(),
     })
     reply(ctx, msg)
     return { action: 'status', open }
@@ -259,7 +261,7 @@ export function createCommands(deps) {
       say1(ctx, 'c.unmuted', undefined, '🔔')
       return { action: 'unmuted', threadId }
     }
-    const time = formatTime(parsed.until, { timeZone })
+    const time = formatTime(parsed.until, { timeZone: zone() })
     if (threadId) {
       store.updateThreadLink(threadId, { muted_until: parsed.until })
       say1(ctx, 'c.mutedThread', { who: threadLabel(refOf(threadId), { titleMax: 0 }), time }, '🔕')

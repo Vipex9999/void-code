@@ -196,6 +196,9 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       checks,
       operation: entry.operation,
       builtIn: meta.builtIn === true,
+      // feature.json "panel": the window renders its own settings component of that name (a fixed list in the
+      // window; an unknown name shows the usual rows). Only a plain name passes, never markup or a path.
+      panel: typeof meta.panel === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.panel) ? meta.panel : null,
       options: optionsOf(meta.id).map(o => ({
         id: o.id,
         label: o.label,

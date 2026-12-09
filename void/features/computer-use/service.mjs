@@ -1014,7 +1014,14 @@ export function createService({ engineExe, building = () => null, enabled, compa
   function listen(port = PORT) {
     const server = http.createServer((req, res) => {
       if (!loopbackHost(req.headers.host)) return res.writeHead(403).end()
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      // Node's parser accepts absolute-form targets that WHATWG URL refuses ("GET http://[/"). A throw here would be
+      // an uncaught exception in T3's server process, so a target that cannot be parsed is a plain 400.
+      let url
+      try {
+        url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      } catch {
+        return res.writeHead(400).end()
+      }
       // App icons for the approval card in Void Code's own window: nothing secret, so no token, but only that window.
       if (url.pathname === '/v1/icon' && req.method === 'GET' && (!req.headers.origin || windowOrigin(req.headers.origin))) {
         void appIcon(url.searchParams.get('target') ?? '').then(png => {
