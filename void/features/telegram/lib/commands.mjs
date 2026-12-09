@@ -11,7 +11,7 @@
 //   KV.muted   epoch ms      /stumm without a thread: everything silent until then (notifier)
 // A muted thread uses thread_link.muted_until.
 import { parseStart } from './pairing.mjs'
-import { helpCard, statusCard, overviewCard, notice, forceReplyPrompt, formatTime, threadLabel, encodeCallback, CB, escapeHtml } from './render.mjs'
+import { helpCard, statusCard, overviewCard, showLabel, notice, forceReplyPrompt, formatTime, threadLabel, encodeCallback, CB, escapeHtml } from './render.mjs'
 import { t, resolveLang, format } from './texts.mjs'
 import { requestClass, parsePrefix } from './router.mjs'
 import { createSender, storeOutbox, threadRef, toRouterRequest, rt } from './responder.mjs'
@@ -168,14 +168,14 @@ export function createCommands(deps) {
     const msg = overviewCard({
       lang: l, pcName: info.pcName, now: now(), timeZone: zone(), presence: info.presence,
       waiting: waiting.map(r => ({ thread: refOf(r.thread_id), kind: r.cls === 'soft' ? 'question' : r.cls, since: r.created_at })),
-      working: running.length, doneToday: info.doneToday, quietUntil: info.quietUntil,
+      working: running.length, workingThreads: running.map(refOf), doneToday: info.doneToday, quietUntil: info.quietUntil,
     })
-    const handles = []
+    const shown = []
     for (const id of [...waiting.map(r => r.thread_id), ...running]) {
       const h = store.getThreadLink(id)?.handle
-      if (h && !handles.includes(h)) handles.push(h)
+      if (h && !shown.some(s => s.h === h)) shown.push({ h, id })
     }
-    const buttons = handles.slice(0, 8).map(h => ({ text: t(l, 'o.show', { handle: h }), callback_data: encodeCallback(CB.overview, 'ov', `h${h}`) }))
+    const buttons = shown.slice(0, 8).map(({ h, id }) => ({ text: showLabel(refOf(id)), callback_data: encodeCallback(CB.overview, 'ov', `h${h}`) }))
     const rows = []
     for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2))
     if (rows.length) msg.reply_markup = { inline_keyboard: rows }

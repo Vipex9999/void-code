@@ -1361,6 +1361,7 @@ export function forceReplyPrompt(o) {
  * @param {number|string|Date|null} [o.offlineSince] set → offline header
  * @param {{ thread: ThreadRef, kind: 'question'|'approval'|'plan', since?: number|string|Date }[]} [o.waiting]
  * @param {number} [o.working]
+ * @param {ThreadRef[]} [o.workingThreads] the running threads, listed by name under "Arbeitet"
  * @param {number} [o.doneToday]
  * @param {number|string|Date|null} [o.quietUntil] set while quiet hours are on
  */
@@ -1390,13 +1391,28 @@ export function overviewCard(o) {
     if (waiting.length > 8) body.push(`  ${htn(lang, 'o.more', waiting.length - 8)}`)
   } else body.push(ht(lang, 'o.nothing'))
   const status = []
-  if (Number(o.working) > 0) status.push(`▶ ${ht(lang, 'o.working', { n: Math.trunc(Number(o.working)) })}`)
+  const workingThreads = (o.workingThreads ?? []).filter(Boolean)
+  if (workingThreads.length) {
+    // Listed by name: a bare tag like #T9 says nothing to someone who sees it for the first time.
+    body.push(`▶ ${ht(lang, 'o.working', { n: Math.max(workingThreads.length, Math.trunc(Number(o.working) || 0)) })}`)
+    for (const w of workingThreads.slice(0, 8)) {
+      const h = validHandle(w.handle)
+      const name = [truncate(w.title, 36), truncate(w.project, 20)].filter(Boolean).join(' · ')
+      body.push(`  ${escapeHtml([h ? `#${h}` : '', agentInfo(w.provider, w.agent).dot, name].filter(Boolean).join(' '))}`)
+    }
+    if (workingThreads.length > 8) body.push(`  ${htn(lang, 'o.more', workingThreads.length - 8)}`)
+  } else if (Number(o.working) > 0) status.push(`▶ ${ht(lang, 'o.working', { n: Math.trunc(Number(o.working)) })}`)
   if (Number(o.doneToday) > 0) status.push(`✓ ${ht(lang, 'o.doneToday', { n: Math.trunc(Number(o.doneToday)) })}`)
   if (o.quietUntil) status.push(`🌙 ${ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) })}`)
   if (status.length) body.push(status.join('    '))
-  const buttons = waiting.slice(0, 6).map(w => validHandle(w.thread?.handle)).filter(Boolean)
-    .map(h => button(t(lang, 'o.show', { handle: h }), encodeCallback(CB.overview, 'ov', `h${h}`)))
+  const buttons = waiting.slice(0, 6).filter(w => validHandle(w.thread?.handle))
+    .map(w => button(showLabel(w.thread), encodeCallback(CB.overview, 'ov', `h${validHandle(w.thread.handle)}`)))
   return assemble({ head: [head], body, rows: chunk(buttons, 2), loud: false })
+}
+
+/** A button that opens a thread: its tag and a short title ("#T9 AI Phone Call…"). */
+export function showLabel(thread) {
+  return threadLabel(thread, { titleMax: 22 })
 }
 
 /**

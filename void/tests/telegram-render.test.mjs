@@ -770,3 +770,10 @@ test('every card stays valid and within limits with hostile, huge input in both 
     }
   }
 })
+
+test('overview names running threads and labels buttons with the title, not only the tag', () => {
+  const msg = r.overviewCard({ pcName: 'PC', now: Date.UTC(2026, 11, 9, 20, 9), timeZone: TZ, presence: 'here', waiting: [{ thread: Q4, kind: 'approval' }], working: 1, workingThreads: [K7] })
+  assert.match(msg.text, /Arbeitet \(1\)\n {2}#K7 .*Login-Refactor/)
+  assert.deepEqual(msg.reply_markup.inline_keyboard.flat().map(b => b.text), ['#Q4 Migration v3'])
+  assert.equal(r.showLabel({ handle: 'T9', title: 'AI Phone Call Service Alternatives' }), '#T9 AI Phone Call Service…')
+})
