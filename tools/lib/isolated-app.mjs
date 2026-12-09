@@ -154,7 +154,15 @@ export function realAppState() {
   }
 }
 
+const PROTOCOL_KEY = 'Registry HKCU\\Software\\Classes\\t3code'
+const NOTHING = crypto.createHash('sha256').update('').digest('hex').slice(0, 16)
+
 /** The entries of realAppState() that differ: empty when the real app was left alone. */
 export function realAppChanges(before, after = realAppState()) {
-  return Object.keys({ ...before, ...after }).filter(key => before[key] !== after[key]).map(key => `${key}: ${before[key]} -> ${after[key]}`)
+  // On GitHub the test copy runs on the standard ports (isolatedEnv) and claims t3code:// like a first install;
+  // a build machine where nothing owned t3code:// before has no app of the user's to protect.
+  const unowned = key => onGitHub && key === PROTOCOL_KEY && before[key] === NOTHING
+  return Object.keys({ ...before, ...after })
+    .filter(key => before[key] !== after[key] && !unowned(key))
+    .map(key => `${key}: ${before[key]} -> ${after[key]}`)
 }
