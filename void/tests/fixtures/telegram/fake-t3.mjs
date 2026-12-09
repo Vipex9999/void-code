@@ -56,6 +56,37 @@ function writeJsonFile(file, value) {
 
 const readSessions = home => readJsonFile(sessionsFile(home), { sessions: {} })
 
+/**
+ * Read-modify-write of sessions.json under a lock. The real CLI writes to SQLite in a transaction; two fake
+ * CLI runs at once (a leftover revoke next to a fresh issue) would otherwise lose one of the two writes.
+ */
+function updateSessions(home, change) {
+  const lock = path.join(cliDir(home), 'sessions.lock')
+  fs.mkdirSync(cliDir(home), { recursive: true })
+  for (let tries = 0; ; tries++) {
+    try {
+      fs.mkdirSync(lock)
+      break
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+      if (tries >= 500) {
+        // A run killed while holding the lock (5 s): take it over.
+        fs.rmSync(lock, { recursive: true, force: true })
+        continue
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    }
+  }
+  try {
+    const state = readSessions(home)
+    const result = change(state)
+    writeJsonFile(sessionsFile(home), state)
+    return result
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true })
+  }
+}
+
 /** Sets what the fake CLI does next: `{ issue: 'ok'|'fail'|'garbage'|'hang'|'noisy', revoke: 'ok'|'fail', scopes? }`. */
 export function setCliBehavior(home, behavior) {
   writeJsonFile(behaviorFile(home), behavior)
@@ -131,9 +162,9 @@ async function runCli(argv) {
     const token = `t3tok_${crypto.randomBytes(24).toString('base64url')}`
     const expiresAt = new Date(Date.now() + Number(ttlMatch[1]) * unitMs).toISOString()
     const granted = behavior.scopes ?? (scopes.length ? [...new Set(scopes)] : ['orchestration:read', 'orchestration:operate', 'access:write'])
-    const state = readSessions(home)
-    state.sessions[sessionId] = { token, scopes: granted, subject: 'cli-issued-session', label, expiresAt, revoked: false }
-    writeJsonFile(sessionsFile(home), state)
+    updateSessions(home, state => {
+      state.sessions[sessionId] = { token, scopes: granted, subject: 'cli-issued-session', label, expiresAt, revoked: false }
+    })
     if (behavior.issue === 'garbage') {
       // A broken CLI that prints the token but no JSON: the client must not echo stdout anywhere.
       process.stdout.write(`Issued bearer access token ${sessionId}.\nToken: ${token}\n`)
@@ -151,12 +182,11 @@ async function runCli(argv) {
       process.stderr.write('could not reach the session store (scripted)\n')
       process.exit(1)
     }
-    const state = readSessions(home)
-    const found = state.sessions[id] && !state.sessions[id].revoked
-    if (found) {
-      state.sessions[id].revoked = true
-      writeJsonFile(sessionsFile(home), state)
-    }
+    const found = updateSessions(home, state => {
+      const live = Boolean(state.sessions[id] && !state.sessions[id].revoked)
+      if (live) state.sessions[id].revoked = true
+      return live
+    })
     process.stdout.write(found ? `Revoked session ${id}.\n` : `No active session found for ${id}.\n`)
     return
   }
@@ -642,9 +672,9 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
       for (const conn of [...sockets]) conn.ws.destroy()
     },
     revokeAll() {
-      const state = readSessions(home)
-      for (const entry of Object.values(state.sessions)) entry.revoked = true
-      writeJsonFile(sessionsFile(home), state)
+      updateSessions(home, state => {
+        for (const entry of Object.values(state.sessions)) entry.revoked = true
+      })
     },
     async close() {
       clearInterval(watcher)
