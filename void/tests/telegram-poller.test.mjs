@@ -177,7 +177,7 @@ describe('poller', () => {
     await until(() => p.delivered.length === 1, 'the new message')
     assert.deepEqual(ids(p.delivered), [fresh])
     for (const id of old) assert.equal(s.getInbound(id), null, 'old updates are never stored')
-    assert.ok(s.listEvents({ limit: 10 }).some(e => e.action === 'poller.backlog_skipped'))
+    assert.ok(s.listEvents({ limit: 1000 }).some(e => e.action === 'poller.backlog_skipped'))
   })
 
   test('adopting an empty bot stores offset 1, so a restart keeps what arrived while it was off', async () => {
@@ -419,7 +419,7 @@ describe('poller', () => {
     const m = push('nach dem Hänger')
     await until(() => p.delivered.length === 1, 'delivery')
     assert.deepEqual(ids(p.delivered), [m])
-    assert.ok(s.listEvents({ limit: 10 }).some(e => e.action === 'poller.watchdog'))
+    assert.ok(s.listEvents({ limit: 1000 }).some(e => e.action === 'poller.watchdog'), 'the restart is logged (newer events may follow it on a slow machine)')
   })
 
   test('429 on getUpdates waits retry_after', async () => {
