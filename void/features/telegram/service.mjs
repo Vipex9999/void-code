@@ -1464,6 +1464,8 @@ export function createTelegramService(deps) {
   function keepAwakeNow() {
     if (!engine.notifying || !keepAwakeWanted()) return false
     if (safe(() => engine.notifier.presence().state) !== 'away') return false
+    // A finished run waiting in the notifier's batch still has to reach the outbox before the PC may sleep.
+    if (safe(() => engine.notifier.pending?.()) === true) return true
     const threads = safe(() => engine.watcher.threads(), []) ?? []
     return threads.some(th => th?.live === true || ['preparing', 'queued', 'starting', 'running'].includes(th?.status))
   }
@@ -1658,8 +1660,11 @@ export function createTelegramService(deps) {
         if (next.lang === null) delete next.lang
         if (next.uiLang === null) delete next.uiLang
         if (next.timeZone === null) delete next.timeZone
+        const modeBefore = config.mode
         writeConfig(next)
         event('settings', { keys: Object.keys(v.settings) })
+        // A held question must not wait for the user to leave once the mode no longer asks for that.
+        if (v.settings.mode !== undefined && v.settings.mode !== modeBefore) safe(() => engine.notifier?.settingsChanged?.())
         return [200, { ok: true, settings: stateView().settings }]
       }
       case 'setup-bot':

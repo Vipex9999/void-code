@@ -420,7 +420,9 @@ function PairedSettings({
           ]}
         />
         <p className="text-muted-foreground text-xs leading-normal">
-          {gt`Not at the PC means locked, asleep or idle for 3 minutes.`}
+          {shown.mode === "always"
+            ? gt`Every answer, question and finished run of every thread goes to Telegram. At the PC it waits 45 seconds first; a question you answer there in that time is not sent.`
+            : gt`Not at the PC means locked, asleep or idle for 3 minutes.`}
         </p>
       </Section>
 
@@ -508,6 +510,9 @@ function PairedSettings({
               { value: "none", label: gt`None` },
             ]}
           />
+          <p className="text-muted-foreground text-xs leading-normal">
+            {gt`With "Always" every finished run is reported; "None" turns them off.`}
+          </p>
           <ToggleLine
             label={gt`Always ask which thread a message is for`}
             description={gt`Off: a reply to a card or the only open question goes straight to its thread.`}

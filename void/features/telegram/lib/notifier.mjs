@@ -16,6 +16,7 @@
 // 3. Done cards ring only when the thread was involved (K9): the last user message came from Telegram, a Telegram
 //    card was sent in this run, the thread is followed, or the user was away when a run of ≥ 3 min ended
 //    (acceptance 12). settings.doneMode 'all' also sends uninvolved finishes, silently; 'none' sends none.
+//    Mode 'always' counts every finish as involved: it is sent and rings (with the 45 s grace while here).
 //    Background finishes (followed / long run while away) that end within a short time of each other become one
 //    loud summary; the individual cards then arrive silently so their answers and buttons are still there.
 //    Finishes of a conversation the user is having over Telegram are never delayed by batching.
@@ -24,8 +25,9 @@
 // 5. Detail level (full / summary / hint, per thread or global) and redaction: agent text is passed through
 //    redactSecrets before it is rendered. A redacted approval never offers "Erlauben"; if redaction itself fails,
 //    only a hint without content is sent (plan 8.7: "Scheitert der Schwärzer, wird nichts gesendet").
-// 6. At most 10 result messages per thread and hour; above that the newest is held back and sent once the hour
-//    frees up (one message in place of many). Request cards are never held back: an agent waits on them.
+// 6. At most 10 result messages per thread and hour (30 in mode 'always'); above that the newest is held back and
+//    sent once the hour frees up (one message in place of many). Request cards are never held back and do not use
+//    up this budget: an agent waits on them.
 // 7. One loud nudge after 20 min for a blocking request, only while away, never in quiet hours (K20).
 //
 // Outbox rows written here (the outbox module sends them; see `outboxRow` below for the exact payload):
@@ -71,6 +73,7 @@ export const DEFAULT_NOTIFIER_TIMING = Object.freeze({
   batchWindowMs: 2 * MINUTE, // ... but never longer than this after the first one (K9: "innerhalb von 2 min")
   nudgeAfterMs: 20 * MINUTE, // K20
   rateCap: 10, // result messages per thread ...
+  rateCapAlways: 30, // ... in mode 'always', where every finish of a thread the user works in at the PC counts
   rateWindowMs: HOUR, // ... and hour
   tickMs: 5 * SECOND,
   morningMaxDelayMs: 2 * HOUR, // a quiet period that ended longer ago (service was off) gets no summary
@@ -396,6 +399,10 @@ export function createNotifier({ store, requests, watcher = null, clock = global
   // requestId → not_before of a card still waiting out the grace period (mode always/followed while here). Only
   // these may be pulled forward when the user leaves; a card already due may be in flight and must not be re-queued.
   const graceUntil = new Map()
+  // dedupe key → outbox row of a result waiting out the grace period (mode always/followed while here). Like the
+  // cards above, these are pulled forward when the user leaves or the PC sleeps or quits, so a result is not stuck
+  // in the outbox until the next start.
+  const graceDone = new Map()
   const sends = new Map() // threadId → send times in the rate window
   let batch = null // { items, firstAt, lastAt }
   let timer = null
@@ -537,20 +544,30 @@ export function createNotifier({ store, requests, watcher = null, clock = global
   function considerCard(r, { detail, force = false } = {}) {
     if (!r) return 'missing'
     if (r.state !== 'created' && !(force && r.state === 'queued')) return 'not_new'
+    // With force the caller already cancelled the queued row. A request that is not sent again now must go back to
+    // 'created', or it would stay 'queued' without a row and never be sent (flushHeld only re-sends 'created' ones
+    // and 'queued' ones still inside their grace).
+    const bail = why => {
+      if (force && r.state === 'queued') {
+        req.cardFailed(r.id, { final: false })
+        graceUntil.delete(r.id)
+      }
+      return why
+    }
     const cls = classOf(r)
-    if (cls === 'soft') return 'soft'
+    if (cls === 'soft') return bail('soft')
     const o = owner()
-    if (!o) return 'no_owner'
+    if (!o) return bail('no_owner')
     const s = cfg()
     const at = now()
     const link = ensureLink(r.thread_id)
-    if (s.mode === 'followed' && !link.follow) return 'not_followed'
+    if (s.mode === 'followed' && !link.follow) return bail('not_followed')
     const p = presence(at)
     let notBefore = null
     // A thread the user talks to over Telegram asks over Telegram at once, at the PC or not.
     const viaTelegram = onTelegram({ link, info: watcher?.thread?.(r.thread_id) ?? null, involvedSlackMs: T.involvedSlackMs })
     if (p !== 'away' && !viaTelegram) {
-      if (s.mode === 'away') return 'held' // flushed when the user leaves (onAway)
+      if (s.mode === 'away') return bail('held') // flushed when the user leaves (onAway)
       notBefore = at + T.graceMs
     }
     const d = detail ?? details.get(r.id) ?? null
@@ -573,7 +590,6 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     if (notBefore) graceUntil.set(r.id, notBefore)
     else graceUntil.delete(r.id)
     if (r.state === 'created') req.cardQueued(r.id)
-    if (!force) countSend(r.thread_id, at)
     // K9 (b): a card in this run makes its finish ring.
     const runId = d?.runId ?? watcher?.thread?.(r.thread_id)?.runId ?? null
     const patch = {}
@@ -589,7 +605,24 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     for (const r of store.listOpenRequests({ states: ['created', 'queued'] })) {
       if (r.state === 'created') considerCard(r)
       // Still waiting out the grace: re-queue under the same dedupe key, which replaces the queued row in place.
-      else if ((graceUntil.get(r.id) ?? 0) > now()) considerCard(r, { force: true })
+      // Cancel first (like a changed request): considerCard(force) may hold the card back, and a request put back to
+      // 'created' must not keep a live row. A row already sending stays as it is.
+      else if ((graceUntil.get(r.id) ?? 0) > now() && store.cancelOutbox({ dedupe_key: `card:${r.id}` }) > 0) considerCard(r, { force: true })
+    }
+    releaseGraceDone()
+  }
+
+  /** Results still waiting out the grace go out now (same dedupe key: the queued row is replaced in place). */
+  function releaseGraceDone(at = now()) {
+    for (const [key, row] of graceDone) {
+      graceDone.delete(key)
+      // A row already due may be in flight or sent; putting it again would send it twice.
+      if (!(row.not_before > at)) continue
+      try {
+        put({ ...row, not_before: null })
+      } catch (err) {
+        logger('error', `notifier: releasing a delayed result failed: ${err?.message ?? err}`)
+      }
     }
   }
 
@@ -697,6 +730,12 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     // talks to over Telegram answers there too, even while the PC still counts the user as here.
     const away = p !== 'here' || onTelegram({ link: before, info, involvedSlackMs: T.involvedSlackMs })
     const inv = involvement({ link: before, info, runId: e.runId, durationMs: e.durationMs, away, longRunMs: T.longRunMs, involvedSlackMs: T.involvedSlackMs })
+    // "Immer" means every finished run reaches the phone and rings, also of threads the user only works in at the PC
+    // (found in use: with the default doneMode 'involved' nothing of those ever arrived).
+    if (s.mode === 'always' && !inv.involved) {
+      inv.involved = true
+      inv.reasons.push('always')
+    }
     if (s.mode === 'away' && !away) return skip('present')
     if (s.mode === 'followed' && before?.follow !== true) return skip('not_followed')
     if (s.doneMode === 'none' && e.outcome === 'completed') return skip('done_off')
@@ -748,7 +787,10 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     const loud = finalLoud(inv.involved, s, link, at)
     // Background finishes (no conversation going on over Telegram) wait briefly for others to ring once.
     const conversation = inv.reasons.includes('telegram') || inv.reasons.includes('card')
-    if (e.outcome === 'completed' && loud && away && !conversation) {
+    // A batch only helps while other threads may still finish; a lone finish goes straight into the (persisted)
+    // outbox instead of waiting in memory, where a sleeping or quitting PC would delay or lose it.
+    const othersLive = (watcher?.threads?.() ?? []).some(t => t.id !== threadId && t.live && !t.archived && !t.deleted && !t.subagent)
+    if (e.outcome === 'completed' && loud && away && !conversation && (batch || othersLive)) {
       if (!batch) batch = { items: [], firstAt: at, lastAt: at }
       batch.items.push(item)
       batch.lastAt = at
@@ -769,13 +811,17 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     const window = rateWindow(item.threadId, at)
     let dedupeKey = `done:${item.threadId}:${item.runId}`
     let notBefore = item.notBefore
-    if (window.length >= T.rateCap) {
+    const cap = cfg().mode === 'always' ? T.rateCapAlways : T.rateCap
+    if (window.length >= cap) {
       // Over the cap: keep only the newest result per thread and send it when the hour frees up.
       dedupeKey = `capped:${item.threadId}`
       notBefore = Math.max(notBefore ?? 0, window[0] + T.rateWindowMs)
       event('rate_capped', item.threadId, { run: item.runId })
     } else countSend(item.threadId, at)
-    put(outboxRow({ chatId: o.chat_id, kind: 'done', params: item.msg, record: { ...item.record, loud }, loud, priority: PRIORITY.done, dedupeKey, threadId: item.threadId, notBefore, topicId: item.link?.topic_id ?? null }))
+    const row = outboxRow({ chatId: o.chat_id, kind: 'done', params: item.msg, record: { ...item.record, loud }, loud, priority: PRIORITY.done, dedupeKey, threadId: item.threadId, notBefore, topicId: item.link?.topic_id ?? null })
+    put(row)
+    // Only a grace delay is pulled forward on leaving; a capped row keeps waiting for its hour.
+    if (notBefore && notBefore === item.notBefore) graceDone.set(dedupeKey, row)
     if (loud) store.updateThreadLink(item.threadId, { last_loud_out_at: at })
   }
 
@@ -932,6 +978,15 @@ export function createNotifier({ store, requests, watcher = null, clock = global
           default:
             break
         }
+        // The PC sleeps or Void Code closes: what waits in memory (a batch) goes into the outbox now, so the
+        // service's last send before going offline can still take it.
+        if (['suspend', 'quit', 'session-end'].includes(r.event)) {
+          try {
+            flushBatch(at, true)
+          } catch (err) {
+            logger('error', `notifier: batch before sleep failed: ${err?.message ?? err}`)
+          }
+        }
         if (!pres.gone) pres.lastReportAt = at
       } else {
         const idle = Number.isFinite(Number(r.idleMs)) ? Number(r.idleMs) : Number(r.idleSec) * SECOND
@@ -951,6 +1006,23 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     /** @returns {{ state: 'here'|'away'|'unknown', reason: string }} */
     presence(at = now()) {
       return presenceState(pres, at, T, startedAt)
+    },
+
+    /** Whether results wait in memory (a batch): the service keeps the PC awake until they are in the outbox. */
+    pending() {
+      return batch !== null
+    },
+
+    /**
+     * The settings changed (panel or command). Requests held under the old mode are looked at again: switching
+     * from "Wenn ich nicht am PC bin" to "Immer" sends a question that was waiting for the user to leave.
+     */
+    settingsChanged() {
+      try {
+        for (const r of store.listOpenRequests({ states: ['created'] })) considerCard(r)
+      } catch (err) {
+        logger('error', `notifier: settings change failed: ${err?.message ?? err}`)
+      }
     },
 
     /** Whether quiet hours are on now (for /status and the overview). */
@@ -997,6 +1069,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       for (const [name, fn] of [
         ['presence', () => checkTransition(at)],
         ['batch', () => flushBatch(at)],
+        ['grace', () => graceDone.forEach((row, key) => !(row.not_before > at) && graceDone.delete(key))],
         ['nudges', () => nudges(at)],
         ['quiet', () => quietBoundary(at)],
         ['sweep', () => req.sweep(at).forEach(applyEffect)],

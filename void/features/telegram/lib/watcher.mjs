@@ -23,7 +23,10 @@
 //
 // Restarts: run state per thread can be kept in a small `memory` (kv-backed in the service, see createKvMemory),
 // so a run that finished while the service was down is reported once (`late: true`), and a run already reported is
-// never reported again. Requests the store already knows are passed in through `seed`, so after a restart the
+// never reported again. The same memory keeps "pending" runs: a run the shell stopped showing (a follow-up was
+// queued, so latestRunId moved on) while T3 still had it working. Nothing else tracks such a run any more, so the
+// watcher re-reads `runs` on later updates of that thread until the run ends, and then reports it with its own
+// answer. Requests the store already knows are passed in through `seed`, so after a restart the
 // watcher reports their real closure (answered at the PC, expired, ...) instead of silently forgetting them.
 
 /** Run states that are still working (orchestrationV2.ts:2729-2735). */
@@ -41,7 +44,14 @@ export const DEFAULT_WATCHER_TIMING = Object.freeze({
   removeGraceMs: 2_000, // thread.removed from one list is often followed by thread.updated in the other
   multiPendingRefreshMs: 5_000, // with several pending requests, a non-shown one can close silently: re-read then
   staleFinishMs: 60 * 60_000, // finishes older than this (late after a restart) are recorded but not reported
+  pendingRecheckMs: 5_000, // a replaced run still working is re-read at most this often (at once when the run state moves)
+  pendingRunMaxMs: 24 * 60 * 60_000, // a replaced run whose end is never seen is given up after this
 })
+
+/** Replaced runs kept per thread while their end is unknown; the oldest is given up first. */
+const MAX_PENDING_RUNS = 16
+/** Run ids whose finish was reported or deliberately dropped, kept per thread so no path reports one twice. */
+const MAX_REPORTED_RUNS = 32
 
 const LIVE = new Set(LIVE_STATUSES)
 const TERMINAL = new Set(TERMINAL_STATUSES)
@@ -102,7 +112,10 @@ export function threadInfo(shell, location = 'active') {
     runId: str(shell.latestRunId),
     pending: p && p.id ? { id: String(p.id), kind: str(p.kind), blocking: p.blocking !== false, userOnly: p.userOnly === true } : null,
     hasPlan: shell.hasActionableProposedPlan === true,
-    latestUserMessageAt: toMs(shell.latestUserMessageAt),
+    // latestUserMessageAt moves for every user-role message, also ones an agent or an MCP tool wrote into the
+    // thread; latestUserAuthoredMessageAt (sent by 0.1.15, see recorded/shell-thread-updated.json) only for what a
+    // person typed. When T3 sends the field it is the truth, even when null; older rows fall back to the other one.
+    latestUserMessageAt: toMs(shell.latestUserAuthoredMessageAt !== undefined ? shell.latestUserAuthoredMessageAt : shell.latestUserMessageAt),
     updatedAt: toMs(shell.updatedAt),
   }
 }
@@ -289,12 +302,15 @@ export function closureOf(key, projection) {
 /**
  * The last finished assistant text of a run: from `messages` (role assistant, not streaming, same run), falling
  * back to `assistant_message` turn items. null when neither slice was read or nothing matches.
+ * With a runId, an entry of another run is never taken: the newest text of an older run on a done card is a stale
+ * answer presented as this run's. The whole list counts only when no runId is asked for or no entry carries one.
  */
 export function lastAssistantText(projection, runId) {
   const pick = list => {
-    const own = list.filter(m => runId != null && String(m.runId) === String(runId))
-    const pool = own.length ? own : list
-    return pool.length ? pool[pool.length - 1] : null
+    if (!list.length) return null
+    if (runId == null || !list.some(m => m.runId != null)) return list[list.length - 1]
+    const own = list.filter(m => String(m.runId) === String(runId))
+    return own.length ? own[own.length - 1] : null
   }
   const messages = arr(projection?.messages).filter(m => m && m.role === 'assistant' && m.streaming !== true && typeof m.text === 'string' && m.text.trim())
   const fromMessages = pick(sortByTime(messages))
@@ -457,6 +473,14 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       processed: null, // last processed shell row
       info: null,
       run: null, // { id, live, startedAt, wake, late }
+      // runId → { runId, startedAt, since, late }: replaced runs T3 still showed working (or that could not be
+      // read); re-read on later updates until they end. Persisted with the run memory.
+      pendingRuns: new Map(),
+      pendingDue: false, // a timer asks for the pending runs to be read again
+      pendingTimer: null, // { due, handle }
+      lastPendingCheckAt: 0,
+      reported: [], // run ids already reported (or dropped on purpose), newest last
+      memo: null, // JSON of the last run memory written for this thread
       open: new Map(), // key → RequestDetail (or a seeded stub)
       stale: false, // the last projection read failed; the open set may be outdated
       retryDue: false,
@@ -467,6 +491,19 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       running: null,
       removed: false,
     }
+    // Replaced runs still waiting for their end when the service stopped: they are read again on the first step.
+    let m = null
+    try {
+      m = memory.get(id)
+    } catch {}
+    if (m && m.pending && typeof m.pending === 'object') {
+      for (const [runId, p] of Object.entries(m.pending)) {
+        if (!runId || !p || typeof p !== 'object') continue
+        st.pendingRuns.set(runId, { runId, startedAt: Number.isFinite(p.startedAt) ? p.startedAt : null, since: Number.isFinite(p.since) ? p.since : now(), late: p.late === true })
+      }
+    }
+    // What memory holds now, so the first step clears a record that no longer applies instead of keeping it.
+    if (m) st.memo = JSON.stringify(m)
     if (typeof seed === 'function') {
       let keys = []
       try {
@@ -591,6 +628,7 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     st.removed = true
     if (st.removeTimer) clock.clearTimeout(st.removeTimer)
     if (st.staleTimer) clock.clearTimeout(st.staleTimer)
+    if (st.pendingTimer) clock.clearTimeout(st.pendingTimer.handle)
     threads.delete(st.id)
     try {
       memory.set(st.id, null)
@@ -610,7 +648,7 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       .finally(() => {
         st.running = null
         // Something arrived after the last loop check but before `running` was cleared.
-        if (!stopped && !st.removed && (st.latest !== st.processed || st.retryDue)) kick(st)
+        if (!stopped && !st.removed && (st.latest !== st.processed || st.retryDue || st.pendingDue)) kick(st)
       })
   }
 
@@ -618,7 +656,8 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
 
   async function pump(st) {
     while (!stopped && !st.removed) {
-      if (st.latest === st.processed && !st.retryDue) return
+      if (st.latest === st.processed && !st.retryDue && !st.pendingDue) return
+      if (!st.latest) return // a pending-run timer for a thread whose first row has not arrived
       if (T.detailsDelayMs > 0 && st.processed && requestRelevant(st, threadInfo(st.latest, st.location))) {
         const before = st.latest
         await sleep(T.detailsDelayMs)
@@ -703,18 +742,43 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       }
     }
     const runStep = trackRun(st, shell, info, first)
+    const pendingStep = pendingChecks(st, shell, info, first, runStep)
+    // Replaced runs first: they are older than anything the newest row reports.
+    const finishes = [...pendingStep.finishes, ...runStep.finishes]
     const wantsRequests = st.retryDue || st.stale || requestRelevant(st, info)
     const fields = new Set()
     if (wantsRequests) for (const f of REQUEST_FIELDS) fields.add(f)
-    if (runStep.finishes.some(f => f.status === 'completed' || f.vanished)) fields.add('messages')
-    if (runStep.finishes.some(f => f.vanished)) fields.add('runs')
-    return { shell, info, shellEvents, wantsRequests, fields, ...runStep }
+    if (finishes.some(f => f.status === 'completed' || f.vanished)) fields.add('messages')
+    if (finishes.some(f => f.vanished)) fields.add('runs')
+    return { shell, info, shellEvents, wantsRequests, fields, ...runStep, finishes, pendingChecked: pendingStep.checked, pendingSkipped: pendingStep.skipped, pendingDueSeen: st.pendingDue }
+  }
+
+  /**
+   * The replaced runs (st.pendingRuns) to read again in this step. Any row of the thread may be the one that comes
+   * with their end, but a long run can bring many rows, so a row that does not move the run state (other run id,
+   * status or active run; the first row after a restart; a timer) reads them at most every pendingRecheckMs. A row
+   * skipped that way schedules the read, so the end is never missed for want of another row.
+   */
+  function pendingChecks(st, shell, info, first, runStep) {
+    const finishes = []
+    if (!st.pendingRuns.size) return { finishes, checked: false, skipped: false }
+    const prev = st.info
+    const moved = first || st.pendingDue || !prev || prev.runId !== info.runId || prev.status !== info.status || str(st.processed?.activeRunId) !== str(shell.activeRunId)
+    if (!moved && now() - st.lastPendingCheckAt < T.pendingRecheckMs) return { finishes, checked: false, skipped: true }
+    for (const p of st.pendingRuns.values()) {
+      if (p.runId === runStep.adopted || runStep.finishes.some(f => f.runId === p.runId)) continue
+      // A pending run that turns out to have ended while the service was down is a late finish.
+      finishes.push({ runId: p.runId, status: null, vanished: true, pending: true, guard: true, since: p.since, startedAt: p.startedAt, completedAt: null, wake: false, late: p.late || first })
+    }
+    return { finishes, checked: true, skipped: false }
   }
 
   /**
    * Run bookkeeping. A finish is reported when a run we saw live ends (same id, terminal status), when a live run
-   * is replaced by another id (status read from `runs`), and — only while we are watching the thread — when a new
-   * run id is already terminal (it started and ended between two updates or during a downtime we remember).
+   * is replaced by another id (status read from `runs`; still working there = kept pending, see pendingChecks), and —
+   * only while we are watching the thread — when a new run id is already terminal (it started and ended between two
+   * updates or during a downtime we remember). `guard` marks finishes that must not repeat one already reported; a
+   * same-run finish has none, because a run resumed after a usage limit legitimately ends a second time.
    */
   function trackRun(st, shell, info, first) {
     const id = info.runId
@@ -734,35 +798,46 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       }
     }
     const late = first
+    let resumed = null
     if (run && id !== run.id) {
-      if (run.live) finishes.push({ runId: run.id, status: null, vanished: true, startedAt: run.startedAt, completedAt: null, wake: run.wake, late })
+      if (run.live) finishes.push({ runId: run.id, status: null, vanished: true, guard: true, startedAt: run.startedAt, completedAt: null, wake: run.wake, late })
       run = null
     }
-    if (!id) return { run: null, finishes, started }
+    if (!id) return { run: null, finishes, started, adopted: null, resumed: null }
     const shellStart = toMs(shell.activityRunStartedAt) ?? toMs(shell.latestRunStartedAt) ?? toMs(shell.latestRunRequestedAt)
+    let adopted = null
+    if (!run && st.pendingRuns.has(id)) {
+      // A replaced run is the thread's run again: track it as before, without announcing a second start.
+      run = { id, live: true, startedAt: st.pendingRuns.get(id).startedAt ?? null, wake }
+      adopted = id
+    }
     if (!run) {
       run = { id, live: info.live, startedAt: shellStart, wake }
       if (info.live) {
         if (!first && !wake) started = { runId: id, startedAt: shellStart }
       } else if (watching && TERMINAL.has(info.status) && !wake) {
-        finishes.push({ runId: id, status: info.status, vanished: false, startedAt: shellStart, completedAt: toMs(shell.latestRunCompletedAt), wake, late })
+        finishes.push({ runId: id, status: info.status, vanished: false, guard: true, startedAt: shellStart, completedAt: toMs(shell.latestRunCompletedAt), wake, late })
       }
-      return { run, finishes, started }
+      return { run, finishes, started, adopted, resumed: null }
     }
-    // Same run as before.
+    // Same run as before. The wake flag follows the newest row: T3 recomputes latestRunBackgroundWake for the same
+    // run id, and a user message steered into a background wake makes it a run the user waits for.
+    run.wake = wake
     if (run.live && info.live) {
       // activityRunStartedAt is T3's "work started" and only shown while live: the most exact duration base.
       const activity = toMs(shell.activityRunStartedAt)
       if (activity != null) run.startedAt = activity
       else if (run.startedAt == null) run.startedAt = shellStart
     } else if (run.live && !info.live) {
-      finishes.push({ runId: id, status: info.status, vanished: false, startedAt: run.startedAt ?? shellStart, completedAt: toMs(shell.latestRunCompletedAt), wake: run.wake || wake, late })
+      finishes.push({ runId: id, status: info.status, vanished: false, startedAt: run.startedAt ?? shellStart, completedAt: toMs(shell.latestRunCompletedAt), wake, late })
       run.live = false
     } else if (!run.live && info.live) {
       run.live = true // the same run working again (e.g. resumed after a usage limit): no second start
       if (run.startedAt == null) run.startedAt = shellStart
+      // It will end once more, and that end must be reportable even when it arrives as a replaced (guarded) run.
+      resumed = id
     }
-    return { run, finishes, started }
+    return { run, finishes, started, adopted, resumed }
   }
 
   function commit(st, step, projection, fetchFailed) {
@@ -800,21 +875,94 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     }
     st.retryDue = false
 
+    const pending = new Map(st.pendingRuns)
+    if (step.adopted) pending.delete(step.adopted)
+    const reported = [...st.reported]
+    if (step.resumed) {
+      const i = reported.indexOf(step.resumed)
+      if (i >= 0) reported.splice(i, 1)
+    }
+    const markReported = runId => {
+      if (!reported.includes(runId)) reported.push(runId)
+      while (reported.length > MAX_REPORTED_RUNS) reported.shift()
+    }
+    let unread = false
     for (const f of step.finishes) {
-      if (f.wake) continue
+      if (f.guard && reported.includes(f.runId)) {
+        pending.delete(f.runId)
+        continue
+      }
+      if (f.wake) {
+        pending.delete(f.runId)
+        continue
+      }
       const e = finishEvent(st, f, step.shell, projection, at)
+      if (e && e.type === 'pending') {
+        const since = f.since ?? at
+        if (at - since > T.pendingRunMaxMs) {
+          // Never seen ending (or never readable): give up instead of keeping it forever. An "unknown" finish
+          // would not reach the phone anyway.
+          logger('warn', `watcher: gave up on run ${f.runId} of ${threadId}: no end seen within ${Math.round(T.pendingRunMaxMs / 60_000)} min`)
+          pending.delete(f.runId)
+          markReported(f.runId)
+          continue
+        }
+        // Still working in T3 = it did not end while we were away; an unread one keeps what was known.
+        pending.set(f.runId, { runId: f.runId, startedAt: e.startedAt ?? null, since, late: e.unread ? f.late === true : false })
+        if (e.unread) unread = true
+        continue
+      }
+      pending.delete(f.runId)
+      markReported(f.runId)
       if (e) out.push(e)
+    }
+    if (pending.size > MAX_PENDING_RUNS) {
+      const oldest = [...pending.values()].sort((a, b) => a.since - b.since).slice(0, pending.size - MAX_PENDING_RUNS)
+      for (const p of oldest) {
+        logger('warn', `watcher: gave up on run ${p.runId} of ${threadId}: too many replaced runs pending`)
+        pending.delete(p.runId)
+        markReported(p.runId)
+      }
     }
     if (step.started) out.push({ type: 'run.started', threadId, runId: step.started.runId, startedAt: step.started.startedAt, at })
     out.push(...opened)
 
     // Commit before emitting, so a listener that reads watcher.thread() sees the new state.
-    const prevRun = st.run
     st.info = step.info
     st.run = step.run
     st.processed = step.shell
-    rememberRun(st.id, prevRun, step.run)
+    st.pendingRuns = pending
+    st.reported = reported
+    // A step that read `runs` for a replaced run counts as a check, also the one that made it pending.
+    if (step.pendingChecked || (projection && step.finishes.some(f => f.vanished))) st.lastPendingCheckAt = at
+    if (step.pendingDueSeen) st.pendingDue = false
+    if (!pending.size) {
+      if (st.pendingTimer) clock.clearTimeout(st.pendingTimer.handle)
+      st.pendingTimer = null
+    } else if (unread) {
+      schedulePendingCheck(st, T.staleRetryMs)
+    } else if (step.pendingSkipped) {
+      schedulePendingCheck(st, T.pendingRecheckMs - (at - st.lastPendingCheckAt))
+    }
+    rememberRun(st)
     for (const e of out) emit(e)
+  }
+
+  /** Reads the pending runs again after `ms` (an earlier scheduled read is kept). */
+  function schedulePendingCheck(st, ms) {
+    const due = now() + Math.max(0, ms)
+    if (st.pendingTimer) {
+      if (st.pendingTimer.due <= due) return
+      clock.clearTimeout(st.pendingTimer.handle)
+    }
+    const timer = { due, handle: null }
+    timer.handle = clock.setTimeout(() => {
+      if (st.pendingTimer === timer) st.pendingTimer = null
+      if (stopped || st.removed || !st.pendingRuns.size) return
+      st.pendingDue = true
+      kick(st)
+    }, Math.max(0, ms))
+    st.pendingTimer = timer
   }
 
   function markStale(st) {
@@ -828,35 +976,57 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     }, T.staleRetryMs)
   }
 
-  function rememberRun(threadId, prev, next) {
-    const same = prev && next && prev.id === next.id && prev.live === next.live && prev.startedAt === next.startedAt
-    if (same || (!prev && !next)) return
+  /** Writes the run memory of a thread when it changed: the tracked run and the replaced runs still pending. */
+  function rememberRun(st) {
+    const run = st.run
+    let record = null
+    if (run || st.pendingRuns.size) {
+      record = { runId: run?.id ?? null, live: run?.live === true, startedAt: run?.startedAt ?? null, wake: run?.wake === true }
+      if (st.pendingRuns.size) {
+        record.pending = {}
+        for (const p of st.pendingRuns.values()) record.pending[p.runId] = { startedAt: p.startedAt ?? null, since: p.since, late: p.late === true }
+      }
+    }
+    const memo = JSON.stringify(record)
+    if (memo === st.memo) return
+    if (st.memo === null && record === null) return // nothing known before or now: no write
     try {
-      memory.set(threadId, next ? { runId: next.id, live: next.live, startedAt: next.startedAt ?? null, wake: next.wake === true } : null)
+      memory.set(st.id, record)
+      st.memo = memo
     } catch (err) {
       logger('warn', `watcher: run memory write failed: ${err?.message ?? err}`)
     }
   }
 
+  /**
+   * The run.finished event for a finish, null when it is not reported, or { type: 'pending', unread, startedAt }
+   * for a replaced run whose end is not known yet (still working in T3, or `runs` could not be read).
+   */
   function finishEvent(st, f, shell, projection, at) {
     let status = f.status
     let completedAt = f.completedAt
     let startedAt = f.startedAt
     if (f.vanished) {
-      const r = arr(projection?.runs).find(x => x && String(x.id) === f.runId)
+      // Without a successful read of `runs` the end of a replaced run is unknown: keep it and read again later,
+      // rather than reporting an "unknown" outcome nobody is told about.
+      if (!projection || !arr(projection.__fields).includes('runs')) return { type: 'pending', unread: true, startedAt }
+      const r = arr(projection.runs).find(x => x && String(x.id) === f.runId)
       if (r) {
         status = r.status ?? null
         completedAt = toMs(r.completedAt)
         startedAt = startedAt ?? toMs(r.workStartedAt) ?? toMs(r.startedAt) ?? toMs(r.requestedAt)
       }
       if (r?.backgroundWake === true) return null
+      // T3 still sees it working (a follow-up was queued behind it): nothing else tracks it now, so keep it.
+      if (status && LIVE.has(status)) return { type: 'pending', unread: false, startedAt }
     }
-    if (status && LIVE.has(status)) return null // the projection still sees it working; a later update finishes it
+    if (status && LIVE.has(status)) return null
     const same = String(shell?.latestRunId ?? '') === f.runId
     const { outcome, error, limit } = classifyOutcome(status ?? 'unknown', same ? shell : null)
     const end = completedAt ?? at
-    // Late finishes (we were not running) that are old news are remembered, not reported.
-    if (f.late && at - end > T.staleFinishMs) return null
+    // Late finishes (we were not running) and pending ones whose end we only learn now that are old news are
+    // remembered, not reported.
+    if ((f.late || f.pending) && at - end > T.staleFinishMs) return null
     const textKnown = Boolean(projection && Array.isArray(projection.__fields) && projection.__fields.includes('messages'))
     return {
       type: 'run.finished',
@@ -903,7 +1073,11 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
         unsubState = t3.onState(state => {
           // Back online: threads whose last read failed are read again at once (a snapshot follows anyway).
           if (state === 'ready' && lastT3State !== 'ready') {
-            for (const st of threads.values()) if (st.stale) (st.retryDue = true), kick(st)
+            for (const st of threads.values()) {
+              if (st.stale) st.retryDue = true
+              if (st.pendingRuns.size) st.pendingDue = true
+              if (st.retryDue || st.pendingDue) kick(st)
+            }
           }
           lastT3State = state
         })
@@ -922,6 +1096,7 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       for (const st of threads.values()) {
         if (st.removeTimer) clock.clearTimeout(st.removeTimer)
         if (st.staleTimer) clock.clearTimeout(st.staleTimer)
+        if (st.pendingTimer) clock.clearTimeout(st.pendingTimer.handle)
       }
       await Promise.all([...threads.values()].map(st => st.running))
     },
@@ -960,7 +1135,9 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
         if (st.running) running++
         if (st.stale) stale++
       }
-      return { tracked: threads.size, withInfo, running, stale, projects: projects.size, stopped, snapshots: snapshotGen }
+      let pendingRuns = 0
+      for (const st of threads.values()) pendingRuns += st.pendingRuns.size
+      return { tracked: threads.size, withInfo, running, stale, pendingRuns, projects: projects.size, stopped, snapshots: snapshotGen }
     },
     /** Whether the first snapshot has been processed. */
     get synced() {

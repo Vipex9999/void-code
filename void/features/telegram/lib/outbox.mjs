@@ -166,7 +166,9 @@ function autoKey(send, chatId) {
  *   instance that won the service port may run an outbox at all)
  * @param {{ onSent?: (row: object, info: { result: unknown, messageIds: number[], fallback: string|null }) => void,
  *   onFailed?: (row: object, info: FailInfo) => void, onTopicGone?: (row: object) => void,
+ *   onSuperseded?: (row: object, info: { reason: 'superseded' }) => void,
  *   onState?: (status: object) => void }} [deps.hooks]
+ *   onSuperseded: a row that was to be retried was dropped because a newer row with its dedupe key is queued.
  */
 export function createOutbox({
   store,
@@ -545,7 +547,17 @@ export function createOutbox({
       safe(() => store.failOutbox(row.id, { error: `${desc.kind}: ${desc.message}`, unclear }))
       hook('onFailed', row, { reason, unclear, error: desc })
     }
-    const retry = (nextAt, why) => safe(() => store.retryOutbox(row.id, { nextAt, error: why }))
+    const retry = (nextAt, why) => {
+      const r = safe(() => store.retryOutbox(row.id, { nextAt, error: why }))
+      if (r === 'superseded') {
+        // A newer row with the same dedupe key was queued while this one was in flight; the store dropped this one
+        // and the newer row (newest text) is sent instead. Not a failure: onFailed would make a card's request
+        // undeliverable although its replacement is still queued. Whoever waits on the key hears from that row.
+        L.debug(`${method} #${row.id} not retried: a newer row with its dedupe key is queued`)
+        hook('onSuperseded', row, { reason: 'superseded' })
+      }
+      return r
+    }
 
     // Outcomes that are success in disguise.
     if (tg && isEditMethod(method) && isNotModified(tg)) return settleSent(row, method, row.payload_json.params, true, null, fast)

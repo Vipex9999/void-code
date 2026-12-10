@@ -1,5 +1,17 @@
 {
-  "next": [],
+  "next": [
+    {
+      "title": {
+        "en": "Telegram Remote: \"Always\" really means always",
+        "de": "Telegram Remote: „Immer“ heißt jetzt wirklich immer"
+      },
+      "text": {
+        "en": "With \"When to report: Always\" every finished run of every thread now reaches the phone with a sound, also of threads you only use at the PC. An answer no longer gets lost when you queue the next message while the agent still works, and results waiting to be sent go out before the PC sleeps or Void Code closes.",
+        "de": "Mit „Wann melden: Immer“ kommt jetzt jede fertige Antwort aller Threads mit Ton aufs Handy, auch von Threads, die du nur am PC nutzt. Eine Antwort geht nicht mehr verloren, wenn du schon die nächste Nachricht schickst, während der Agent noch arbeitet, und wartende Meldungen gehen raus, bevor der PC schläft oder Void Code schließt."
+      },
+      "extension": "telegram"
+    }
+  ],
   "released": [
     {
       "version": "0.1.15-void.4",

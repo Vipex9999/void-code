@@ -1250,10 +1250,27 @@ function createStore(db, { clock, randomInt }) {
     return update('outbox', { id, state: 'sending' }, { state: 'sent', result_mids_json: resultMids, error: null, updated_at: now() }) > 0
   }
 
-  /** sending -> queued again for a send that certainly did not reach Telegram (network error before send, 429). */
+  /**
+   * sending -> queued again for a send that certainly did not reach Telegram (network error before send, 429).
+   * enqueue() only merges into queued rows, so while this row was in flight a newer row with the same dedupe_key
+   * may have been queued. Putting this one back would break the one-queued-row-per-key index (outbox_dedupe) and
+   * the newer row carries the newer text anyway: this row is cancelled as 'superseded' instead.
+   * @returns {true|false|'superseded'} false when the row was not sending
+   */
   function retryOutbox(id, { nextAt, error = null }) {
     if (!Number.isFinite(nextAt)) throw new TypeError('store.retryOutbox: nextAt is required')
-    return update('outbox', { id, state: 'sending' }, { state: 'queued', next_at: nextAt, error, updated_at: now() }) > 0
+    return tx(() => {
+      const row = stmt(`SELECT dedupe_key FROM outbox WHERE id = ? AND state = 'sending'`).get(id)
+      if (!row) return false
+      if (row.dedupe_key != null) {
+        const newer = stmt(`SELECT id FROM outbox WHERE dedupe_key = ? AND state = 'queued' AND id != ?`).get(row.dedupe_key, id)
+        if (newer) {
+          update('outbox', { id, state: 'sending' }, { state: 'cancelled', error: 'superseded', updated_at: now() })
+          return 'superseded'
+        }
+      }
+      return update('outbox', { id, state: 'sending' }, { state: 'queued', next_at: nextAt, error, updated_at: now() }) > 0
+    })
   }
 
   /** sending -> failed (final) or unclear (may have arrived; never sent again). */
