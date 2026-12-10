@@ -1,11 +1,7 @@
 # Code signing policy
 
-> **Status:** Void Code is applying for free code signing for open source projects. Until a certificate is granted,
-> the installers are not signed; the [release workflow](../.github/workflows/release.yml) signs them as soon as it is
-> set up, with no other change to how they are built.
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+> **Status:** The installers are not signed yet. The [release workflow](../.github/workflows/release.yml) signs them
+> as soon as a certificate is set up (SignPath or Azure Trusted Signing), with no other change to how they are built.
 
 ## What is signed
 
