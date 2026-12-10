@@ -2,6 +2,11 @@
   "next": [],
   "released": [
     {
+      "version": "0.1.15-void.6",
+      "upstream": "v0.1.15",
+      "items": []
+    },
+    {
       "version": "0.1.15-void.5",
       "upstream": "v0.1.15",
       "items": [
@@ -255,6 +260,6 @@
       ]
     }
   ],
-  "current": "0.1.15-void.5",
+  "current": "0.1.15-void.6",
   "upstream": "v0.1.15"
 }
