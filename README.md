@@ -20,7 +20,7 @@
   <a href="https://github.com/pingdotgg/t3code/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FVipex9999%2Fvoid-code%2Fvoid%2Frelease.json&query=%24.upstream&label=based%20on%20T3%20Code&style=flat-square&color=333333&labelColor=111111" alt="Based on T3 Code" /></a>
   <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=daily%20sync&labelColor=111111" alt="Daily sync" /></a>
   <img src="https://img.shields.io/badge/Windows-x64-333333?style=flat-square&labelColor=111111" alt="Windows x64" />
-  <a href="NOTICE"><img src="https://img.shields.io/badge/license-MPL--2.0-333333?style=flat-square&labelColor=111111" alt="MPL-2.0 license" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-free%20to%20use%20%C2%B7%20all%20rights%20reserved-333333?style=flat-square&labelColor=111111" alt="Free to use, all rights reserved" /></a>
 </p>
 
 Void Code runs Claude Code, Codex and the other coding agents you are signed in to, in one fast app, on your desktop
@@ -168,7 +168,7 @@ change. It shows up in Settings → Extensions with its own switch and guided se
   "port": 24861,
   "name": "…",
   "description": { "en": "…", "de": "…" },
-  "license": { "name": "MPL-2.0", "url": "https://github.com/Vipex9999/void-code/blob/void/LICENSE" }
+  "license": { "name": "Void Code License", "url": "https://github.com/Vipex9999/void-code/blob/void/LICENSE" }
 }
 ```
 
@@ -194,11 +194,17 @@ times, camera moves and labels, rendered at 60 fps (`node render.mjs Tour <artif
 
 ## License
 
-Void Code © 2026 VpexZ is licensed under the [Mozilla Public License 2.0](LICENSE): use it, change it and build on
-it, also commercially, as long as the files of Void Code you change stay open under MPL-2.0 and keep this notice.
+Void Code © 2026 VpexZ. All rights reserved. Under the [Void Code License](LICENSE):
+
+- **Use the app for free**, on as many devices as you like, privately and at work, from the
+  [official releases](../../releases).
+- **Read the code**, but do not copy it, change it, publish it, pass it on or build another product on it.
+- **Suggest changes** as issues and pull requests. A fork on GitHub for a pull request is fine; what you submit may
+  become part of Void Code.
+
 [`NOTICE`](NOTICE) has the rules in full:
 
-- **Everything here** is Void Code's own work under MPL-2.0, also in folders added later, except:
+- **Everything here** is Void Code's own work under the Void Code License, also in folders added later, except:
 - **Parts by others**, which keep their own licence file in their folder. Today that is
   `void/features/token-optimizer` (with its copy of the plugin in `plugin/`), a modified work based on Token Optimizer
   by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE).

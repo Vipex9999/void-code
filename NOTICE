@@ -1,13 +1,14 @@
 Void Code
-Copyright (c) 2026 VpexZ
+Copyright (c) 2026 VpexZ. All rights reserved.
 
 Which licence covers what in this repository. The rules go by folder and file, not by a list of paths, so
 folders added later are covered too.
 
 1. Void Code's own work (the default)
-   Everything in this repository is Void Code's own work under the Mozilla Public License 2.0 (LICENSE),
-   unless rule 2 or 3 applies. That includes code, tests, workflows, texts, translations, icons and pictures,
-   in any folder, also in folders that do not exist yet.
+   Everything in this repository is Void Code's own work under the Void Code License (LICENSE), unless rule 2 or 3
+   applies. That includes code, tests, workflows, texts, translations, icons and pictures, in any folder, also in
+   folders that do not exist yet. The app may be used for free; the code may be read, but not copied, changed or
+   passed on. Suggestions come as issues and pull requests.
 
 2. Parts by others
    A folder below the top level that holds its own licence file (LICENSE, LICENCE or COPYING, also with an
@@ -21,10 +22,10 @@ folders added later are covered too.
 3. T3 Code
    This repository holds no copy of T3 Code. Void Code is applied to T3 Code's source when it is built, and
    the app built from it contains T3 Code, Copyright (c) 2026 T3 Tools Inc., under the MIT License
-   (LICENSE-T3-CODE). A file here that is based on a file of T3 Code is under both: MIT for what comes from
-   T3 Code, MPL-2.0 for Void Code's changes.
+   (LICENSE-T3-CODE). A file here that is based on a file of T3 Code is under both: the MIT License for what comes
+   from T3 Code, the Void Code License for Void Code's changes.
 
 4. Names and logos
-   No licence here grants rights to names or logos (MPL-2.0, section 2.3). "Void Code" and its logo are
-   VpexZ's. "T3 Code" and "T3 Connect" are marks of T3 Tools, Inc. and are used only to say what Void Code
-   is based on. Void Code is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+   No licence here grants rights to names or logos. "Void Code" and its logo are VpexZ's. "T3 Code" and
+   "T3 Connect" are marks of T3 Tools, Inc. and are used only to say what Void Code is based on. Void Code is not
+   affiliated with, endorsed by, or maintained by T3 Tools, Inc.

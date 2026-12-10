@@ -474,10 +474,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Up to 0.1.13-void.9 Void Code was MIT; once three newer releases are out, those releases go.
+          # Up to 0.1.15-void.5 Void Code was open source; those releases go as soon as one newer release is out.
           # Their git tags stay: the version check above numbers the next release from them.
           gh release list -R "$GITHUB_REPOSITORY" -L 200 --json tagName --jq '.[].tagName' \
-            | node tools/retire-releases.mjs v0.1.13-void.9 3 \
+            | node tools/retire-releases.mjs v0.1.15-void.5 1 \
             | while read -r tag; do
                 echo "Taking down release $tag"
                 gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes

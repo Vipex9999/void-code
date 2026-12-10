@@ -11,7 +11,7 @@
 //   - Limits: T3 Code's own provider caches (its limit tracker), for every provider it reads limits
 //     for (Claude, Antigravity, Codex, Cursor, ...); Codex from its session files when T3 Code has none.
 //     OpenCode via Venice: the Venice account balance.
-// The readers for the providers' files live in void/extensions/usage (Void Code's own, MPL-2.0).
+// The readers for the providers' files live in void/extensions/usage (Void Code's own, Void Code License).
 // It reads files and the database; it calls Venice's free balance endpoint with the key
 // OpenCode stores (never returned); it runs only the dashboard command when asked.
 import fs from 'node:fs/promises'

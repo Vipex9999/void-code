@@ -23,8 +23,12 @@ function partsByOthers(dir = ROOT, found = []) {
   return found
 }
 
-test('the repository is MPL-2.0, with T3 Code\'s MIT notice beside it', () => {
-  assert.match(read('LICENSE'), /^Mozilla Public License Version 2\.0\n/)
+test('the repository is under the Void Code License, with T3 Code\'s MIT notice beside it', () => {
+  const licence = read('LICENSE')
+  assert.match(licence, /^Void Code License\n\nCopyright \(c\) 2026 VpexZ\. All rights reserved\.\n/)
+  // Free to use, readable, closed to copies and changes, open to pull requests.
+  for (const section of ['1. Using the app', '2. Reading the code', '3. Contributing', '4. What is not allowed']) assert.ok(licence.includes(section), section)
+  assert.doesNotMatch(read('NOTICE') + read('README.md'), /MPL|Mozilla/, 'no word of the earlier licence')
   assert.match(read('LICENSE-T3-CODE'), /^MIT License\n\nCopyright \(c\) 2026 T3 Tools Inc\.\n/)
   assert.match(read('NOTICE'), /Copyright \(c\) 2026 VpexZ/)
 })
@@ -42,10 +46,10 @@ test('every extension says the licence it really has', () => {
     const meta = JSON.parse(read(`void/features/${id}/feature.json`))
     const own = !fs.readdirSync(path.join(features, id)).some(name => LICENCE_FILE.test(name))
     if (own) {
-      assert.equal(meta.license?.name, 'MPL-2.0', `${id}: Void Code's own extension, so "license": { "name": "MPL-2.0" }`)
+      assert.equal(meta.license?.name, 'Void Code License', `${id}: Void Code's own extension, so "license": { "name": "Void Code License" }`)
       assert.equal(meta.license?.url, 'https://github.com/Vipex9999/void-code/blob/void/LICENSE', id)
     } else {
-      assert.ok(meta.license?.name && meta.license.name !== 'MPL-2.0', `${id}: has its own licence file, name that licence`)
+      assert.ok(meta.license?.name && meta.license.name !== 'Void Code License', `${id}: has its own licence file, name that licence`)
     }
   }
 })
