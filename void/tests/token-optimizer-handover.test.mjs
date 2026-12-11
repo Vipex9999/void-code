@@ -40,6 +40,7 @@ function machine({ job = 'original', originalData = true, installFails = 0, unin
     paths: { claude, home: root },
     text: (en, de) => ({ en, de }),
     enabled: () => true,
+    option: () => false,
     addToPath: () => {},
     readJson(file, fallback = null) {
       try {
