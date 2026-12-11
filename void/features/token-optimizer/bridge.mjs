@@ -71,7 +71,9 @@ export function startBridge({ enabled = () => true, port = PORT } = {}) {
         // `enabled` tells the bar (and the checks) that this answer comes from a service that knows the switch.
         send(200, 'application/json', JSON.stringify({ ...(await (await loadService()).status()), enabled: true }))
       } else if (req.method === 'GET' && url === '/quota') {
-        // T3 Code's server asks for this itself once the user adds it as a usage limit source; it sends no Origin.
+        // T3 Code's server asks for this itself once it is a usage limit source (option "limitsInApp", limit-source.mjs,
+        // or added by hand); it sends no Origin. quotaAsked tells extension.mjs that T3 Code reached it after the start.
+        server.quotaAsked = true
         send(200, 'application/json', JSON.stringify(enabled() ? await (await loadService()).quota() : { version: 1, accounts: [] }))
       } else if (req.method === 'POST' && url === '/dashboard' && enabled()) {
         // A foreign Origin was already refused above. No Origin at all is T3 Code's window (it strips
@@ -84,6 +86,7 @@ export function startBridge({ enabled = () => true, port = PORT } = {}) {
       send(500, 'application/json', JSON.stringify({ ok: false, error: String(error?.message ?? error) }))
     }
   })
+  server.quotaAsked = false
   // Another T3 Code server already holds the port: that one answers, this one stays quiet.
   server.on('error', () => {})
   server.listen(port, '127.0.0.1')

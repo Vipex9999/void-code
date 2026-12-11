@@ -7,10 +7,15 @@
 //     (./plugin, see plugin/VENDOR.json) and installs it into Claude Code from a local marketplace, so the
 //     original's updates never change it. It needs Python and makes the quality score, the savings and the
 //     dashboard. An earlier install of the original is switched off (not removed) so hooks never run twice.
+// The option "limitsInApp" lists the bar service's /quota as a usage limit source in T3 Code's own settings
+// (limit-source.mjs), so those limits also show in T3 Code's own usage views; off by default. The option, the switch
+// and the check's button add it; a start only moves it to the current port, so a source the user removed or switched
+// off in T3 Code stays that way.
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { blocked, inspect, nudgeLimitSource, syncLimitSource } from './limit-source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN = path.join(HERE, 'plugin')
@@ -23,6 +28,57 @@ export const ORIGINAL = 'token-optimizer@alexgreensh-token-optimizer'
 const ESSENTIAL = [/^Install$/, /^Python\b/, /^SessionEnd hook$/, /^Smart Compaction$/]
 
 const userError = (en, de) => Object.assign(new Error(en), { userMessage: { en, de } })
+
+const LIMITS_OPTION = 'limitsInApp'
+const wantsLimitSource = ctx => ctx.enabled() && ctx.option(LIMITS_OPTION)
+
+/**
+ * Waits of the usage limit source, changed only by the tests (0 = never):
+ *   confirmMs    after a write, look once more: T3 Code saving its own settings at that moment writes back what it
+ *                read before, without our change
+ *   firstReadMs  after the bar service listens, how long T3 Code has to ask it; T3 Code reads a source once at its
+ *                start and then only every 5 minutes, so a read before the bar listened shows an error until then
+ *   gapMs        how long the source stays out when T3 Code is made to read it again (its reload waits 100 ms)
+ */
+export const limitTimings = { confirmMs: 1500, firstReadMs: 20_000, gapMs: 1500 }
+let limitGeneration = 0
+
+function reportLimits(outcome) {
+  if (outcome.result === 'failed' || (outcome.result === 'skipped' && outcome.reason !== 'none')) {
+    console.warn(`[void] token-optimizer: usage limit source ${outcome.result}: ${outcome.reason}`)
+  }
+  return outcome
+}
+
+/**
+ * Puts the usage limit source in (mode add) or only moves it to the current port (mode repair, at start), or takes
+ * it out when the switch or the option is off. Never throws.
+ */
+async function syncLimits(ctx, mode = 'add') {
+  const effective = wantsLimitSource(ctx) ? mode : 'remove'
+  const generation = ++limitGeneration
+  const outcome = reportLimits(await syncLimitSource({ mode: effective, t3Home: ctx.paths.t3 }))
+  if (outcome.result === 'written' && limitTimings.confirmMs) {
+    setTimeout(() => {
+      // A newer change looks after itself.
+      if (generation !== limitGeneration) return
+      void syncLimitSource({ mode: effective, t3Home: ctx.paths.t3 }).then(reportLimits)
+    }, limitTimings.confirmMs).unref()
+  }
+  return outcome
+}
+
+/** If T3 Code read the source before the bar service listened (it never asked the bar), it is made to read it again. */
+function watchFirstRead(ctx, bar) {
+  if (!bar || !limitTimings.firstReadMs || !wantsLimitSource(ctx)) return
+  const look = () =>
+    setTimeout(() => {
+      if (bar.quotaAsked || !bar.listening || !wantsLimitSource(ctx)) return
+      void nudgeLimitSource({ t3Home: ctx.paths.t3, gapMs: limitTimings.gapMs, stillWanted: () => wantsLimitSource(ctx) }).then(reportLimits)
+    }, limitTimings.firstReadMs).unref()
+  if (bar.listening) look()
+  else bar.once('listening', look)
+}
 
 /** The Claude Code side, from `claude plugin list --json`; the registry files if that fails. */
 async function claudePlugins(ctx, claude) {
@@ -351,6 +407,39 @@ export function autoHandOverDashboard(ctx, plugins) {
   return autoHandOver
 }
 
+/** Whether the usage limit source is in T3 Code's settings, for the checks (only while the option is on). */
+function limitSourceCheck(ctx) {
+  const t = ctx.text
+  const base = {
+    id: 'limits-source',
+    icon: 'check',
+    required: false,
+    title: t('Limits in the usage views', 'Limits in den Nutzungsansichten'),
+    description: t('Void Code as a usage source in the settings.', 'Void Code als Nutzungsquelle in den Einstellungen.'),
+  }
+  const state = blocked({ t3Home: ctx.paths.t3 }) ?? inspect({ t3Home: ctx.paths.t3 })
+  switch (state) {
+    case 'present':
+      return { ...base, state: 'ok', detail: t('Listed under Settings → Providers → Usage providers.', 'Unter Einstellungen → Anbieter → Nutzungsanbieter eingetragen.') }
+    case 'duplicate':
+      return { ...base, state: 'ok', detail: t('You added this source yourself already; Void Code adds no second one.', 'Du hast diese Quelle schon selbst eingetragen; Void Code trägt keine zweite ein.') }
+    case 'off':
+      return { ...base, state: 'warning', action: 'add-limits-source', detail: t('Switched off under Settings → Providers → Usage providers. Void Code leaves it that way until you restore it.', 'Unter Einstellungen → Anbieter → Nutzungsanbieter ausgeschaltet. Void Code lässt das so, bis du sie wiederherstellst.') }
+    case 'absent':
+      return { ...base, state: 'warning', action: 'add-limits-source', detail: t('Not listed in the settings, for example because it was removed there. Void Code does not add it back by itself.', 'Nicht in den Einstellungen eingetragen, zum Beispiel weil sie dort entfernt wurde. Void Code trägt sie nicht von selbst wieder ein.') }
+    case 'stale':
+      return { ...base, state: 'warning', action: 'add-limits-source', detail: t('Listed with an old address.', 'Mit einer alten Adresse eingetragen.') }
+    case 'taken':
+      return { ...base, state: 'warning', detail: t('Another usage source already uses the id "void-code"; nothing was changed.', 'Eine andere Nutzungsquelle hat schon die Kennung „void-code“; nichts wurde geändert.') }
+    case 'unreadable':
+      return { ...base, state: 'warning', detail: t('The settings file (userdata/settings.json) could not be read, so it was left as it is.', 'Die Einstellungsdatei (userdata/settings.json) ließ sich nicht lesen und bleibt deshalb, wie sie ist.') }
+    case 'none':
+      return { ...base, state: 'skipped', detail: t('T3 Code\'s data folder (userdata) was not found.', 'Der Datenordner von T3 Code (userdata) wurde nicht gefunden.') }
+    default:
+      return { ...base, state: 'skipped', detail: t('Not available in this copy of the app.', 'In dieser Kopie der App nicht verfügbar.') }
+  }
+}
+
 let service = null
 async function loadService() {
   service ??= await import('./service.mjs')
@@ -362,7 +451,9 @@ export default {
 
   async start(ctx) {
     const { startBridge } = await import('./bridge.mjs')
-    startBridge({ enabled: ctx.enabled })
+    const bar = startBridge({ enabled: ctx.enabled })
+    await syncLimits(ctx, 'repair')
+    watchFirstRead(ctx, bar)
     // A Python found in a folder this server's PATH misses (a fresh install) is handed to every Claude thread.
     const python = await ctx.findPython()
     if (python) pythonDirs(python.executable).forEach(ctx.addToPath)
@@ -370,12 +461,30 @@ export default {
 
   /** The switch is the whole of Token Optimizer: off also switches the plugin off in Claude Code. */
   async onEnabledChange(ctx, on) {
+    // The service answers no accounts while off, which T3 Code would list as a source with nothing in it.
+    await syncLimits(ctx)
     const claude = ctx.findClaude()
     if (!claude) return
     const { ours } = await claudePlugins(ctx, claude)
     if (!ours) return
     if (on && ours.enabled === false) await ctx.run(claude, ['plugin', 'enable', OURS, '--json'], { timeoutMs: 60_000 })
     if (!on && ours.enabled !== false) await ctx.run(claude, ['plugin', 'disable', OURS, '--json'], { timeoutMs: 60_000 })
+  },
+
+  options: [
+    {
+      id: LIMITS_OPTION,
+      label: { en: 'Limits in the usage views', de: 'Limits in den Nutzungsansichten' },
+      description: {
+        en: 'Adds Void Code as a usage source (Settings → Providers → Usage providers), so the limits only Void Code can read, such as Codex\'s from its session files, also show on the Usage page and in the thread details. While there are none to show, the Usage page says "Void Code: No accounts reported." If you remove or switch off the source there, it stays that way; the check "Limits in the usage views" can restore it. Switching this or Token Optimizer off removes the source again. Do that before you uninstall Void Code: T3 Code alone cannot read the source and would show "Could not read the HTTP quota source."',
+        de: 'Trägt Void Code als Nutzungsquelle ein (Einstellungen → Anbieter → Nutzungsanbieter), damit die Limits, die nur Void Code lesen kann, etwa die von Codex aus seinen Sitzungsdateien, auch auf der Seite „Nutzung“ und in den Thread-Details erscheinen. Solange es keine gibt, steht dort „Void Code: Keine Konten gemeldet.“ Entfernst du die Quelle dort oder schaltest du sie aus, bleibt das so; die Prüfung „Limits in den Nutzungsansichten“ kann sie wiederherstellen. Schaltest du diese Option oder Token Optimizer aus, wird die Quelle wieder entfernt. Mach das, bevor du Void Code deinstallierst: T3 Code allein kann die Quelle nicht lesen und zeigt sonst „Could not read the HTTP quota source.“',
+      },
+      default: false,
+    },
+  ],
+
+  async onOptionChange(ctx, id) {
+    if (id === LIMITS_OPTION) await syncLimits(ctx)
   },
 
   /** On for whoever already had the bar: the original or our copy installed in Claude Code. */
@@ -482,6 +591,7 @@ export default {
         })
       }
     }
+    if (wantsLimitSource(ctx)) checks.push(limitSourceCheck(ctx))
     return checks
   },
 
@@ -541,6 +651,20 @@ export default {
           await claudeJson(ctx, op, claude, ['plugin', 'disable', ORIGINAL])
         }
         await handOverDashboard(ctx, await claudePlugins(ctx, claude), { log: line => op.log(line), progress: message => op.progress(message) })
+      },
+    },
+
+    'add-limits-source': {
+      label: { en: 'Restore', de: 'Wiederherstellen' },
+      kind: 'secondary',
+      placement: 'check',
+      async run(ctx, op) {
+        op.progress({ en: 'Restoring Void Code as a usage source…', de: 'Void Code wird als Nutzungsquelle wiederhergestellt…' })
+        const outcome = await syncLimits(ctx)
+        op.log(`usage limit source: ${outcome.result}${outcome.reason ? ` (${outcome.reason})` : ''}`)
+        if (outcome.result === 'failed' || outcome.result === 'skipped') {
+          throw userError('The usage source could not be added; the settings file was left as it is.', 'Die Nutzungsquelle ließ sich nicht eintragen; die Einstellungsdatei bleibt, wie sie ist.')
+        }
       },
     },
 

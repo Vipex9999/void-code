@@ -10,6 +10,17 @@
         "de": "Wenn du vom Original des Token Optimizers zur Fassung gewechselt bist, die mit Void Code kommt, zeigte das Dashboard im Browser teils noch die alten Zahlen des Originals, weil dessen Dashboard-Dienst weiterlief. Void Code zieht den Dashboard-Dienst jetzt beim Start von selbst zur Void-Fassung um, und auch gleich nach dem Einrichten. Dein Verlauf bleibt, wie er ist."
       },
       "extension": "token-optimizer"
+    },
+    {
+      "title": {
+        "en": "Token Optimizer: limits also in the usage views",
+        "de": "Token Optimizer: Limits auch in den Nutzungsansichten"
+      },
+      "text": {
+        "en": "A new option of Token Optimizer adds Void Code as a usage source, so the limits only Void Code can read, such as Codex's from its session files, also show on the Usage page and in the thread details. It is off until you turn it on, and switching it off removes the source again.",
+        "de": "Eine neue Option des Token Optimizers trägt Void Code als Nutzungsquelle ein, damit die Limits, die nur Void Code lesen kann, etwa die von Codex aus seinen Sitzungsdateien, auch auf der Nutzungsseite und in den Thread-Details erscheinen. Sie ist aus, bis du sie einschaltest, und beim Ausschalten wird die Quelle wieder entfernt."
+      },
+      "extension": "token-optimizer"
     }
   ],
   "released": [
