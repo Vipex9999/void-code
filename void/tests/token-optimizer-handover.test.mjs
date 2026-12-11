@@ -14,7 +14,7 @@ let fresh = 0
 // A new copy of the module each time: the once-per-start guard and the queue live in the module.
 async function load() {
   const mod = await import(`${EXTENSION}?handover-${++fresh}`)
-  Object.assign(mod.handOverSystem, { platform: 'win32', env: {}, retryMs: 0 })
+  Object.assign(mod.handOverSystem, { platform: 'win32', env: {}, retryMs: 0, portFree: async () => true, portWaitMs: 0, portPollMs: 0 })
   return mod
 }
 
@@ -24,7 +24,7 @@ after(() => roots.forEach(root => fs.rmSync(root, { recursive: true, force: true
 const ORIGINAL_ID = 'token-optimizer@alexgreensh-token-optimizer'
 const OURS_ID = 'token-optimizer@void-code'
 
-function machine({ job = 'original', originalData = true, installFails = 0, uninstallCode = 0 } = {}) {
+function machine({ job = 'original', originalData = true, installFails = 0, uninstallCode = 0, uninstallRemoves = uninstallCode === 0 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-to-handover-'))
   roots.push(root)
   const claude = path.join(root, '.claude')
@@ -41,7 +41,13 @@ function machine({ job = 'original', originalData = true, installFails = 0, unin
     text: (en, de) => ({ en, de }),
     enabled: () => true,
     addToPath: () => {},
-    readJson: () => null,
+    readJson(file, fallback = null) {
+      try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'))
+      } catch {
+        return fallback
+      }
+    },
     findClaude: () => 'claude',
     findPython: async () => ({ executable: 'python', version: '3.12.0' }),
     async run(command, args, options = {}) {
@@ -51,11 +57,17 @@ function machine({ job = 'original', originalData = true, installFails = 0, unin
         if (state.schtasks) return state.schtasks(args)
         return state.job ? { code: 0, stdout: taskXml(state.job), stderr: '' } : { code: 1, stdout: '', stderr: 'ERROR: The system cannot find the file specified.' }
       }
-      if (command === 'claude') return { code: 0, stdout: JSON.stringify(state.plugins ?? []), stderr: '' }
+      if (command === 'claude') {
+        if (args[1] === 'disable') {
+          state.plugins = (state.plugins ?? []).map(p => (p.id === args[2] ? { ...p, enabled: false } : p))
+          return { code: 0, stdout: JSON.stringify({ outcome: 'ok' }), stderr: '' }
+        }
+        return { code: 0, stdout: JSON.stringify(state.plugins ?? []), stderr: '' }
+      }
       const verb = args.slice(1).join(' ')
       if (verb === 'doctor --json') return { code: 0, stdout: JSON.stringify({ score: 1, total: 1, checks: [] }), stderr: '' }
       if (verb === 'setup-daemon --uninstall --this-install-only') {
-        if (uninstallCode === 0) state.job = null
+        if (uninstallRemoves) state.job = null
         return { code: uninstallCode, stdout: '', stderr: '' }
       }
       if (verb === 'setup-daemon') {
@@ -175,19 +187,135 @@ test('two hand-overs at once run one after the other; the second finds the job a
   assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon'])
 })
 
+// The repair runs in the background; wait until it has settled (bounded, so a missing start fails instead of hanging).
+async function settle(m, calls) {
+  for (let i = 0; i < 40 && m.daemonCalls().length < calls; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+}
+
 test('the checks repair it on their own, at most once per app start', async () => {
   const mod = await load()
   const m = machine()
   m.state.plugins = [switched.ours, switched.original]
   const extension = mod.default
   await extension.checks(m.ctx)
-  await extension.checks(m.ctx)
-  assert.equal(await mod.autoHandOverDashboard(m.ctx, switched), 'moved')
-  // The job is ours now; put it back to the original: a second app start would move it again, this one does not.
+  // The checks alone started it: no direct call before this point.
+  await settle(m, 2)
+  assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon'])
+  assert.equal(m.state.job, 'ours')
+  // Put the job back to the original: a second app start would move it again, this one does not.
   m.state.job = 'original'
   await extension.checks(m.ctx)
-  assert.equal(await mod.autoHandOverDashboard(m.ctx, switched), 'moved')
+  await settle(m, 4)
   assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon'])
+})
+
+test('the checks of a switched-off extension leave the dashboard server alone', async () => {
+  const mod = await load()
+  const m = machine()
+  m.state.plugins = [switched.ours, switched.original]
+  m.ctx.enabled = () => false
+  await mod.default.checks(m.ctx)
+  await settle(m, 2)
+  assert.equal(m.state.queries, 0)
+  assert.deepEqual(m.daemonCalls(), [])
+  assert.equal(m.state.job, 'original')
+})
+
+test('an outcome the user can still change is tried again by the next checks', async () => {
+  const mod = await load()
+  const m = machine()
+  m.state.plugins = [switched.ours, switched.original]
+  const python = m.ctx.findPython
+  m.ctx.findPython = async () => null
+  await mod.default.checks(m.ctx)
+  await settle(m, 2)
+  assert.deepEqual(m.daemonCalls(), [])
+  // Python installed in the same session: the next checks move it.
+  m.ctx.findPython = python
+  await mod.default.checks(m.ctx)
+  await settle(m, 2)
+  assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon'])
+})
+
+test('"Set up" switches the original off, then moves the dashboard server with the plugin state read again', async () => {
+  const mod = await load()
+  const m = machine()
+  m.state.plugins = [switched.ours, { ...switched.original, enabled: true }]
+  const market = path.join(m.root, 'marketplace')
+  Object.assign(m.ctx, {
+    marketplace: { root: () => market, put: () => {}, ensureInClaude: async () => {} },
+    copyFolder: (from, to) => fs.mkdirSync(to, { recursive: true }),
+  })
+  const op = { log: () => {}, progress: () => {} }
+  await mod.default.actions['install-plugin'].run(m.ctx, op)
+  assert.ok(m.state.calls.some(c => c.command === 'claude' && c.args.join(' ') === `plugin disable ${ORIGINAL_ID} --json`))
+  assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon'])
+  assert.equal(m.state.job, 'ours')
+})
+
+test('our install waits until the original\'s server has let go of the dashboard port', async () => {
+  const mod = await load()
+  const m = machine()
+  const probes = []
+  Object.assign(mod.handOverSystem, {
+    portWaitMs: 60_000,
+    portFree: async port => {
+      probes.push({ port, daemon: m.daemonCalls().length })
+      return probes.length >= 3
+    },
+  })
+  assert.equal(await mod.handOverDashboard(m.ctx, switched), 'moved')
+  assert.equal(probes.length, 3)
+  // Only the loopback dashboard port, probed after the uninstall and before our install.
+  assert.ok(probes.every(p => p.port === 24842 && p.daemon === 1))
+  assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon'])
+
+  // Still taken after the wait: logged, and our install is tried anyway.
+  const stuck = machine({ installFails: 5 })
+  Object.assign(mod.handOverSystem, { portWaitMs: 0, portFree: async () => false })
+  const lines = []
+  assert.equal(await mod.handOverDashboard(stuck.ctx, switched, { log: line => lines.push(line) }), 'install-failed')
+  assert.ok(lines.some(line => /port 24842 is still in use/.test(line)))
+  assert.deepEqual(stuck.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon', 'setup-daemon'])
+})
+
+test('the uninstall failing after it removed the job still goes on to our install', async () => {
+  const mod = await load()
+  const m = machine({ uninstallCode: null, uninstallRemoves: true })
+  const lines = []
+  assert.equal(await mod.handOverDashboard(m.ctx, switched, { log: line => lines.push(line) }), 'moved')
+  assert.ok(lines.some(line => /but the job is gone/.test(line)))
+  assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only', 'setup-daemon'])
+})
+
+test('a dashboard server switched off for the Void edition stays off; only the original\'s job goes', async () => {
+  const mod = await load()
+  const m = machine()
+  fs.mkdirSync(path.join(m.data('void-code'), 'config'), { recursive: true })
+  fs.writeFileSync(path.join(m.data('void-code'), 'config', 'config.json'), JSON.stringify({ daemon_disabled: true }))
+  assert.equal(await mod.handOverDashboard(m.ctx, switched), 'removed-ours-off')
+  assert.deepEqual(m.daemonCalls(), ['setup-daemon --uninstall --this-install-only'])
+  assert.equal(m.state.job, null)
+})
+
+test('whose job: letter case on Windows and a Claude folder that is a link', async () => {
+  const mod = await load()
+  const m = machine()
+  const server = path.join(m.data('alexgreensh-token-optimizer'), 'data', 'dashboard-server.py')
+  assert.equal(mod.dashboardJobOwner(m.ctx, [server.toUpperCase()], 'win32'), 'original')
+  assert.equal(mod.dashboardJobOwner(m.ctx, [path.join(m.root, 'elsewhere', 'dashboard-server.py')], 'win32'), 'other')
+
+  // ~/.claude is a link (a junction on Windows, no admin needed); the job names the real folder.
+  const real = path.join(m.root, 'dotfiles', 'claude')
+  fs.mkdirSync(path.dirname(real), { recursive: true })
+  fs.renameSync(m.ctx.paths.claude, real)
+  fs.symlinkSync(real, m.ctx.paths.claude, 'junction')
+  const realServer = path.join(fs.realpathSync.native(real), 'plugins', 'data', 'token-optimizer-alexgreensh-token-optimizer', 'data', 'dashboard-server.py')
+  const platform = process.platform === 'win32' ? 'win32' : 'linux'
+  assert.equal(mod.dashboardJobOwner(m.ctx, [realServer], platform), 'original')
+  const ours = path.join(fs.realpathSync.native(real), 'plugins', 'data', 'token-optimizer-void-code', 'data', 'dashboard-server.py')
+  assert.equal(mod.dashboardJobOwner(m.ctx, [ours], platform), 'ours')
 })
 
 test('macOS and Linux: the job is read from the LaunchAgent plist and the systemd user unit', async () => {
@@ -199,10 +327,12 @@ test('macOS and Linux: the job is read from the LaunchAgent plist and the system
   fs.writeFileSync(
     path.join(agents, 'com.token-optimizer.dashboard.plist'),
     `<plist version="1.0"><dict><key>ProgramArguments</key><array><string>/usr/bin/python3</string><string>${path.join(original, 'dashboard-server.py')}</string></array>` +
+      `<key>EnvironmentVariables</key><dict><key>PATH</key><string>${path.join(m.data('void-code'), 'bin')}</string></dict>` +
       `<key>StandardOutPath</key><string>${path.join(original, 'logs', 'stdout.log')}</string></dict></plist>`,
   )
   const mac = await mod.dashboardJobPaths(m.ctx, { platform: 'darwin' })
-  assert.deepEqual(mac, ['/usr/bin/python3', path.join(original, 'dashboard-server.py'), path.join(original, 'logs', 'stdout.log')])
+  // Not the interpreter, not the environment: a PATH naming our folder must not make the original's job ours.
+  assert.deepEqual(mac, [path.join(original, 'dashboard-server.py'), path.join(original, 'logs', 'stdout.log')])
   assert.equal(mod.dashboardJobOwner(m.ctx, mac, 'darwin'), 'original')
 
   const config = path.join(m.root, 'xdg')

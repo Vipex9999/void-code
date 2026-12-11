@@ -7,7 +7,7 @@
       },
       "text": {
         "en": "If you switched from the original Token Optimizer to the edition that ships with Void Code, the dashboard in the browser could still show the original's old numbers, because the original's dashboard server kept running. Void Code now moves the dashboard server over to the Void edition on its own when it starts, and right after setting it up. Your history stays as it is.",
-        "de": "Wer vom Original des Token Optimizers zur Fassung gewechselt ist, die mit Void Code kommt, sah im Dashboard im Browser teils noch die alten Zahlen des Originals, weil dessen Dashboard-Dienst weiterlief. Void Code zieht den Dashboard-Dienst jetzt beim Start von selbst zur Void-Fassung um, und auch gleich nach dem Einrichten. Dein Verlauf bleibt, wie er ist."
+        "de": "Wenn du vom Original des Token Optimizers zur Fassung gewechselt bist, die mit Void Code kommt, zeigte das Dashboard im Browser teils noch die alten Zahlen des Originals, weil dessen Dashboard-Dienst weiterlief. Void Code zieht den Dashboard-Dienst jetzt beim Start von selbst zur Void-Fassung um, und auch gleich nach dem Einrichten. Dein Verlauf bleibt, wie er ist."
       },
       "extension": "token-optimizer"
     }

@@ -8,6 +8,7 @@
 //     original's updates never change it. It needs Python and makes the quality score, the savings and the
 //     dashboard. An earlier install of the original is switched off (not removed) so hooks never run twice.
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -125,8 +126,42 @@ const ORIGINAL_MARKETPLACE = ORIGINAL.split('@')[1]
 const pluginData = (ctx, marketplace) => path.join(ctx.paths.claude, 'plugins', 'data', `token-optimizer-${marketplace}`)
 // The plugin's names for the Claude job (measure.py: WINDOWS_TASK_NAME, DAEMON_LABEL, SYSTEMD_UNIT_NAME).
 const DASHBOARD_JOB = { task: 'TokenOptimizerDashboard', label: 'com.token-optimizer.dashboard', unit: 'token-optimizer-dashboard.service' }
-/** What the hand-over runs on; tests swap it. retryMs: the original's server may hold the port a moment longer. */
-export const handOverSystem = { platform: process.platform, env: process.env, retryMs: 3_000 }
+// measure.py DAEMON_PORT. Its installer refuses to start while anything still listens there.
+const DASHBOARD_PORT = 24842
+
+/** True when nothing accepts a connection on the loopback port. A connect only: nothing is sent. */
+function portFree(port) {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: '127.0.0.1', port })
+    const done = free => {
+      socket.destroy()
+      resolve(free)
+    }
+    socket.setTimeout(1_000, () => done(false))
+    socket.once('connect', () => done(false))
+    socket.once('error', () => done(true))
+  })
+}
+
+/**
+ * What the hand-over runs on; tests swap it. retryMs: pause before our install is tried again. portWaitMs: how long
+ * the original's server may take to let go of the dashboard port once its job is removed (it stops with the job only
+ * when the job started it).
+ */
+export const handOverSystem = { platform: process.platform, env: process.env, retryMs: 3_000, portFree, port: DASHBOARD_PORT, portWaitMs: 15_000, portPollMs: 500 }
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+/** Waits until the dashboard port is free; false when it is still taken after portWaitMs. */
+async function waitForDashboardPort() {
+  const { port, portWaitMs, portPollMs } = handOverSystem
+  const deadline = Date.now() + portWaitMs
+  for (;;) {
+    if (await handOverSystem.portFree(port)) return true
+    if (Date.now() >= deadline) return false
+    await sleep(portPollMs)
+  }
+}
 
 const xmlText = s => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const unquote = s => s.trim().replace(/^"(.*)"$/s, '$1')
@@ -154,8 +189,18 @@ export async function dashboardJobPaths(ctx, { platform = handOverSystem.platfor
       return out.filter(isAbsolute)
     }
     if (platform === 'darwin') {
+      // As _plist_job_paths: the program's arguments without the interpreter, the log files, the working folder.
+      // Not the environment, so a PATH that names some folder never decides whose job it is.
       const plist = fs.readFileSync(path.join(ctx.paths.home, 'Library', 'LaunchAgents', `${DASHBOARD_JOB.label}.plist`), 'utf8')
-      return [...plist.matchAll(/<string>([\s\S]*?)<\/string>/g)].map(m => xmlText(m[1].trim())).filter(isAbsolute)
+      const strings = s => [...s.matchAll(/<string>([\s\S]*?)<\/string>/g)].map(m => xmlText(m[1].trim()))
+      const out = []
+      const args = /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist)
+      if (args) out.push(...strings(args[1]).slice(1))
+      for (const key of ['StandardOutPath', 'StandardErrorPath', 'WorkingDirectory']) {
+        const m = new RegExp(`<key>\\s*${key}\\s*</key>\\s*<string>([\\s\\S]*?)</string>`).exec(plist)
+        if (m) out.push(xmlText(m[1].trim()))
+      }
+      return out.filter(isAbsolute)
     }
     if (platform === 'linux') {
       const base = env?.XDG_CONFIG_HOME?.trim() || path.join(ctx.paths.home, '.config')
@@ -183,7 +228,17 @@ export function dashboardJobOwner(ctx, jobPaths, platform = handOverSystem.platf
     const resolved = path.resolve(p)
     return platform === 'win32' ? resolved.toLowerCase() : resolved
   }
-  const under = dir => jobPaths.some(p => norm(p).startsWith(norm(dir) + path.sep))
+  // The plugin writes the job with links resolved, so a Claude folder that is a link (dotfile managers) counts too.
+  const real = p => {
+    try {
+      return fs.realpathSync.native(p)
+    } catch {
+      return null
+    }
+  }
+  const realClaude = real(ctx.paths.claude)
+  const forms = dir => [dir, real(dir), realClaude && path.join(realClaude, path.relative(ctx.paths.claude, dir))].filter(Boolean)
+  const under = dir => forms(dir).some(form => jobPaths.some(p => norm(p).startsWith(norm(form) + path.sep)))
   if (!jobPaths.length) return null
   if (under(pluginData(ctx, MARKETPLACE))) return 'ours'
   if (under(pluginData(ctx, ORIGINAL_MARKETPLACE))) return 'original'
@@ -205,7 +260,8 @@ let handOverQueue = Promise.resolve()
  * in this Claude folder, the original is off or gone, and ours is installed and on. Both steps run our own copy of
  * measure.py (its flags are the ones checked here, and it works when the original was removed): the original's
  * data folder with `setup-daemon --uninstall --this-install-only`, which removes the job and only that folder's
- * server files, then ours with `setup-daemon`. One hand-over at a time. Never throws; when our step fails, our
+ * server files, then, once the dashboard port is free, ours with `setup-daemon` (not when our copy's dashboard server
+ * was switched off on purpose). One hand-over at a time. Never throws; when our step fails, our
  * copy's own SessionStart check brings the dashboard server back with the next Claude session.
  * Returns what happened, for the log and the tests.
  */
@@ -240,8 +296,24 @@ async function handOver(ctx, { ours, original } = {}, log, progress) {
     ctx.run(python.executable, [script, ...args], { env: handOverEnv(ctx, ours.installPath, marketplace), timeoutMs: 120_000, onLine: log })
   const removed = await step(['setup-daemon', '--uninstall', '--this-install-only'], ORIGINAL_MARKETPLACE)
   if (removed?.code !== 0) {
-    log(`dashboard server: removing the original's job ended with exit ${removed?.code}; nothing changed`)
-    return 'uninstall-failed'
+    // The plugin removes the job before it can still fail (or time out), so what counts is whether the job is gone.
+    const after = dashboardJobOwner(ctx, await dashboardJobPaths(ctx), platform)
+    if (after === 'original') {
+      log(`dashboard server: removing the original's job ended with exit ${removed?.code}; nothing changed`)
+      return 'uninstall-failed'
+    }
+    if (after === 'ours') return 'already-ours'
+    if (after === 'other') return 'nothing-to-move'
+    log(`dashboard server: removing the original's job ended with exit ${removed?.code}, but the job is gone; going on`)
+  }
+  // Switched off on purpose for our copy (setup-daemon --uninstall wrote it): our install would switch it back on.
+  if (ctx.readJson(path.join(pluginData(ctx, MARKETPLACE), 'config', 'config.json'), {})?.daemon_disabled === true) {
+    log("dashboard server: the original's job is removed; the Void edition's dashboard server is switched off, so it stays off")
+    return 'removed-ours-off'
+  }
+  // The original's server stops with its job only when the job started it; until it lets go of the port, our install fails.
+  if (!(await waitForDashboardPort())) {
+    log(`dashboard server: port ${handOverSystem.port} is still in use ${Math.round(handOverSystem.portWaitMs / 1000)} s after the original's job was removed; trying anyway`)
   }
   for (let attempt = 1; attempt <= 2; attempt++) {
     const installed = await step(['setup-daemon'], MARKETPLACE)
@@ -252,20 +324,30 @@ async function handOver(ctx, { ours, original } = {}, log, progress) {
       return 'moved'
     }
     log(`dashboard server: setup-daemon exit ${installed?.code} (attempt ${attempt})`)
-    if (attempt === 1) await new Promise(resolve => setTimeout(resolve, handOverSystem.retryMs))
+    if (attempt === 1) await sleep(handOverSystem.retryMs)
   }
   log('dashboard server: not set up yet; it comes back with the next Claude session')
   return 'install-failed'
 }
 
 let autoHandOver = null
+// Outcomes the user can change within the same app start (Python installed, our copy switched on): the next checks
+// try again. Everything else is settled for this start; a failed step is not repeated with every check, the
+// "Set up" button still runs it, and our copy's SessionStart check sets up a missing dashboard server itself.
+const RETRY_LATER = new Set(['no-python', 'ours-not-active'])
 
 /**
  * The repair for everyone who switched before the hand-over worked: once per app start, from the first checks
  * that know both plugins. In the background, never fatal; the result goes to the server log.
  */
 export function autoHandOverDashboard(ctx, plugins) {
-  autoHandOver ??= handOverDashboard(ctx, plugins, { log: line => console.log(`[void] token-optimizer: ${line}`) })
+  if (!autoHandOver) {
+    const run = handOverDashboard(ctx, plugins, { log: line => console.log(`[void] token-optimizer: ${line}`) })
+    autoHandOver = run
+    run.then(result => {
+      if (RETRY_LATER.has(result) && autoHandOver === run) autoHandOver = null
+    })
+  }
   return autoHandOver
 }
 
@@ -343,7 +425,8 @@ export default {
     } else {
       const { ours, original } = await claudePlugins(ctx, claude)
       // Whoever switched before the dashboard server moved along gets it moved now (once per start, in the background).
-      void autoHandOverDashboard(ctx, { ours, original })
+      // The host checks switched-off extensions too; those leave the system alone.
+      if (ctx.enabled()) void autoHandOverDashboard(ctx, { ours, original })
       // Switched off together with the extension (onEnabledChange); the switch turns it back on.
       const resting = ours?.enabled === false && !ctx.enabled()
       const oursCurrent = ours && ours.version === MANIFEST.version && (ours.enabled !== false || resting)
