@@ -113,32 +113,160 @@ const measureEnv = (ctx, installPath, marketplace) => ({
 })
 const measurePy = installPath => path.join(installPath, 'skills', 'token-optimizer', 'scripts', 'measure.py')
 
+// ---- The dashboard server (http://localhost:24842/token-optimizer) ----
+//
+// The plugin runs it as one job per account: a scheduled task on Windows, a LaunchAgent on macOS, a systemd user
+// unit on Linux. The original's job keeps serving the original's data after the switch, and the plugin cannot see
+// that itself: it counts every path under the Claude folder as its own (_scheduler_job_points_elsewhere in
+// _measure/runtime.py), and the original's data folder is under it too. So the job is read here, read-only, and
+// handed over to our copy when it runs from the original's data folder.
+
+const ORIGINAL_MARKETPLACE = ORIGINAL.split('@')[1]
+const pluginData = (ctx, marketplace) => path.join(ctx.paths.claude, 'plugins', 'data', `token-optimizer-${marketplace}`)
+// The plugin's names for the Claude job (measure.py: WINDOWS_TASK_NAME, DAEMON_LABEL, SYSTEMD_UNIT_NAME).
+const DASHBOARD_JOB = { task: 'TokenOptimizerDashboard', label: 'com.token-optimizer.dashboard', unit: 'token-optimizer-dashboard.service' }
+/** What the hand-over runs on; tests swap it. retryMs: the original's server may hold the port a moment longer. */
+export const handOverSystem = { platform: process.platform, env: process.env, retryMs: 3_000 }
+
+const xmlText = s => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+const unquote = s => s.trim().replace(/^"(.*)"$/s, '$1')
+const isAbsolute = p => /^([A-Za-z]:[\\/]|[\\/])/.test(p)
+
 /**
- * The original's dashboard server (a scheduled task on Windows) keeps serving the original's data after
- * the switch. When it belongs to the original in this Claude folder, it is handed over to our copy.
- * Never fatal: our copy's own start-up check brings the dashboard server back on its own as well.
+ * The paths the dashboard job runs or writes, read where the plugin registers it (_scheduler_job_paths in its
+ * _measure/runtime.py). Read-only: `schtasks /Query` on Windows, the plist or the unit file elsewhere.
+ * [] when there is no job or it cannot be read.
  */
-async function moveDashboardDaemon(ctx, op, claude, original) {
-  const python = await ctx.findPython()
-  const { ours } = await claudePlugins(ctx, claude)
-  if (!python || !ours?.installPath || !original?.installPath) return
-  const report = await doctor(ctx, python, ours.installPath)
-  const row = report.checks?.find(c => c.name === 'Dashboard daemon')
-  const target = /owned by another install:.*?->\s*(.+?dashboard-server\.py)/.exec(row?.detail ?? '')?.[1]
-  const originalData = path.join(ctx.paths.claude, 'plugins', 'data', 'token-optimizer-alexgreensh-token-optimizer')
-  if (!target || !path.resolve(target).toLowerCase().startsWith(originalData.toLowerCase() + path.sep)) return
-  op.progress({ en: 'Moving the dashboard server to the Void edition…', de: 'Der Dashboard-Dienst zieht zur Void-Fassung um…' })
-  const steps = [
-    [measurePy(original.installPath), ['setup-daemon', '--uninstall', '--this-install-only'], measureEnv(ctx, original.installPath, 'alexgreensh-token-optimizer')],
-    [measurePy(ours.installPath), ['setup-daemon'], measureEnv(ctx, ours.installPath, MARKETPLACE)],
-  ]
-  for (const [script, args, env] of steps) {
-    const r = await ctx.run(python.executable, [script, ...args], { env, timeoutMs: 120_000, onLine: line => op.log(line) })
-    if (r.code !== 0) {
-      op.log(`dashboard server: ${args.join(' ')} exit ${r.code}; it comes back with the next Claude session`)
-      return
+export async function dashboardJobPaths(ctx, { platform = handOverSystem.platform, env = handOverSystem.env } = {}) {
+  try {
+    if (platform === 'win32') {
+      const r = await ctx.run('schtasks', ['/Query', '/TN', DASHBOARD_JOB.task, '/XML', 'ONE'], { timeoutMs: 20_000 })
+      if (r?.code !== 0) return []
+      const xml = String(r.stdout ?? '').replace(/\0/g, '')
+      const out = []
+      for (const tag of ['Command', 'Arguments', 'WorkingDirectory']) {
+        const m = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i').exec(xml)
+        if (!m) continue
+        const value = xmlText(m[1].trim())
+        if (tag === 'Arguments') out.push(...(value.match(/"[^"]*"|\S+/g) ?? []).map(unquote))
+        else out.push(unquote(value))
+      }
+      return out.filter(isAbsolute)
     }
+    if (platform === 'darwin') {
+      const plist = fs.readFileSync(path.join(ctx.paths.home, 'Library', 'LaunchAgents', `${DASHBOARD_JOB.label}.plist`), 'utf8')
+      return [...plist.matchAll(/<string>([\s\S]*?)<\/string>/g)].map(m => xmlText(m[1].trim())).filter(isAbsolute)
+    }
+    if (platform === 'linux') {
+      const base = env?.XDG_CONFIG_HOME?.trim() || path.join(ctx.paths.home, '.config')
+      const unit = fs.readFileSync(path.join(base, 'systemd', 'user', DASHBOARD_JOB.unit), 'utf8')
+      const out = []
+      const stripQuotes = s => s.replace(/^"+|"+$/g, '')
+      for (const line of unit.split(/\r?\n/)) {
+        const at = line.indexOf('=')
+        if (at < 0) continue
+        const key = line.slice(0, at).trim()
+        const value = line.slice(at + 1).trim()
+        // ExecStart="<launcher>" [args]: the program, as the plugin reads it.
+        if (key === 'ExecStart' || key === 'WorkingDirectory') out.push(stripQuotes(stripQuotes(value).split('" ')[0]))
+        else if ((key === 'StandardOutput' || key === 'StandardError') && /^(append|file):/.test(value)) out.push(value.replace(/^(append|file):/, ''))
+      }
+      return out.filter(isAbsolute)
+    }
+  } catch {}
+  return []
+}
+
+/** Whose data the job runs from: 'ours', 'original', 'other', or null when there is no job. */
+export function dashboardJobOwner(ctx, jobPaths, platform = handOverSystem.platform) {
+  const norm = p => {
+    const resolved = path.resolve(p)
+    return platform === 'win32' ? resolved.toLowerCase() : resolved
   }
+  const under = dir => jobPaths.some(p => norm(p).startsWith(norm(dir) + path.sep))
+  if (!jobPaths.length) return null
+  if (under(pluginData(ctx, MARKETPLACE))) return 'ours'
+  if (under(pluginData(ctx, ORIGINAL_MARKETPLACE))) return 'original'
+  return 'other'
+}
+
+// TOKEN_OPTIMIZER_PLUGIN_DATA pins the data folder. CLAUDE_PLUGIN_DATA alone is only taken for an install that is
+// still registered in Claude Code; for an original that was removed, the plugin would fall back to our folder and
+// the uninstall would hit our own dashboard (plugin_env.resolve_plugin_data_dir).
+const handOverEnv = (ctx, installPath, marketplace) => ({
+  ...measureEnv(ctx, installPath, marketplace),
+  TOKEN_OPTIMIZER_PLUGIN_DATA: pluginData(ctx, marketplace),
+})
+
+let handOverQueue = Promise.resolve()
+
+/**
+ * Moves the dashboard server from the original to our copy: only when its job runs from the original's data folder
+ * in this Claude folder, the original is off or gone, and ours is installed and on. Both steps run our own copy of
+ * measure.py (its flags are the ones checked here, and it works when the original was removed): the original's
+ * data folder with `setup-daemon --uninstall --this-install-only`, which removes the job and only that folder's
+ * server files, then ours with `setup-daemon`. One hand-over at a time. Never throws; when our step fails, our
+ * copy's own SessionStart check brings the dashboard server back with the next Claude session.
+ * Returns what happened, for the log and the tests.
+ */
+export function handOverDashboard(ctx, plugins, { log = () => {}, progress = () => {} } = {}) {
+  const run = handOverQueue.then(() => handOver(ctx, plugins, log, progress)).catch(error => {
+    log(`dashboard server: hand-over failed: ${error?.message ?? error}`)
+    return 'failed'
+  })
+  handOverQueue = run
+  return run
+}
+
+async function handOver(ctx, { ours, original } = {}, log, progress) {
+  const { platform } = handOverSystem
+  if (!ours?.installPath || ours.enabled === false) return 'ours-not-active'
+  if (original && original.enabled !== false) return 'original-active'
+  const originalData = pluginData(ctx, ORIGINAL_MARKETPLACE)
+  const owner = dashboardJobOwner(ctx, await dashboardJobPaths(ctx), platform)
+  if (owner !== 'original') return owner === 'ours' ? 'already-ours' : 'nothing-to-move'
+  // A real folder, not a link: the plugin refuses anything else and would fall back to our folder (see handOverEnv).
+  try {
+    if (!fs.lstatSync(originalData).isDirectory()) return 'nothing-to-move'
+  } catch {
+    return 'nothing-to-move'
+  }
+  const python = await ctx.findPython()
+  if (!python) return 'no-python'
+  progress({ en: 'Moving the dashboard server to the Void edition…', de: 'Der Dashboard-Dienst zieht zur Void-Fassung um…' })
+  log('dashboard server: runs from the original; handing it over to the Void edition')
+  const script = measurePy(ours.installPath)
+  const step = (args, marketplace) =>
+    ctx.run(python.executable, [script, ...args], { env: handOverEnv(ctx, ours.installPath, marketplace), timeoutMs: 120_000, onLine: log })
+  const removed = await step(['setup-daemon', '--uninstall', '--this-install-only'], ORIGINAL_MARKETPLACE)
+  if (removed?.code !== 0) {
+    log(`dashboard server: removing the original's job ended with exit ${removed?.code}; nothing changed`)
+    return 'uninstall-failed'
+  }
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const installed = await step(['setup-daemon'], MARKETPLACE)
+    // Our copy's own SessionStart check may have set it up meanwhile; what counts is whose job it is now.
+    const now = dashboardJobOwner(ctx, await dashboardJobPaths(ctx), platform)
+    if (now === 'ours') {
+      log('dashboard server: now runs from the Void edition')
+      return 'moved'
+    }
+    log(`dashboard server: setup-daemon exit ${installed?.code} (attempt ${attempt})`)
+    if (attempt === 1) await new Promise(resolve => setTimeout(resolve, handOverSystem.retryMs))
+  }
+  log('dashboard server: not set up yet; it comes back with the next Claude session')
+  return 'install-failed'
+}
+
+let autoHandOver = null
+
+/**
+ * The repair for everyone who switched before the hand-over worked: once per app start, from the first checks
+ * that know both plugins. In the background, never fatal; the result goes to the server log.
+ */
+export function autoHandOverDashboard(ctx, plugins) {
+  autoHandOver ??= handOverDashboard(ctx, plugins, { log: line => console.log(`[void] token-optimizer: ${line}`) })
+  return autoHandOver
 }
 
 let service = null
@@ -214,6 +342,8 @@ export default {
       })
     } else {
       const { ours, original } = await claudePlugins(ctx, claude)
+      // Whoever switched before the dashboard server moved along gets it moved now (once per start, in the background).
+      void autoHandOverDashboard(ctx, { ours, original })
       // Switched off together with the extension (onEnabledChange); the switch turns it back on.
       const resting = ours?.enabled === false && !ctx.enabled()
       const oursCurrent = ours && ours.version === MANIFEST.version && (ours.enabled !== false || resting)
@@ -327,7 +457,7 @@ export default {
           op.progress({ en: 'Switching off the original…', de: 'Das Original wird ausgeschaltet…' })
           await claudeJson(ctx, op, claude, ['plugin', 'disable', ORIGINAL])
         }
-        await moveDashboardDaemon(ctx, op, claude, before.original)
+        await handOverDashboard(ctx, await claudePlugins(ctx, claude), { log: line => op.log(line), progress: message => op.progress(message) })
       },
     },
 
