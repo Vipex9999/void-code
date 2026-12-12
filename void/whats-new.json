@@ -1,39 +1,44 @@
 {
-  "next": [
-    {
-      "title": {
-        "en": "Claude shows its task list again",
-        "de": "Claude zeigt wieder seine Aufgabenliste"
-      },
-      "text": {
-        "en": "For longer jobs Claude writes down its steps and ticks them off, and Void Code shows them above the input box, as it already did for Codex and Antigravity. Newer Claude models only get these tools when the app asks for them; Void Code now does.",
-        "de": "Bei längeren Aufgaben schreibt Claude seine Schritte auf und hakt sie ab, und Void Code zeigt sie über dem Eingabefeld, wie schon bei Codex und Antigravity. Neuere Claude-Modelle bekommen diese Werkzeuge nur, wenn die App sie anfordert; Void Code tut das jetzt."
-      }
-    },
-    {
-      "title": {
-        "en": "Computer Use: your desktop looks as before afterwards",
-        "de": "Computer Use: Dein Desktop sieht danach aus wie vorher"
-      },
-      "text": {
-        "en": "When Void Code hands the computer back, the apps it opened or brought up for its work go back down, and the apps it hid come back. An app stays open only when you asked to see it. Nothing is closed, so nothing unsaved gets lost.",
-        "de": "Wenn Void Code den Computer zurückgibt, verschwinden die Apps wieder, die es für seine Arbeit geöffnet oder hervorgeholt hat, und die ausgeblendeten kommen zurück. Offen bleibt eine App nur, wenn du sie sehen wolltest. Geschlossen wird nichts, also geht nichts Ungespeichertes verloren."
-      },
-      "extension": "computer-use"
-    },
-    {
-      "title": {
-        "en": "Computer Use: your mouse stays yours",
-        "de": "Computer Use: Deine Maus bleibt deine"
-      },
-      "text": {
-        "en": "Windows has only one mouse pointer, which Void Code has to borrow for a click. If you move your mouse while it works, it gives the pointer back to where you had it right after each click, scroll or drag, and at the end it always puts it back where you left it.",
-        "de": "Windows hat nur einen Mauszeiger, den sich Void Code für einen Klick ausleihen muss. Bewegst du deine Maus, während es arbeitet, bekommst du den Zeiger nach jedem Klick, Scrollen oder Ziehen sofort an deine Stelle zurück, und am Ende steht er immer dort, wo du ihn gelassen hast."
-      },
-      "extension": "computer-use"
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.16-void.1",
+      "upstream": "v0.1.16",
+      "items": [
+        {
+          "title": {
+            "en": "Claude shows its task list again",
+            "de": "Claude zeigt wieder seine Aufgabenliste"
+          },
+          "text": {
+            "en": "For longer jobs Claude writes down its steps and ticks them off, and Void Code shows them above the input box, as it already did for Codex and Antigravity. Newer Claude models only get these tools when the app asks for them; Void Code now does.",
+            "de": "Bei längeren Aufgaben schreibt Claude seine Schritte auf und hakt sie ab, und Void Code zeigt sie über dem Eingabefeld, wie schon bei Codex und Antigravity. Neuere Claude-Modelle bekommen diese Werkzeuge nur, wenn die App sie anfordert; Void Code tut das jetzt."
+          }
+        },
+        {
+          "title": {
+            "en": "Computer Use: your desktop looks as before afterwards",
+            "de": "Computer Use: Dein Desktop sieht danach aus wie vorher"
+          },
+          "text": {
+            "en": "When Void Code hands the computer back, the apps it opened or brought up for its work go back down, and the apps it hid come back. An app stays open only when you asked to see it. Nothing is closed, so nothing unsaved gets lost.",
+            "de": "Wenn Void Code den Computer zurückgibt, verschwinden die Apps wieder, die es für seine Arbeit geöffnet oder hervorgeholt hat, und die ausgeblendeten kommen zurück. Offen bleibt eine App nur, wenn du sie sehen wolltest. Geschlossen wird nichts, also geht nichts Ungespeichertes verloren."
+          },
+          "extension": "computer-use"
+        },
+        {
+          "title": {
+            "en": "Computer Use: your mouse stays yours",
+            "de": "Computer Use: Deine Maus bleibt deine"
+          },
+          "text": {
+            "en": "Windows has only one mouse pointer, which Void Code has to borrow for a click. If you move your mouse while it works, it gives the pointer back to where you had it right after each click, scroll or drag, and at the end it always puts it back where you left it.",
+            "de": "Windows hat nur einen Mauszeiger, den sich Void Code für einen Klick ausleihen muss. Bewegst du deine Maus, während es arbeitet, bekommst du den Zeiger nach jedem Klick, Scrollen oder Ziehen sofort an deine Stelle zurück, und am Ende steht er immer dort, wo du ihn gelassen hast."
+          },
+          "extension": "computer-use"
+        }
+      ]
+    },
     {
       "version": "0.1.15-void.7",
       "upstream": "v0.1.15",
@@ -321,6 +326,6 @@
       ]
     }
   ],
-  "current": "0.1.15-void.7",
-  "upstream": "v0.1.15"
+  "current": "0.1.16-void.1",
+  "upstream": "v0.1.16"
 }
