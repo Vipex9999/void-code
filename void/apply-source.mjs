@@ -12,6 +12,8 @@ const brand = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8'))
 if (!fs.existsSync(path.join(ROOT, 'scripts/build-desktop-artifact.ts'))) throw new Error(`Not a T3 Code checkout: ${ROOT}`)
 
 const edits = []
+// Every missing anchor is collected, so one run names all the places a new T3 version moved.
+const missing = []
 function edit(file, ...pairs) {
   const p = path.join(ROOT, file)
   // A file edited twice builds on the first edit, which is only written at the end.
@@ -19,7 +21,7 @@ function edit(file, ...pairs) {
   let text = earlier >= 0 ? edits.splice(earlier, 1)[0][1] : fs.readFileSync(p, 'utf8')
   for (const [from, to] of pairs) {
     const n = text.split(from).length - 1
-    if (n !== 1) throw new Error(`${file}: expected the anchor once, found it ${n} times:\n  ${from}`)
+    if (n !== 1) { missing.push(`${file}: expected the anchor once, found it ${n} times:\n  ${from}`); continue }
     text = text.replace(from, () => to)
   }
   edits.push([p, text])
@@ -95,12 +97,21 @@ edit(adapter,
   ['        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n        });',
     '        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else {\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n            // A child that never started has no pid and emits only "error".\n            child.once("error", () => {\n              if ("pid" in child && child.pid !== undefined) return;\n              processExited = true;\n              resolve();\n            });\n          }\n        });'])
 
+// The task list ("Tasks 1/6" above the composer). T3 Code draws Claude's TaskCreate/TaskUpdate and TodoWrite as one,
+// but since Claude Code 2.1.268 the SDK gives those tools only to older models (Opus 4.7, Sonnet 4.6, Haiku 4.5 and
+// before); newer ones get them with CLAUDE_CODE_ENABLE_TODO_TOOLS=1 (code.claude.com/docs/en/agent-sdk/todo-tracking).
+// A value the user set in their own environment wins, so "0" switches the list off again.
+edit(adapter,
+  ['          [PortScanner.AGENT_THREAD_ENV]: input.threadId,\n',
+    '          [PortScanner.AGENT_THREAD_ENV]: input.threadId,\n          CLAUDE_CODE_ENABLE_TODO_TOOLS:\n            (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1",\n'])
+
 // Gold details in the default design (void/web/apps/web/src/void-theme.css): the tokens, and a thin gold line at the
 // active thread. Other designs set data-theme-id; there the line is transparent. Buttons keep T3 Code's blue.
 edit('apps/web/src/index.css', ['@import "tailwindcss";', '@import "tailwindcss";\n@import "./void-theme.css";'])
 edit('apps/web/src/components/sidebar/SidebarThreadRow.tsx',
-  ['      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"',
-    '      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-void-accent-line"'])
+  // Only the start of the class list: T3 Code 0.1.16 added forced-colors classes behind it.
+  ['      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70',
+    '      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-void-accent-line'])
 // T3 Code's lint lets only button.tsx colour a <Button>: the gold "Allow" of the Computer Use card is a variant there,
 // built like "default" (in other designs it takes their accent, see void-theme.css).
 edit('apps/web/src/components/ui/button.tsx',
@@ -146,8 +157,9 @@ edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
   ['  "/settings/labs": FlaskConicalIcon,', '  "/settings/extensions": PuzzleIcon,\n  "/settings/labs": FlaskConicalIcon,'])
 // Computer Use asks for apps with an MCP elicitation; Void Code draws its own card for those (app icon, tier, warning).
 edit('apps/web/src/components/chat/TimelinePendingApprovalRow.tsx',
-  ['import { WorkLogRow } from "./WorkLog";\n',
-    'import { WorkLogRow } from "./WorkLog";\nimport { VoidComputerAccessCard } from "./VoidComputerAccessCard";\nimport { parseVoidComputerCard } from "./voidComputerCard";\n'],
+  // Under timelineRowContext's import: T3 Code 0.1.16 dropped the WorkLog import we used to sit under.
+  ['import { TimelineRowCtx } from "./timelineRowContext";\n',
+    'import { TimelineRowCtx } from "./timelineRowContext";\nimport { VoidComputerAccessCard } from "./VoidComputerAccessCard";\nimport { parseVoidComputerCard } from "./voidComputerCard";\n'],
   ['  const canRespond = approval.responseCapability === "live";\n  return (',
     '  const canRespond = approval.responseCapability === "live";\n  const voidCard = approval.requestKind === "mcp-elicitation" ? parseVoidComputerCard(approval.detail) : null;\n  if (voidCard) return <VoidComputerAccessCard approval={approval} card={voidCard} />;\n  return ('])
 // Antigravity and the Gemini CLI do not pass that elicitation on; their cards come from the Computer Use service and
@@ -185,5 +197,6 @@ for (const name of fs.readdirSync(icons)) {
   edits.push([target, fs.readFileSync(path.join(icons, name))])
 }
 
+if (missing.length) throw new Error(`${missing.length} anchor(s) not found, nothing written:\n${missing.join('\n')}`)
 for (const [p, content] of edits) fs.writeFileSync(p, content)
 console.log(`Void Code: ${edits.length} files written.`)

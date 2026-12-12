@@ -156,7 +156,18 @@ const TOOLS = [
     description: 'Apps that are open now and apps that are installed. Needs no grant. Blocked apps are left out.',
     inputSchema: object({ query: { type: 'string', description: 'Only apps whose name matches.' } }),
   },
-  { name: 'open_application', description: 'Start a granted app, or bring it to the front if it is open.', inputSchema: object({ app: { type: 'string' } }, ['app']) },
+  {
+    name: 'open_application',
+    description:
+      "Start a granted app, or bring it to the front if it is open. When you hand the computer back, windows you opened or brought up are minimised again, so the user's desktop looks as before.",
+    inputSchema: object(
+      {
+        app: { type: 'string' },
+        keep_open: { type: 'boolean', description: 'Leave this app up afterwards. Only when the user should see it: they asked you to open or show it.' },
+      },
+      ['app'],
+    ),
+  },
   {
     name: 'computer_batch',
     description:
@@ -177,6 +188,7 @@ How it works:
 - While you act, apps that are not granted are hidden, a gold frame shows the user that you are in control, and the user can stop you with Esc. If a result says the user stopped you, stop using the computer and report where you are.
 - Take a screenshot before you act and after anything that changes the screen. Coordinates are pixels of the last screenshot; use zoom for small text. Clicks are refused when the target changed since the last screenshot.
 - Group steps you can predict with computer_batch; it saves round trips.
+- When you hand the computer back, apps you opened or brought up are minimised again and the pointer returns to the user, so their desktop looks as before. To leave an app up because the user wants to see it, open it with open_application and keep_open: true.
 - Tiers: full = mouse and keyboard; click = look, scroll and plain left clicks (terminals, code editors, Explorer: run shell commands with your own shell tool instead); read = look only.
 
 Rules:

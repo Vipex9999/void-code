@@ -349,6 +349,7 @@ namespace VoidCode.ComputerUse
                 case "foreground": return Obj("window", Describe(Native.GetForegroundWindow(), 0));
                 case "hide": return Obj("hidden", HideWindows(Longs(r, "hwnds")));
                 case "restore": return Obj("restored", RestoreWindows(Longs(r, "hwnds")));
+                case "minimize": return Obj("minimized", MinimizeWindows(Longs(r, "hwnds")));
                 case "activate": return Obj("activated", Activate(new IntPtr(Convert.ToInt64(Num(r, "hwnd", 0)))));
                 case "launch": return Obj("pid", Launch(Str(r, "target", ""), Str(r, "args", "")));
                 case "apps": return Obj("apps", StartMenuApps());
@@ -891,6 +892,21 @@ namespace VoidCode.ComputerUse
                 if (!Native.GetWindowPlacement(hwnd, ref wp)) continue;
                 if (Native.IsIconic(hwnd)) continue; // already out of the way; leave it as it is
                 Hidden[value] = wp;
+                Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
+                done.Add(value);
+            }
+            return done;
+        }
+
+        // Windows Void Code opened or brought up go back down when it hands the screen back. Unlike HideWindows,
+        // nothing is remembered: they are not brought back later.
+        static List<object> MinimizeWindows(List<long> hwnds)
+        {
+            var done = new List<object>();
+            foreach (var value in hwnds)
+            {
+                var hwnd = new IntPtr(value);
+                if (!Native.IsWindow(hwnd) || Native.IsIconic(hwnd) || Hidden.ContainsKey(value)) continue;
                 Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
                 done.Add(value);
             }

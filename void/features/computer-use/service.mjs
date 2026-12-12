@@ -206,6 +206,17 @@ export function createService({ engineExe, building = () => null, enabled, compa
   let lastActivity = 0
   let watchTimer = null
   let cursor = null
+  // The user's desktop when the screen was taken: every window and whether it was minimised. Windows of granted apps
+  // that opened or came up meanwhile go back down when the screen is handed back, unless open_application was told
+  // to keep its app open (keepOpen, app names). Windows Void Code hid come back as before (hidden).
+  let baseline = null
+  let keepOpen = new Set()
+  // Windows has one pointer for the user and Void Code. userPointer: where the user had it; parked: where the last
+  // action left it. Once the user moves the mouse while Void Code works, the pointer goes back to them after each
+  // click, scroll or drag; at the end it goes back to where the user had it.
+  let userPointer = null
+  let parked = null
+  let userMoved = false
   const overlays = new Set()
   const attached = new Map()
   const hiddenFile = path.join(dataDir, 'hidden.json')
@@ -328,6 +339,26 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   const windows = async () => (await engine.call('windows')).windows ?? []
   const lower = s => String(s ?? '').toLowerCase()
+  const point = c => (c && Number.isFinite(c.x) && Number.isFinite(c.y) ? { x: c.x, y: c.y } : null)
+  const pointer = async () => point(await engine.call('cursor').catch(() => null))
+  const near = (a, b) => Boolean(a && b) && Math.hypot(a.x - b.x, a.y - b.y) <= 2
+
+  /** Before a click, scroll or drag: did the user move the mouse since the last action? From now on it is theirs. */
+  async function notePointer() {
+    const now = await pointer()
+    if (now && parked && !near(now, parked)) {
+      userPointer = now
+      userMoved = true
+    }
+  }
+
+  /** After it: a user who is using the mouse gets it back where they had it; otherwise it stays (hover menus stay open). */
+  async function afterPointer(at) {
+    if (userMoved && userPointer) {
+      await engine.call('move', userPointer).catch(() => {})
+      parked = userPointer
+    } else parked = point(at)
+  }
   // The program's own description ("Microsoft Excel"), else its file name without .exe.
   const appName = w => String(w?.description ?? '').trim() || String(w?.exe ?? '').replace(/\.exe$/i, '')
   const label = w => appName(w) || w?.title || 'an unknown window'
@@ -424,6 +455,16 @@ export function createService({ engineExe, building = () => null, enabled, compa
         if (holder === s.thread) holder = null
         throw error
       }
+      // The layout and the pointer to come back to; taken before anything is hidden.
+      try {
+        baseline = new Map((await windows()).map(w => [w.hwnd, Boolean(w.minimized)]))
+      } catch {
+        baseline = null
+      }
+      keepOpen = new Set()
+      userPointer = await pointer()
+      parked = userPointer
+      userMoved = false
       // "Keep the chat in view": Void Code's window shrinks to the edge (overlay.cjs) instead of being hidden.
       compactNow = compact() === true
       // "Show when sharing the screen": the frame and the small window can be seen in screen sharing (overlay.cjs).
@@ -452,13 +493,41 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (reason === 'escape') session(thread).stoppedAt = Date.now()
     broadcast({ type: 'stop', reason })
     try {
+      await tidy(sessions.get(thread))
+    } catch {}
+    try {
       if (hidden.length) await engine.call('restore', { hwnds: hidden })
     } catch {}
+    try {
+      // The pointer goes back to where the user had it, unless they moved it after Void Code's last action.
+      const now = await pointer()
+      if (userPointer && near(now, parked) && !near(now, userPointer)) await engine.call('move', userPointer)
+    } catch {}
+    baseline = null
+    keepOpen = new Set()
+    userPointer = parked = null
+    userMoved = false
     hidden = []
     saveHidden()
     try {
       await engine.call('arm', { on: false })
     } catch {}
+  }
+
+  /**
+   * Windows of granted apps that Void Code opened or brought up go back down (minimised, never closed: nothing
+   * unsaved is lost). Windows of other apps are left alone: those are the user's, also ones they opened meanwhile.
+   */
+  async function tidy(s) {
+    if (!baseline || !s) return
+    const own = w => lower(w.path) === lower(process.execPath)
+    const up = (await windows()).filter(w => {
+      if (w.minimized || w.title === policy.OVERLAY_TITLE || policy.isShellWindow(w) || own(w) || hidden.includes(w.hwnd)) return false
+      const app = grantFor(s, w)
+      if (!app || keepOpen.has(app.name)) return false
+      return !baseline.has(w.hwnd) || baseline.get(w.hwnd) === true
+    })
+    if (up.length) await engine.call('minimize', { hwnds: up.map(w => w.hwnd) })
   }
 
   /** Fails when the thread lost the screen meanwhile (Esc, or it was handed back): its input must not go on. */
@@ -542,7 +611,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (modifiers && policy.isSystemCombo(`${modifiers}+a`) && !s.systemKeys) fail(`Holding ${modifiers} while clicking needs the system-keys grant (request_access with systemKeyCombos).`)
     await unchanged(s, p)
     await show(name, p)
+    await notePointer()
     await engine.call('click', { x: p.x, y: p.y, button, count, modifiers })
+    await afterPointer(p)
     return [text(`${name.replace('_', ' ')} at [${a.coordinate.join(', ')}]`)]
   }
 
@@ -583,7 +654,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const p = toScreen(s, a.coordinate)
       demand(s, await windowAt(p), 'move')
       await show('move', p)
+      await notePointer()
       await engine.call('move', p)
+      // Pointing is what was asked for: the pointer stays, so hover menus and tooltips can be seen.
+      parked = point(p)
       return [text(`pointer at [${a.coordinate.join(', ')}]`)]
     },
 
@@ -595,7 +669,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
       demand(s, await windowAt(to), 'drag')
       await unchanged(s, from)
       await show('drag', from, { x2: to.x, y2: to.y })
+      await notePointer()
       await input(s, 'drag', { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y })
+      await afterPointer(to)
       cursor = to
       return [text(`dragged from [${a.start_coordinate.join(', ')}] to [${a.coordinate.join(', ')}]`)]
     },
@@ -606,6 +682,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       demand(s, await windowAt(c), 'press')
       await show('down', c)
       await engine.call('button', { button: 'left', action: 'down' })
+      parked = point(c)
       return [text('left button down')]
     },
 
@@ -615,6 +692,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       demand(s, await windowAt(c), 'press')
       await show('up', c)
       await engine.call('button', { button: 'left', action: 'up' })
+      parked = point(c)
       return [text('left button up')]
     },
 
@@ -627,7 +705,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
       demand(s, await windowAt(p), modifiers ? 'click-other' : 'scroll')
       await show('scroll', p, { direction })
+      await notePointer()
       await engine.call('scroll', { x: p.x, y: p.y, direction, amount, modifiers })
+      await afterPointer(p)
       return [text(`scrolled ${direction} ${amount} at [${a.coordinate.join(', ')}]`)]
     },
 
@@ -733,6 +813,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const app = s.apps.filter(g => score(g) >= 1).sort((x, y) => score(y) - score(x))[0]
       if (!app) fail(`"${wanted}" is not granted in this thread. Ask for it with request_access first.`)
       await takeover(s)
+      // The user asked to see it: it stays up when the screen is handed back.
+      if (a.keep_open === true) keepOpen.add(app.name)
       await show('open', null, { text: app.name })
       const mine = list => list.filter(w => grantFor(s, w) === app && !w.minimized)
       const before = await windows()

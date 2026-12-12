@@ -322,12 +322,34 @@ const missingArm = process.argv[3] === 'no-arm'
 const say = m => process.stdout.write(JSON.stringify(m) + String.fromCharCode(10))
 say({ ready: true, pid: process.pid })
 const editor = { hwnd: 1, exe: 'editor.exe', description: 'Editor', class: 'EditorWnd', path: 'C:/Apps/editor.exe', title: 'Editor' }
+// 'layout': the first window list is the desktop at takeover, every later one the desktop after Void Code worked.
+const browser = { hwnd: 2, exe: 'browser.exe', description: 'Browser', class: 'BrowserWnd', path: 'C:/Apps/browser.exe', title: 'Browser' }
+const music = { hwnd: 3, exe: 'music.exe', description: 'Music', class: 'MusicWnd', path: 'C:/Apps/music.exe', title: 'Music' }
+const second = { ...editor, hwnd: 4, title: 'Editor 2' }
+let windowLists = 0
+// The real pointer lives in a file, so a test can move it like the user does.
+const posFile = log + '.pos'
+const pos = () => (fs.existsSync(posFile) ? JSON.parse(fs.readFileSync(posFile, 'utf8')) : { x: 5, y: 5 })
+const setPos = p => fs.writeFileSync(posFile, JSON.stringify({ x: p.x, y: p.y }))
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const r = JSON.parse(line)
   fs.appendFileSync(log, JSON.stringify(r) + String.fromCharCode(10))
   const ok = extra => say({ id: r.id, ok: true, ...extra })
   if (r.cmd === 'arm') return missingArm && r.on ? say({ id: r.id, ok: false, error: 'arm failed' }) : ok({ armed: r.on })
-  if (r.cmd === 'windows') return ok({ windows: [editor] })
+  if (r.cmd === 'windows') {
+    windowLists++
+    if (process.argv[3] !== 'layout') return ok({ windows: [editor] })
+    return ok({ windows: windowLists === 1 ? [editor, { ...browser, minimized: true }, music] : [editor, browser, second, music] })
+  }
+  if (r.cmd === 'hide') return ok({ hidden: r.hwnds })
+  if (r.cmd === 'cursor') return ok(pos())
+  if (r.cmd === 'move' || r.cmd === 'click') {
+    setPos(r)
+    return ok()
+  }
+  if (r.cmd === 'screens') return ok({ screens: [{ index: 0, x: 0, y: 0, w: 1000, h: 800 }] })
+  if (r.cmd === 'capture') return ok({ x: 0, y: 0, screenWidth: 1000, screenHeight: 800, width: r.width, height: r.height, data: '' })
+  if (r.cmd === 'at') return ok({ window: editor })
   if (r.cmd === 'foreground') return ok({ window: editor })
   if (r.cmd === 'type' && process.argv[3] === 'error-first') {
     // The engine's stop error overtakes its own "escape" event.
@@ -351,6 +373,7 @@ function fakeEngine(mode = '') {
   return {
     dir,
     exe,
+    log,
     commands: () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)),
     spawnEngine: file => spawn(process.execPath, [file, log, mode], { stdio: ['pipe', 'pipe', 'pipe'] }),
   }
@@ -439,6 +462,64 @@ test('a takeover that cannot arm Esc leaves the screen free: other threads are n
     svc.stopEngine()
     await new Promise(resolve => setTimeout(resolve, 100))
     fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})
+
+test('handing back: windows of granted apps that Void Code opened or brought up go back down, the hidden ones come back', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const apps = [
+    { found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' },
+    { found: true, name: 'Browser', exes: ['browser.exe'], tier: 'full' },
+  ]
+  for (const keep of [false, true]) {
+    const fake = fakeEngine('layout')
+    const svc = createService({ engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: path.join(fake.dir, 'data'), t3Db: null })
+    try {
+      svc.grant('thread-a', apps, {})
+      if (keep) assert.equal((await svc.runTool('thread-a', 'open_application', { app: 'Browser', keep_open: true })).isError, undefined)
+      else assert.equal((await svc.runTool('thread-a', 'key', { text: 'Return' })).isError, undefined)
+      await svc.release('turn-end')
+      const sent = fake.commands()
+      // The music player is not granted: hidden while Void Code works, back afterwards, never minimised by tidying.
+      assert.deepEqual(sent.find(c => c.cmd === 'hide').hwnds, [3])
+      assert.deepEqual(sent.find(c => c.cmd === 'restore').hwnds, [3])
+      // The editor was open before and stays. Its new second window goes down; so does the browser, which was
+      // minimised before, unless the user asked to see it (keep_open).
+      assert.deepEqual(sent.find(c => c.cmd === 'minimize').hwnds, keep ? [4] : [2, 4])
+      assert.ok(sent.findIndex(c => c.cmd === 'minimize') < sent.findIndex(c => c.cmd === 'restore'))
+    } finally {
+      svc.stopEngine()
+      await new Promise(resolve => setTimeout(resolve, 100))
+      fs.rmSync(fake.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('the pointer: back where the user had it at the end, and after each click once the user moves the mouse meanwhile', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const app = [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }]
+  for (const userMoves of [false, true]) {
+    const fake = fakeEngine()
+    const svc = createService({ engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: path.join(fake.dir, 'data'), t3Db: null })
+    const moves = () => fake.commands().filter(c => c.cmd === 'move').map(c => [c.x, c.y])
+    try {
+      svc.grant('thread-a', app, {})
+      await svc.runTool('thread-a', 'screenshot', {})
+      assert.equal((await svc.runTool('thread-a', 'left_click', { coordinate: [100, 100] })).isError, undefined)
+      // Nobody touched the mouse: it stays where Void Code clicked, so whatever opened there stays open.
+      assert.deepEqual(moves(), [])
+      if (userMoves) {
+        fs.writeFileSync(fake.log + '.pos', JSON.stringify({ x: 700, y: 600 }))
+        assert.equal((await svc.runTool('thread-a', 'left_click', { coordinate: [200, 200] })).isError, undefined)
+        assert.deepEqual(moves(), [[700, 600]], 'the user gets the pointer back right after the click')
+      }
+      await svc.release('turn-end')
+      assert.deepEqual(moves().at(-1), userMoves ? [700, 600] : [5, 5])
+    } finally {
+      svc.stopEngine()
+      await new Promise(resolve => setTimeout(resolve, 100))
+      fs.rmSync(fake.dir, { recursive: true, force: true })
+    }
   }
 })
 
