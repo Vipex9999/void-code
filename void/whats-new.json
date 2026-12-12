@@ -1,5 +1,16 @@
 {
-  "next": [],
+  "next": [
+    {
+      "title": {
+        "en": "The task list starts open",
+        "de": "Die Aufgabenliste ist gleich ausgeklappt"
+      },
+      "text": {
+        "en": "The agent's task list now shows all its steps right away. The arrow next to it still folds it down to the current step.",
+        "de": "Die Aufgabenliste des Agenten zeigt jetzt gleich alle Schritte. Mit dem Pfeil daneben klappst du sie weiterhin auf den aktuellen Schritt zusammen."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.1",

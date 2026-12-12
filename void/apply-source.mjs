@@ -105,6 +105,10 @@ edit(adapter,
   ['          [PortScanner.AGENT_THREAD_ENV]: input.threadId,\n',
     '          [PortScanner.AGENT_THREAD_ENV]: input.threadId,\n          CLAUDE_CODE_ENABLE_TODO_TOOLS:\n            (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1",\n'])
 
+// The task list starts open, with every step; its button still folds it to the current step (wish of the user).
+edit('apps/web/src/components/chat/ThreadDetailsTasks.tsx',
+  ['  const [expanded, setExpanded] = useState(false);', '  const [expanded, setExpanded] = useState(true);'])
+
 // Gold details in the default design (void/web/apps/web/src/void-theme.css): the tokens, and a thin gold line at the
 // active thread. Other designs set data-theme-id; there the line is transparent. Buttons keep T3 Code's blue.
 edit('apps/web/src/index.css', ['@import "tailwindcss";', '@import "tailwindcss";\n@import "./void-theme.css";'])
