@@ -2,12 +2,12 @@
   "next": [
     {
       "title": {
-        "en": "The task list starts open",
-        "de": "Die Aufgabenliste ist gleich ausgeklappt"
+        "en": "The task list shows up more often",
+        "de": "Die Aufgabenliste kommt öfter"
       },
       "text": {
-        "en": "The agent's task list now shows all its steps right away. The arrow next to it still folds it down to the current step.",
-        "de": "Die Aufgabenliste des Agenten zeigt jetzt gleich alle Schritte. Mit dem Pfeil daneben klappst du sie weiterhin auf den aktuellen Schritt zusammen."
+        "en": "Claude now writes its steps as a task list whenever a request takes more than a couple of steps, and the list shows all of them right away. The arrow next to it still folds it down to the current step.",
+        "de": "Claude legt jetzt bei jeder Anfrage mit mehreren Schritten eine Aufgabenliste an, und die Liste zeigt gleich alle Schritte. Mit dem Pfeil daneben klappst du sie weiterhin auf den aktuellen Schritt zusammen."
       }
     }
   ],

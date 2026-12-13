@@ -104,6 +104,12 @@ edit(adapter,
 edit(adapter,
   ['          [PortScanner.AGENT_THREAD_ENV]: input.threadId,\n',
     '          [PortScanner.AGENT_THREAD_ENV]: input.threadId,\n          CLAUDE_CODE_ENABLE_TODO_TOOLS:\n            (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1",\n'])
+// Having the tools is not enough: Claude reaches for them only now and then, and the user saw the list in one thread
+// out of many. One line in Void Code's part of the system prompt asks for it on every task with several steps; it
+// stays before the user's own --append-system-prompt text, which can still say otherwise.
+edit(adapter,
+  ['        ...launchAppendSystemPrompt,\n',
+    '        "Task list: when TaskCreate/TaskUpdate (or TodoWrite) are available and a request needs more than a couple of steps (several edits, a fix plus its checks, research before a change), first write the steps with them and keep each status current while you work; the user follows them as a list above the composer. Skip it for a single answer or one small edit.",\n        ...launchAppendSystemPrompt,\n'])
 
 // The task list starts open, with every step; its button still folds it to the current step (wish of the user).
 edit('apps/web/src/components/chat/ThreadDetailsTasks.tsx',
