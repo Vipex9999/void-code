@@ -9,6 +9,16 @@
         "en": "Claude now writes its steps as a task list whenever a request takes more than a couple of steps, and the list shows all of them right away. The arrow next to it still folds it down to the current step.",
         "de": "Claude legt jetzt bei jeder Anfrage mit mehreren Schritten eine Aufgabenliste an, und die Liste zeigt gleich alle Schritte. Mit dem Pfeil daneben klappst du sie weiterhin auf den aktuellen Schritt zusammen."
       }
+    },
+    {
+      "title": {
+        "en": "Notified when the agent answers",
+        "de": "Meldung, sobald der Agent antwortet"
+      },
+      "text": {
+        "en": "While a workflow or a background agent kept working, a thread stayed silent until all of it had finished, sometimes for hours. Now you hear and see it as soon as the agent answers your message; the notice for the finished workflow still comes as before.",
+        "de": "Lief ein Workflow oder ein Hintergrund-Agent weiter, blieb ein Thread stumm, bis alles fertig war, manchmal stundenlang. Jetzt bekommst du Ton und Meldung, sobald der Agent auf deine Nachricht antwortet. Die Meldung zum fertigen Workflow kommt weiterhin."
+      }
     }
   ],
   "released": [

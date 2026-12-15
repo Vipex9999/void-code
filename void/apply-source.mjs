@@ -88,6 +88,15 @@ if (!notifierText.includes('requireInteraction')) {
     : 'requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),'
   edit(notifier, [keepOpen, 'requireInteraction: false,'])
 }
+// T3 Code says "Thread completed" only after every background agent the thread waits on has ended. With a workflow
+// running in the background (ultracode starts the next one before the last ends) the user heard nothing for hours,
+// although the agent answered every message. A run the user started is now announced as soon as it answers; wake
+// runs keep T3's rule (see void/web/…/void/voidAnswerNotice.ts).
+edit(notifier,
+  ['import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";',
+    'import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";\nimport { answeredWhileBackgroundWorks } from "./void/voidAnswerNotice";'],
+  ['const completed = status === "ready" && thread.latestRun?.status === "completed";',
+    'const completed =\n        (status === "ready" ||\n          (status === "waiting" &&\n            answeredWhileBackgroundWorks(rawThread, thread.runtime?.status))) &&\n        thread.latestRun?.status === "completed";'])
 
 // On Windows a Claude CLI that cannot be started (the auto-updater just swapped claude.exe, say) reports only "error",
 // never "exit". T3 Code waited for "exit" before it cleaned up, sat out a 10-second timeout and turned the failure
