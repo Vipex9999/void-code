@@ -1,40 +1,45 @@
 {
-  "next": [
-    {
-      "title": {
-        "en": "Telegram: answer without picking a thread",
-        "de": "Telegram: Antworten ohne Thread-Auswahl"
-      },
-      "text": {
-        "en": "A message that answers nothing in particular now goes to the thread you were just talking to, and a bar at the top of the chat says which one that is. Instead of an extra confirmation, the bot reacts to your message with an emoji, and its answer quotes what you wrote.",
-        "de": "Schreibst du einfach los, ohne auf eine Nachricht zu antworten, geht der Text jetzt an den Thread, mit dem du gerade schreibst, und eine Leiste oben im Chat zeigt, welcher das ist. Statt einer eigenen Bestätigung reagiert der Bot mit einem Emoji auf deine Nachricht, und seine Antwort zitiert, was du geschrieben hast."
-      },
-      "extension": "telegram"
-    },
-    {
-      "title": {
-        "en": "Telegram: shorter cards, pictures and a live card",
-        "de": "Telegram: Kürzere Karten, Bilder und eine Live-Karte"
-      },
-      "text": {
-        "en": "Each card starts with the status and the thread; the rest is folded away, and the answers sit on the buttons. A finished run comes as a small picture, /status as an overview picture. While you are away, a running thread shows one silent card with its steps, which moves down and rings once when it needs you or is done.",
-        "de": "Jede Karte beginnt mit Status und Thread, der Rest ist eingeklappt, und die Antworten stehen auf den Knöpfen. Ein fertiger Lauf kommt als kleines Bild, /status als Übersichtsbild. Bist du weg, zeigt ein laufender Thread eine stille Karte mit seinen Schritten. Braucht er dich oder ist er fertig, rutscht sie nach unten und klingelt einmal."
-      },
-      "extension": "telegram"
-    },
-    {
-      "title": {
-        "en": "Telegram: one tab per thread, if you like",
-        "de": "Telegram: Auf Wunsch ein Tab je Thread"
-      },
-      "text": {
-        "en": "For many projects running side by side, the Telegram settings can give every thread its own tab in the chat with the bot. What you write in a tab goes to that thread. One chat for everything stays the default.",
-        "de": "Für viele Projekte, die nebeneinander laufen, kann jeder Thread in den Telegram-Einstellungen einen eigenen Tab im Chat mit dem Bot bekommen. Was du in einen Tab schreibst, geht an diesen Thread. Standard bleibt ein Chat für alles."
-      },
-      "extension": "telegram"
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.16-void.3",
+      "upstream": "v0.1.16",
+      "items": [
+        {
+          "title": {
+            "en": "Telegram: answer without picking a thread",
+            "de": "Telegram: Antworten ohne Thread-Auswahl"
+          },
+          "text": {
+            "en": "A message that answers nothing in particular now goes to the thread you were just talking to, and a bar at the top of the chat says which one that is. Instead of an extra confirmation, the bot reacts to your message with an emoji, and its answer quotes what you wrote.",
+            "de": "Schreibst du einfach los, ohne auf eine Nachricht zu antworten, geht der Text jetzt an den Thread, mit dem du gerade schreibst, und eine Leiste oben im Chat zeigt, welcher das ist. Statt einer eigenen Bestätigung reagiert der Bot mit einem Emoji auf deine Nachricht, und seine Antwort zitiert, was du geschrieben hast."
+          },
+          "extension": "telegram"
+        },
+        {
+          "title": {
+            "en": "Telegram: shorter cards, pictures and a live card",
+            "de": "Telegram: Kürzere Karten, Bilder und eine Live-Karte"
+          },
+          "text": {
+            "en": "Each card starts with the status and the thread; the rest is folded away, and the answers sit on the buttons. A finished run comes as a small picture, /status as an overview picture. While you are away, a running thread shows one silent card with its steps, which moves down and rings once when it needs you or is done.",
+            "de": "Jede Karte beginnt mit Status und Thread, der Rest ist eingeklappt, und die Antworten stehen auf den Knöpfen. Ein fertiger Lauf kommt als kleines Bild, /status als Übersichtsbild. Bist du weg, zeigt ein laufender Thread eine stille Karte mit seinen Schritten. Braucht er dich oder ist er fertig, rutscht sie nach unten und klingelt einmal."
+          },
+          "extension": "telegram"
+        },
+        {
+          "title": {
+            "en": "Telegram: one tab per thread, if you like",
+            "de": "Telegram: Auf Wunsch ein Tab je Thread"
+          },
+          "text": {
+            "en": "For many projects running side by side, the Telegram settings can give every thread its own tab in the chat with the bot. What you write in a tab goes to that thread. One chat for everything stays the default.",
+            "de": "Für viele Projekte, die nebeneinander laufen, kann jeder Thread in den Telegram-Einstellungen einen eigenen Tab im Chat mit dem Bot bekommen. Was du in einen Tab schreibst, geht an diesen Thread. Standard bleibt ein Chat für alles."
+          },
+          "extension": "telegram"
+        }
+      ]
+    },
     {
       "version": "0.1.16-void.2",
       "upstream": "v0.1.16",
@@ -386,6 +391,6 @@
       ]
     }
   ],
-  "current": "0.1.16-void.2",
+  "current": "0.1.16-void.3",
   "upstream": "v0.1.16"
 }
