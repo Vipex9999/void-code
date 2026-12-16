@@ -27,8 +27,10 @@ export function fontCandidates(env = process.env, platform = process.platform) {
   ]
 }
 
+// The worker's code must run as CommonJS and as a module alike: a worker inherits the process's flags, and with
+// --input-type=module (or a host that starts Node that way) eval code is a module without require.
 const WORKER = `
-const { parentPort, workerData } = require('node:worker_threads')
+const { parentPort, workerData } = globalThis.process?.getBuiltinModule?.('node:worker_threads') ?? require('node:worker_threads')
 let ready = null
 async function boot() {
   const glue = await import('data:text/javascript;base64,' + workerData.glue)

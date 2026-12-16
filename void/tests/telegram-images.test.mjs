@@ -4,6 +4,7 @@
 import { describe, test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import {
   approxFonts, doneImage, overviewImage, cardSvg, imageText, fitText, modelName, escapeXml, fontMetrics, fontSet,
 } from '../features/telegram/lib/cardimage.mjs'
@@ -162,6 +163,18 @@ describe('drawing in the worker', { skip: !fonts && 'no system font' }, () => {
     await new Promise(r => setTimeout(r, 400))
     const again = await renderer.render({ kind: 'done', thread: THREAD })
     assert.ok(again?.length > 1000)
+  })
+
+  test('the worker also draws when Node runs code as a module (the worker inherits that flag)', () => {
+    const lib = new URL('../features/telegram/lib/imagecards.mjs', import.meta.url).href
+    const code = `const { createImageRenderer } = await import(${JSON.stringify(lib)})
+const r = createImageRenderer({ log: (...a) => console.error(...a) })
+const png = await r.render({ kind: 'done', thread: ${JSON.stringify(THREAD)} })
+console.log(png ? png.length : 'null')
+await r.stop()`
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30_000 })
+    assert.equal(run.stderr, '')
+    assert.ok(Number(run.stdout.trim()) > 1000, run.stdout)
   })
 })
 
