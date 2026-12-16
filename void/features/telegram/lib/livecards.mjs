@@ -51,6 +51,8 @@ export function currentSteps(projection, runId) {
  * @param {(threadId: string) => Promise<object>} [deps.plans]  the thread's projection with plans and runs
  * @param {(threadId: string, link: object|null) => object} deps.threadRef
  * @param {(view: object, durationMs: number) => boolean} deps.involved  whether this run's finish would reach the phone
+ * @param {(view: object) => boolean} [deps.viaTelegram]  the thread's conversation runs over Telegram: its card comes
+ *   while the PC still counts the user as here, as its answers and questions do
  * @param {(row: object) => any} deps.put             enqueues an outbox row (store.enqueue)
  * @param {Partial<typeof LIVE_TIMING>} [deps.timing]
  */
@@ -58,6 +60,13 @@ export function createLiveCards(deps) {
   const { store, clock, owner, settings, presence, threads, threadRef, involved, put } = deps
   const T = { ...LIVE_TIMING, ...deps.timing }
   const now = () => clock.now()
+  const viaTelegram = v => {
+    try {
+      return deps.viaTelegram?.(v) === true
+    } catch {
+      return false
+    }
+  }
   const say = (level, msg) => {
     try {
       deps.log?.(level, msg)
@@ -131,11 +140,15 @@ export function createLiveCards(deps) {
   function wanted(at) {
     const o = owner()
     const s = settings()
-    if (!o || !s.liveCards || presence(at) !== 'away') return { o, s, list: [] }
+    if (!o || !s.liveCards) return { o, s, list: [] }
     if (Number(s.mutedUntil) > at) return { o, s, list: [] }
+    const away = presence(at) === 'away'
     const list = []
     for (const v of threads() ?? []) {
       if (!v?.id || !v.live || v.subagent || v.archived || v.deleted) continue
+      // A run started from the phone counts as away, also while the PC still sees the user (the app open, a key
+      // pressed a minute ago): the user follows it on Telegram.
+      if (!away && !viaTelegram(v)) continue
       // A thread that waits for the user has its request card; the live card would only repeat it.
       if (v.status === 'waiting' || v.openKeys?.length) continue
       const started = Number(v.runStartedAt)

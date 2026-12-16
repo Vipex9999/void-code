@@ -13,7 +13,7 @@ const SEC = 1000
 const MIN = 60 * SEC
 const tick = () => new Promise(r => setImmediate(r))
 
-function setup({ settings = {}, involved = () => true, plans } = {}) {
+function setup({ settings = {}, involved = () => true, plans, viaTelegram } = {}) {
   let t = T0
   const clock = { now: () => t }
   const store = openStore(':memory:', { clock })
@@ -29,6 +29,7 @@ function setup({ settings = {}, involved = () => true, plans } = {}) {
     plans,
     threadRef: (id, link) => ({ provider: 'claudeAgent', title: link?.title_cache ?? id, project: 'Webshop', handle: link?.handle ?? null }),
     involved,
+    viaTelegram,
     put: row => store.enqueue(row),
   })
   const run = (id, fields = {}) => {
@@ -101,6 +102,22 @@ describe('live cards', () => {
       h.live.update(h.now())
       assert.equal(h.queued().length, 0, why)
     }
+  })
+
+  test('a run started from Telegram gets its card while the PC still counts the user as here; others do not', () => {
+    const h = setup({ viaTelegram: v => v.id === 't-phone' })
+    h.here()
+    h.run('t-phone')
+    h.run('t-desk')
+    h.advance(MIN)
+    h.live.update(h.now())
+    assert.deepEqual(h.queued().map(r => r.thread_id), ['t-phone'])
+    const broken = setup({ viaTelegram: () => { throw new Error('boom') } })
+    broken.here()
+    broken.run('t-1')
+    broken.advance(MIN)
+    broken.live.update(broken.now())
+    assert.equal(broken.queued().length, 0, 'a failing check counts as not from Telegram')
   })
 
   test('the card is edited when it changes, at most every 15 s, and an edit never rings', () => {

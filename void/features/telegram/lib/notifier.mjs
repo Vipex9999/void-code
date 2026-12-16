@@ -28,7 +28,8 @@
 // 6. At most 10 result messages per thread and hour (30 in mode 'always'); above that the newest is held back and
 //    sent once the hour frees up (one message in place of many). Request cards are never held back and do not use
 //    up this budget: an agent waits on them.
-// 7. One loud nudge after 20 min for a blocking request, only while away, never in quiet hours (K20).
+// 7. One loud nudge after 20 min for a blocking request, only while away (or for a thread the user talks to over
+//    Telegram), never in quiet hours (K20).
 //
 // Outbox rows written here (the outbox module sends them; see `outboxRow` below for the exact payload):
 //   kind 'card'  request card (question, approval, plan, secret notice), dedupe 'card:<requestId>', priority card
@@ -477,6 +478,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       if (s.doneMode === 'all') return true
       return involvement({ link: store.getThreadLink(view.id), info: view, runId: view.runId, durationMs, away: true, longRunMs: T.longRunMs, involvedSlackMs: T.involvedSlackMs }).involved
     },
+    viaTelegram: view => onTelegram({ link: store.getThreadLink(view.id), info: view, involvedSlackMs: T.involvedSlackMs }),
     put,
     timing: liveTiming,
   })
@@ -974,7 +976,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     const o = owner()
     if (!o) return
     const s = cfg()
-    if (quietNow(s, at) || presence(at) !== 'away') return
+    if (quietNow(s, at)) return
+    const away = presence(at) === 'away'
     for (const r of store.listOpenRequests({ states: ['open'] })) {
       if (!r.blocking || Number(r.reminder_count) > 0 || !r.card_message_id) continue
       const cls = classOf(r)
@@ -983,6 +986,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       if (at - sentAt < T.nudgeAfterMs) continue
       const link = store.getThreadLink(r.thread_id)
       if (!link || mutedNow(s, link, at)) continue
+      // A thread the user talks to over Telegram is nudged there too while the PC still counts the user as here.
+      if (!away && !onTelegram({ link, info: watcher?.thread?.(r.thread_id) ?? null, involvedSlackMs: T.involvedSlackMs })) continue
       if (s.mode === 'followed' && !link.follow) continue
       const msg = reminderCard({ lang: s.lang, thread: threadRef(r.thread_id, link), what: cls === 'secret' ? 'secret' : cls, loud: true })
       put(outboxRow({

@@ -1400,6 +1400,20 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     assert.equal(h.outbox().filter(r => r.kind === 'nudge').length, 1, 'at most once')
   })
 
+  it('a thread the user talks to over Telegram is nudged there while the PC still counts the user as here', async () => {
+    h.here()
+    h.store.ensureThreadLink('thread-1', {})
+    h.store.updateThreadLink('thread-1', { last_in_at: T0 })
+    await startWith(sampleThread({ status: 'waiting', latestRunId: 'run-1', latestUserMessageAt: iso(T0), pendingRuntimeRequest: { id: 'req-1', kind: 'command', createdAt: iso(T0) } }), approvalProjection())
+    const card = h.queued().find(r => r.kind === 'card')
+    assert.ok(card, 'the approval goes out at once')
+    deliver(h, card)
+    await h.clock.advance(21 * MIN)
+    h.here()
+    h.notifier.tick()
+    assert.equal(h.queued().filter(r => r.kind === 'nudge').length, 1)
+  })
+
   it('an 11th result in an hour is held back and replaced by newer ones', async () => {
     h.away()
     await startWith(sampleThread())

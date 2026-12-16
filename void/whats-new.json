@@ -1,5 +1,17 @@
 {
-  "next": [],
+  "next": [
+    {
+      "title": {
+        "en": "Telegram: a run started from the phone counts as away",
+        "de": "Telegram: Ein Lauf vom Handy zählt als unterwegs"
+      },
+      "text": {
+        "en": "When you start something over Telegram, its live card, questions, answers and reminders come to the phone even while the PC still counts you as present, for example because Void Code is open and the PC has not been idle for long. Once you write in that thread at the PC again, it stays at the PC.",
+        "de": "Startest du etwas über Telegram, kommen Live-Karte, Rückfragen, Antworten und Erinnerungen aufs Handy, auch wenn der PC dich noch für anwesend hält, etwa weil Void Code offen ist und der PC noch nicht lange untätig war. Schreibst du in dem Thread wieder am PC, bleibt er am PC."
+      },
+      "extension": "telegram"
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.3",
