@@ -50,8 +50,12 @@ export interface TelegramSettings {
   /** The window's language as the panel last reported it (null: not reported yet; the bot then speaks German). */
   readonly uiLang?: "de" | "en" | null;
   readonly timeZone?: string;
-  /** Phase 1 knows only "flat" (one chat for everything); topics follow later. */
+  /** "flat": one chat for everything (the default); "topic": one Telegram tab (forum topic) per thread. */
   readonly view: "flat" | "topic";
+  /** A finished run and /status as a small picture with the text below it (default on). */
+  readonly imageCards?: boolean;
+  /** While away, a running thread shows one silent card that updates itself (default on). */
+  readonly liveCards?: boolean;
   readonly mutedUntil: number | null;
   readonly keepAwake: boolean;
   readonly alwaysAsk: boolean;
@@ -131,6 +135,8 @@ export interface TelegramState {
   readonly openRequests: number;
   readonly locked: boolean;
   readonly settings: TelegramSettings;
+  /** The tab view: whether Telegram has tabs on for the bot (null: not known yet) and whether they work now. */
+  readonly topics?: { readonly enabled: boolean | null; readonly active: boolean };
   readonly pcName: string;
   readonly botName: string;
   readonly botSetup: TelegramBotSetup | null;

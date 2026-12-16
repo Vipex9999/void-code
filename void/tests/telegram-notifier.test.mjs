@@ -28,8 +28,10 @@ import {
   isQuietAt,
   resolveSettings,
   DEFAULT_NOTIFIER_TIMING,
+  outboxRow,
+  photoRow,
 } from '../features/telegram/lib/notifier.mjs'
-import { decodeCallback } from '../features/telegram/lib/render.mjs'
+import { captionLength, decodeCallback } from '../features/telegram/lib/render.mjs'
 import { sampleThread, sampleProject } from './fixtures/telegram/fake-t3.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -185,7 +187,8 @@ function deliver(h, row) {
   return mid
 }
 
-const textOf = row => row.payload_json.params.text
+// A done card goes out as a picture with the text as its caption (C1); its fallback is the text card.
+const textOf = row => row.payload_json.params.text ?? row.payload_json.params.caption
 const isLoud = row => row.payload_json.params.disable_notification === false
 const buttons = row => (row.payload_json.params.reply_markup?.inline_keyboard ?? []).flat().map(b => decodeCallback(b.callback_data))
 
@@ -974,9 +977,124 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     const rows = h.queued().filter(r => r.kind === 'done')
     assert.equal(rows.length, 1)
     assert.ok(isLoud(rows[0]))
-    assert.match(textOf(rows[0]), /Fertig · 4 min/)
+    assert.match(textOf(rows[0]), /ist fertig · 4 min/)
     assert.match(textOf(rows[0]), /38 Tests grün/)
     assert.equal(rows[0].priority, 3)
+  })
+
+  it('C1: a done card is a picture with the text as caption and the text card as fallback; the setting turns it off', async () => {
+    h.away()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    await h.clock.advance(4 * MIN)
+    h.away()
+    await finishRun()
+    await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchSettleMs)
+    h.notifier.tick()
+    const [row] = h.queued().filter(r => r.kind === 'done')
+    const p = row.payload_json
+    assert.equal(p.method, 'sendPhoto')
+    assert.equal(p.image.kind, 'done')
+    assert.equal(p.image.durationMs, 4 * MIN)
+    assert.equal(p.image.thread.title, sampleThread().title)
+    assert.equal(p.params.text, undefined)
+    assert.ok(captionLength(p.params.caption) <= 1024)
+    assert.equal(p.params.disable_notification, false, 'the picture rings like the card would')
+    assert.equal(p.fallback.method, 'sendMessage')
+    assert.match(p.fallback.params.text, /ist fertig · 4 min/)
+    assert.equal(p.fallback.params.disable_notification, false)
+    assert.equal(p.fallback.record.kind, 'card')
+    assert.equal(p.record.kind, 'card')
+
+    await h.watcher.stop()
+    h.notifier.stop()
+    h.store.close()
+    h = harness({ settings: { imageCards: false } })
+    h.store.setOwner(OWNER)
+    h.away()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    await h.clock.advance(4 * MIN)
+    h.away()
+    await finishRun()
+    await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchSettleMs)
+    h.notifier.tick()
+    const [plain] = h.queued().filter(r => r.kind === 'done')
+    assert.equal(plain.payload_json.method, 'sendMessage')
+    assert.equal(plain.payload_json.image, undefined)
+  })
+
+  it('C1: a run that ends with a question stays a text card (it is edited once answered)', async () => {
+    h.away()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    await h.clock.advance(4 * MIN)
+    h.away()
+    await finishRun({ text: 'Die Middleware ist umgebaut. Soll ich die Admin-Sessions auch ausnehmen?' })
+    await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchSettleMs)
+    h.notifier.tick()
+    const [row] = h.queued().filter(r => r.kind === 'done')
+    assert.equal(row.payload_json.method, 'sendMessage')
+    assert.match(textOf(row), /fragt nach/)
+  })
+
+  it('D1/D2: a long run while away gets a live card; its finish deletes it and the done card goes out below', async () => {
+    h.away()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    await h.clock.advance(MIN)
+    h.away()
+    h.notifier.tick()
+    assert.equal(h.queued().filter(r => r.kind === 'live').length, 0, 'a background run is not the user\'s yet')
+    await h.clock.advance(3 * MIN) // now a long run: its finish would ring, so it shows
+    h.away()
+    h.notifier.tick()
+    const [card] = h.queued().filter(r => r.kind === 'live')
+    assert.equal(card.payload_json.method, 'sendMessage')
+    assert.match(card.payload_json.params.text, /arbeitet · 4 min/)
+    assert.equal(card.loud, false)
+    assert.ok(h.store.claimOutbox(card.id))
+    h.store.completeOutbox(card.id, [4711])
+    assert.equal(h.notifier.onLiveSent(card, { messageIds: [4711] }), true)
+    await finishRun()
+    await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchSettleMs)
+    h.notifier.tick()
+    const q = h.queued()
+    assert.ok(q.some(r => r.kind === 'live' && r.payload_json.method === 'deleteMessage' && r.payload_json.params.message_id === 4711))
+    assert.ok(q.some(r => r.kind === 'done'))
+    assert.deepEqual(h.notifier.liveCards(), [])
+  })
+
+  it('D1: no live card at the PC, and none with the setting off', async () => {
+    h.here()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    await h.clock.advance(5 * MIN)
+    h.here()
+    h.notifier.tick()
+    assert.equal(h.queued().filter(r => r.kind === 'live').length, 0)
+    await h.watcher.stop()
+    h.notifier.stop()
+    h.store.close()
+    h = harness({ settings: { liveCards: false } })
+    h.store.setOwner(OWNER)
+    h.away()
+    await startWith(sampleThread())
+    await startRun({ startedAt: T0 })
+    await h.clock.advance(5 * MIN)
+    h.away()
+    h.notifier.tick()
+    assert.equal(h.queued().filter(r => r.kind === 'live').length, 0)
+  })
+
+  it('photoRow keeps the reply quote and the buttons of the caption', () => {
+    const text = outboxRow({ chatId: 1, kind: 'done', params: { text: 'x', parse_mode: 'HTML', reply_parameters: { message_id: 9, allow_sending_without_reply: true } }, record: { kind: 'card' }, loud: true, priority: 3 })
+    const row = photoRow(text, { spec: { kind: 'done' }, caption: { text: 'cap', reply_markup: { inline_keyboard: [[{ text: 'a', callback_data: 'b' }]] } } })
+    assert.deepEqual(row.payload_json.params.reply_parameters, { message_id: 9, allow_sending_without_reply: true })
+    assert.equal(row.payload_json.params.reply_markup.inline_keyboard[0][0].text, 'a')
+    assert.equal(row.payload_json.params.disable_notification, false)
+    assert.equal(row.payload_json.fallback.params.text, 'x')
+    assert.equal(row.priority, 3)
   })
 
   it('a short uninvolved run sends nothing; a short run the user started from Telegram rings at once', async () => {
@@ -1455,9 +1573,9 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     await h.watcher.idle()
     const rows = h.queued().filter(r => r.kind === 'done')
     assert.equal(rows.length, 2)
-    assert.match(textOf(rows[0]), /Fehler/)
+    assert.match(textOf(rows[0]), /ist abgebrochen/)
     assert.ok(!textOf(rows[0]).includes('abcd1234secret'), 'error text is redacted too')
-    assert.match(textOf(rows[1]), /Limit erreicht/)
+    assert.match(textOf(rows[1]), /hat das Limit erreicht/)
     assert.ok(rows.every(isLoud))
   })
 

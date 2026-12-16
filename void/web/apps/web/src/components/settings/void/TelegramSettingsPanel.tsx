@@ -51,6 +51,9 @@ type SettingsPatch = {
   readonly doneMode?: TelegramDoneMode;
   readonly alwaysAsk?: boolean;
   readonly lang?: "de" | "en" | null;
+  readonly view?: "flat" | "topic";
+  readonly imageCards?: boolean;
+  readonly liveCards?: boolean;
   readonly quiet?: {
     readonly from?: string;
     readonly to?: string;
@@ -457,12 +460,25 @@ function PairedSettings({
       <Section title={gt`Display`}>
         <Choice
           label={gt`How threads appear`}
-          value="flat"
-          onChange={() => undefined}
+          value={shown.view}
+          onChange={(view) => void save({ view: view === "topic" ? "topic" : "flat" })}
           options={[
             { value: "flat", label: gt`One chat for everything` },
-            { value: "topic", label: gt`One topic per thread`, soon: true },
+            { value: "topic", label: gt`One tab per thread` },
           ]}
+        />
+        {shown.view === "topic" ? <TabsNote telegram={telegram} /> : null}
+        <ToggleLine
+          label={gt`Pictures for finished runs and /status`}
+          description={gt`A small picture with the thread, agent, runtime and model; the text stays below it.`}
+          checked={shown.imageCards !== false}
+          onChange={(imageCards) => void save({ imageCards })}
+        />
+        <ToggleLine
+          label={gt`Live card while a thread runs`}
+          description={gt`While you're away, a running thread shows one silent card with its runtime and steps. When it needs you or is done, the card moves down and rings once.`}
+          checked={shown.liveCards !== false}
+          onChange={(liveCards) => void save({ liveCards })}
         />
         <Choice
           label={gt`Content`}
@@ -536,6 +552,45 @@ function PairedSettings({
         </div>
       </details>
     </>
+  );
+}
+
+/** The tab view: what it does, whether Telegram has it on, and cleaning up the tabs of finished threads. */
+function TabsNote({ telegram }: { telegram: TelegramHandle }) {
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  const topics = telegram.state?.topics;
+  const cleanup = async () => {
+    setBusy(true);
+    const answer = await telegram.post("topics/cleanup").finally(() => setBusy(false));
+    const deleted = Number(answer.body.deleted ?? 0);
+    toastManager.add(
+      answer.ok
+        ? { type: "success", title: gt`Tabs removed: ${{ count: deleted }}` }
+        : {
+            type: "error",
+            title: gt`Couldn't clean up the tabs`,
+            description: serviceError(answer.error, gt),
+          },
+    );
+  };
+  return (
+    <div className="space-y-2 text-muted-foreground text-xs leading-normal">
+      <p>
+        {gt`Every thread gets its own tab in the chat with the bot. What you write in a tab goes to that thread; the chat outside the tabs works as before.`}
+      </p>
+      {topics?.enabled === false ? (
+        <p className="text-warning-foreground">
+          {gt`Telegram has not turned tabs on for this bot yet. Until then everything stays in one chat.`}
+        </p>
+      ) : topics && !topics.active && topics.enabled ? (
+        <p>{gt`Telegram's tabs are failing right now; messages go to the chat until they work again.`}</p>
+      ) : null}
+      <Button size="xs" variant="outline" disabled={busy} onClick={() => void cleanup()}>
+        {busy ? <Spinner size="xs" /> : null}
+        {gt`Remove tabs of finished threads`}
+      </Button>
+    </div>
   );
 }
 
@@ -891,6 +946,9 @@ function merge(settings: TelegramSettings, patch: SettingsPatch | null): Telegra
     ...(patch.doneMode ? { doneMode: patch.doneMode } : {}),
     ...(patch.alwaysAsk !== undefined ? { alwaysAsk: patch.alwaysAsk } : {}),
     ...(patch.lang !== undefined ? { lang: patch.lang } : {}),
+    ...(patch.view ? { view: patch.view } : {}),
+    ...(patch.imageCards !== undefined ? { imageCards: patch.imageCards } : {}),
+    ...(patch.liveCards !== undefined ? { liveCards: patch.liveCards } : {}),
     quiet: { ...settings.quiet, ...patch.quiet },
   };
 }

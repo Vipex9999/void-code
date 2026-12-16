@@ -11,7 +11,7 @@
 //   KV.muted   epoch ms      /stumm without a thread: everything silent until then (notifier)
 // A muted thread uses thread_link.muted_until.
 import { parseStart } from './pairing.mjs'
-import { helpCard, statusCard, overviewCard, showLabel, notice, forceReplyPrompt, formatTime, threadLabel, encodeCallback, CB, escapeHtml } from './render.mjs'
+import { helpCard, statusCard, overviewCard, captionLength, CAPTION_LIMIT, showLabel, notice, forceReplyPrompt, formatTime, threadLabel, threadName, switchList, encodeCallback, CB, escapeHtml } from './render.mjs'
 import { t, resolveLang, format } from './texts.mjs'
 import { requestClass, parsePrefix } from './router.mjs'
 import { createSender, storeOutbox, threadRef, toRouterRequest, rt } from './responder.mjs'
@@ -112,12 +112,14 @@ export function pairingReply(outcome, lang) {
  * @param {{ fullAnswer?(threadId:string, o:object): any }} [deps.cards]
  * @param {string|(() => string|undefined)} [deps.timeZone]
  * @param {number} [deps.morningHour]
+ * @param {() => void} [deps.onFocus]                       the thread written to changed (pinned line)
+ * @param {() => boolean} [deps.imageCards]                 /status and /threads as a picture (C2)
  */
 export function createCommands(deps) {
   const { store, responder } = deps
   if (!store || !responder) throw new TypeError('createCommands needs store and responder')
   const say = makeLog(deps.log)
-  const { sendMsg, toast } = createSender(deps.outbox ?? storeOutbox(store), say)
+  const { sendMsg, toast, enqueue } = createSender(deps.outbox ?? storeOutbox(store), say)
   const clock = deps.clock ?? { now: () => Date.now() }
   const now = () => clock.now()
   const lang = () => resolveLang(typeof deps.lang === 'function' ? deps.lang() : deps.lang)
@@ -157,19 +159,18 @@ export function createCommands(deps) {
     return [...byThread.values()].sort((a, b) => a.created_at - b.created_at)
   }
 
-  /** /threads: the overview with one button per waiting or running thread (tap: show its card or write to it). */
-  function overview(ctx) {
-    const l = lang()
+  /** What the overview shows: waiting threads (oldest request first), running ones, and the day's numbers. */
+  function overviewData() {
     const info = statusInfo()
     const waiting = waitingList()
     // A thread that waits for the user is listed once, under "waits for you", not also as working.
     const waitingIds = new Set(waiting.map(r => r.thread_id))
     const running = runningThreads().filter(id => !waitingIds.has(id))
-    const msg = overviewCard({
-      lang: l, pcName: info.pcName, now: now(), timeZone: zone(), presence: info.presence,
+    const o = {
+      lang: lang(), pcName: info.pcName, now: now(), timeZone: zone(), presence: info.presence,
       waiting: waiting.map(r => ({ thread: refOf(r.thread_id), kind: r.cls === 'soft' ? 'question' : r.cls, since: r.created_at })),
       working: running.length, workingThreads: running.map(refOf), doneToday: info.doneToday, quietUntil: info.quietUntil,
-    })
+    }
     const shown = []
     for (const id of [...waiting.map(r => r.thread_id), ...running]) {
       const h = store.getThreadLink(id)?.handle
@@ -178,22 +179,69 @@ export function createCommands(deps) {
     const buttons = shown.slice(0, 8).map(({ h, id }) => ({ text: showLabel(refOf(id)), callback_data: encodeCallback(CB.overview, 'ov', `h${h}`) }))
     const rows = []
     for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2))
+    return { o, rows, waiting, running }
+  }
+
+  /** The picture of the overview (C2): its spec for the outbox, which draws it when it sends. */
+  function overviewImageSpec(o) {
+    const slim = th => ({ provider: th?.provider ?? null, agent: th?.agent ?? null, title: th?.title ?? null, project: th?.project ?? null, handle: th?.handle ?? null })
+    return {
+      kind: 'overview', lang: o.lang, pcName: o.pcName ?? null, now: o.now, timeZone: o.timeZone ?? null, presence: o.presence ?? null,
+      // All of them: the picture lists the first few and counts the rest.
+      waiting: o.waiting.slice(0, 50).map(w => ({ thread: slim(w.thread), kind: w.kind, since: w.since ?? null })),
+      workingThreads: o.workingThreads.slice(0, 50).map(slim),
+      doneToday: o.doneToday ?? 0, quietUntil: o.quietUntil ?? null,
+    }
+  }
+
+  /**
+   * Sends a text card, or with image cards on the overview picture with `caption` under it and the text card as the
+   * fallback (no renderer, no font, or a picture Telegram refuses). `pictureMarkup`: the picture's own buttons.
+   */
+  function replyWithPicture(ctx, msg, { caption, spec, kind, record, pictureMarkup }) {
+    const imageOn = (() => {
+      try { return deps.imageCards?.() === true } catch { return false }
+    })()
+    if (!imageOn || !caption || captionLength(caption) > CAPTION_LIMIT) return reply(ctx, msg, { kind, record })
+    const text = { text: msg.text, parse_mode: msg.parse_mode ?? 'HTML', disable_notification: true }
+    if (msg.reply_markup) text.reply_markup = msg.reply_markup
+    if (ctx.messageId) text.reply_parameters = { message_id: ctx.messageId, allow_sending_without_reply: true }
+    const params = { caption, parse_mode: 'HTML', disable_notification: true }
+    const markup = pictureMarkup ?? text.reply_markup
+    if (markup) params.reply_markup = markup
+    if (text.reply_parameters) params.reply_parameters = text.reply_parameters
+    return enqueue({
+      chatId: ctx.chatId, kind, method: 'sendPhoto', params, image: spec, record,
+      fallback: { method: 'sendMessage', params: text, ...(record ? { record: { kind: record.kind } } : {}) },
+    })
+  }
+
+  /** /threads: the overview with one button per waiting or running thread (tap: show its card or write to it). */
+  function overview(ctx) {
+    const { o, rows, waiting, running } = overviewData()
+    const msg = overviewCard(o)
     if (rows.length) msg.reply_markup = { inline_keyboard: rows }
     else delete msg.reply_markup
-    reply(ctx, msg, { kind: 'overview', record: { kind: 'overview', loud: false } })
+    const caption = escapeHtml(t(o.lang, 'img.caption', { time: formatTime(o.now, { timeZone: o.timeZone }) }))
+    replyWithPicture(ctx, msg, { caption, spec: overviewImageSpec(o), kind: 'overview', record: { kind: 'overview', loud: false } })
     return { action: 'overview', waiting: waiting.length, running: running.length }
   }
 
+  /** /status: the connection and settings; with image cards on, under the overview picture. */
   function status(ctx) {
     const info = statusInfo()
     const open = store.listOpenRequests({ states: ['open'] }).filter(r => requestClass(toRouterRequest(r)) !== 'soft').length
     const muted = Number(store.kvGet(KV.muted, 0)) || 0
-    const msg = statusCard({
+    const card = {
       lang: lang(), pcName: info.pcName, t3State: deps.t3?.state ?? 'offline', presence: info.presence, mode: info.mode,
       quiet: info.quiet ?? null, openRequests: open, working: runningThreads().length,
       mutedUntil: muted > now() ? muted : null, locked: !!store.kvGet(KV.locked, null), lastContact: info.lastContact ?? null, timeZone: zone(),
-    })
-    reply(ctx, msg)
+    }
+    const msg = statusCard(card)
+    const { o, rows } = overviewData()
+    const caption = statusCard({ ...card, compact: true }).text
+    // The text card has no buttons (as before); the picture lists threads, so it offers them like /threads.
+    replyWithPicture(ctx, msg, { caption, spec: overviewImageSpec(o), kind: 'info', record: null, pictureMarkup: rows.length ? { inline_keyboard: rows } : undefined })
     return { action: 'status', open }
   }
 
@@ -279,6 +327,36 @@ export function createCommands(deps) {
     return { action: 'locked' }
   }
 
+  /** [⇄ Wechseln] on the pinned line: the threads one could write to, most recently active first. */
+  function switchPrompt(ctx) {
+    const threads = store.listThreadLinks()
+      .filter(l => {
+        const live = liveOf(l.thread_id)
+        return !live?.archived && !live?.deleted && !live?.subagent
+      })
+      .slice(0, 8)
+      .map(l => refOf(l.thread_id))
+    const focus = store.getFocus(ctx.chatId)
+    const current = focus ? store.getThreadLink(focus)?.handle ?? null : null
+    reply(ctx, switchList({ lang: lang(), threads, current }), { kind: 'overview', record: { kind: 'overview', loud: false } })
+    return { action: 'switch_list', threads: threads.length }
+  }
+
+  /** A thread from that list: the next messages go there; the list goes away. */
+  function switchTo(ctx, handle) {
+    const link = store.threadByHandle(handle)
+    const live = link ? liveOf(link.thread_id) : null
+    if (!link || link.handle_reserved_until || live?.archived || live?.deleted) {
+      toast(ctx, rt(lang(), 'toast.stale'))
+      return { action: 'stale' }
+    }
+    try { store.setFocus(ctx.chatId, link.thread_id) } catch {}
+    toast(ctx, t(lang(), 'pb.now', { who: threadName(refOf(link.thread_id)) }))
+    if (Number.isSafeInteger(ctx.cardMid)) enqueue({ chatId: ctx.chatId, kind: 'receipt', method: 'deleteMessage', params: { message_id: ctx.cardMid }, dedupeKey: `del:${ctx.chatId}:${ctx.cardMid}` })
+    try { deps.onFocus?.() } catch {}
+    return { action: 'switched', threadId: link.thread_id }
+  }
+
   /** "💬 Antworten" and overview taps: a ForceReply to the thread (a reply to it routes at level 3). */
   function promptReply(ctx, threadId) {
     sendMsg(ctx.chatId, forceReplyPrompt({ lang: lang(), thread: refOf(threadId), purpose: 'reply' }), {
@@ -294,6 +372,22 @@ export function createCommands(deps) {
       if (c.value === 'show') {
         toast(ctx)
         return overview(ctx)
+      }
+      if (c.value === 'switch') {
+        toast(ctx)
+        return switchPrompt(ctx)
+      }
+      const w = /^w([A-Za-z0-9]{2,4})$/.exec(String(c.value ?? ''))
+      if (w) return switchTo(ctx, w[1])
+      // [■ Stopp] on a live card: that card's thread, so nothing is guessed.
+      const st = /^s([A-Za-z0-9]{2,4})$/.exec(String(c.value ?? ''))
+      if (st) {
+        const link = store.threadByHandle(st[1])
+        if (!link || link.handle_reserved_until) {
+          toast(ctx, rt(l, 'toast.stale'))
+          return { action: 'stale' }
+        }
+        return responder.stopThread(link.thread_id, ctx, `tg:live:${ctx.updateId ?? ctx.callbackId}`)
       }
       const m = /^h([A-Za-z0-9]{2,4})$/.exec(String(c.value ?? ''))
       const link = m ? store.threadByHandle(m[1]) : null

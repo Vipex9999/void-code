@@ -94,6 +94,18 @@ export function rt(lang, key, params) {
 export const ASK_TTL_MS = 24 * 3_600_000
 /** A hold that is overdue by more than this (Void Code was down) is not sent on its own: it goes to the picker. */
 export const HOLD_LATE_MS = 2 * 60_000
+/** Reactions instead of receipts: the message waits in the queue (👀) or the agent works on it (👨‍💻). */
+export const REACT_QUEUED = '👀'
+export const REACT_WORKING = '👨‍💻'
+/** At most this many of a bundle's messages get a reaction (each is one call). */
+const REACT_MAX = 5
+
+/** sendMessage params of a rendered receipt (for a reaction's fallback). */
+const receiptParams = msg => ({
+  text: msg.text, parse_mode: msg.parse_mode ?? 'HTML', disable_notification: true,
+  ...(msg.reply_markup ? { reply_markup: msg.reply_markup } : {}),
+})
+
 /** How often tick() runs when start() keeps its own timer (nudges, expiry, missed holds). */
 export const TICK_MS = 30_000
 /** "Gesperrt" is answered at most this often, so a locked bot does not chatter back. */
@@ -312,6 +324,8 @@ export function storeOutbox(store) {
     enqueue(item) {
       const payload = { method: item.method, params: item.params }
       if (item.file) payload.file = item.file
+      if (item.image) payload.image = item.image
+      if (item.fallback) payload.fallback = item.fallback
       if (item.record) payload.record = { kind: item.record.kind, ...(item.record.excerpt != null ? { excerpt: item.record.excerpt } : {}) }
       return store.enqueue({
         chat_id: item.chatId,
@@ -329,7 +343,7 @@ export function storeOutbox(store) {
 }
 
 /** Outbox kinds lib/outbox.mjs knows (OUTBOX_KINDS); anything else is sent as 'info'. */
-const OUTBOX_KIND_NAMES = new Set(['callback', 'card', 'final', 'picker', 'force_reply', 'receipt', 'echo', 'done', 'info', 'overview'])
+const OUTBOX_KIND_NAMES = new Set(['callback', 'card', 'final', 'picker', 'force_reply', 'receipt', 'echo', 'done', 'info', 'overview', 'reaction', 'live', 'pin'])
 const LINK_FIELDS = { request: new Set(['card_message_id']), pending_input: new Set(['receipt_mid', 'picker_mid', 'force_reply_mid']) }
 // The link travels in the dedupe key because that column is stored with the row: a message sent after a restart
 // still finds its request or pending row. It also does what a dedupe key should: a newer version of the same
@@ -352,7 +366,10 @@ export function outboxSink(outbox) {
   return {
     /** @param {OutItem} item */
     enqueue(item) {
-      const payload = { method: item.method, params: item.params, ...(item.file ? { file: item.file } : {}) }
+      const payload = {
+        method: item.method, params: item.params, ...(item.file ? { file: item.file } : {}),
+        ...(item.image ? { image: item.image } : {}), ...(item.fallback ? { fallback: item.fallback } : {}),
+      }
       const rec = item.record
       return outbox.enqueue({
         chatId: item.chatId,
@@ -563,6 +580,35 @@ export function createResponder(deps) {
     })
   }
 
+  /**
+   * The message arrived: a reaction on the user's message instead of a receipt (👀 it waits in the queue, 👨‍💻 the
+   * agent works on it). The receipt or picker that showed the 5 s or the choice is deleted, so nothing stays in the
+   * chat. Where a reaction is not possible (no message to react to, the 5 s receipt not out yet, a chat that refuses
+   * reactions) the receipt `fallback` is shown as before.
+   * @param {{ chatId: number, pendingRow?: object|null, messageIds?: Array<number|null|undefined>, threadId?: string|null,
+   *   mode?: string, fallback: object }} o
+   */
+  function acknowledge({ chatId, pendingRow = null, messageIds = [], threadId = null, mode = 'sent', fallback }) {
+    const mids = [...new Set(messageIds.filter(Number.isSafeInteger))].slice(-REACT_MAX)
+    const shownMid = pendingRow ? (pendingRow.picker_mid ?? pendingRow.receipt_mid ?? null) : null
+    if (!mids.length || (pendingRow && !shownMid)) return pendingRow ? receiptFor(pendingRow, fallback) : null
+    if (shownMid) enqueue({ chatId, kind: 'receipt', priority: PRIORITY.receipt, method: 'deleteMessage', params: { message_id: shownMid }, dedupeKey: `del:${chatId}:${shownMid}` })
+    const emoji = mode === 'queued' ? REACT_QUEUED : REACT_WORKING
+    const last = mids.at(-1)
+    for (const mid of mids) {
+      const params = { message_id: mid, reaction: [{ type: 'emoji', emoji }] }
+      const back = mid === last
+        ? { fallback: { method: 'sendMessage', params: { ...receiptParams(fallback), reply_parameters: { message_id: mid, allow_sending_without_reply: true } }, record: { kind: 'receipt' } } }
+        : {}
+      enqueue({ chatId, kind: 'reaction', priority: PRIORITY.receipt, method: 'setMessageReaction', params, dedupeKey: `react:${chatId}:${mid}`, threadId, ...back })
+    }
+    return null
+  }
+
+  /** The user's messages a pending bundle holds (to react to). */
+  const bundleMessageIds = (data, contents = data?.contents ?? []) =>
+    [...(data?.message_ids ?? []), ...contents.map(c => c?.messageId), data?.firstMessageId]
+
   // ---- T3 ----
 
   async function dispatch(cmd) {
@@ -736,7 +782,9 @@ export function createResponder(deps) {
       r = await dispatch(t3commands.sendMessage({ commandId, threadId, text, mode }))
     }
     if (!r.ok) return { ok: false, result: r, notes }
-    try { store.updateThreadLink(threadId, { last_in_at: now() }) } catch {}
+    // The newest Telegram message of the delivery: the agent's answer quotes it.
+    const lastMid = [...contents].reverse().map(c => c?.messageId).find(Number.isSafeInteger) ?? null
+    try { store.updateThreadLink(threadId, { last_in_at: now(), last_in_mid: lastMid }) } catch {}
     return { ok: true, mode, commandId, messageId: commandId, notes }
   }
 
@@ -1140,13 +1188,18 @@ export function createResponder(deps) {
       if (soft && OPEN_STATES.includes(soft.state)) closeOpen(soft, 'telegram', { via: 'message' })
     }
     try { store.setFocus(chatId, threadId) } catch {}
+    const mode = receiptMode(sent.mode)
     if (pendingRow) {
       const data = dataOf(store.getPendingInput(Number(pendingRow.id)))
       savePending(pendingRow.id, {}, { ...data, delivery: { threadId, commandId: sent.commandId, messageId: sent.messageId, mode: sent.mode, at: now() } })
-      receiptFor(store.getPendingInput(Number(pendingRow.id)), receiptDelivered({ lang: lang(), cardId: String(pendingRow.id), thread: refOf(threadId), mode: receiptMode(sent.mode) }))
+      const row = store.getPendingInput(Number(pendingRow.id))
+      acknowledge({
+        chatId, pendingRow: row, messageIds: [...bundleMessageIds(data, contents), ctx.messageId], threadId, mode,
+        fallback: receiptDelivered({ lang: lang(), cardId: row?.receipt_mid || row?.picker_mid ? String(pendingRow.id) : undefined, thread: refOf(threadId), mode }),
+      })
     } else if (receipt?.style === 'arrow' || ctx.messageId) {
-      // A certain route only gets "→ #K7" (plan 4.3).
-      sendMsg(chatId, receiptSure({ thread: refOf(threadId) }), { kind: 'receipt', priority: PRIORITY.receipt, replyTo: ctx.messageId, threadId, record: { kind: 'receipt', thread_id: threadId, loud: false } })
+      // A certain route only gets a reaction (before: "→ #K7", plan 4.3).
+      acknowledge({ chatId, messageIds: [...contents.map(c => c?.messageId), ctx.messageId], threadId, mode, fallback: receiptSure({ thread: refOf(threadId) }) })
     }
     afterDeliveryNotes(chatId, sent.notes, ctx.messageId)
     toast(ctx, rt(lang(), 'toast.done'))
@@ -1264,11 +1317,11 @@ export function createResponder(deps) {
         const sent = await sendToThread(target.threadId, followUp, { base: `${base}:more`, hint: 'queue' })
         if (!sent.ok && !sent.empty) failedReceipt(target.threadId, null, { ...ctx, messageId: followUp[0]?.messageId ?? ctx.messageId })(sent.result)
       }
-      if (['answered', 'decided', 'plan_accepted', 'plan_revised', 'step'].includes(result.action)) {
-        const msg = result.action === 'decided'
-          ? receiptDelivered({ lang: lang(), thread: refOf(target.threadId), decision: result.decision === 'accept' ? 'accept' : 'decline' })
-          : receiptDelivered({ lang: lang(), thread: refOf(target.threadId), mode: 'sent' })
-        receiptFor(store.getPendingInput(Number(id)), msg)
+      if (result.action === 'decided') {
+        // A decision keeps its receipt ("Erlaubt für #Q4"): an approval is not a message one could react to.
+        receiptFor(store.getPendingInput(Number(id)), receiptDelivered({ lang: lang(), thread: refOf(target.threadId), decision: result.decision === 'accept' ? 'accept' : 'decline' }))
+      } else if (['answered', 'plan_accepted', 'plan_revised', 'step'].includes(result.action)) {
+        acknowledge({ chatId: row.chat_id, pendingRow: store.getPendingInput(Number(id)), messageIds: bundleMessageIds(data, contents), threadId: target.threadId, fallback: receiptDelivered({ lang: lang(), thread: refOf(target.threadId), mode: 'sent' }) })
       } else if (result.action === 'closed_elsewhere') {
         receiptFor(store.getPendingInput(Number(id)), closedCard({ lang: lang(), thread: refOf(target.threadId), state: 'answeredPc', via: 'pc', at: now(), timeZone: zone(), view }))
       }
@@ -1446,7 +1499,8 @@ export function createResponder(deps) {
       if (target.kind === 'request') {
         const choice = target.choice?.type === 'text' || target.choice?.type === 'plan_revise' ? { ...target.choice, text: mergeContents(data.contents).text } : target.choice
         const result = await applyRequest({ ...target, choice, pendingInputId: undefined }, rctx, { base, contents: data.contents ?? [], pendingRow: won })
-        if (['answered', 'decided', 'plan_accepted', 'plan_revised'].includes(result.action)) receiptFor(store.getPendingInput(Number(row.id)), receiptDelivered({ lang: lang(), thread: refOf(threadId), mode: 'sent' }))
+        if (result.action === 'decided') receiptFor(store.getPendingInput(Number(row.id)), receiptDelivered({ lang: lang(), thread: refOf(threadId), mode: 'sent' }))
+        else if (['answered', 'plan_accepted', 'plan_revised'].includes(result.action)) acknowledge({ chatId: row.chat_id, pendingRow: store.getPendingInput(Number(row.id)), messageIds: bundleMessageIds(data), threadId, fallback: receiptDelivered({ lang: lang(), thread: refOf(threadId), mode: 'sent' }) })
         return result
       }
       return applyThread(target, rctx, { base, contents: data.contents ?? [], pendingRow: won })
@@ -1584,8 +1638,10 @@ export function createResponder(deps) {
     const r = routeToThread(snapshot, threadId, merged, { via: 'picker' })
     const pendingRow = { ...won, receipt_mid: won.picker_mid ?? won.receipt_mid }
     const result = await applyResult({ ...r, holdMs: 0, content: merged }, rctx, { base, contents, pendingRow })
-    if (r.target.kind === 'request' && ['answered', 'decided', 'plan_accepted', 'plan_revised', 'step'].includes(result.action)) {
+    if (r.target.kind === 'request' && result.action === 'decided') {
       receiptFor(pendingRow, receiptDelivered({ lang: lang(), thread: refOf(threadId), mode: 'sent' }))
+    } else if (r.target.kind === 'request' && ['answered', 'plan_accepted', 'plan_revised', 'step'].includes(result.action)) {
+      acknowledge({ chatId: row.chat_id, pendingRow, messageIds: bundleMessageIds(data, contents), threadId, fallback: receiptDelivered({ lang: lang(), thread: refOf(threadId), mode: 'sent' }) })
     }
     return result
   }

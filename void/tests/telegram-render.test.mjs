@@ -310,14 +310,22 @@ test('Markdown that would make the emphasis patterns slow renders fast and keeps
   assert.ok(performance.now() - started < 1500, `took ${Math.round(performance.now() - started)} ms`)
   assert.equal(visible(html), oneLine.trim())
   assertMessage(done, 'long full done')
-  assert.ok(visible(done.text).split('\n')[2].length > 1000, 'the card still shows the start of the text')
-  assert.deepEqual(choicesOf(done), ['reply', 'full'])
+  assert.ok(visible(done.text).split('\n')[1].length <= 240, 'a short lead')
+  assert.ok(/<blockquote expandable>[^<]{1000,}/.test(done.text), 'the rest is folded away in the same message')
+  assert.deepEqual(choicesOf(done), ['full'])
   assert.equal(sends[0].method, 'sendDocument')
 })
 
 // ---- identity and footer ----------------------------------------------------------------------------------------
 
-test('identity line, footer and thread labels', () => {
+test('identity line, meta line, footer and thread labels', () => {
+  assert.equal(r.metaLine(K7), '🟠 Claude · Webshop · #K7')
+  assert.equal(r.metaLine({ ...K7, model: 'Opus' }, { view: 'topic' }), '🟠 Claude · Opus', 'topic view: #K7 only on cards')
+  assert.equal(r.metaLine({ ...K7, model: 'Opus' }, { view: 'topic', isCard: true }), '🟠 Claude · Opus · #K7')
+  assert.equal(r.metaLine({ provider: 'codex', project: '<img>' }), '🔵 Codex · &lt;img&gt;')
+  assert.equal(r.threadName(K7), 'Login-Refactor')
+  assert.equal(r.threadName({ handle: 'K7' }), '#K7')
+  assert.equal(r.threadName({ provider: 'codex' }), 'Codex')
   assert.equal(r.identityLine(K7), '🟠 <b>Claude</b> · Webshop › Login-Refactor')
   assert.equal(r.identityLine(Q4), '🔵 <b>Codex</b> · Backend › Migration v3')
   assert.equal(r.identityLine({ provider: 'opencode', title: 'API-Docs' }), '🟢 <b>OpenCode</b> · API-Docs')
@@ -357,39 +365,43 @@ const TOKENS_QUESTION = {
   options: [{ label: 'Ja, alle sofort (empfohlen)' }, { label: 'Nur inaktive, älter als 30 Tage' }, { label: 'Nein, beibehalten' }],
 }
 
-test('question card matches the mockup: options in the text, number buttons, own answer, rings', () => {
+test('question card: status and thread first, the answers on the buttons, own answer, rings', () => {
   const msg = r.questionCard({ thread: K7, cardId: 'req1', questions: [TOKENS_QUESTION] })
   assertMessage(msg, 'question')
   assert.equal(msg.text, [
-    '🟠 <b>Claude</b> · Webshop › Login-Refactor',
-    '❓ Frage',
-    '',
+    '❓ <b>Login-Refactor</b> fragt',
     'Sollen die alten Session-Tokens beim Deploy ungültig werden?',
-    '1 · Ja, alle sofort (empfohlen)',
-    '2 · Nur inaktive, älter als 30 Tage',
-    '3 · Nein, beibehalten',
-    'Du kannst auch einfach frei antworten.',
-    '',
-    '#K7',
+    '🟠 Claude · Webshop · #K7',
   ].join('\n'))
   assert.equal(msg.disable_notification, false)
   const rows = msg.reply_markup.inline_keyboard
-  assert.deepEqual(rows.map(row => row.map(b => b.text)), [['1', '2', '3'], ['✏️ Eigene Antwort']])
+  assert.deepEqual(rows.map(row => row.map(b => b.text)), [['Ja, alle sofort (empfohlen)'], ['Nur inaktive, älter als 30 Tage'], ['Nein, beibehalten'], ['✏️ Eigene Antwort']])
   assert.equal(rows[0][0].style, 'primary', 'the recommended option stands out')
-  assert.equal(rows[0][1].style, undefined)
-  assert.deepEqual(r.decodeCallback(rows[0][1].callback_data), { kind: r.CB.question, cardId: 'req1', choice: '0:o2' })
-  assert.equal(r.decodeCallback(rows[1][0].callback_data).choice, '0:own')
+  assert.equal(rows[1][0].style, undefined)
+  assert.deepEqual(r.decodeCallback(rows[1][0].callback_data), { kind: r.CB.question, cardId: 'req1', choice: '0:o2' })
+  assert.equal(r.decodeCallback(rows[3][0].callback_data).choice, '0:own')
+
+  // Short answers share a row; what a button cannot show is listed under the question too, folded away.
+  const short = r.questionCard({ thread: K7, cardId: 'r', questions: [{ question: 'Weiter?', options: [{ label: 'Ja' }, { label: 'Nein' }] }] })
+  assert.deepEqual(buttonsOf(short).map(b => b.text), ['Ja', 'Nein', '✏️ Eigene Antwort'])
+  assert.equal(short.reply_markup.inline_keyboard[0].length, 2)
+  assert.doesNotMatch(short.text, /blockquote/)
+  const described = r.questionCard({ thread: K7, cardId: 'r', questions: [{ question: 'Wie?', options: [{ label: 'Schnell', description: 'ohne Tests' }, { label: 'Gründlich' }] }] })
+  assert.match(described.text, /<blockquote expandable>• Schnell – ohne Tests\n• Gründlich<\/blockquote>/)
+  const topic = r.questionCard({ thread: { ...K7, model: 'Opus' }, cardId: 'r', view: 'topic', questions: [TOKENS_QUESTION] })
+  assert.equal(topic.text.split('\n')[0], '❓ Frage', 'the topic names the thread already')
+  assert.equal(topic.text.split('\n').at(-1), '🟠 Claude · Opus · #K7')
 })
 
 test('multi-step, multi-select card: step header, toggles, earlier answers, back/next, rest on the PC', () => {
   const questions = [TOKENS_QUESTION, { question: 'Welche Umgebungen sollen migriert werden?', multiSelect: true, minSelections: 2, options: [{ label: 'Staging' }, { label: 'Produktion' }, { label: 'Lokal' }] }, { question: 'Wann?' }]
   const msg = r.questionCard({ thread: K7, cardId: 'req2', questions, step: 1, answers: ['Nur inaktive, älter als 30 Tage'], selected: [2] })
   assertMessage(msg, 'step card')
-  assert.match(msg.text, /❓ Frage 2 von 3 · Mehrfachauswahl/)
+  assert.match(msg.text, /❓ <b>Login-Refactor<\/b> fragt · 2 von 3 · Mehrfachauswahl/)
   assert.match(msg.text, /✓ Frage 1: „Nur inaktive, älter als 30 Tage“/)
   assert.match(msg.text, /Wähle mindestens 2\./)
   const labels = buttonsOf(msg).map(b => b.text)
-  assert.deepEqual(labels, ['☐ 1', '☑ 2', '☐ 3', '‹ Zurück', 'Weiter ›', '✏️ Eigene Antwort', 'Rest am PC'])
+  assert.deepEqual(labels, ['☐ Staging', '☑ Produktion', '☐ Lokal', '‹ Zurück', 'Weiter ›', '✏️ Eigene Antwort', 'Rest am PC'])
   assert.deepEqual(choicesOf(msg), ['1:t1', '1:t2', '1:t3', '1:back', '1:next', '1:own', '1:pc'])
   // The last step sends instead of going on; a free-text step has no option buttons.
   const last = r.questionCard({ thread: K7, cardId: 'req2', questions, step: 2, answers: ['a', ['Staging', 'Lokal']] })
@@ -408,7 +420,8 @@ test('question card: no own answer when not allowed, long and many options stay 
   const big = r.questionCard({ thread: K7, cardId: 'r', questions: [{ question: 'Frage? '.repeat(1000), options }] })
   assertMessage(big, 'big question')
   assert.ok(big.text.endsWith('#K7'), 'the footer is never cut away')
-  assert.equal(buttonsOf(big).filter(b => /^\d+$/.test(b.text)).length, 12)
+  assert.equal(buttonsOf(big).filter(b => /^Option \d+/.test(b.text)).length, 12)
+  assert.ok(buttonsOf(big).every(b => b.text.length <= 48), 'button texts stay short')
   assert.ok(visible(big.text).includes('+ 18 weitere Optionen'))
 })
 
@@ -422,15 +435,11 @@ test('approval card: command in <pre>, folder, reason; only allow once, deny and
   })
   assertMessage(msg, 'approval')
   assert.equal(msg.text, [
-    '🔵 <b>Codex</b> · Backend › Migration v3',
-    '🔐 Freigabe nötig · Befehl ausführen',
-    '',
+    '🔐 <b>Migration v3</b> will einen Befehl ausführen',
     '<pre>npm run db:migrate -- --env=staging</pre>',
     'Ordner  <code>D:\\work\\backend</code>',
     'Grund   „Schema für v3 anwenden“',
-    'Ohne Antwort passiert nichts.',
-    '',
-    '#Q4',
+    '🔵 Codex · Backend · #Q4',
   ].join('\n'))
   assert.equal(msg.disable_notification, false)
   const buttons = buttonsOf(msg)
@@ -476,7 +485,7 @@ test('approval card: content that is not fully visible leaves only Ablehnen', ()
 
   const files = Array.from({ length: 12 }, (_, k) => ({ path: `src/f${k}.ts`, added: k, removed: 1 }))
   const fileChange = r.approvalCard({ thread: Q4, cardId: 'r', requestKind: 'file-change', files })
-  assert.match(fileChange.text, /🔐 Freigabe nötig · Dateien ändern/)
+  assert.match(fileChange.text, /🔐 <b>Migration v3<\/b> will Dateien ändern/)
   assert.match(fileChange.text, /<code>src\/f0\.ts<\/code> · \+0 −1/)
   assert.match(fileChange.text, /\+ 4 weitere Dateien/)
   assert.deepEqual(choicesOf(fileChange), ['decline', 'more', 'stop'])
@@ -496,17 +505,19 @@ test('approval card: hint detail, repeat after a typed "ja", full-access warning
   assert.match(repeat.text, /Freigaben gehen nur per Knopf\./)
   assert.match(repeat.text, /⚠ Dieser Thread hat Vollzugriff\./)
   const tool = r.approvalCard({ thread: Q4, cardId: 'r', requestKind: 'mcp-elicitation', appName: 'github', prompt: 'Darf ich <Issues> lesen?' })
-  assert.match(tool.text, /🔐 Freigabe nötig · Werkzeug fragt nach · github/)
+  assert.match(tool.text, /🔐 <b>Migration v3<\/b>: ein Werkzeug fragt nach · github/)
   assert.match(tool.text, /<blockquote>Darf ich &lt;Issues&gt; lesen\?<\/blockquote>/)
   const en = r.approvalCard({ lang: 'en', thread: Q4, cardId: 'r', command: 'ls' })
-  assert.match(en.text, /🔐 Approval needed · Run a command/)
+  assert.match(en.text, /🔐 <b>Migration v3<\/b> wants to run a command/)
+  assert.match(r.approvalCard({ thread: Q4, cardId: 'r', command: 'ls', view: 'topic' }).text, /^🔐 Freigabe nötig · Befehl ausführen\n/)
   assert.deepEqual(buttonsOf(en).map(b => b.text), ['✅ Allow once', '⛔ Deny', '■ Stop'])
 })
 
 test('approvalDetails sends the whole command, as a .txt document when it is very long', () => {
   const short = r.approvalDetails({ thread: Q4, command: 'echo hi', cwd: 'D:\\w' })
   assert.equal(short.length, 1)
-  assert.match(short[0].params.text, /🔎 Ganzer Inhalt der Freigabe/)
+  assert.match(short[0].params.text, /^🔎 <b>Migration v3<\/b> · ganzer Inhalt der Freigabe\n/)
+  assert.match(short[0].params.text, /🔵 Codex · Backend · #Q4$/)
   assert.match(short[0].params.text, /<pre>echo hi<\/pre>/)
   const huge = r.approvalDetails({ thread: Q4, command: 'x'.repeat(30_000) })
   assert.equal(huge[0].method, 'sendDocument')
@@ -521,7 +532,7 @@ test('plan card: step count, steps visible, the rest expandable, implement and r
   const md = `1. Index-Builder um Unterseiten erweitern\n2. Tests\n3. **Doku** anpassen\n4. Release\n5. Aufräumen\n\n${'Details zu allem. '.repeat(100)}`
   const msg = r.planCard({ thread: { provider: 'gemini', project: 'Doku-Site', title: 'Suche reparieren', handle: 'M3' }, cardId: 'plan1', markdown: md })
   assertMessage(msg, 'plan')
-  assert.match(msg.text, /📋 Plan bereit · 5 Schritte/)
+  assert.match(msg.text, /^📋 <b>Suche reparieren<\/b> hat einen Plan · 5 Schritte\n/)
   assert.match(msg.text, /3\. Doku anpassen/)
   assert.match(msg.text, /<blockquote expandable>Details zu allem\./)
   assert.deepEqual(choicesOf(msg), ['accept', 'revise'])
@@ -531,32 +542,44 @@ test('plan card: step count, steps visible, the rest expandable, implement and r
   assert.equal(r.planCard({ thread: K7, cardId: 'p', markdown: 'x', detail: 'hint' }).text, '📋 Plan bereit in #K7 – am PC ansehen')
 })
 
-test('done card: duration, files, summary of ~300 characters, full answer only when something was cut', () => {
+test('done card: status first, one or two sentences, the rest folded away, full answer only when something was cut', () => {
   const thread = { provider: 'gemini', project: 'Doku-Site', title: 'Suche reparieren', handle: 'M3' }
   const msg = r.doneCard({ thread, durationMs: 12 * 60_000, files: 4, markdown: 'Die Suche indexiert jetzt auch **Unterseiten**; alle 38 Tests grün.' })
   assertMessage(msg, 'done')
-  assert.equal(msg.text, '🟣 <b>Gemini</b> · Doku-Site › Suche reparieren\n✅ Fertig · 12 min · 4 Dateien\nDie Suche indexiert jetzt auch Unterseiten; alle 38 Tests grün.\n#M3')
+  assert.equal(msg.text, '✅ <b>Suche reparieren</b> ist fertig · 12 min · 4 Dateien\nDie Suche indexiert jetzt auch Unterseiten; alle 38 Tests grün.\n🟣 Gemini · Doku-Site · #M3')
   assert.equal(msg.disable_notification, true, 'silent unless the notifier says otherwise')
-  assert.deepEqual(choicesOf(msg), ['reply'])
-  assert.equal(r.decodeCallback(buttonsOf(msg)[0].callback_data).cardId, 'M3')
+  assert.deepEqual(choicesOf(msg), [], 'replying needs no button: the next message goes to the thread that spoke last')
+  const withReply = r.doneCard({ thread, markdown: 'x', replyButton: true })
+  assert.deepEqual(choicesOf(withReply), ['reply'])
+  assert.equal(r.decodeCallback(buttonsOf(withReply)[0].callback_data).cardId, 'M3')
 
-  const long = r.doneCard({ thread, markdown: 'Satz. '.repeat(200), loud: true, asksBack: true })
-  assert.match(long.text, /✅ Fertig · fragt nach/)
-  assert.ok(visible(long.text).split('\n')[2].length <= 300)
-  assert.deepEqual(choicesOf(long), ['reply', 'full'])
+  const md = 'Alte Session-Tokens werden beim Deploy ungültig. Alle 38 Tests sind grün. Dafür habe ich die Middleware umgebaut, einen nächtlichen Job angelegt und die Migration angepasst. Offen ist noch, ob Admin-Sessions ausgenommen werden sollen. Geändert: auth/middleware.ts, jobs/cleanup.ts.'
+  const folded = r.doneCard({ thread, markdown: md })
+  assert.equal(folded.text, '✅ <b>Suche reparieren</b> ist fertig\nAlte Session-Tokens werden beim Deploy ungültig. Alle 38 Tests sind grün.\n<blockquote expandable>Dafür habe ich die Middleware umgebaut, einen nächtlichen Job angelegt und die Migration angepasst. Offen ist noch, ob Admin-Sessions ausgenommen werden sollen. Geändert: auth/middleware.ts, jobs/cleanup.ts.</blockquote>\n🟣 Gemini · Doku-Site · #M3')
+  assert.deepEqual(choicesOf(folded), [], 'nothing was left out')
+
+  const long = r.doneCard({ thread, markdown: 'Satz. '.repeat(1000), loud: true, asksBack: true })
+  assert.match(long.text, /✅ <b>Suche reparieren<\/b> ist fertig und fragt nach/)
+  assert.ok(visible(long.text).split('\n')[1].length <= 240)
+  assert.deepEqual(choicesOf(long), ['full'])
   assert.equal(long.disable_notification, false)
+
+  // One endless sentence: the lead ends at a word, the quote goes on from there.
+  const run = r.doneCard({ thread, markdown: 'wort '.repeat(100) })
+  assert.match(run.text, /\nwort( wort)+ …\n<blockquote expandable>… wort/)
 
   const full = r.doneCard({ thread, detail: 'full', markdown: '**Fertig.** Siehe `out.txt`.' })
   assert.match(full.text, /<b>Fertig\.<\/b> Siehe <code>out\.txt<\/code>\./)
   const hint = r.doneCard({ thread, detail: 'hint', markdown: 'Geheimer Inhalt' })
   assert.doesNotMatch(hint.text, /Geheimer/)
-  assert.deepEqual(choicesOf(hint), ['reply'], 'no full answer when content stays on the PC')
+  assert.deepEqual(choicesOf(hint), [], 'no full answer when content stays on the PC')
+  assert.equal(r.doneCard({ thread: { ...thread, model: 'Pro' }, view: 'topic', durationMs: 60_000, markdown: 'ok' }).text, '✅ Fertig · 1 min\nok\n🟣 Gemini · Pro')
 })
 
 test('fullAnswer and doneBatch', () => {
   const sends = r.fullAnswer({ thread: K7, markdown: '**Alles** gut' })
   assert.equal(sends.length, 1)
-  assert.match(sends[0].params.text, /📄 Ganze Antwort\n<b>Alles<\/b> gut\n#K7$/)
+  assert.match(sends[0].params.text, /^📄 <b>Login-Refactor<\/b> · ganze Antwort\n<b>Alles<\/b> gut\n🟠 Claude · Webshop · #K7$/)
   const doc = r.fullAnswer({ thread: K7, markdown: 'lang '.repeat(5000) })
   assert.equal(doc[0].method, 'sendDocument')
   assert.equal(doc[0].file.filename, 'antwort-K7.md')
@@ -570,22 +593,23 @@ test('fullAnswer and doneBatch', () => {
 test('error and limit cards', () => {
   const err = r.errorCard({ thread: K7, errorClass: 'transport_error', message: 'socket hang up <eof>' })
   assertMessage(err, 'error')
-  assert.match(err.text, /⚠ Fehler · Verbindung abgebrochen\n<blockquote>socket hang up &lt;eof&gt;<\/blockquote>/)
+  assert.match(err.text, /^⚠ <b>Login-Refactor<\/b> ist abgebrochen · Verbindung abgebrochen\n<blockquote>socket hang up &lt;eof&gt;<\/blockquote>\n🟠 Claude · Webshop · #K7$/)
+  assert.deepEqual(choicesOf(err), [])
   assert.equal(err.disable_notification, false)
   assert.doesNotMatch(r.errorCard({ thread: K7, message: 'x', detail: 'hint' }).text, /blockquote/)
   const limit = r.limitCard({ thread: K7, resetAt: Date.UTC(2026, 11, 8, 15, 0), now: Date.UTC(2026, 11, 8, 13, 0), timeZone: TZ, autoResume: true })
-  assert.equal(limit.text, '🟠 <b>Claude</b> · Webshop › Login-Refactor\n⏸ Limit erreicht · wieder frei ca. 16:00\nLäuft danach von selbst weiter.\n#K7')
-  assert.equal(r.limitCard({ lang: 'en', thread: K7 }).text.split('\n')[1], '⏸ Usage limit reached')
+  assert.equal(limit.text, '⏸ <b>Login-Refactor</b> hat das Limit erreicht · wieder frei ca. 16:00\nLäuft danach von selbst weiter.\n🟠 Claude · Webshop · #K7')
+  assert.equal(r.limitCard({ lang: 'en', thread: K7 }).text.split('\n')[0], '⏸ <b>Login-Refactor</b> hit the usage limit')
 })
 
 test('closed card is a silent edit with the outcome', () => {
   const msg = r.closedCard({ thread: K7, state: 'answered', answer: 'Nur inaktive, älter als 30 Tage', via: 'telegram', at: AT_1433, timeZone: TZ })
-  assert.equal(msg.text, '🟠 <b>Claude</b> · Webshop › Login-Refactor\n✓ Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram · 14:33\n#K7')
+  assert.equal(msg.text, '✓ <b>Login-Refactor</b> · Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram · 14:33\n🟠 Claude · Webshop · #K7')
   assert.equal(msg.disable_notification, true)
   assert.equal(msg.reply_markup, undefined, 'buttons are gone')
-  assert.match(r.closedCard({ thread: K7, state: 'answeredPc', at: AT_1433, timeZone: TZ }).text, /✓ Am PC beantwortet · 14:33/)
-  assert.match(r.closedCard({ thread: Q4, state: 'declined', answer: 'Bitte pnpm', via: 'telegram' }).text, /⛔ Abgelehnt: „Bitte pnpm“ · Telegram/)
-  assert.match(r.closedCard({ thread: K7, state: 'bogus' }).text, /✗ Abgebrochen/)
+  assert.match(r.closedCard({ thread: K7, state: 'answeredPc', at: AT_1433, timeZone: TZ }).text, /^✓ <b>Login-Refactor<\/b> · Am PC beantwortet · 14:33\n/)
+  assert.match(r.closedCard({ thread: Q4, state: 'declined', answer: 'Bitte pnpm', via: 'telegram' }).text, /^⛔ <b>Migration v3<\/b> · Abgelehnt: „Bitte pnpm“ · Telegram\n/)
+  assert.match(r.closedCard({ thread: K7, state: 'bogus' }).text, /^✗ <b>Login-Refactor<\/b> · Abgebrochen\n/)
 })
 
 test('secret notice and reminder', () => {

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {
   route, routeToThread, yesNo, isPlanAccept, matchOption, similarity, parseCommand, parsePrefix,
   findFooterHandle, parseCallbackData, classifySoftQuestion, extractContent, requestClass,
-  pendingStep, undoOption, HOLD_MS, PARK_TTL_MS, PARK_NUDGE_MS, UNDO_WINDOW_MS,
+  pendingStep, undoOption, conversationPartner, HOLD_MS, PARK_TTL_MS, PARK_NUDGE_MS, UNDO_WINDOW_MS,
 } from '../features/telegram/lib/router.mjs'
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────────────────────
@@ -651,6 +651,7 @@ describe('holds, picker and level-1 taps', () => {
     const threads = [...Object.values(THREADS), { thread_id: 't-x', handle: 'X9', status: 'idle', archived: true }]
     const s = snap({
       threads,
+      alwaysAsk: true, // with a conversation partner free text only reaches the picker when the user wants to be asked
       // A plan and an approval: neither is a level-7 candidate, so free text is parked.
       requests: [{ id: 'P1', thread_id: 't-k7', source: 'plan', kind: 'plan', state: 'open', created_at: NOW - 5 * MIN }, approval('A1', 't-q4', { created_at: NOW - MIN })],
       focus: { thread_id: 't-m3', set_at: NOW - 5 * MIN },
@@ -659,8 +660,8 @@ describe('holds, picker and level-1 taps', () => {
     assert.deepEqual(r.target.candidates.map(c => c.threadId), ['t-m3', 't-q4', 't-k7', 't-p2'])
     assert.deepEqual(r.target.candidates.map(c => c.badge), ['✓', '🔐', '📋', '▶'])
     assert.equal(r.target.preselect, 't-m3')
-    // Focus decays after 15 min.
-    const stale = route(msg('irgendwas'), { ...s, focus: { thread_id: 't-m3', set_at: NOW - 16 * MIN } })
+    // Focus decays after 30 min.
+    const stale = route(msg('irgendwas'), { ...s, focus: { thread_id: 't-m3', set_at: NOW - 31 * MIN } })
     assert.equal(stale.target.candidates[0].threadId, 't-q4')
   })
 
@@ -826,5 +827,55 @@ describe('word lists', () => {
     assert.equal(requestClass({ source: 'plan' }), 'plan')
     assert.equal(requestClass({ source: 'soft' }), 'soft')
     assert.equal(requestClass({ source: 'mcp_ask', kind: 'telegram_ask' }), 'question')
+  })
+})
+
+describe('the conversation partner: just writing goes to whoever spoke last', () => {
+  const cardAt = (mid, thread, ago) => ({ message_id: mid, thread_id: thread, at: NOW - ago })
+
+  test('free text goes to the thread of the newest card, with the 5 s hold, no picker', () => {
+    const r = route(msg('nimm die Admin-Sessions bitte aus'), snap({ recentCards: [cardAt(600, 't-m3', 20 * MIN), cardAt(610, 't-k7', 4 * MIN)] }))
+    assert.equal(r.level, '7')
+    assert.deepEqual([r.target.kind, r.target.threadId, r.target.delivery], ['thread', 't-k7', 'queue'])
+    assert.equal(r.holdMs, HOLD_MS)
+    assert.deepEqual(r.receipt, { style: 'hold', reason: 'partner', threadId: 't-k7', requestId: null })
+  })
+
+  test('the thread the user wrote to last wins over an older card, a newer card wins over it', () => {
+    const focus = { thread_id: 't-q4', set_at: NOW - 2 * MIN }
+    assert.equal(route(msg('und noch was'), snap({ focus, recentCards: [cardAt(600, 't-k7', 6 * MIN)] })).target.threadId, 't-q4')
+    assert.equal(route(msg('und noch was'), snap({ focus, recentCards: [cardAt(600, 't-k7', MIN)] })).target.threadId, 't-k7')
+    assert.deepEqual(conversationPartner(snap({ focus })), { threadId: 't-q4', since: focus.set_at, via: 'focus', clash: [] })
+  })
+
+  test('two threads that spoke within 2 min: the picker asks, offering just those two', () => {
+    const s = snap({ recentCards: [cardAt(600, 't-q4', 3 * MIN), cardAt(610, 't-k7', 2 * MIN), cardAt(590, 't-m3', 9 * MIN)] })
+    const r = route(msg('passt so'), s)
+    assert.deepEqual([r.target.kind, r.target.reason, r.target.preselect], ['picker', 'clash', 't-k7'])
+    assert.deepEqual(r.target.candidates.map(c => c.threadId).sort(), ['t-k7', 't-q4'])
+    // Writing to one of them settles it.
+    const after = route(msg('passt so'), { ...s, focus: { thread_id: 't-k7', set_at: NOW - MIN } })
+    assert.equal(after.target.threadId, 't-k7')
+  })
+
+  test('older than 30 min, archived or deleted: no partner, the old rules apply', () => {
+    assert.equal(conversationPartner(snap({ recentCards: [cardAt(600, 't-k7', 31 * MIN)] })), null)
+    const threads = [{ ...THREADS.K7, archived: true }, THREADS.Q4]
+    assert.equal(conversationPartner(snap({ threads, recentCards: [cardAt(600, 't-k7', MIN)] })), null)
+    assert.equal(route(msg('hallo'), snap({ recentCards: [cardAt(600, 't-k7', 31 * MIN)] })).target.reason, 'none')
+  })
+
+  test('the partner\'s open question takes the text as its answer; a "ja" with an approval open still only brings the card back', () => {
+    const q = question('C1', 't-k7')
+    const r = route(msg('erst die tests'), snap({ requests: [q], recentCards: [cardAt(500, 't-k7', 3 * MIN)] }))
+    assert.deepEqual([r.target.kind, r.target.requestId], ['request', 'C1'])
+    assert.equal(r.receipt.reason, 'only_open_question')
+    const ja = route(msg('ja'), snap({ requests: [approval('A1', 't-q4')], recentCards: [cardAt(510, 't-k7', MIN)] }))
+    assert.equal(ja.target.kind, 'reshow')
+  })
+
+  test('"Immer fragen" asks with the partner preselected', () => {
+    const r = route(msg('weiter'), snap({ alwaysAsk: true, recentCards: [cardAt(600, 't-k7', MIN)] }))
+    assert.deepEqual([r.target.kind, r.target.reason, r.target.preselect], ['picker', 'always_ask', 't-k7'])
   })
 })

@@ -44,8 +44,11 @@ import { createT3Client } from './lib/t3client.mjs'
 import { createWatcher, createKvMemory, lastAssistantText } from './lib/watcher.mjs'
 import { createRequests } from './lib/requests.mjs'
 import { createNotifier, resolveSettings, minutesOf, redactSecrets, storeCardInputs } from './lib/notifier.mjs'
-import { route } from './lib/router.mjs'
-import { createResponder, outboxSink, applySentLink, toRouterRequest, toRouterPending } from './lib/responder.mjs'
+import { route, conversationPartner, PARTNER_TTL_MS } from './lib/router.mjs'
+import { createResponder, outboxSink, applySentLink, toRouterRequest, toRouterPending, threadRef } from './lib/responder.mjs'
+import { createPinBar } from './lib/pinbar.mjs'
+import { createImageRenderer } from './lib/imagecards.mjs'
+import { createTopics } from './lib/topics.mjs'
 import { createCommands, pairingReply, KV } from './lib/commands.mjs'
 import {
   decodeCallback, CB, offlineLine, onlineAgain, welcomeCard, takeoverAsk, strangerNotice, overviewCard, notice, escapeHtml,
@@ -93,8 +96,8 @@ const KV_PAIR_SESSION = 'telegram:pairingSession'
 const KV_PAIR_ATTEMPTS = 'telegram:pairAttempts'
 const KV_BOT_SETUP = 'telegram:botSetup'
 /** Panel routes that talk to the Bot API; a test copy refuses them (pollingAllowed). */
-const BOT_ROUTES = new Set(['token', 'import-file', 'pairing/start', 'setup-bot', 'webhook/delete', 'test-message', 'retry'])
-const SETTINGS_KEYS = ['mode', 'detail', 'doneMode', 'quiet', 'keepAwake', 'lang', 'uiLang', 'alwaysAsk', 'timeZone']
+const BOT_ROUTES = new Set(['token', 'import-file', 'pairing/start', 'setup-bot', 'webhook/delete', 'test-message', 'retry', 'topics/cleanup'])
+const SETTINGS_KEYS = ['mode', 'detail', 'doneMode', 'quiet', 'keepAwake', 'lang', 'uiLang', 'alwaysAsk', 'timeZone', 'imageCards', 'liveCards', 'view']
 
 // Same Host rule as the extension host and Computer Use (void/extensions/host.mjs).
 const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
@@ -213,7 +216,12 @@ export function validateSettings(patch) {
         break
       case 'keepAwake':
       case 'alwaysAsk':
+      case 'imageCards':
+      case 'liveCards':
         if (typeof value !== 'boolean') return { error: 'bad_value', key }
+        break
+      case 'view':
+        if (value !== 'flat' && value !== 'topic') return { error: 'bad_value', key }
         break
       case 'lang':
       case 'uiLang':
@@ -315,7 +323,7 @@ function makeLogger({ sink, tokens }) {
  * @param {string} [deps.pcName]
  * @param {string} [deps.storeFile]
  * @param {Partial<typeof DEFAULT_SERVICE_TIMING>} [deps.timing]
- * @param {{ poller?: object, outbox?: object, notifier?: object, watcher?: object }} [deps.libTiming]
+ * @param {{ poller?: object, outbox?: object, notifier?: object, watcher?: object, live?: object }} [deps.libTiming]
  * @param {object} [deps.random]                   pairing's random source (tests)
  * @param {number} [deps.port]                     default servicePort('telegram')
  */
@@ -558,6 +566,7 @@ export function createTelegramService(deps) {
     if (engine.poller && engine.apiToken === token) return
     if (engine.poller) await stopPolling()
     const api = apiFor(token)
+    engine.api = api
     // A crash between taking a row and finishing it leaves it 'processing': hand it over again. T3 dedupes the
     // commands by commandId (from update_id), so a second pass cannot answer twice.
     for (const row of safe(() => store.listInbound({ state: 'processing' }), [])) store.transitionInbound(row.update_id, 'processing', 'new')
@@ -568,7 +577,12 @@ export function createTelegramService(deps) {
       clock,
       log,
       timing: libTiming.outbox,
+      // Image cards (C1, C2) are drawn when they are sent; the worker starts on the first and ends when idle.
+      renderImage: spec => (engine.images ??= createImageRenderer({ log })).render(spec),
+      // The tab view (E1): a thread's messages go to its forum topic, created with its first message.
+      resolveTopic: row => topicFor(row),
       hooks: {
+        onTopicGone: row => safe(() => engine.topics?.onGone(row)),
         onSent: onOutboxSent,
         onFailed: onOutboxFailed,
         onState: status => {
@@ -590,6 +604,9 @@ export function createTelegramService(deps) {
     engine.handledSinceStart = 0
     engine.outbox.start()
     startResponder()
+    engine.pinbar?.start()
+    engine.topics?.start()
+    if (notifierSettings().view === 'topic') engine.topics?.applyMode(true).catch(() => {})
     engine.poller.start()
     log.info(`polling started (bot ${botRow()?.bot_id ?? '?'})`)
     scheduleCleanup()
@@ -609,8 +626,12 @@ export function createTelegramService(deps) {
       engine.responderRunning = false
       await engine.responder.stop()
     }
+    engine.pinbar?.stop()
+    engine.topics?.stop()
+    engine.api = null
     engine.outbox = null
     if (outbox) await outbox.stop().catch(() => {})
+    await engine.images?.stop().catch(() => {})
   }
 
   function startT3() {
@@ -674,6 +695,9 @@ export function createTelegramService(deps) {
       log,
       settings: notifierSettings,
       timing: libTiming.notifier,
+      liveTiming: libTiming.live,
+      // The live card's task list: Claude's tasks, Codex' plan (T3 keeps both as todo lists).
+      plans: threadId => engine.t3.getThreadProjection(threadId, ['plans', 'runs']),
       // The notifier writes rows straight into the store; the outbox has to be told to look.
       enqueue: row => {
         const r = store.enqueue(row)
@@ -749,8 +773,31 @@ export function createTelegramService(deps) {
       status: statusForCommands,
       cards: { fullAnswer: sendFullAnswer },
       timeZone,
+      onFocus: () => engine.pinbar?.poke(),
+      imageCards: () => notifierSettings().imageCards === true,
     })
     engine.commands = commands
+    // The pinned "Du schreibst an …" line follows the conversation partner the router uses.
+    engine.pinbar = createPinBar({
+      store,
+      outbox: sink,
+      clock,
+      lang,
+      partner: () => conversationPartner(snapshot()),
+      refOf: threadId => threadRef(store.getThreadLink(threadId), threadId),
+      // In the tab view the tab says whom one writes to; the line would only repeat it.
+      enabled: () => !!engine.outbox && !!owner() && notifierSettings().view !== 'topic',
+    })
+    engine.topics = createTopics({
+      store,
+      api: () => engine.api,
+      clock,
+      log: (level, msg) => log[level]?.(msg),
+      wanted: () => notifierSettings().view === 'topic' && !!engine.api,
+      owner,
+      threadRef: (threadId, link) => threadRef(link ?? store.getThreadLink(threadId), threadId),
+      liveOf: threadId => live(threadId),
+    })
   }
 
   // The responder's timers commit held messages (the 5 s window) and expire pickers; they run while we poll.
@@ -795,8 +842,28 @@ export function createTelegramService(deps) {
 
   // ---- outbox hooks ----
 
+  /**
+   * The tab a message goes to in the tab view: its thread's tab (created with the thread's first message), or for a
+   * message without a thread (a command's answer) the tab of the message it answers. Null: flat.
+   */
+  async function topicFor(row) {
+    if (!engine.topics?.active()) return null
+    if (row.thread_id) return engine.topics.ensure(row.thread_id)
+    const mid = row.payload_json?.params?.reply_parameters?.message_id
+    if (!Number.isSafeInteger(mid)) return null
+    const t = safe(() => store.inboundByMessage(row.chat_id, mid)?.topic_id) ?? safe(() => store.getSent(row.chat_id, mid)?.topic_id)
+    return Number.isSafeInteger(t) ? t : null
+  }
+
   function onOutboxSent(row, info) {
     safe(() => applySentLink(store, row, info))
+    // The pinned line: its own sends report here; any other message may have changed the conversation partner.
+    if (safe(() => engine.pinbar?.onSent(row, info), false)) return
+    if (row.kind === 'live') {
+      safe(() => engine.notifier?.onLiveSent(row, info))
+      return
+    }
+    if (['card', 'done', 'final', 'reaction', 'receipt', 'picker'].includes(row.kind)) engine.pinbar?.poke()
     // Request cards the notifier queued (dedupe "card:<id>") report back, so the request knows its card message.
     if (row.kind === 'card' && /^card:/.test(row.dedupe_key ?? '') && /^send/.test(row.payload_json?.method ?? '')) {
       const mid = (info?.messageIds ?? []).at(-1)
@@ -811,6 +878,11 @@ export function createTelegramService(deps) {
   }
 
   function onOutboxFailed(row, info) {
+    if (safe(() => engine.pinbar?.onFailed(row), false)) return
+    if (row.kind === 'live') {
+      safe(() => engine.notifier?.onLiveFailed(row))
+      return
+    }
     if (row.kind === 'card' && /^card:/.test(row.dedupe_key ?? '')) {
       if (engine.notifier) engine.notifier.onCardFailed(row.request_id, { final: true })
       else safe(() => engine.requests?.cardFailed(row.request_id, { final: true }))
@@ -872,6 +944,7 @@ export function createTelegramService(deps) {
       result = { state: 'failed' }
     }
     engine.handledSinceStart++
+    engine.pinbar?.poke()
     safe(() => store.updateInbound(row.update_id, {
       state: result.state ?? 'done',
       route_level: result.level ?? null,
@@ -1099,8 +1172,13 @@ export function createTelegramService(deps) {
       pendingInputs: chatId != null ? safe(() => store.listPendingInputs({ chatId }).map(toRouterPending), []) : [],
       inboundIndex: mid => (chatId != null ? safe(() => store.inboundByMessage(chatId, mid)) : null),
       recentInbound: [...recent],
-      focus: chatId != null ? safe(() => store.getFocus(chatId)) : null,
+      focus: chatId != null ? safe(() => store.focusHint(chatId)) : null,
       lastLoud: last ? { message_id: last.message_id, thread_id: last.thread_id ?? null, request_id: last.request_id ?? null, at: last.created_at } : null,
+      recentCards: chatId != null
+        ? safe(() => store.recentSent(chatId, { kinds: ['card'], since: now() - PARTNER_TTL_MS, limit: 8 })
+          .filter(r => r.thread_id)
+          .map(r => ({ message_id: r.message_id, thread_id: r.thread_id, at: r.created_at })), [])
+        : [],
     }
   }
 
@@ -1564,6 +1642,8 @@ export function createTelegramService(deps) {
       pcName,
       botName: botDisplayName(pcName),
       botSetup: lastBotSetup ?? safe(() => store?.kvGet(KV_BOT_SETUP, null)),
+      // The tab view: whether Telegram has tabs on for the bot (null: not known yet), and whether they work now.
+      topics: { enabled: bot?.topics_enabled ?? null, active: safe(() => engine.topics?.active() ?? false, false) },
       wizard: wizardRequest,
       strangers: safe(() => store.strangerPairFailures({ since: now() - DAY, exceptFromId: o?.user_id }), []),
     }
@@ -1661,7 +1741,15 @@ export function createTelegramService(deps) {
         if (next.uiLang === null) delete next.uiLang
         if (next.timeZone === null) delete next.timeZone
         const modeBefore = config.mode
+        const viewBefore = config.view ?? 'flat'
         writeConfig(next)
+        // The tab view: Telegram's tab mode follows the choice, and the pinned line is not needed in it.
+        if (v.settings.view !== undefined && v.settings.view !== viewBefore) {
+          const tabs = v.settings.view === 'topic'
+          if (tabs) safe(() => engine.pinbar?.retire(owner()?.chat_id))
+          else safe(() => engine.pinbar?.poke())
+          engine.topics?.applyMode(tabs).catch(() => {})
+        }
         event('settings', { keys: Object.keys(v.settings) })
         // A held question must not wait for the user to leave once the mode no longer asks for that.
         if (v.settings.mode !== undefined && v.settings.mode !== modeBefore) safe(() => engine.notifier?.settingsChanged?.())
@@ -1670,6 +1758,11 @@ export function createTelegramService(deps) {
       case 'setup-bot':
         if (!secret?.botToken) return [409, { ok: false, error: 'no_token' }]
         return [200, { ok: true, ...(await setupBot()) }]
+      case 'topics/cleanup': {
+        // "Aufräumen" in the tab view: the tabs of archived and deleted threads go (with their messages).
+        if (!engine.topics || !engine.api) return [409, { ok: false, error: 'not_polling' }]
+        return [200, { ok: true, deleted: await engine.topics.cleanup() }]
+      }
       case 'lock': {
         // Locking works from the panel and from /sperren; unlocking only here, at the PC (plan 8.5).
         if (typeof body?.locked !== 'boolean') return [400, { ok: false, error: 'body' }]

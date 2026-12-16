@@ -88,7 +88,7 @@ test('a later migration is applied on open; a failing one rolls back completely 
   const file2 = tmpFile()
   openStore(file2).close()
   const broken = [...MIGRATIONS, db => db.exec('CREATE TABLE half (x); SELECT * FROM no_such_table')]
-  assert.throws(() => openStore(file2, { migrations: broken }), err => err instanceof StoreError && err.code === 'migration_failed' && /1 -> 2/.test(err.message))
+  assert.throws(() => openStore(file2, { migrations: broken }), err => err instanceof StoreError && err.code === 'migration_failed' && err.message.includes(`${MIGRATIONS.length} -> ${MIGRATIONS.length + 1}`))
   const raw = new DatabaseSync(file2, { readOnly: true })
   t.after(() => raw.close())
   assert.equal(raw.prepare('PRAGMA user_version').get().user_version, MIGRATIONS.length)
@@ -603,10 +603,13 @@ test('kv holds JSON values; focus fades after 15 minutes', t => {
   assert.equal(store.kvGet('zero', 5), 0, 'falsy values are values, not "missing"')
 
   store.setFocus(42, 'T1')
-  clock.advance(15 * 60_000 - 1)
+  const setAt = clock.now()
+  clock.advance(30 * 60_000 - 1)
   assert.equal(store.getFocus(42), 'T1')
+  assert.deepEqual(store.focusHint(42), { thread_id: 'T1', set_at: setAt })
   clock.advance(1)
   assert.equal(store.getFocus(42), null)
+  assert.equal(store.focusHint(42), null)
 })
 
 // ---- retention ----

@@ -53,6 +53,12 @@ export const OUTBOX_KINDS = Object.freeze({
   done: Object.freeze({ priority: PRIORITY.done, sent: 'card' }),
   info: Object.freeze({ priority: PRIORITY.info, sent: 'info' }),
   overview: Object.freeze({ priority: PRIORITY.info, sent: 'overview' }),
+  // A reaction on the user's message instead of a receipt (its fallback is the receipt).
+  reaction: Object.freeze({ priority: PRIORITY.receipt, sent: null }),
+  // The silent card of a running thread, edited while it runs and deleted when the thread needs the user.
+  live: Object.freeze({ priority: PRIORITY.info, sent: 'live' }),
+  // The pinned "Du schreibst an …" line.
+  pin: Object.freeze({ priority: PRIORITY.info, sent: 'pin' }),
 })
 
 export const DEFAULT_TIMING = Object.freeze({
@@ -124,6 +130,12 @@ function toSends(payload) {
       if (!/^[A-Za-z]{1,64}$/.test(item.method)) throw new TypeError(`outbox: invalid method ${JSON.stringify(item.method)}`)
       const send = { method: item.method, params: { ...(item.params ?? {}) } }
       if (item.file) send.file = normalizeFile(item.file)
+      if (item.image && typeof item.image === 'object') send.image = { ...item.image }
+      if (item.fallback) {
+        const [alt] = toSends(item.fallback)
+        delete alt.fallback
+        send.fallback = { ...alt, ...(item.fallback.record ? { record: { ...item.fallback.record } } : {}) }
+      }
       return send
     }
     if (typeof item.text === 'string') return { method: 'sendMessage', params: { ...item } }
@@ -169,6 +181,10 @@ function autoKey(send, chatId) {
  *   onSuperseded?: (row: object, info: { reason: 'superseded' }) => void,
  *   onState?: (status: object) => void }} [deps.hooks]
  *   onSuperseded: a row that was to be retried was dropped because a newer row with its dedupe key is queued.
+ * @param {(spec: object) => Promise<Uint8Array|null>} [deps.renderImage]  draws a payload's `image` as PNG at send
+ *   time; without it (or when it fails) a row with an image goes out as its `fallback`
+ * @param {(row: object) => Promise<number|null>} [deps.resolveTopic]  the tab view (E1): the forum topic a message
+ *   goes to, asked for just before a send of a row without a topic (null: flat)
  */
 export function createOutbox({
   store,
@@ -178,6 +194,8 @@ export function createOutbox({
   timing = {},
   recover = true,
   hooks = {},
+  renderImage = null,
+  resolveTopic = null,
 }) {
   if (!store || !api || typeof api.call !== 'function') throw new TypeError('createOutbox: store and api are required')
   const T = { ...DEFAULT_TIMING, ...timing }
@@ -260,7 +278,10 @@ export function createOutbox({
           chat_id: entry.chatId,
           topic_id: entry.topicId ?? null,
           kind: entry.kind,
-          payload_json: { method: send.method, params: send.params, ...(send.file ? { file: send.file } : {}), record },
+          payload_json: {
+            method: send.method, params: send.params, ...(send.file ? { file: send.file } : {}), record,
+            ...(send.image ? { image: send.image } : {}), ...(send.fallback ? { fallback: send.fallback } : {}),
+          },
           loud,
           priority,
           dedupe_key: dedupe ?? null,
@@ -403,7 +424,8 @@ export function createOutbox({
    * @param {object} row  claimed (state 'sending')
    * @param {boolean} fast
    */
-  async function dispatch(row, fast) {
+  async function dispatch(claimed, fast) {
+    let row = claimed
     const payload = row.payload_json
     try {
       if (!payload || typeof payload.method !== 'string') {
@@ -418,22 +440,71 @@ export function createOutbox({
         hook('onFailed', row, { reason: 'expired', unclear: false, error: null })
         return
       }
-      const { method } = payload
-      const params = { ...payload.params }
-      if (!fast) params.chat_id = row.chat_id
-      if (row.topic_id != null && params.message_thread_id == null && TOPIC_METHOD.test(method)) params.message_thread_id = row.topic_id
-      const files = payload.file ? buildFiles(payload.file) : undefined
+      // The tab view: a thread's first message creates its tab; the rows queued before that learn it here, and an
+      // answer to a message in a tab goes into that tab.
+      if (row.topic_id == null && typeof resolveTopic === 'function' && TOPIC_METHOD.test(payload.method) && payload.params?.message_thread_id == null) {
+        let topic = null
+        try {
+          topic = await resolveTopic(row)
+        } catch {}
+        if (Number.isSafeInteger(topic)) row = { ...row, topic_id: topic }
+      }
+      const prepare = send => {
+        const p = { ...send.params }
+        if (!fast) p.chat_id = row.chat_id
+        if (row.topic_id != null && p.message_thread_id == null && TOPIC_METHOD.test(send.method)) p.message_thread_id = row.topic_id
+        return p
+      }
+      let { method } = payload
+      let params = prepare(payload)
+      let files = payload.file ? buildFiles(payload.file) : undefined
+      let record = payload.record
+      const alt = payload.fallback && typeof payload.fallback.method === 'string' ? payload.fallback : null
+      const useFallback = why => {
+        L.info(`${method} #${row.id}: ${why}; sending ${alt.method} instead`)
+        method = alt.method
+        params = prepare(alt)
+        files = alt.file ? buildFiles(alt.file) : undefined
+        record = alt.record ?? record
+      }
+      if (payload.image) {
+        // An image card is drawn only now, so a queued card never holds a picture of an old state.
+        const png = await drawImage(payload.image)
+        if (png) files = { [payload.image.field ?? 'photo']: { data: png, filename: 'karte.png', contentType: 'image/png' } }
+        else if (alt) useFallback('no picture')
+        else throw new TelegramError({ kind: 'bad_request', method, description: 'image could not be drawn', local: true })
+      }
       const ctl = new AbortController()
       inFlight.add(ctl)
       let outcome
       try {
-        outcome = await callWithFallbacks(row, method, params, files, ctl.signal)
+        try {
+          outcome = await callWithFallbacks(row, method, params, files, ctl.signal)
+        } catch (err) {
+          // A form Telegram refused for certain (a reaction the chat does not allow, a picture it cannot take) has
+          // a plain alternative: send that rather than nothing.
+          if (!alt || method === alt.method || !(err instanceof TelegramError) || err.kind !== 'bad_request') throw err
+          useFallback(err.description || 'refused')
+          outcome = await callWithFallbacks(row, method, params, files, ctl.signal)
+        }
       } finally {
         inFlight.delete(ctl)
       }
-      settleSent(row, method, outcome.params, outcome.result, outcome.fallback, fast)
+      settleSent(row, method, outcome.params, outcome.result, outcome.fallback, fast, record)
     } catch (err) {
       settleFailed(row, payload?.method ?? '?', err, fast)
+    }
+  }
+
+  /** The PNG of an image card, or null: no renderer, a renderer that failed, or one that took too long. */
+  async function drawImage(spec) {
+    if (typeof renderImage !== 'function') return null
+    try {
+      const png = await renderImage(spec)
+      return png instanceof Uint8Array && png.length ? png : null
+    } catch (err) {
+      L.warn(`image card could not be drawn (${err?.message ?? err})`)
+      return null
     }
   }
 
@@ -492,13 +563,13 @@ export function createOutbox({
 
   // ---- settling ----
 
-  function settleSent(row, method, params, result, fallback, fast) {
+  function settleSent(row, method, params, result, fallback, fast, sentRecord = undefined) {
     const messages = Array.isArray(result)
       ? result.filter(m => Number.isSafeInteger(m?.message_id))
       : Number.isSafeInteger(result?.message_id) ? [result] : []
     const mids = messages.map(m => m.message_id)
     if (!mids.length && isEditMethod(method) && Number.isSafeInteger(params.message_id)) mids.push(params.message_id)
-    const record = row.payload_json?.record
+    const record = sentRecord === undefined ? row.payload_json?.record : sentRecord
     const write = () => {
       if (record && messages.length) {
         for (const m of messages) {

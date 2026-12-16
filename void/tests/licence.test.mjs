@@ -28,7 +28,9 @@ test('the repository is under the Void Code License, with T3 Code\'s MIT notice 
   assert.match(licence, /^Void Code License\n\nCopyright \(c\) 2026 VpexZ\. All rights reserved\.\n/)
   // Free to use, readable, closed to copies and changes, open to pull requests.
   for (const section of ['1. Using the app', '2. Reading the code', '3. Contributing', '4. What is not allowed']) assert.ok(licence.includes(section), section)
-  assert.doesNotMatch(read('NOTICE') + read('README.md'), /MPL|Mozilla/, 'no word of the earlier licence')
+  // Void Code itself was under the MPL before; only a part by others (rule 2) may still name it, as its own licence.
+  const ownWords = read('NOTICE').replace(/\n2\. Parts by others[\s\S]*?\n3\. /, '\n3. ')
+  assert.doesNotMatch(ownWords + read('README.md'), /MPL|Mozilla/, 'no word of the earlier licence')
   assert.match(read('LICENSE-T3-CODE'), /^MIT License\n\nCopyright \(c\) 2026 T3 Tools Inc\.\n/)
   assert.match(read('NOTICE'), /Copyright \(c\) 2026 VpexZ/)
 })

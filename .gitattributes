@@ -2,6 +2,8 @@
 *.gif binary
 *.png binary
 *.ico binary
+*.wasm binary
 
 # Frozen third-party copy: keep it out of the language statistics
 void/features/token-optimizer/plugin/** linguist-vendored
+void/features/telegram/vendor/** linguist-vendored

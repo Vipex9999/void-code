@@ -38,11 +38,14 @@
 //   kind 'info'  away line, batch summary, morning summary
 // When a 'card' row is delivered, the outbox must call notifier.onCardSent(request_id, message_id).
 import { PRIORITY } from './store.mjs'
+import { createLiveCards } from './livecards.mjs'
 import { classifySoftQuestion } from './router.mjs'
 import { classOf, createRequests, DEFAULT_DECISIONS } from './requests.mjs'
 import {
   approvalCard,
   awayLine,
+  CAPTION_LIMIT,
+  captionLength,
   closedCard,
   decodeCallback,
   doneBatch,
@@ -89,6 +92,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   timeZone: undefined,
   view: 'flat',
   mutedUntil: null,
+  // Finished runs and /status as a small picture (falls back to text when it cannot be drawn).
+  imageCards: true,
+  // A silent card per running thread while the user is away, edited as it goes.
+  liveCards: true,
 })
 
 const MODES = ['away', 'always', 'followed']
@@ -115,6 +122,8 @@ export function resolveSettings(raw = {}) {
     timeZone: typeof r.timeZone === 'string' && r.timeZone ? r.timeZone : undefined,
     view: r.view === 'topic' ? 'topic' : 'flat',
     mutedUntil: Number.isFinite(Number(r.mutedUntil)) && r.mutedUntil !== null ? Number(r.mutedUntil) : null,
+    imageCards: typeof r.imageCards === 'boolean' ? r.imageCards : D.imageCards,
+    liveCards: typeof r.liveCards === 'boolean' ? r.liveCards : D.liveCards,
   }
 }
 
@@ -306,6 +315,13 @@ function storedDetail(r) {
   }
 }
 
+/** A card as a reply to the user's message (Telegram shows it quoted above the card); unchanged without one. */
+export function quoting(msg, messageId) {
+  const mid = Number(messageId)
+  if (!msg || !Number.isSafeInteger(mid) || mid <= 0) return msg
+  return { ...msg, reply_parameters: { message_id: mid, allow_sending_without_reply: true } }
+}
+
 // ---- involvement (K9) ----
 
 /**
@@ -362,6 +378,29 @@ export function outboxRow({ chatId, kind, method = 'sendMessage', params, record
   }
 }
 
+/**
+ * An outbox row as an image card (C1): sendPhoto with the caption, the picture drawn by the outbox at send time, and
+ * the text card as the fallback (no renderer, no font, or a picture Telegram refuses).
+ * @param {ReturnType<typeof outboxRow>} row the text card's row
+ * @param {{ spec: object, caption: { text: string, parse_mode?: string, reply_markup?: object, reply_parameters?: object } }} image
+ */
+export function photoRow(row, image) {
+  const text = row.payload_json
+  const p = { caption: image.caption.text, parse_mode: image.caption.parse_mode ?? 'HTML', disable_notification: text.params.disable_notification }
+  if (image.caption.reply_markup) p.reply_markup = image.caption.reply_markup
+  if (text.params.reply_parameters) p.reply_parameters = text.params.reply_parameters
+  return {
+    ...row,
+    payload_json: {
+      method: 'sendPhoto',
+      params: p,
+      image: image.spec,
+      fallback: { method: text.method, params: text.params, ...(text.record ? { record: text.record } : {}) },
+      ...(text.record ? { record: text.record } : {}),
+    },
+  }
+}
+
 /** Whether a rendered approval card still offers "Erlauben" (it does not when content was cut, hidden or redacted). */
 function offersAllow(msg) {
   const rows = msg?.reply_markup?.inline_keyboard ?? []
@@ -378,8 +417,10 @@ function offersAllow(msg) {
  * @param {object|(() => object)} [deps.settings]  see DEFAULT_SETTINGS
  * @param {Partial<typeof DEFAULT_NOTIFIER_TIMING>} [deps.timing]
  * @param {(row: object) => unknown} [deps.enqueue]  default store.enqueue
+ * @param {(threadId: string) => Promise<object>} [deps.plans]  a thread's plans and runs, for the live card's tasks
+ * @param {Partial<import('./livecards.mjs').LIVE_TIMING>} [deps.liveTiming]
  */
-export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null } = {}) {
+export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null, plans = null, liveTiming = {} } = {}) {
   if (!store) throw new TypeError('notifier: store required')
   const T = { ...DEFAULT_NOTIFIER_TIMING, ...timing }
   const now = () => (typeof clock.now === 'function' ? clock.now() : Date.now())
@@ -417,6 +458,28 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     }
   }
   const presence = (at = now()) => presenceState(pres, at, T, startedAt).state
+  // D1, D2: the silent card of a running thread while the user is away. Only for a run whose finish would reach
+  // the phone; deleted before that thread's next card goes out, so the new one is the newest message and rings.
+  const live = createLiveCards({
+    store,
+    clock: { now },
+    log: logger,
+    owner,
+    settings: () => cfg(),
+    presence,
+    threads: () => watcher?.threads?.() ?? [],
+    plans,
+    threadRef: (threadId, link) => threadRef(threadId, link),
+    involved: (view, durationMs) => {
+      const s = cfg()
+      if (s.mode === 'always') return true
+      if (s.doneMode === 'none') return false
+      if (s.doneMode === 'all') return true
+      return involvement({ link: store.getThreadLink(view.id), info: view, runId: view.runId, durationMs, away: true, longRunMs: T.longRunMs, involvedSlackMs: T.involvedSlackMs }).involved
+    },
+    put,
+    timing: liveTiming,
+  })
   const quietNow = (s, at) => isQuietAt(at, s.quiet, s.timeZone)
   const mutedNow = (s, link, at) => (s.mutedUntil !== null && s.mutedUntil > at) || (link?.muted_until != null && Number(link.muted_until) > at)
   const validDetail = d => (DETAILS.includes(d) ? d : null)
@@ -572,6 +635,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     }
     const d = detail ?? details.get(r.id) ?? null
     const card = renderRequestCard(r, d, s, link)
+    live.retire(r.thread_id)
     if (cls === 'approval' || card.redacted) req.markRedacted(r.id, card.redacted)
     const loud = finalLoud(card.msg.disable_notification === false, s, link, at, cls)
     put(outboxRow({
@@ -744,9 +808,11 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     const link = ensureLink(threadId)
     const thread = threadRef(threadId, link)
     const detail = validDetail(link.detail) ?? s.detail
+    live.retire(threadId)
     let msg
     let softQuestion = null
     let preview = ''
+    let image = null
     if (e.outcome === 'completed') {
       let text = ''
       let level = detail
@@ -759,8 +825,20 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         const c = classifySoftQuestion(e.text)
         if (c.soft) softQuestion = c.question
       }
-      msg = doneCard({ lang: s.lang, thread, markdown: text, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined, asksBack: Boolean(softQuestion), detail: level, view: s.view, loud: inv.involved })
+      const card = { lang: s.lang, thread, markdown: text, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined, asksBack: Boolean(softQuestion), detail: level, view: s.view, loud: inv.involved }
+      msg = doneCard(card)
       preview = level === 'hint' ? '' : excerpt(stripMarkdown(text), 120)
+      // C1: a picture with the text as its caption. Not for a soft question: its card is edited when answered,
+      // and a picture's text cannot become a text message. The outbox sends the text card if no picture comes.
+      if (s.imageCards && !softQuestion) {
+        const caption = doneCard({ ...card, caption: true })
+        if (captionLength(caption.text) <= CAPTION_LIMIT) {
+          image = {
+            spec: { kind: 'done', lang: s.lang, thread: { provider: thread.provider, title: thread.title, project: thread.project, handle: thread.handle, model: thread.model }, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined },
+            caption,
+          }
+        }
+      }
     } else if (e.outcome === 'failed') {
       let message = ''
       try {
@@ -770,6 +848,10 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     } else {
       msg = limitCard({ lang: s.lang, thread, resetAt: e.limit?.resetAt ?? undefined, autoResume: e.limit?.autoResume === true, now: at, timeZone: s.timeZone, view: s.view, loud: inv.involved })
     }
+    // The answer to a message from Telegram quotes that message, so one sees at once what it answers.
+    const quoted = inv.reasons.includes('telegram') ? link.last_in_mid : null
+    msg = quoting(msg, quoted)
+    if (image) image.caption = quoting(image.caption, quoted)
 
     // A soft question only exists while its card is in the chat (router level 7 needs it to be a loud bot message).
     const soft = softQuestion ? req.openSoft({ threadId, runId: e.runId, question: softQuestion }) : null
@@ -780,6 +862,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       runId: e.runId,
       durationMs: e.durationMs,
       msg,
+      image,
       link,
       record: { kind: 'card', thread_id: threadId, request_id: soft?.id ?? null, excerpt: preview, loud: false },
       notBefore: !away && s.mode !== 'away' ? at + T.graceMs : null,
@@ -818,7 +901,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       notBefore = Math.max(notBefore ?? 0, window[0] + T.rateWindowMs)
       event('rate_capped', item.threadId, { run: item.runId })
     } else countSend(item.threadId, at)
-    const row = outboxRow({ chatId: o.chat_id, kind: 'done', params: item.msg, record: { ...item.record, loud }, loud, priority: PRIORITY.done, dedupeKey, threadId: item.threadId, notBefore, topicId: item.link?.topic_id ?? null })
+    let row = outboxRow({ chatId: o.chat_id, kind: 'done', params: item.msg, record: { ...item.record, loud }, loud, priority: PRIORITY.done, dedupeKey, threadId: item.threadId, notBefore, topicId: item.link?.topic_id ?? null })
+    if (item.image) row = photoRow(row, item.image)
     put(row)
     // Only a grace delay is pulled forward on leaving; a capped row keeps waiting for its hour.
     if (notBefore && notBefore === item.notBefore) graceDone.set(dedupeKey, row)
@@ -1063,6 +1147,25 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       }
     },
 
+    /** The outbox sent or gave up on a row of a live card. @returns {boolean} whether it was one */
+    onLiveSent(row, info) {
+      try {
+        return live.onSent(row, info)
+      } catch (err) {
+        logger('error', `notifier: live card bookkeeping failed: ${err?.message ?? err}`)
+        return false
+      }
+    },
+    onLiveFailed(row) {
+      try {
+        return live.onFailed(row)
+      } catch {
+        return false
+      }
+    },
+    /** Live cards right now (tests, diagnostics). */
+    liveCards: () => live.cards(),
+
     /** Time-driven work: presence changes, batches, nudges, quiet-hours end, expiry. Called by the timer. */
     tick() {
       const at = now()
@@ -1073,6 +1176,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         ['nudges', () => nudges(at)],
         ['quiet', () => quietBoundary(at)],
         ['sweep', () => req.sweep(at).forEach(applyEffect)],
+        ['live', () => live.update(at)],
       ]) {
         try {
           fn()
@@ -1085,6 +1189,9 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     start() {
       if (running) return
       running = true
+      try {
+        live.start()
+      } catch {}
       const loop = () => {
         if (!running) return
         api.tick()

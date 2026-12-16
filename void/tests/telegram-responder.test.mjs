@@ -205,8 +205,10 @@ function setup({ lang = 'de', pinRequired = false, withPairing = false } = {}) {
       pendingInputs: store.listPendingInputs({ chatId: OWNER }).map(toRouterPending),
       inboundIndex: mid => inbound.get(mid) ?? null,
       recentInbound: [],
-      focus: null,
+      focus: store.focusHint(OWNER),
       lastLoud: null,
+      recentCards: store.recentSent(OWNER, { kinds: ['card'], since: clock.now() - 30 * MIN })
+        .filter(r => r.thread_id).map(r => ({ message_id: r.message_id, thread_id: r.thread_id, at: r.created_at })),
     }
   }
 
@@ -439,7 +441,7 @@ describe('buttons on request cards', () => {
     let res = await h.send(h.tap(q.card_message_id, CB.question, q.id, '0:o1'))
     assert.equal(res.out.action, 'step')
     assert.equal(h.t3.dispatched.length, 0, 'nothing goes to T3 before the last step')
-    assert.match(h.outbox.last('editMessageText').params.text, /Frage 2 von 2/)
+    assert.match(h.outbox.last('editMessageText').params.text, /fragt · 2 von 2/)
     // A late tap on step 0's card is recognised as stale.
     res = await h.send(h.tap(q.card_message_id, CB.question, q.id, '0:o3'))
     assert.equal(res.out.action, 'stale')
@@ -547,8 +549,15 @@ describe('holds and the picker', () => {
     assert.deepEqual(cmd.answers, { q1: 'erst die tests' })
     assert.equal(cmd.commandId, `tg:${BOT}.h:${out.pendingInputId}`)
     assert.equal(h.store.getRequest(q.id).state, 'done')
-    const edits = h.outbox.of('editMessageText').map(e => e.params)
-    assert.ok(edits.some(e => e.message_id === receipt.mid && /✓ zugestellt/.test(e.text)), 'the receipt says it was delivered')
+    // Nothing stays in the chat: the receipt goes, the message gets a reaction (the old receipt only where a
+    // reaction is refused).
+    assert.ok(h.outbox.of('deleteMessage').some(d => d.params.message_id === receipt.mid), 'the 5 s receipt goes away')
+    const react = h.outbox.last('setMessageReaction')
+    assert.equal(react.params.message_id, u.message.message_id)
+    assert.deepEqual(react.params.reaction, [{ type: 'emoji', emoji: '👨‍💻' }])
+    assert.match(react.fallback.params.text, /✓ zugestellt/)
+    assert.equal(react.fallback.params.reply_parameters.message_id, u.message.message_id)
+    assert.equal(react.fallback.params.reply_markup, undefined, 'a fallback receipt is not linked, so it has no buttons')
   })
 
   test('a follow-up message joins the hold and restarts the timer once; both texts arrive together', async () => {
@@ -756,7 +765,10 @@ describe('messages into threads', () => {
       assert.equal(m.text, '[per Telegram, unterwegs – bitte kurz antworten]\nnimm lieber B', 'the tag is removed')
       assert.equal(m.messageId, m.commandId)
     }
-    assert.ok(h.outbox.of('sendMessage').filter(i => /^→ /.test(i.params.text)).length === 3, 'a tag gets the silent "→ #K7"')
+    const reactions = h.outbox.of('setMessageReaction').map(i => i.params.reaction[0].emoji)
+    assert.deepEqual(reactions, ['👨‍💻', '👀', '👨‍💻'], 'a tag gets a reaction: the agent reads it now, or it waits in the queue')
+    assert.equal(h.outbox.of('sendMessage').filter(i => /^→ /.test(i.params.text)).length, 0, 'no "→ #K7" message any more')
+    assert.match(h.outbox.last('setMessageReaction').fallback.params.text, /^→ /, 'unless the reaction is refused')
   })
 
   test('a steer that T3 refuses (Stop reached the run) is queued under its own commandId', async () => {
@@ -771,26 +783,27 @@ describe('messages into threads', () => {
     assert.equal(second.dispatchMode.type, 'queue_after_active')
   })
 
-  test('a queued message can be taken back for 2 min (queued-run.cancel), not later', async () => {
+  test('a queued message gets 👀 and can be taken back for 2 min (queued-run.cancel), not later', async () => {
     const h = setup()
     h.thread('t-m3', { provider: 'gemini' }, { status: 'running', can_steer: false })
     h.t3.projections.set('t-m3', running('t-m3', ACP_CAPS))
     // A question answered at the PC first, so ids of requests and pending rows collide (both 1, 2, …): the receipt
-    // tap must still find its pending row. Then a plain message with nothing open goes to the picker.
+    // tap must still find its pending row. Then a plain message goes to the thread whose card is newest.
     const answered = h.question('t-m3', [{ id: 'f', question: '?', options: [] }])
     h.store.transitionRequest(answered.id, 'open', 'done', { resolved_by: 'pc' })
     h.openRequest('t-m3', { source: 'soft', kind: 'soft' })
     const { out } = await h.send(h.say('noch eine Idee'))
-    const pickerMid = h.store.getPendingInput(out.pendingInputId).picker_mid
-    const idx = h.outbox.last('sendMessage').params.reply_markup.inline_keyboard.flat().findIndex(b => /t-m3/.test(b.text))
-    const pick = await h.send(h.tap(pickerMid, CB.picker, out.pendingInputId, `c${idx}`))
-    assert.equal(pick.out.mode, 'queue')
+    assert.equal(out.action, 'hold', 'the thread that spoke last is the conversation partner')
+    const receiptMid = h.store.getPendingInput(out.pendingInputId).receipt_mid
+    await h.advance(HOLD_MS)
     const msg = h.t3.of('message.dispatch')[0]
-    const delivered = h.outbox.last('editMessageText')
-    const recall = delivered.params.reply_markup.inline_keyboard.flat().find(b => decodeCallback(b.callback_data).choice === 'recall')
-    assert.ok(recall, 'a queued delivery offers ↩ Zurückholen')
+    assert.equal(msg.dispatchMode.type, 'queue_after_active')
+    // The receipt goes away and the message gets 👀 (it waits in the queue).
+    assert.ok(h.outbox.of('deleteMessage').some(d => d.params.message_id === receiptMid))
+    assert.deepEqual(h.outbox.last('setMessageReaction').params.reaction, [{ type: 'emoji', emoji: '👀' }])
+    // A receipt from before (still in the chat) can take the message back.
     h.t3.projections.set('t-m3', running('t-m3', ACP_CAPS, { extraRuns: [{ id: 'run-2', status: 'queued', userMessageId: msg.messageId }] }))
-    const res = await h.send(h.tap(pickerMid, CB.receipt, out.pendingInputId, 'recall'))
+    const res = await h.send(h.tap(receiptMid, CB.receipt, out.pendingInputId, 'recall'))
     assert.equal(res.out.action, 'recalled')
     const [cancel] = h.t3.of('queued-run.cancel')
     assert.deepEqual([cancel.threadId, cancel.runId], ['t-m3', 'run-2'])
@@ -800,9 +813,8 @@ describe('messages into threads', () => {
     h2.t3.projections.set('t-m3', running('t-m3', ACP_CAPS))
     h2.openRequest('t-m3', { source: 'soft', kind: 'soft' })
     const o2 = (await h2.send(h2.say('idee'))).out
-    const mid2 = h2.store.getPendingInput(o2.pendingInputId).picker_mid
-    const i2 = h2.outbox.last('sendMessage').params.reply_markup.inline_keyboard.flat().findIndex(b => /t-m3/.test(b.text))
-    await h2.send(h2.tap(mid2, CB.picker, o2.pendingInputId, `c${i2}`))
+    const mid2 = h2.store.getPendingInput(o2.pendingInputId).receipt_mid
+    await h2.advance(HOLD_MS)
     await h2.advance(UNDO_WINDOW_MS + 1)
     const late = await h2.send(h2.tap(mid2, CB.receipt, o2.pendingInputId, 'recall'))
     assert.equal(late.out.action, 'too_late')
@@ -1038,6 +1050,30 @@ describe('commands', () => {
     const reply = await h.send(h.say('weiter so', { replyTo: prompt.mid }))
     assert.equal(reply.r.level, '3')
     assert.equal(h.t3.of('message.dispatch')[0].threadId, 't-p2')
+  })
+
+  test('[⇄ Wechseln] on the pinned line lists threads; a pick makes it the one written to, and the list goes', async () => {
+    const h = setup()
+    const k7 = h.thread('t-k7', { title_cache: 'Login-Refactor' })
+    h.thread('t-q4', { title_cache: 'Migration v3', provider: 'codex' })
+    h.thread('t-gone', { title_cache: 'Alt' }, { archived: true })
+    h.store.recordSent({ chat_id: OWNER, message_id: 880, kind: 'pin', loud: false })
+    const list = await h.send(h.tap(880, CB.overview, 'ov', 'switch'))
+    assert.equal(list.out.action, 'switch_list')
+    const msg = h.outbox.last('sendMessage')
+    assert.match(msg.params.text, /An wen willst du schreiben\?/)
+    const labels = msg.params.reply_markup.inline_keyboard.flat().map(b => b.text)
+    assert.ok(labels.some(l => /Login-Refactor/.test(l)) && labels.some(l => /Migration v3/.test(l)))
+    assert.ok(!labels.some(l => /Alt/.test(l)), 'archived threads are not offered')
+    const pick = await h.send(h.tap(msg.mid, CB.overview, 'ov', `w${k7.handle}`))
+    assert.equal(pick.out.action, 'switched')
+    assert.equal(h.store.getFocus(OWNER), 't-k7')
+    assert.ok(h.outbox.of('deleteMessage').some(d => d.params.message_id === msg.mid), 'the list goes away')
+    // The next plain message goes there (after the 5 s).
+    h.t3.projections.set('t-k7', idle('t-k7'))
+    const next = await h.send(h.say('dann mach weiter'))
+    assert.equal(next.out.action, 'hold')
+    assert.equal(h.store.getPendingInput(next.out.pendingInputId).target_thread, 't-k7')
   })
 
   test('/status answers from local data', async () => {

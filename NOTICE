@@ -18,6 +18,10 @@ folders added later are covered too.
      void/features/token-optimizer/   Token Optimizer by Alex Greenshpun, modified,
                                       PolyForm Noncommercial License 1.0.0, and the libraries inside it
                                       under their own licences
+     void/features/telegram/vendor/resvg/
+                                      resvg-js (@resvg/resvg-wasm 2.6.2) by yisibl and contributors,
+                                      unmodified, Mozilla Public License 2.0; source code at
+                                      https://github.com/yisibl/resvg-js
 
 3. T3 Code
    This repository holds no copy of T3 Code. Void Code is applied to T3 Code's source when it is built, and

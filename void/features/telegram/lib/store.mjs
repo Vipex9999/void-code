@@ -44,7 +44,7 @@ export const RETENTION = Object.freeze({
 })
 
 /** Kinds of bot messages remembered in sent_msg. Plan 5.2/6.9 plus 'picker' (the "which thread?" message). */
-export const SENT_KINDS = Object.freeze(['card', 'info', 'receipt', 'echo', 'force_reply', 'overview', 'picker'])
+export const SENT_KINDS = Object.freeze(['card', 'info', 'receipt', 'echo', 'force_reply', 'overview', 'picker', 'live', 'pin'])
 
 /**
  * Request states (plan 5.11). requests.mjs owns the transitions; the store only needs to know which ones count
@@ -93,6 +93,7 @@ const COLUMNS = {
     provider: 'text', title_cache: 'text', topic_id: 'int', topic_state: 'text', topic_recreated_at: 'int',
     follow: 'bool', detail: 'text', busy_mode: 'text', tg_hint: 'bool', muted_until: 'int', last_loud_out_at: 'int',
     last_in_at: 'int', involved_run_id: 'text', mcp_sent_hour_count: 'int', created_at: 'int', updated_at: 'int',
+    last_in_mid: 'int',
   },
   sent_msg: {
     chat_id: 'int', message_id: 'int', thread_id: 'text', request_id: 'int', kind: 'text', topic_id: 'int',
@@ -360,6 +361,8 @@ export const MIGRATIONS = Object.freeze([
       updated_at INTEGER NOT NULL
     );
   `),
+  // v2: the Telegram message that went to the thread last, so the agent's answer can quote it.
+  db => db.exec('ALTER TABLE thread_link ADD COLUMN last_in_mid INTEGER'),
 ])
 
 // ---- value conversion ----
@@ -993,6 +996,21 @@ function createStore(db, { clock, randomInt }) {
   }
 
   /**
+   * The newest bot messages of some kinds since a time, newest first (the conversation partner looks at cards).
+   * @param {number} chatId
+   * @param {{ kinds?: string[], since?: number, limit?: number }} [opts]
+   */
+  function recentSent(chatId, { kinds, since = 0, limit = 10 } = {}) {
+    const parts = ['chat_id = ?', 'created_at >= ?']
+    const args = [chatId, since]
+    if (kinds?.length) {
+      parts.push(`kind IN (${marks(kinds.length)})`)
+      args.push(...kinds)
+    }
+    return all('sent_msg', `SELECT * FROM sent_msg WHERE ${parts.join(' AND ')} ORDER BY created_at DESC, message_id DESC LIMIT ?`, ...args, Math.max(1, Math.min(100, limit)))
+  }
+
+  /**
    * The newest card in the chat whose request is still open (stage 2 exception: a ForceReply answer to an older
    * card while a newer card is open gets the 5 s hold).
    */
@@ -1503,16 +1521,21 @@ function createStore(db, { clock, randomInt }) {
     return Number(run('DELETE FROM kv WHERE key = ?', key).changes) > 0
   }
 
-  // Focus (plan 5.9): only sorts the picker, decays after 15 min. Kept in kv because it is one value per chat.
-  const FOCUS_TTL_MS = 15 * 60_000
+  // Focus: the thread the user wrote to last. Together with the newest card it makes the conversation partner (who
+  // a message goes to when the user just writes), for 30 min. Kept in kv because it is one value per chat.
+  const FOCUS_TTL_MS = 30 * 60_000
   function setFocus(chatId, threadId) {
     return kvSet(`focus:${chatId}`, { thread_id: threadId, set_at: now() })
   }
-  /** @returns {string|null} the focused thread, or null after 15 min */
-  function getFocus(chatId) {
+  /** @returns {{ thread_id: string, set_at: number }|null} the focus with its time, or null after 30 min */
+  function focusHint(chatId) {
     const value = kvGet(`focus:${chatId}`)
     if (!value?.thread_id || now() - Number(value.set_at) >= FOCUS_TTL_MS) return null
-    return value.thread_id
+    return { thread_id: String(value.thread_id), set_at: Number(value.set_at) }
+  }
+  /** @returns {string|null} the focused thread, or null after 30 min */
+  function getFocus(chatId) {
+    return focusHint(chatId)?.thread_id ?? null
   }
 
   // ---- retention ----
@@ -1666,6 +1689,8 @@ function createStore(db, { clock, randomInt }) {
     kvDelete,
     setFocus,
     getFocus,
+    focusHint,
+    recentSent,
   }
 }
 

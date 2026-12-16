@@ -30,8 +30,12 @@ export const HARD_QUESTION_MAX_AGE_MS = 24 * 3_600_000
 export const SOFT_QUESTION_WINDOW_MS = 30 * 60_000
 /** After this a soft question only influences picker order (5.6). */
 export const SOFT_QUESTION_MAX_AGE_MS = 24 * 3_600_000
-/** Focus decays after 15 min (5.9). */
-export const FOCUS_TTL_MS = 15 * 60_000
+/** The thread the user wrote to last stays the focus this long (it makes the conversation partner, see below). */
+export const FOCUS_TTL_MS = 30 * 60_000
+/** The conversation partner: the thread that spoke last (newest card) or that the user wrote to last, this long. */
+export const PARTNER_TTL_MS = FOCUS_TTL_MS
+/** Two threads that spoke within this time of each other make the partner unclear: then the picker asks. */
+export const PARTNER_CLASH_MS = 2 * 60_000
 /** Same text twice within 5 s is a double send (5.1 rule 5). */
 export const DUPLICATE_WINDOW_MS = 5_000
 /** Parked content is kept 24 h (5.5). */
@@ -180,6 +184,8 @@ export const HANDLE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
  * @property {{thread_id:string, set_at:number}|null} [focus]  focus_hint
  * @property {{message_id?:number, thread_id?:string|null, request_id?:string|null, at:number}|null} [lastLoud]
  *   newest loud bot message in the chat (receipts and echoes are silent and never count)
+ * @property {{message_id:number, thread_id:string|null, at:number}[]} [recentCards]
+ *   the newest cards (requests and results, loud or silent) of the last 30 min, for the conversation partner
  */
 
 // ─── Result shape ────────────────────────────────────────────────────────────────────────────
@@ -862,8 +868,9 @@ const BADGES = { question: '❓', soft: '❓', approval: '🔐', plan: '📋', s
  * Builds the picker (level 10): focus first, then threads with open requests (newest request
  * first), then the rest by last activity. Deleted and archived threads never appear.
  */
-function picker(v, level, reason, content, { exclude = [], projectId = null, preselect, pendingInputId, collective = false } = {}) {
+function picker(v, level, reason, content, { exclude = [], only = null, projectId = null, preselect, pendingInputId, collective = false } = {}) {
   const excluded = new Set(exclude)
+  const allowed = only ? new Set(only) : null
   const focus = v.focusThread()
   const openByThread = new Map()
   for (const r of [...v.open].sort((a, b) => b.created_at - a.created_at)) {
@@ -871,7 +878,7 @@ function picker(v, level, reason, content, { exclude = [], projectId = null, pre
   }
   const activity = t => Math.max(t.last_activity_at ?? 0, t.last_in_at ?? 0, t.last_loud_out_at ?? 0)
   const list = [...v.threads.values()]
-    .filter(t => !t.deleted && !t.archived && !excluded.has(t.thread_id) && (projectId == null || t.project_id === projectId))
+    .filter(t => !t.deleted && !t.archived && !excluded.has(t.thread_id) && (!allowed || allowed.has(t.thread_id)) && (projectId == null || t.project_id === projectId))
     .map(t => {
       const req = openByThread.get(t.thread_id) ?? null
       const group = t.thread_id === focus ? 0 : req ? 1 : 2
@@ -1180,9 +1187,11 @@ function routeMessage(v, msg, edited) {
   // Level 6 first in practice: a command never goes to an agent, also not as a reply or
   // into a ForceReply capture (a command cancels the capture, 5.2 level 2).
   const command = authored != null ? parseCommand(authored) : null
+  // Level 4: in the tab view (forum topics) a message in a thread's tab belongs to that thread.
+  const topic = topicThread(v, msg)
   if (command) {
     const ctx = reply ? replyThread(v, reply) : null
-    let threadId = ctx ?? undefined
+    let threadId = ctx ?? topic ?? undefined
     if (!threadId && command.args) {
       const p = parsePrefix(command.args) ?? parsePrefix('#' + command.args)
       if (p?.type === 'handle' && v.byHandle.has(p.handle)) threadId = v.byHandle.get(p.handle).thread_id
@@ -1202,6 +1211,9 @@ function routeMessage(v, msg, edited) {
   const pre = prefix ? routePrefix(v, prefix, content) : null
   if (pre && (pre.known || !capture)) return pre.result
   if (capture && !reply) return routeCapture(v, capture, content)
+
+  // Level 4: the tab says which thread is meant, so the message goes there at once, like a reply to its card.
+  if (topic) return inThread(v, topic, content, { via: '4' })
 
   const hold = latest(v.active.filter(p => p.kind === 'hold' && p.hold_mode !== 'decision'), p => p.commit_at ?? 0)
   const park = latest(v.active.filter(p => p.kind === 'parked'), p => p.updated_at ?? p.created_at ?? 0)
@@ -1229,6 +1241,27 @@ function routeMessage(v, msg, edited) {
   // Follow-up messages join the bundle that is already waiting (5.5).
   if (hold) return result('pre', { kind: 'hold', pendingInputId: hold.id, restartTimer: !hold.restarted }, { content })
   if (parkFresh) return picker(v, '10', 'join', content, { pendingInputId: park.id })
+
+  // The conversation partner: whoever spoke last, or whom the user wrote to last, gets the message, as in an
+  // ordinary chat. When two threads spoke within two minutes of each other the picker asks, offering just those.
+  const partner = partnerOf(v)
+  if (partner?.clash.length) {
+    return picker(v, '10', 'clash', content, { only: [partner.threadId, ...partner.clash], preselect: partner.threadId })
+  }
+  if (partner) {
+    if (v.s.alwaysAsk) return picker(v, '10', 'always_ask', content, { preselect: partner.threadId })
+    const r = inThread(v, partner.threadId, content, { via: '7' })
+    if (r.target.kind === 'request' || r.target.kind === 'thread') {
+      r.holdMs = HOLD_MS
+      // The receipt names the reason when it says more than "you were talking to it": the only open question.
+      const cands = levelSevenCandidates(v)
+      const only = r.target.kind === 'request' && cands.length > 0 && cands.every(c => c.thread_id === partner.threadId)
+      const reason = r.receipt?.reason === 'oldest_question' ? 'oldest_question'
+        : only ? (cands.every(c => requestClass(c) === 'soft') ? 'only_soft_question' : 'only_open_question') : 'partner'
+      r.receipt = { style: 'hold', reason, threadId: partner.threadId, requestId: r.target.requestId ?? null }
+    }
+    return r
+  }
 
   // Level 7: exactly one open candidate that takes text.
   const candidates = levelSevenCandidates(v)
@@ -1273,6 +1306,37 @@ function isDuplicate(v, msg, content) {
     foldText(r.text) === folded)
 }
 
+/**
+ * The conversation partner (who the next message is for when the user just writes): the thread of the newest card
+ * in the chat (a request or a result, loud or silent), or the thread the user wrote to last, whichever is newer,
+ * within 30 min. Another thread whose card came within 2 min before the newest one, while the user has not written
+ * to anyone since, makes it unclear: `clash` lists those threads. Archived and deleted threads never count.
+ * @param {RouterSnapshot} snapshot
+ * @returns {{ threadId: string, since: number, via: 'card'|'focus', clash: string[] }|null}
+ */
+export function conversationPartner(snapshot) {
+  return partnerOf(view(snapshot))
+}
+
+function partnerOf(v) {
+  const usable = id => {
+    const t = id ? v.threads.get(id) : null
+    return threadUsable(t) && !t.archived
+  }
+  const f = v.s.focus
+  const focus = f?.thread_id && Number.isFinite(f.set_at) && v.now - f.set_at <= PARTNER_TTL_MS && usable(f.thread_id) ? f : null
+  const cards = (v.s.recentCards ?? [])
+    .filter(c => usable(c?.thread_id) && Number.isFinite(c.at) && v.now - c.at <= PARTNER_TTL_MS)
+    .sort((a, b) => b.at - a.at || (b.message_id ?? 0) - (a.message_id ?? 0))
+  const card = cards[0] ?? null
+  if (focus && (!card || focus.set_at >= card.at)) return { threadId: focus.thread_id, since: focus.set_at, via: 'focus', clash: [] }
+  if (!card) return null
+  const clash = [...new Set(cards
+    .filter(c => c.thread_id !== card.thread_id && card.at - c.at <= PARTNER_CLASH_MS && (!focus || c.at > focus.set_at))
+    .map(c => c.thread_id))]
+  return { threadId: card.thread_id, since: card.at, via: 'card', clash }
+}
+
 /** Level 7 candidates: open hard questions ≤ 24 h, and soft questions ≤ 30 min that are the newest loud bot message. */
 function levelSevenCandidates(v) {
   const last = v.s.lastLoud
@@ -1290,6 +1354,14 @@ function levelSevenCandidates(v) {
 }
 
 /** The thread a reply points to, for command context (no request semantics). */
+/** The thread whose tab (forum topic) a message was written in, or null (no tab, General, an unknown tab). */
+export function topicThread(v, msg) {
+  const id = msg?.message_thread_id
+  if (!Number.isSafeInteger(id) || msg.is_topic_message === false) return null
+  for (const t of v.threads.values()) if (t.topic_id === id && threadUsable(t)) return t.thread_id
+  return null
+}
+
 function replyThread(v, reply) {
   const sent = v.sent(reply.message_id)
   if (sent?.thread_id) return sent.thread_id
