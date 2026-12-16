@@ -84,7 +84,8 @@ switch it on right there.
 Windows 10 or 11, x64.
 
 1. Download `Void-Code-<version>-x64.exe` from the [latest release](../../releases/latest).
-2. Run it. The installer is not signed, so SmartScreen asks once: *More info → Run anyway*. The checksums are in
+2. Run it. The installer is not signed yet, so Windows shows *Windows protected your PC* once. Click
+   *More info → Run anyway* (on German Windows: *Weitere Informationen → Trotzdem ausführen*). The checksums are in
    `SHA256SUMS` next to it.
 3. If T3 Code is installed, Void Code replaces it and keeps using its data (`~/.t3`): projects, threads, settings and
    phone links stay, and the T3 Code phone app keeps working.
@@ -113,6 +114,9 @@ Void Code is not signed yet. Every installer is built in public by the
 the SHA-256 checksums of its files. The workflow signs the installer as soon as Void Code has a certificate, under
 its [code signing policy](docs/CODE_SIGNING.md). Security problems are reported privately, see
 [SECURITY.md](SECURITY.md).
+
+If Windows blocks the installer and offers no *Run anyway*, Smart App Control is switched on. It stops unsigned
+programs that Microsoft does not know yet, so Void Code cannot be installed on that PC until it is signed.
 </details>
 
 <details>
