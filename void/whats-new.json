@@ -1,28 +1,33 @@
 {
-  "next": [
-    {
-      "extension": "telegram",
-      "title": {
-        "en": "Telegram: voice messages both ways",
-        "de": "Telegram: Sprachnachrichten in beide Richtungen"
-      },
-      "text": {
-        "en": "Talk to a thread instead of typing: a voice message from the phone becomes text with Void Code's own speech recognition on your PC, the thread gets it as your message, and you see what was understood as a quiet reply. When you spoke, the finished answer also comes back as a voice message after its text, read by a Windows voice or a voice model of Void Code. A spoken \"yes\" still never approves anything. Turn it on or off in the Telegram settings.",
-        "de": "Sprich mit einem Thread, statt zu tippen: Eine Sprachnachricht vom Handy wird mit der Spracherkennung von Void Code auf deinem PC zu Text, der Thread bekommt sie als deine Nachricht, und was verstanden wurde, siehst du als stille Antwort. Hast du gesprochen, kommt die fertige Antwort nach ihrem Text auch als Sprachnachricht zurück, gesprochen von einer Windows-Stimme oder einem Stimmmodell von Void Code. Ein gesprochenes „Ja“ genehmigt weiterhin nie etwas. An- und abschalten lässt sich das in den Telegram-Einstellungen."
-      }
-    },
-    {
-      "title": {
-        "en": "The task list stays above the message box",
-        "de": "Die Aufgabenliste bleibt über dem Eingabefeld"
-      },
-      "text": {
-        "en": "When the agent plans a job in steps, the list now sits right above the message box instead of scrolling away while tools run. It starts open with every step and a thin gold progress line; one click folds it to a single line with the current step, and Void Code remembers that. When everything is done it shrinks to a quiet line you can hide.",
-        "de": "Plant der Agent eine Aufgabe in Schritten, steht die Liste jetzt direkt über dem Eingabefeld, statt beim Laufen der Werkzeuge nach oben wegzurutschen. Sie ist zuerst aufgeklappt, mit allen Schritten und einer dünnen goldenen Fortschrittslinie; ein Klick klappt sie auf eine Zeile mit dem aktuellen Schritt zu, und Void Code merkt sich das. Sind alle Schritte erledigt, schrumpft sie zu einer ruhigen Zeile, die du ausblenden kannst."
-      }
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.16-void.5",
+      "upstream": "v0.1.16",
+      "items": [
+        {
+          "extension": "telegram",
+          "title": {
+            "en": "Telegram: voice messages both ways",
+            "de": "Telegram: Sprachnachrichten in beide Richtungen"
+          },
+          "text": {
+            "en": "Talk to a thread instead of typing: a voice message from the phone becomes text with Void Code's own speech recognition on your PC, the thread gets it as your message, and you see what was understood as a quiet reply. When you spoke, the finished answer also comes back as a voice message after its text, read by a Windows voice or a voice model of Void Code. A spoken \"yes\" still never approves anything. Turn it on or off in the Telegram settings.",
+            "de": "Sprich mit einem Thread, statt zu tippen: Eine Sprachnachricht vom Handy wird mit der Spracherkennung von Void Code auf deinem PC zu Text, der Thread bekommt sie als deine Nachricht, und was verstanden wurde, siehst du als stille Antwort. Hast du gesprochen, kommt die fertige Antwort nach ihrem Text auch als Sprachnachricht zurück, gesprochen von einer Windows-Stimme oder einem Stimmmodell von Void Code. Ein gesprochenes „Ja“ genehmigt weiterhin nie etwas. An- und abschalten lässt sich das in den Telegram-Einstellungen."
+          }
+        },
+        {
+          "title": {
+            "en": "The task list stays above the message box",
+            "de": "Die Aufgabenliste bleibt über dem Eingabefeld"
+          },
+          "text": {
+            "en": "When the agent plans a job in steps, the list now sits right above the message box instead of scrolling away while tools run. It starts open with every step and a thin gold progress line; one click folds it to a single line with the current step, and Void Code remembers that. When everything is done it shrinks to a quiet line you can hide.",
+            "de": "Plant der Agent eine Aufgabe in Schritten, steht die Liste jetzt direkt über dem Eingabefeld, statt beim Laufen der Werkzeuge nach oben wegzurutschen. Sie ist zuerst aufgeklappt, mit allen Schritten und einer dünnen goldenen Fortschrittslinie; ein Klick klappt sie auf eine Zeile mit dem aktuellen Schritt zu, und Void Code merkt sich das. Sind alle Schritte erledigt, schrumpft sie zu einer ruhigen Zeile, die du ausblenden kannst."
+          }
+        }
+      ]
+    },
     {
       "version": "0.1.16-void.4",
       "upstream": "v0.1.16",
@@ -430,6 +435,6 @@
       ]
     }
   ],
-  "current": "0.1.16-void.4",
+  "current": "0.1.16-void.5",
   "upstream": "v0.1.16"
 }
