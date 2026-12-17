@@ -110,7 +110,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
    * A service on an ephemeral port with its own data folder. `paired` runs the real setup (token, pairing link,
    * /start, confirm); `on` switches the extension on afterwards.
    */
-  async function harness(t, { paired = false, on = false, env = null, secrets = memorySecrets(), dataDir = null, home = null, fakeT3 = null, threads = null, keep = false, switchedOn = false, voice = null } = {}) {
+  async function harness(t, { paired = false, on = false, env = null, secrets = memorySecrets(), dataDir = null, home = null, fakeT3 = null, threads = null, keep = false, switchedOn = false, voice = null, pinTiming = null } = {}) {
     bot.reset()
     home ??= fs.mkdtempSync(path.join(os.tmpdir(), 'void-tg-svc-'))
     const fake = fakeT3 ?? (await createFakeT3({ home }))
@@ -131,7 +131,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
       logSink: (level, line) => lines.push(`${level} ${line}`),
       createT3: opts => createT3Client({ ...opts, execPath: process.execPath, binPath: FAKE_CLI, timing: T3_TIMING }),
       timing: { backAgainDelayMs: 100 },
-      libTiming: { poller: { longPollS: 1, backoffMs: [50, 100, 200] }, outbox: { minGapMs: 0, backoffMs: [50, 100, 200] }, notifier: { tickMs: 100 } },
+      libTiming: { poller: { longPollS: 1, backoffMs: [50, 100, 200] }, outbox: { minGapMs: 0, backoffMs: [50, 100, 200] }, notifier: { tickMs: 100 }, ...(pinTiming ? { pinbar: pinTiming } : {}) },
       ...(voice ? { voice } : {}),
     })
     const role = await svc.listen(0)
@@ -503,6 +503,23 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     assert.ok(!bot.callsOf('sendMessage').some(c => /🎙/.test(c.params.text ?? '')), 'no echo of the transcript by default')
     const textCard = bot.calls.findIndex(c => ['sendMessage', 'sendPhoto'].includes(c.method) && /38 Tests/.test(c.params.text ?? c.params.caption ?? ''))
     assert.ok(textCard >= 0 && textCard < bot.calls.indexOf(sent), 'the text comes first, the voice after it')
+  })
+
+  test('a cleared chat gets its pinned line back by itself, and /start brings it back at once', async t => {
+    const h = await harness(t, { paired: true, pinTiming: { settleMs: 50, everyMs: 100, checkEveryMs: 100, sendStaleMs: 300 } })
+    await h.turnOn()
+    const first = await until(() => bot.callsOf('pinChatMessage').at(-1), { what: 'the pinned line' })
+    const firstId = first.params.message_id
+    // The user clears the chat: the line and its pin are gone, and Telegram tells the bot nothing.
+    bot.clearChat(OWNER)
+    const again = await until(() => bot.callsOf('pinChatMessage').find(c => c.params.message_id !== firstId), { what: 'the line pinned again', timeoutMs: 10_000 })
+    assert.equal(again.params.disable_notification, true)
+    assert.ok(bot.callsOf('getChat').length > 0, 'it asked Telegram what is pinned')
+    // /start: a fresh line at once; the old one goes.
+    bot.pushMessage({ chatId: OWNER, fromId: OWNER, text: '/start' })
+    const third = await until(() => bot.callsOf('pinChatMessage').find(c => ![firstId, again.params.message_id].includes(c.params.message_id)), { what: 'the line after /start' })
+    assert.ok(third)
+    await until(() => bot.callsOf('deleteMessage').some(c => c.params.message_id === again.params.message_id), { what: 'the old line removed' })
   })
 
   test('voice/status tells the panel what works on this PC; voice settings are checked', async t => {

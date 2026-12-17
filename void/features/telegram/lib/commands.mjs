@@ -260,6 +260,8 @@ export function createCommands(deps) {
       }
     }
     say1(ctx, 'c.startPaired', undefined, '✦')
+    // /start is what one sends when the chat looks empty: the pinned line comes back with it.
+    try { deps.onStart?.() } catch {}
     return { action: 'start' }
   }
 

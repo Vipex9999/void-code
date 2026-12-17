@@ -126,7 +126,7 @@ test('an answer quotes the message it answers', () => {
 
 // ---- the pinned line ---------------------------------------------------------------------------------------------
 
-function pinRig({ partner = null } = {}) {
+function pinRig({ partner = null, pinned = null } = {}) {
   let t0 = 1_780_000_000_000
   const timers = []
   const clock = {
@@ -142,7 +142,7 @@ function pinRig({ partner = null } = {}) {
   const outbox = { enqueue: item => (items.push(item), { id: items.length }) }
   const refs = { 't-k7': { provider: 'claudeAgent', project: 'Webshop', title: 'Login-Refactor', handle: 'K7' }, 't-q4': { provider: 'codex', project: 'Backend', title: 'Migration v3', handle: 'Q4' } }
   const state = { partner }
-  const bar = createPinBar({ store, outbox, clock, lang: () => 'de', partner: () => state.partner, refOf: id => refs[id] })
+  const bar = createPinBar({ store, outbox, clock, lang: () => 'de', partner: () => state.partner, refOf: id => refs[id], ...(pinned ? { pinnedId: pinned } : {}) })
   return { store, clock, items, bar, state }
 }
 
@@ -179,6 +179,49 @@ test('the pinned line is sent once, pinned without a sound, then only edited whe
   r.clock.run()
   assert.equal(r.items.at(-1).method, 'sendMessage')
   assert.equal(r.bar.onSent({ kind: 'card', chat_id: CHAT, payload_json: { method: 'sendMessage' } }, { messageIds: [1] }), false, 'other rows are not its business')
+})
+
+test('a cleared chat: the line is pinned again when Telegram reports nothing pinned; another pin is left alone', async () => {
+  let pinnedNow = 900
+  const asked = []
+  const r = pinRig({ partner: { threadId: 't-k7' }, pinned: async chatId => (asked.push(chatId), pinnedNow) })
+  r.bar.refresh()
+  r.bar.onSent({ kind: 'pin', chat_id: CHAT, payload_json: { method: 'sendMessage' } }, { messageIds: [900] })
+  assert.equal((await r.bar.check()).action, 'skip', 'just pinned: nothing to ask yet')
+  r.clock.advance(3 * 60_000)
+  assert.equal((await r.bar.check()).action, 'pinned')
+  assert.deepEqual(asked, [CHAT])
+  // The user pinned a message of their own: not ours to undo.
+  pinnedNow = 950
+  assert.equal((await r.bar.check()).action, 'other')
+  // The chat was cleared: nothing is pinned. The old line goes (if it is still there) and a new one is sent.
+  pinnedNow = null
+  const before = r.items.length
+  assert.equal((await r.bar.check()).action, 'repin')
+  assert.deepEqual(r.items.slice(before).map(i => i.method), ['deleteMessage', 'sendMessage'])
+  assert.equal(r.items.at(-2).params.message_id, 900)
+  // The delete failing (the message is gone) does not touch the new line's state.
+  assert.equal(r.bar.onFailed({ kind: 'pin', chat_id: CHAT, payload_json: { method: 'deleteMessage' } }), true)
+  r.bar.onSent({ kind: 'pin', chat_id: CHAT, payload_json: { method: 'sendMessage' } }, { messageIds: [990] })
+  assert.deepEqual([r.items.at(-1).method, r.items.at(-1).params.message_id], ['pinChatMessage', 990])
+  // Telegram not reachable: nothing changes.
+  r.clock.advance(3 * 60_000)
+  const quiet = pinRig({ partner: { threadId: 't-k7' }, pinned: async () => { throw new Error('offline') } })
+  quiet.bar.refresh()
+  quiet.bar.onSent({ kind: 'pin', chat_id: CHAT, payload_json: { method: 'sendMessage' } }, { messageIds: [5] })
+  quiet.clock.advance(3 * 60_000)
+  assert.equal((await quiet.bar.check()).action, 'unknown')
+  // Without the question (no pinnedId) there is no check at all.
+  assert.equal((await pinRig().bar.check()).action, 'skip')
+})
+
+test('/start brings the line back anew, also where Telegram still reports the old one', () => {
+  const r = pinRig({ partner: { threadId: 't-k7' } })
+  r.bar.refresh()
+  r.bar.onSent({ kind: 'pin', chat_id: CHAT, payload_json: { method: 'sendMessage' } }, { messageIds: [900] })
+  const before = r.items.length
+  assert.equal(r.bar.repin().action, 'send')
+  assert.deepEqual(r.items.slice(before).map(i => [i.method, i.params.message_id ?? null]), [['deleteMessage', 900], ['sendMessage', null]])
 })
 
 test('the pinned line waits for a lost first send only so long, and pokes coalesce', () => {

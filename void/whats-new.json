@@ -1,5 +1,17 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "telegram",
+      "title": {
+        "en": "Telegram: the pinned line comes back after clearing the chat",
+        "de": "Telegram: Die angeheftete Zeile kommt nach dem Leeren des Chats zurück"
+      },
+      "text": {
+        "en": "Clearing the chat with the bot used to remove the pinned \"who you are writing to\" line for good. Void Code now notices within a few minutes and pins it again; sending /start brings it back at once.",
+        "de": "Wer den Chat mit dem Bot geleert hat, verlor bisher die angeheftete Zeile, an wen man schreibt, für immer. Void Code merkt das jetzt nach wenigen Minuten und heftet sie wieder an; /start holt sie sofort zurück."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.6",

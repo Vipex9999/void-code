@@ -971,7 +971,16 @@ export class FakeBotApi extends EventEmitter {
   m_getChat(params) {
     const chat = this.chats.get(Number(params.chat_id))
     if (!chat) throw bad('chat not found')
-    return this._chatObj(chat)
+    // As Telegram: the most recent pinned message, unless it was deleted (clearing the chat removes it).
+    const pinned = chat.pinned != null ? chat.messages.get(Number(chat.pinned)) : null
+    return { ...this._chatObj(chat), ...(pinned && !pinned._deleted ? { pinned_message: this._public(pinned) } : {}) }
+  }
+
+  /** The user clears the chat for both sides: every message is gone, so is the pin. */
+  clearChat(chatId) {
+    const chat = this._chat(chatId)
+    for (const msg of chat.messages.values()) msg._deleted = true
+    chat.pinned = null
   }
 
   m_sendMessage(params) {

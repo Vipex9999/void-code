@@ -342,7 +342,7 @@ function makeLogger({ sink, tokens }) {
  * @param {string} [deps.pcName]
  * @param {string} [deps.storeFile]
  * @param {Partial<typeof DEFAULT_SERVICE_TIMING>} [deps.timing]
- * @param {{ poller?: object, outbox?: object, notifier?: object, watcher?: object, live?: object }} [deps.libTiming]
+ * @param {{ poller?: object, outbox?: object, notifier?: object, watcher?: object, live?: object, pinbar?: object }} [deps.libTiming]
  * @param {object} [deps.random]                   pairing's random source (tests)
  * @param {number} [deps.port]                     default servicePort('telegram')
  * @param {ReturnType<typeof createVoice>} [deps.voice]  voice messages (tests); default lib/voice.mjs on T3 and Windows
@@ -797,6 +797,7 @@ export function createTelegramService(deps) {
       cards: { fullAnswer: sendFullAnswer },
       timeZone,
       onFocus: () => engine.pinbar?.poke(),
+      onStart: () => engine.pinbar?.repin(),
       imageCards: () => notifierSettings().imageCards === true,
     })
     engine.commands = commands
@@ -810,6 +811,14 @@ export function createTelegramService(deps) {
       refOf: threadId => threadRef(store.getThreadLink(threadId), threadId),
       // In the tab view the tab says whom one writes to; the line would only repeat it.
       enabled: () => !!engine.outbox && !!owner() && notifierSettings().view !== 'topic',
+      // What is pinned in the chat now: a cleared chat drops the line without telling the bot.
+      pinnedId: async chatId => {
+        const api = engine.api
+        if (!api) return undefined
+        const chat = await api.call('getChat', { chat_id: chatId })
+        return Number.isSafeInteger(chat?.pinned_message?.message_id) ? chat.pinned_message.message_id : null
+      },
+      timing: libTiming.pinbar,
     })
     engine.topics = createTopics({
       store,
