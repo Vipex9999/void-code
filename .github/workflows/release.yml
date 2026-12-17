@@ -2,7 +2,7 @@ name: T3 Code sync and release
 run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily check for a new T3 Code release' || 'Manual run' }}
 
 # Once a day (started by clock.yml; the schedule is only the reserve): is there a new stable T3 Code release? If so, apply Void Code to it, build, test, publish.
-# Anything red stops before publishing, and an issue tells the owner. The installed app just stays where it is.
+# Anything red stops before publishing; in an automatic run an issue tells the owner. The installed app just stays where it is.
 on:
   schedule:
     - cron: "23 4 * * *"
@@ -512,7 +512,9 @@ jobs:
   report:
     name: Report a failure
     needs: [check, monitor, build, smoke, update, publish]
-    if: failure()
+    # Only the automatic runs (schedule, or clock.yml through the bot) open an issue. A manual run or re-run
+    # is watched by whoever started it, so a red one must not set off the automatic "issue → fix" thread.
+    if: failure() && (github.event_name == 'schedule' || github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
