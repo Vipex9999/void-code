@@ -120,9 +120,20 @@ edit(adapter,
   ['        ...launchAppendSystemPrompt,\n',
     '        "Task list: when TaskCreate/TaskUpdate (or TodoWrite) are available and a request needs more than a couple of steps (several edits, a fix plus its checks, research before a change), first write the steps with them and keep each status current while you work; the user follows them as a list above the composer. Skip it for a single answer or one small edit.",\n        ...launchAppendSystemPrompt,\n'])
 
-// The task list starts open, with every step; its button still folds it to the current step (wish of the user).
+// T3 Code 0.1.16 moved its "Agent tasks" into the thread details card, a block that is off by default, and the list the
+// user sees lives in two other places: one quiet row per update in the chat, which scrolls away while tools run, and
+// the bar below. So that this card (when someone turns it on) starts open as well, as before:
 edit('apps/web/src/components/chat/ThreadDetailsTasks.tsx',
   ['  const [expanded, setExpanded] = useState(false);', '  const [expanded, setExpanded] = useState(true);'])
+// The task bar: the newest list of the thread stays right above the composer, open with every step, foldable to one
+// line (void/web/…/void/VoidTaskDock.tsx). It joins T3 Code's banner stack, so the composer's own notices, the read-aloud
+// bar and a pending question keep their order and the bar's height is part of the space the chat reserves.
+// A draft has no server thread, so it gets no ref and no subscription.
+edit('apps/web/src/components/chat/ChatComposer.tsx',
+  ['import { ReadAloudBar } from "./ReadAloudBar";\n',
+    'import { ReadAloudBar } from "./ReadAloudBar";\nimport { VoidTaskDock } from "../void/VoidTaskDock";\n'],
+  ['          <ReadAloudBar />\n',
+    '          <VoidTaskDock threadRef={routeKind === "server" ? routeThreadRef : null} />\n          <ReadAloudBar />\n'])
 
 // Gold details in the default design (void/web/apps/web/src/void-theme.css): the tokens, and a thin gold line at the
 // active thread. Other designs set data-theme-id; there the line is transparent. Buttons keep T3 Code's blue.

@@ -12,7 +12,9 @@ import {
   isNewWizardRequest,
   maskToken,
   minutesLeft,
+  nearestVoiceSpeed,
   pairingPhase,
+  parseVoiceStatus,
   setupChecklist,
   strangerSummary,
   suggestBotNames,
@@ -20,6 +22,8 @@ import {
   telegramStatus,
   tokenProblem,
   validTime,
+  voiceOptions,
+  voiceOptionValue,
   wizardKind,
   type TelegramState,
 } from "./telegram.logic";
@@ -369,5 +373,107 @@ describe("setupChecklist", () => {
     expect(setupChecklist(state()).map((item) => item.state)).toEqual(["ok", "ok", "later", "ok"]);
     expect(setupChecklist(state({ botSetup: null, owner: null }))[0]?.state).toBe("working");
     expect(setupChecklist(state({ t3: { state: "no-access" } }))[1]?.state).toBe("failed");
+  });
+});
+
+describe("voice messages", () => {
+  const body = {
+    ok: true,
+    listen: { state: "ready", model: "handy-computer/parakeet-ultra-gguf" },
+    system: {
+      supported: true,
+      voices: [
+        { name: "Microsoft Katja", lang: "de-DE" },
+        { name: "Microsoft Stefan", lang: "de-DE" },
+        { name: "Microsoft Zira Desktop", lang: "en-US" },
+        { lang: "x" },
+      ],
+    },
+    t3: {
+      models: [
+        {
+          id: "kokoro",
+          name: "Kokoro",
+          voices: ["af_heart"],
+          voiceNames: { af_heart: "Heart" },
+          languages: ["en"],
+          installed: true,
+        },
+        {
+          id: "supertonic-3",
+          name: "Supertonic 3",
+          voices: ["F1"],
+          languages: ["de", "en"],
+          installed: false,
+        },
+        {
+          id: "qwen3-tts",
+          name: "Qwen3-TTS",
+          voices: ["Serena", "Ryan"],
+          languages: ["de", "en"],
+          installed: true,
+        },
+      ],
+    },
+  };
+  const none = { voiceName: "", voiceModel: "" };
+
+  it("reads the service's status defensively", () => {
+    const status = parseVoiceStatus(body);
+    expect(status?.listen).toBe("ready");
+    expect(status?.listenModel).toBe("handy-computer/parakeet-ultra-gguf");
+    expect(status?.systemVoices.map((voice) => voice.name)).toEqual([
+      "Microsoft Katja",
+      "Microsoft Stefan",
+      "Microsoft Zira Desktop",
+    ]);
+    expect(status?.models.map((model) => [model.id, model.installed])).toEqual([
+      ["kokoro", true],
+      ["supertonic-3", false],
+      ["qwen3-tts", true],
+    ]);
+    expect(parseVoiceStatus({ ok: false, error: "not_found" })).toBeNull();
+    expect(parseVoiceStatus(null)).toBeNull();
+    expect(parseVoiceStatus({ ok: true, listen: { state: "weird" } })?.listen).toBe("failed");
+    expect(parseVoiceStatus({ ok: true })?.models).toEqual([]);
+  });
+
+  it("offers the voices of the bot's language, the chosen one always", () => {
+    const status = parseVoiceStatus(body);
+    expect(voiceOptions(status, "system", "de", none).map((option) => option.label)).toEqual([
+      "Katja",
+      "Stefan",
+    ]);
+    expect(voiceOptions(status, "system", "en", none).map((option) => option.label)).toEqual([
+      "Zira Desktop",
+    ]);
+    // A voice chosen earlier stays visible, even in the other language.
+    expect(
+      voiceOptions(status, "system", "en", { voiceName: "Microsoft Katja", voiceModel: "" }).map(
+        (option) => option.label,
+      ),
+    ).toEqual(["Katja", "Zira Desktop"]);
+    // T3: installed models that speak the language, one entry per voice; Kokoro has no German.
+    expect(voiceOptions(status, "t3", "de", none).map((option) => option.label)).toEqual([
+      "Qwen3-TTS · Serena",
+      "Qwen3-TTS · Ryan",
+    ]);
+    expect(voiceOptions(status, "t3", "en", none).map((option) => option.label)).toEqual([
+      "Kokoro · Heart",
+      "Qwen3-TTS · Serena",
+      "Qwen3-TTS · Ryan",
+    ]);
+    const ryan = voiceOptions(status, "t3", "de", none)[1];
+    expect([ryan?.voiceModel, ryan?.voiceName]).toEqual(["qwen3-tts", "Ryan"]);
+    expect(voiceOptionValue("t3", "Ryan", "qwen3-tts")).toBe(ryan?.value);
+    expect(voiceOptionValue("system", "", "qwen3-tts")).toBe("");
+    expect(voiceOptions(null, "t3", "de", none)).toEqual([]);
+  });
+
+  it("speeds snap to the offered ones", () => {
+    expect(nearestVoiceSpeed(undefined)).toBe(1);
+    expect(nearestVoiceSpeed(0.75)).toBe(0.85);
+    expect(nearestVoiceSpeed(1.5)).toBe(1.2);
+    expect(nearestVoiceSpeed(1.05)).toBe(1);
   });
 });

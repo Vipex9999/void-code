@@ -855,7 +855,7 @@ describe('messages into threads', () => {
     assert.match(h.outbox.last('sendMessage').params.text, /Geheimnis – bitte in Void Code eingeben/)
   })
 
-  test('media: saved files arrive as paths; voice gets the honest "not understood yet" reply', async () => {
+  test('media: saved files arrive as paths; an untranscribed voice note says why', async () => {
     const h = setup()
     const k7 = h.thread('t-k7')
     h.t3.projections.set('t-k7', idle('t-k7'))
@@ -876,6 +876,42 @@ describe('messages into threads', () => {
     assert.deepEqual(saved, ['t-k7'])
     assert.match(h.t3.of('message.dispatch')[0].text, /\[Sprachnachricht: C:\/inbox\/voice\.bin, .* – nicht transkribiert\]/)
     assert.ok(h.outbox.texts().some(t => /Sprachnachricht gespeichert/.test(t)))
+    assert.equal(h.store.getThreadLink('t-k7').last_voice_at, NOW, 'the user spoke: the answer may come as a voice (7.2)')
+  })
+
+  test('a transcribed voice note reaches the thread as marked spoken text; a typed message clears "spoke last"', async () => {
+    const h = setup()
+    h.thread('t-k7')
+    h.t3.projections.set('t-k7', idle('t-k7'))
+    const responder = createResponder({
+      store: h.store, t3: h.t3, outbox: h.outbox, clock: h.clock, getSnapshot: h.snapshot,
+      media: { async save(content) { return content.media.map(m => ({ type: m.type, path: 'C:/inbox/K7/voice.oga', duration: m.duration })) } },
+    })
+    h.store.recordSent({ chat_id: OWNER, message_id: 800, kind: 'info', thread_id: 't-k7', loud: true })
+    const u = h.say('', { replyTo: 800 })
+    delete u.message.text
+    // What the service's listen() leaves on the message once T3 heard it.
+    u.message.voice = { file_id: 'v1', duration: 4, void_path: 'C:/inbox/voice/a.oga', void_handled: true }
+    u.message.void_transcript = 'Bitte auch die Doku anpassen'
+    await responder.handle(route(u, h.snapshot()), u)
+    const text = h.t3.of('message.dispatch')[0].text
+    assert.match(text, /\[Sprachnachricht, transkribiert\] „Bitte auch die Doku anpassen“\n\(Audio: C:\/inbox\/K7\/voice\.oga\)$/)
+    assert.equal(text.match(/Bitte auch die Doku anpassen/g).length, 1, 'the transcript once, not again as plain text')
+    assert.ok(!h.outbox.texts().some(t => /Sprachnachricht gespeichert/.test(t)), 'the user already saw what was understood')
+    assert.equal(h.store.getThreadLink('t-k7').last_voice_at, NOW)
+    h.clock.advance(MIN)
+    const typed = h.say('und die Tests', { replyTo: 800 })
+    await responder.handle(route(typed, h.snapshot()), typed)
+    assert.equal(h.store.getThreadLink('t-k7').last_voice_at, null, 'typed last: the answer comes as text only')
+  })
+
+  test('agent text for a transcribed voice note, German and English', () => {
+    const contents = [{ text: 'Mach weiter', transcript: 'Mach weiter', voice: true, media: [{ type: 'voice' }] }]
+    const files = [[{ type: 'voice', path: 'C:/inbox/K7/v.oga', duration: 3 }]]
+    assert.equal(composeAgentText({ lang: 'de', contents, files, hint: false }), '[Sprachnachricht, transkribiert] „Mach weiter“\n(Audio: C:/inbox/K7/v.oga)')
+    assert.equal(composeAgentText({ lang: 'en', contents, files, hint: false }), '[Voice message, transcribed] “Mach weiter”\n(audio: C:/inbox/K7/v.oga)')
+    // A caption that differs from the transcript stays.
+    assert.match(composeAgentText({ lang: 'de', contents: [{ ...contents[0], text: 'Notiz dazu' }], files, hint: false }), /„Mach weiter“\nNotiz dazu\n\(Audio/)
   })
 
   test('locked: inputs are ignored and "Gesperrt" is said at most once a minute', async () => {

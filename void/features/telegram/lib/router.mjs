@@ -198,8 +198,12 @@ export const HANDLE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
  * @property {'text'|'media'|'location'|'contact'|'sticker'|'unsupported'|'service'|'empty'} kind
  * @property {string} text                text or caption (prefix already stripped when routed by level 5)
  * @property {boolean} authored           false for forwarded content: never read as yes/no, option, command or prefix
- * @property {{type:string, file_id:string, file_unique_id?:string, file_name?:string, mime_type?:string, file_size?:number, duration?:number}[]} media
+ * @property {{type:string, file_id:string, file_unique_id?:string, file_name?:string, mime_type?:string, file_size?:number, duration?:number, local_path?:string}[]} media
  * @property {boolean} voice
+ * @property {string} [transcript]       a voice note as text (service hearVoice(), plan 7.1); also in `text` when there is no
+ *                                        caption, so it answers a question or revises a plan, but never as a yes/no
+ *                                        (plainAuthoredText takes only typed text)
+ * @property {boolean} [voiceHandled]     the user already saw the transcript or why there is none
  * @property {{from:string}|null} forwarded
  * @property {string|null} quote          the part of the replied message the user quoted
  * @property {string|null} mediaGroupId
@@ -706,12 +710,19 @@ export function extractContent(msg) {
     c.media.push({
       type: field, file_id: f.file_id, file_unique_id: f.file_unique_id,
       file_name: f.file_name, mime_type: f.mime_type, file_size: f.file_size, duration: f.duration,
+      // Already downloaded to transcribe it: delivery moves this file instead of loading it again.
+      ...(typeof f.void_path === 'string' && f.void_path ? { local_path: f.void_path } : {}),
     })
-    if (field === 'voice') c.voice = true
+    if (field === 'voice') {
+      c.voice = true
+      if (f.void_handled) c.voiceHandled = true
+    }
   }
   if (c.media.length) {
     c.kind = 'media'
-    c.text = text
+    const said = typeof msg.void_transcript === 'string' ? msg.void_transcript.trim() : ''
+    if (said) c.transcript = said
+    c.text = text || said
     return c
   }
   if (msg.location || msg.venue) {

@@ -49,10 +49,12 @@ import { createResponder, outboxSink, applySentLink, toRouterRequest, toRouterPe
 import { createPinBar } from './lib/pinbar.mjs'
 import { createImageRenderer } from './lib/imagecards.mjs'
 import { createTopics } from './lib/topics.mjs'
+import { createVoice } from './lib/voice.mjs'
+import { createSystemVoice } from './lib/systemvoice.mjs'
 import { createCommands, pairingReply, KV } from './lib/commands.mjs'
 import {
   decodeCallback, CB, offlineLine, onlineAgain, welcomeCard, takeoverAsk, strangerNotice, overviewCard, notice, escapeHtml,
-  fullAnswer,
+  fullAnswer, voiceEcho,
 } from './lib/render.mjs'
 import { t, resolveLang, commandMenu } from './lib/texts.mjs'
 
@@ -97,7 +99,9 @@ const KV_PAIR_ATTEMPTS = 'telegram:pairAttempts'
 const KV_BOT_SETUP = 'telegram:botSetup'
 /** Panel routes that talk to the Bot API; a test copy refuses them (pollingAllowed). */
 const BOT_ROUTES = new Set(['token', 'import-file', 'pairing/start', 'setup-bot', 'webhook/delete', 'test-message', 'retry', 'topics/cleanup'])
-const SETTINGS_KEYS = ['mode', 'detail', 'doneMode', 'quiet', 'keepAwake', 'lang', 'uiLang', 'alwaysAsk', 'timeZone', 'imageCards', 'liveCards', 'view']
+/** Why a voice note was not transcribed → what the user is told (texts m.voice*). */
+const VOICE_FAILURE_KEYS = { no_model: 'm.voiceNoModel', unsupported: 'm.voiceUnsupported', empty: 'm.voiceEmpty' }
+const SETTINGS_KEYS = ['mode', 'detail', 'doneMode', 'quiet', 'keepAwake', 'lang', 'uiLang', 'alwaysAsk', 'timeZone', 'imageCards', 'liveCards', 'view', 'voiceIn', 'voiceReplies', 'voiceEngine', 'voiceName', 'voiceModel', 'voiceSpeed']
 
 // Same Host rule as the extension host and Computer Use (void/extensions/host.mjs).
 const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
@@ -218,7 +222,21 @@ export function validateSettings(patch) {
       case 'alwaysAsk':
       case 'imageCards':
       case 'liveCards':
+      case 'voiceIn':
         if (typeof value !== 'boolean') return { error: 'bad_value', key }
+        break
+      case 'voiceReplies':
+        if (!['off', 'voice', 'always'].includes(value)) return { error: 'bad_value', key }
+        break
+      case 'voiceEngine':
+        if (value !== 'system' && value !== 't3') return { error: 'bad_value', key }
+        break
+      case 'voiceName':
+      case 'voiceModel':
+        if (typeof value !== 'string' || value.length > 160 || /[\u0000-\u001f\u007f]/.test(value)) return { error: 'bad_value', key }
+        break
+      case 'voiceSpeed':
+        if (typeof value !== 'number' || !(value >= 0.75 && value <= 1.5)) return { error: 'bad_value', key }
         break
       case 'view':
         if (value !== 'flat' && value !== 'topic') return { error: 'bad_value', key }
@@ -326,6 +344,7 @@ function makeLogger({ sink, tokens }) {
  * @param {{ poller?: object, outbox?: object, notifier?: object, watcher?: object, live?: object }} [deps.libTiming]
  * @param {object} [deps.random]                   pairing's random source (tests)
  * @param {number} [deps.port]                     default servicePort('telegram')
+ * @param {ReturnType<typeof createVoice>} [deps.voice]  voice messages (tests); default lib/voice.mjs on T3 and Windows
  */
 export function createTelegramService(deps) {
   const {
@@ -351,6 +370,7 @@ export function createTelegramService(deps) {
   const configFile = path.join(dataDir, 'config.json')
   const tokenFile = path.join(dataDir, 'token')
   const inboxDir = path.join(dataDir, 'inbox')
+  const voiceDir = path.join(dataDir, 'voice')
 
   let secret = null // { botToken, installSecret } once loaded; never leaves this closure
   let secretsError = null
@@ -397,6 +417,7 @@ export function createTelegramService(deps) {
     outboxPaused: null,
     backAgainTimer: null,
   }
+  let voiceEngine = deps.voice ?? null
   let reconciling = Promise.resolve()
   let setupTimer = null
   let cleanupTimer = null
@@ -698,6 +719,7 @@ export function createTelegramService(deps) {
       liveTiming: libTiming.live,
       // The live card's task list: Claude's tasks, Codex' plan (T3 keeps both as todo lists).
       plans: threadId => engine.t3.getThreadProjection(threadId, ['plans', 'runs']),
+      speak: o => void speakAnswer(o),
       // The notifier writes rows straight into the store; the outbox has to be told to look.
       enqueue: row => {
         const r = store.enqueue(row)
@@ -818,6 +840,22 @@ export function createTelegramService(deps) {
     async getThreadProjection() {
       throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
     },
+    async http() {
+      throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
+    },
+  }
+
+  /** Voice messages both ways (lib/voice.mjs): T3's speech recognition in, the Windows voices or T3's out. */
+  function voice() {
+    voiceEngine ??= createVoice({
+      t3: { http: (...a) => (engine.t3 ?? offlineT3).http(...a) },
+      systemVoice: createSystemVoice({ dir: voiceDir, platform, env, log: (level, m) => log[level]?.(m) }),
+      dir: voiceDir,
+      settings: () => notifierSettings(),
+      log: (level, m) => log[level]?.(m),
+      now,
+    })
+    return voiceEngine
   }
   /** What the responder and commands hold: always the T3 of this moment. */
   const t3Proxy = {
@@ -1020,6 +1058,8 @@ export function createTelegramService(deps) {
         return { state: 'dropped' }
       }
     }
+
+    if (update.message && msg?.voice?.file_id && !cb) await hearVoice(msg, chat.id)
 
     const result = route(update, snapshot())
     const out = await engine.responder.handle(result, update)
@@ -1229,6 +1269,84 @@ export function createTelegramService(deps) {
     return { ok: true }
   }
 
+  // ---- voice messages (plan 7.1, 7.2) ----
+
+  /**
+   * 7.1: a voice note becomes text before it is routed, so it answers a question, revises a plan or reaches a thread
+   * like typed text, but never as a yes/no or an option (the router takes those only from typed text). The user sees
+   * what was understood as a silent reply to the note, or why there is no text. The note is loaded once: delivery
+   * moves the file into the thread's folder (saveMedia). Updates wait meanwhile, so their order stays.
+   */
+  async function hearVoice(msg, chatId) {
+    const media = msg.voice
+    const s = notifierSettings()
+    const api = engine.api
+    if (!s.voiceIn || !api || !engine.outbox) return
+    if (Number(media.file_size) > DOWNLOAD_LIMIT_BYTES) return
+    const typing = () => {
+      api.call('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {})
+    }
+    typing()
+    const timer = setInterval(typing, 4_500)
+    timer.unref?.()
+    try {
+      let file = path.join(inboxDir, 'voice', mediaFileName({ ...media, type: 'voice' }, msg.message_id, now()))
+      try {
+        const r = await api.getFileAndDownload(media.file_id, { toFile: file })
+        file = r.path ?? file
+      } catch (error) {
+        // Delivery loads it again and reports as before.
+        log.warn(`voice: could not load the voice message: ${error?.message ?? error}`)
+        return
+      }
+      media.void_path = file
+      const heard = await voice().transcribe(file, { lang: s.lang })
+      media.void_handled = true
+      const answer = heard.ok
+        ? voiceEcho({ lang: lang(), text: heard.text })
+        : notice({ lang: lang(), key: VOICE_FAILURE_KEYS[heard.reason] ?? 'm.voiceFailed', icon: '🎙' })
+      if (heard.ok) msg.void_transcript = heard.text
+      const params = { text: answer.text, parse_mode: 'HTML', disable_notification: true, reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true } }
+      safe(() => engine.outbox.enqueue({ chatId, kind: 'echo', payload: { method: 'sendMessage', params } }))
+      event(heard.ok ? 'voice.heard' : 'voice.not_heard', heard.ok ? { seconds: Math.round(heard.seconds) } : { reason: heard.reason })
+    } catch (error) {
+      log.warn(`voice: ${error?.message ?? error}`)
+    } finally {
+      clearInterval(timer)
+    }
+  }
+
+  /**
+   * 7.2: an answer as a voice message, after its text card (kind info sends after done). The voice is made first (a
+   * second or two), then queued silently as a reply to the user's message; a failure costs only the voice.
+   */
+  async function speakAnswer({ threadId, runId, text, replyTo = null, notBefore = null, lang: l }) {
+    const o = owner()
+    if (!o || !engine.outbox) return
+    let made
+    try {
+      made = await voice().speak(text, { lang: l ?? lang() })
+    } catch (error) {
+      made = { ok: false, reason: error?.message ?? 'failed' }
+    }
+    if (!made.ok) {
+      event('voice.not_spoken', { thread: threadId, reason: made.reason })
+      return
+    }
+    const params = { disable_notification: true }
+    if (replyTo) params.reply_parameters = { message_id: replyTo, allow_sending_without_reply: true }
+    safe(() => engine.outbox.enqueue({
+      chatId: o.chat_id,
+      kind: 'info',
+      threadId,
+      dedupeKey: `voice:${threadId}:${runId}`,
+      notBefore: notBefore ? notBefore + SECOND : null,
+      payload: { method: 'sendVoice', params, file: { field: 'voice', path: made.file, filename: made.filename, contentType: made.mime } },
+      record: { kind: 'info' },
+    }))
+    event('voice.spoken', { thread: threadId, seconds: made.seconds == null ? null : Math.round(made.seconds) })
+  }
+
   // ---- media in (Phase 1: saved, the thread gets the path) ----
 
   async function saveMedia(content, { threadId }) {
@@ -1244,6 +1362,17 @@ export function createTelegramService(deps) {
       }
       try {
         const file = path.join(dir, mediaFileName(media, content.messageId, now()))
+        // A voice note hearVoice() already loaded moves into the thread's folder instead of loading again.
+        if (media.local_path && safe(() => fs.statSync(media.local_path).isFile(), false)) {
+          fs.mkdirSync(dir, { recursive: true })
+          try {
+            fs.renameSync(media.local_path, file)
+          } catch {
+            fs.copyFileSync(media.local_path, file)
+          }
+          out.push({ type: media.type, path: file, duration: media.duration })
+          continue
+        }
         const r = await api.getFileAndDownload(media.file_id, { toFile: file })
         out.push({ type: media.type, path: r.path ?? file, duration: media.duration })
       } catch (error) {
@@ -1279,6 +1408,7 @@ export function createTelegramService(deps) {
     const run = () => {
       safe(() => store?.cleanup())
       sweepInbox()
+      safe(() => voice().sweep())
     }
     run()
     cleanupTimer = setInterval(run, T.cleanupEveryMs)
@@ -1758,6 +1888,9 @@ export function createTelegramService(deps) {
       case 'setup-bot':
         if (!secret?.botToken) return [409, { ok: false, error: 'no_token' }]
         return [200, { ok: true, ...(await setupBot()) }]
+      case 'voice/status':
+        // What works on this PC for voice messages: T3's speech recognition, the Windows voices, T3's voice models.
+        return [200, { ok: true, ...(await voice().status()) }]
       case 'topics/cleanup': {
         // "Aufräumen" in the tab view: the tabs of archived and deleted threads go (with their messages).
         if (!engine.topics || !engine.api) return [409, { ok: false, error: 'not_polling' }]

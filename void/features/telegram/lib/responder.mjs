@@ -230,10 +230,14 @@ export function composeAgentText({ lang, contents, files = [], hint = true }) {
     const lines = []
     if (c.forwarded) lines.push(rt(lang, 'ag.forwarded', { from: String(c.forwarded.from ?? '?').slice(0, 64) }))
     if (c.quote) lines.push(rt(lang, 'ag.quote', { quote: String(c.quote).replace(/\s+/g, ' ').slice(0, 200) }))
-    if (c.text && c.text.trim()) lines.push(c.text)
+    // A transcribed voice note (7.1): what was said, marked as spoken, and the audio for reference.
+    const said = typeof c.transcript === 'string' ? c.transcript.trim() : ''
+    if (said) lines.push(t(lang, 'ag.voiceText', { text: said }))
+    if (c.text && c.text.trim() && c.text.trim() !== said) lines.push(c.text)
     for (const f of files[i] ?? []) {
       if (!f?.path) continue
       if (f.type === 'photo') lines.push(t(lang, 'ag.photo', { path: f.path }))
+      else if (f.type === 'voice' && said) lines.push(t(lang, 'ag.voiceAudio', { path: f.path }))
       else if (f.type === 'voice') lines.push(t(lang, 'ag.voice', { path: f.path, duration: formatDuration((Number(f.duration) || 0) * 1000, lang) }))
       else lines.push(t(lang, 'ag.file', { path: f.path }))
     }
@@ -741,7 +745,8 @@ export function createResponder(deps) {
     let voice = false
     for (const c of contents) {
       if (!c?.media?.length) { files.push([]); continue }
-      if (c.voice) voice = true
+      // A voice note that was transcribed (or whose failure was already told) needs no further note.
+      if (c.voice && !c.voiceHandled) voice = true
       if (!deps.media?.save) { files.push([]); continue }
       try {
         const saved = await deps.media.save(c, { threadId })
@@ -782,9 +787,11 @@ export function createResponder(deps) {
       r = await dispatch(t3commands.sendMessage({ commandId, threadId, text, mode }))
     }
     if (!r.ok) return { ok: false, result: r, notes }
-    // The newest Telegram message of the delivery: the agent's answer quotes it.
+    // The newest Telegram message of the delivery: the agent's answer quotes it. A spoken message marks the thread
+    // for a spoken answer (notifier, setting voiceReplies 'voice'); a typed one clears that.
     const lastMid = [...contents].reverse().map(c => c?.messageId).find(Number.isSafeInteger) ?? null
-    try { store.updateThreadLink(threadId, { last_in_at: now(), last_in_mid: lastMid }) } catch {}
+    const at = now()
+    try { store.updateThreadLink(threadId, { last_in_at: at, last_in_mid: lastMid, last_voice_at: contents.some(c => c?.voice) ? at : null }) } catch {}
     return { ok: true, mode, commandId, messageId: commandId, notes }
   }
 
@@ -1129,7 +1136,17 @@ export function createResponder(deps) {
   }
 
   /** Applies a 'request' target now. `contents` are the user's messages (empty for a tap). */
-  async function applyRequest(target, ctx, { base, contents = [], pendingRow = null } = {}) {
+  /** An answer from Telegram to a request; a spoken one marks the thread for a spoken answer, a typed one clears that. */
+  async function applyRequest(target, ctx, opts = {}) {
+    const result = await applyRequestNow(target, ctx, opts)
+    const contents = opts.contents ?? []
+    if (contents.length && target?.threadId && ['answered', 'step', 'plan_revised', 'plan_accepted', 'decided'].includes(result?.action)) {
+      try { store.updateThreadLink(target.threadId, { last_voice_at: contents.some(c => c?.voice) ? now() : null }) } catch {}
+    }
+    return result
+  }
+
+  async function applyRequestNow(target, ctx, { base, contents = [], pendingRow = null } = {}) {
     const req = getRequest(target.requestId)
     if (!req) {
       toast(ctx, rt(lang(), 'toast.stale'))

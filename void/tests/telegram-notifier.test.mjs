@@ -149,13 +149,13 @@ function questionProjection(id = 'q-1', questions = [{ id: 'q1', header: 'Tokens
 }
 
 /** Everything wired like the service will wire it. */
-function harness({ settings = {}, timing = {}, watcherTiming = {}, memory } = {}) {
+function harness({ settings = {}, timing = {}, watcherTiming = {}, memory, speak = null } = {}) {
   const clock = fakeClock()
   const store = openStore(':memory:', { clock })
   const t3 = fakeT3()
   const requests = createRequests({ store, clock })
   const watcher = createWatcher({ t3, clock, memory: memory ?? createMemory(), seed: id => requests.openKeys(id), timing: { detailsDelayMs: 0, ...watcherTiming } })
-  const notifier = createNotifier({ store, requests, watcher, clock, settings: typeof settings === 'function' ? () => ({ timeZone: 'UTC', ...settings() }) : { timeZone: 'UTC', ...settings }, timing })
+  const notifier = createNotifier({ store, requests, watcher, clock, settings: typeof settings === 'function' ? () => ({ timeZone: 'UTC', ...settings() }) : { timeZone: 'UTC', ...settings }, timing, speak })
   const events = []
   watcher.on(e => events.push(e))
   watcher.on(e => notifier.handleEvent(e))
@@ -1398,6 +1398,70 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     h.away()
     h.notifier.tick()
     assert.equal(h.outbox().filter(r => r.kind === 'nudge').length, 1, 'at most once')
+  })
+
+  describe('spoken answers (7.2)', () => {
+    const spokenRun = async ({ settings = {}, lastVoiceAt = T0, latestUserMessageAt = T0, detail } = {}) => {
+      await h.watcher.stop()
+      h.notifier.stop()
+      h.store.close()
+      const said = []
+      h = harness({ settings, speak: o => said.push(o) })
+      h.store.setOwner(OWNER)
+      h.away()
+      await startWith(sampleThread({ latestUserMessageAt: iso(latestUserMessageAt) }))
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { last_in_at: T0, last_in_mid: 77, last_voice_at: lastVoiceAt, ...(detail ? { detail } : {}) })
+      h.t3.emit(updated(sampleThread({ status: 'running', latestRunId: 'run-1', activityRunStartedAt: iso(h.clock.now()), latestUserMessageAt: iso(latestUserMessageAt) })))
+      await h.watcher.idle()
+      await h.clock.advance(MIN)
+      h.away()
+      h.t3.setProjection('thread-1', { messages: [{ role: 'assistant', runId: 'run-1', text: 'Fertig: **alle 38 Tests** grün.' }] })
+      h.t3.emit(updated(sampleThread({ status: 'completed', latestRunId: 'run-1', latestRunCompletedAt: iso(h.clock.now()), latestUserMessageAt: iso(latestUserMessageAt) })))
+      await h.watcher.idle()
+      await settle()
+      return said
+    }
+
+    it('a thread the user spoke to answers with a voice too, after the text card, as a reply to the user', async () => {
+      const said = await spokenRun()
+      assert.equal(said.length, 1)
+      assert.equal(said[0].threadId, 'thread-1')
+      assert.equal(said[0].runId, 'run-1')
+      assert.match(said[0].text, /alle 38 Tests/)
+      assert.equal(said[0].replyTo, 77)
+      assert.equal(said[0].lang, 'de')
+      assert.ok(h.queued().some(r => r.kind === 'done'), 'the text card still goes out')
+    })
+
+    it('no voice when the user typed last, wrote at the PC since, chose "off", or keeps content on the PC', async () => {
+      assert.deepEqual(await spokenRun({ lastVoiceAt: null }), [], 'typed last')
+      assert.deepEqual(await spokenRun({ lastVoiceAt: T0 - 10 * MIN, latestUserMessageAt: T0 }), [], 'wrote at the PC after speaking')
+      assert.deepEqual(await spokenRun({ settings: { voiceReplies: 'off' } }), [], 'off')
+      assert.deepEqual(await spokenRun({ detail: 'hint' }), [], 'detail hint: no content leaves the PC')
+    })
+
+    it('"always" speaks every answer that reaches the phone, also of a thread the user typed to', async () => {
+      const said = await spokenRun({ settings: { voiceReplies: 'always' }, lastVoiceAt: null })
+      assert.equal(said.length, 1)
+    })
+
+    it('a speaker that throws costs only the voice', async () => {
+      await h.watcher.stop()
+      h.notifier.stop()
+      h.store.close()
+      h = harness({ speak: () => { throw new Error('boom') } })
+      h.store.setOwner(OWNER)
+      h.away()
+      await startWith(sampleThread({ latestUserMessageAt: iso(T0) }))
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { last_in_at: T0, last_voice_at: T0 })
+      await startRun()
+      await h.clock.advance(MIN)
+      h.away()
+      await finishRun()
+      assert.ok(h.queued().some(r => r.kind === 'done'))
+    })
   })
 
   it('a thread the user talks to over Telegram is nudged there while the PC still counts the user as here', async () => {

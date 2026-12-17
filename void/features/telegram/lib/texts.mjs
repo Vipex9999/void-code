@@ -290,7 +290,11 @@ const de = {
   'm.sticker': 'Sticker kann ich nicht weitergeben – schreib kurz, was du meinst.',
   'm.unsupported': 'Das kann ich nicht weitergeben – schreib kurz, was du meinst.',
   'm.tooBig': 'Über 20 MB kann ein Bot nicht laden – leg die Datei in den Projektordner oder schick einen Link.',
-  'm.voice': 'Sprachnachricht gespeichert. Verstehen kann ich sie noch nicht – das kommt mit einem späteren Update. Der Thread bekommt sie als Datei.',
+  'm.voice': 'Sprachnachricht gespeichert. Das Abtippen ist in den Telegram-Einstellungen aus – der Thread bekommt sie als Datei.',
+  'm.voiceNoModel': 'Abtippen geht noch nicht: In Void Code fehlt ein Modell zur Spracherkennung (Einstellungen → Voice → Transcription). Der Thread bekommt die Sprachnachricht als Datei.',
+  'm.voiceUnsupported': 'Auf diesem PC gibt es keine Spracherkennung. Der Thread bekommt die Sprachnachricht als Datei.',
+  'm.voiceEmpty': 'In der Sprachnachricht war nichts zu verstehen. Der Thread bekommt sie als Datei.',
+  'm.voiceFailed': 'Konnte die Sprachnachricht nicht abtippen. Der Thread bekommt sie als Datei.',
   'm.edited': 'Bearbeitung nicht übernommen – die Nachricht ist schon raus. Neu senden?',
 
   // ForceReply prompts (own message without buttons, after a tap)
@@ -350,6 +354,8 @@ const de = {
   'ag.photo': '[Foto vom Nutzer: {path}]',
   'ag.file': '[Datei vom Nutzer: {path}]',
   'ag.voice': '[Sprachnachricht: {path}, {duration} – nicht transkribiert]',
+  'ag.voiceText': '[Sprachnachricht, transkribiert] „{text}“',
+  'ag.voiceAudio': '(Audio: {path})',
   'ag.ignore': 'Bitte ignoriere meine letzte Nachricht.',
   'ag.planAccept': 'Setze den Plan um.',
 
@@ -639,7 +645,11 @@ const en = {
   'm.sticker': 'I can’t pass on stickers – write briefly what you mean.',
   'm.unsupported': 'I can’t pass this on – write briefly what you mean.',
   'm.tooBig': 'A bot can’t download more than 20 MB – put the file in the project folder or send a link.',
-  'm.voice': 'Voice message saved. I can’t understand it yet – that comes with a later update. The thread gets it as a file.',
+  'm.voice': 'Voice message saved. Transcribing is off in the Telegram settings – the thread gets it as a file.',
+  'm.voiceNoModel': 'Can’t transcribe yet: Void Code has no speech recognition model (Settings → Voice → Transcription). The thread gets the voice message as a file.',
+  'm.voiceUnsupported': 'This PC has no speech recognition. The thread gets the voice message as a file.',
+  'm.voiceEmpty': 'Nothing to understand in that voice message. The thread gets it as a file.',
+  'm.voiceFailed': 'Couldn’t transcribe the voice message. The thread gets it as a file.',
   'm.edited': 'Edit not applied – the message was already sent. Send it again?',
 
   'fr.answer': 'Your answer to {who}:',
@@ -691,6 +701,8 @@ const en = {
   'ag.photo': '[Photo from the user: {path}]',
   'ag.file': '[File from the user: {path}]',
   'ag.voice': '[Voice message: {path}, {duration} – not transcribed]',
+  'ag.voiceText': '[Voice message, transcribed] “{text}”',
+  'ag.voiceAudio': '(audio: {path})',
   'ag.ignore': 'Please ignore my last message.',
   'ag.planAccept': 'Implement the plan.',
 

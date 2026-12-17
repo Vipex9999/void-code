@@ -110,7 +110,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
    * A service on an ephemeral port with its own data folder. `paired` runs the real setup (token, pairing link,
    * /start, confirm); `on` switches the extension on afterwards.
    */
-  async function harness(t, { paired = false, on = false, env = null, secrets = memorySecrets(), dataDir = null, home = null, fakeT3 = null, threads = null, keep = false, switchedOn = false } = {}) {
+  async function harness(t, { paired = false, on = false, env = null, secrets = memorySecrets(), dataDir = null, home = null, fakeT3 = null, threads = null, keep = false, switchedOn = false, voice = null } = {}) {
     bot.reset()
     home ??= fs.mkdtempSync(path.join(os.tmpdir(), 'void-tg-svc-'))
     const fake = fakeT3 ?? (await createFakeT3({ home }))
@@ -132,6 +132,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
       createT3: opts => createT3Client({ ...opts, execPath: process.execPath, binPath: FAKE_CLI, timing: T3_TIMING }),
       timing: { backAgainDelayMs: 100 },
       libTiming: { poller: { longPollS: 1, backoffMs: [50, 100, 200] }, outbox: { minGapMs: 0, backoffMs: [50, 100, 200] }, notifier: { tickMs: 100 } },
+      ...(voice ? { voice } : {}),
     })
     const role = await svc.listen(0)
     const h = {
@@ -391,6 +392,130 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     assert.equal(saved.length, 1)
     assert.deepEqual(fs.readFileSync(saved[0]), bytes)
     assert.ok(text.includes(JSON.stringify(saved[0]).slice(1, -1)), `the path is in the message: ${text}`)
+  })
+
+  /** A voice engine that hears what the test says (lib/voice.mjs is tested in telegram-voice). */
+  function fakeVoice(heard) {
+    const calls = { transcribe: [], speak: [] }
+    return {
+      calls,
+      async transcribe(file, o) {
+        calls.transcribe.push({ file, exists: fs.existsSync(file), bytes: fs.existsSync(file) ? fs.readFileSync(file) : null, ...o })
+        return typeof heard === 'function' ? heard(file) : heard
+      },
+      async speak(text, o) {
+        calls.speak.push({ text, ...o })
+        return { ok: false, reason: 'no_voice' }
+      },
+      async status() {
+        return { listen: { state: 'ready', model: 'parakeet' }, system: { supported: true, voices: [{ name: 'Microsoft Katja', lang: 'de-DE' }] }, t3: { models: [] } }
+      },
+      sweep() {},
+    }
+  }
+
+  test('7.1: a voice note is heard: the transcript answers the card, the user sees it quietly, the file is loaded once', async t => {
+    const voice = fakeVoice({ ok: true, text: 'Nimm nur die inaktiven', seconds: 3 })
+    const h = await harness(t, { paired: true, voice, threads: [waitingThread('thread-1', { id: 'q-1', kind: 'user_input' })] })
+    h.fake.setProjection('thread-1', questionProjection('q-1'))
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card', timeoutMs: 10_000 })
+    const bytes = Buffer.from('OggS-voice-note-'.repeat(40))
+    const update = bot.pushVoice({ chatId: OWNER, fromId: OWNER, data: bytes, duration: 3, replyTo: card.message_id })
+
+    const cmd = await until(() => h.fake.record.commands.find(c => c.type === 'runtime-request.respond' || c.type === 'message.dispatch'), { what: 'the answer at T3', timeoutMs: 15_000 })
+    assert.match(JSON.stringify(cmd), /Nimm nur die inaktiven/)
+    assert.equal(voice.calls.transcribe.length, 1)
+    assert.deepEqual(voice.calls.transcribe[0].bytes, bytes, 'T3 heard the downloaded note')
+    assert.equal(voice.calls.transcribe[0].lang, 'de')
+    const echo = await until(() => bot.callsOf('sendMessage').find(c => /Nimm nur die inaktiven/.test(c.params.text ?? '')), { what: 'the echo' })
+    assert.equal(echo.params.disable_notification, true)
+    assert.equal(echo.params.reply_parameters?.message_id, update.message.message_id, 'the echo answers the voice note')
+    assert.match(echo.params.text, /🎙/)
+    assert.equal(bot.callsOf('getFile').length, 1, 'loaded once: delivery moved the file')
+    const inbox = path.join(h.dataDir, 'inbox')
+    const saved = fs.readdirSync(inbox, { recursive: true }).map(f => path.join(inbox, f)).filter(f => fs.statSync(f).isFile())
+    assert.equal(saved.length, 1)
+    assert.notEqual(path.basename(path.dirname(saved[0])), 'voice', 'moved out of the listening folder into the thread\'s')
+    assert.deepEqual(fs.readFileSync(saved[0]), bytes)
+    assert.ok(!sentTexts().some(x => /Sprachnachricht gespeichert/.test(x)))
+  })
+
+  test('7.1: no speech model: the user is told how to get one, the thread gets the file; switched off: not even asked', async t => {
+    const voice = fakeVoice({ ok: false, reason: 'no_model', seconds: 2 })
+    const h = await harness(t, { paired: true, voice, threads: [sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'idle' })] })
+    await h.turnOn()
+    await until(() => h.svc._engine.watcher?.thread('thread-1'), { what: 'the watcher knows the thread' })
+    bot.pushVoice({ chatId: OWNER, fromId: OWNER, data: Buffer.from('OggS'.repeat(30)), duration: 2 })
+    const told = await until(() => bot.callsOf('sendMessage').find(c => /Modell zur Spracherkennung/.test(c.params.text ?? '')), { what: 'the no-model notice' })
+    assert.equal(told.params.disable_notification, true)
+    const pick = await until(() => cardsOfKind(CB.picker).at(-1), { what: 'the picker' })
+    const login = (pick.reply_markup?.inline_keyboard ?? []).flat().find(b => b.text.includes('Login-Refactor'))
+    bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: pick.message_id, data: login.callback_data })
+    const cmd = await until(() => h.fake.record.commands.find(c => c.type === 'message.dispatch'), { what: 'the voice note at T3' })
+    assert.match(cmd.text, /\[Sprachnachricht: .+, .+ – nicht transkribiert\]/)
+    assert.ok(!sentTexts().some(x => /Sprachnachricht gespeichert/.test(x)), 'one notice, not two')
+
+    // Transcribing switched off in the settings: T3 is not asked, the old notice says why there is no text.
+    const set = await h.api('POST', '/v1/telegram/settings', { body: { voiceIn: false } })
+    assert.equal(set.status, 200, JSON.stringify(set.json))
+    assert.equal(set.json.settings.voiceIn, false)
+    bot.pushVoice({ chatId: OWNER, fromId: OWNER, data: Buffer.from('OggS'.repeat(30)), duration: 2 })
+    await until(() => cardsOfKind(CB.picker).length > 1 || sentTexts().some(x => /Sprachnachricht gespeichert/.test(x)), { what: 'the second voice note handled' })
+    assert.equal(voice.calls.transcribe.length, 1, 'switched off: not transcribed')
+  })
+
+  test('7.2: the answer to a voice note comes back as a voice message, after the text, as a quiet reply', async t => {
+    const voice = fakeVoice({ ok: true, text: 'Lass bitte die Tests laufen', seconds: 2 })
+    let spokenFile = null
+    voice.speak = async (text, o) => {
+      voice.calls.speak.push({ text, ...o })
+      spokenFile = path.join(h.dataDir, 'voice', 'answer-test.ogg')
+      fs.mkdirSync(path.dirname(spokenFile), { recursive: true })
+      fs.writeFileSync(spokenFile, Buffer.from('OggS-spoken-answer-'.repeat(20)))
+      return { ok: true, file: spokenFile, mime: 'audio/ogg', filename: 'answer.ogg', seconds: 2, text }
+    }
+    const h = await harness(t, { paired: true, voice, threads: [sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'idle' })] })
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    await until(() => h.svc._engine.watcher?.thread('thread-1'), { what: 'the watcher knows the thread' })
+    const note = bot.pushVoice({ chatId: OWNER, fromId: OWNER, data: Buffer.from('OggS'.repeat(30)), duration: 2 })
+    const pick = await until(() => cardsOfKind(CB.picker).at(-1), { what: 'the picker' })
+    const login = (pick.reply_markup?.inline_keyboard ?? []).flat().find(b => b.text.includes('Login-Refactor'))
+    bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: pick.message_id, data: login.callback_data })
+    await until(() => h.fake.record.commands.find(c => c.type === 'message.dispatch'), { what: 'the voice note at T3' })
+    const said = iso(Date.now())
+    h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', activityRunStartedAt: said, latestUserMessageAt: said }))
+    await pause(300)
+    h.fake.setProjection('thread-1', { messages: [{ id: 'msg-a', role: 'assistant', runId: 'run-1', text: 'Erledigt: **alle 38 Tests** sind grün.', createdAt: iso(Date.now()) }] })
+    h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'completed', latestRunId: 'run-1', activeRunId: null, latestRunCompletedAt: iso(Date.now()), latestUserMessageAt: said }))
+    const sent = await until(() => bot.callsOf('sendVoice')[0], { what: 'the spoken answer', timeoutMs: 10_000 })
+    assert.match(voice.calls.speak[0].text, /alle 38 Tests/)
+    assert.equal(sent.params.disable_notification, true)
+    assert.equal(sent.params.reply_parameters?.message_id, note.message.message_id, 'a reply to what the user said')
+    assert.deepEqual(sent.files.voice.data, fs.readFileSync(spokenFile))
+    assert.equal(sent.files.voice.contentType, 'audio/ogg')
+    // The done card (an image card with the text as its caption, C1) goes out first.
+    const textCard = bot.calls.findIndex(c => ['sendMessage', 'sendPhoto'].includes(c.method) && /38 Tests/.test(c.params.text ?? c.params.caption ?? ''))
+    assert.ok(textCard >= 0 && textCard < bot.calls.indexOf(sent), 'the text comes first, the voice after it')
+  })
+
+  test('voice/status tells the panel what works on this PC; voice settings are checked', async t => {
+    const h = await harness(t, { paired: true, voice: fakeVoice({ ok: false, reason: 'failed' }) })
+    const st = await h.api('POST', '/v1/telegram/voice/status', { body: {} })
+    assert.equal(st.status, 200, JSON.stringify(st.json))
+    assert.deepEqual(st.json.listen, { state: 'ready', model: 'parakeet' })
+    assert.equal(st.json.system.voices[0].name, 'Microsoft Katja')
+    const good = await h.api('POST', '/v1/telegram/settings', { body: { voiceReplies: 'always', voiceEngine: 't3', voiceModel: 'qwen3-tts', voiceName: 'Serena', voiceSpeed: 1.25 } })
+    assert.equal(good.status, 200, JSON.stringify(good.json))
+    assert.deepEqual(['voiceReplies', 'voiceEngine', 'voiceModel', 'voiceName', 'voiceSpeed'].map(k => good.json.settings[k]), ['always', 't3', 'qwen3-tts', 'Serena', 1.25])
+    for (const bad of [{ voiceReplies: 'loud' }, { voiceEngine: 'cloud' }, { voiceSpeed: 3 }, { voiceIn: 'yes' }, { voiceName: 'x'.repeat(500) }]) {
+      const r = await h.api('POST', '/v1/telegram/settings', { body: bad })
+      assert.equal(r.status, 400, `refused: ${JSON.stringify(bad)} → ${r.status} ${JSON.stringify(r.json)}`)
+    }
   })
 
   test('strangers get no answer; the owner hears once; groups are left', async t => {

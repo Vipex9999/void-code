@@ -1,3 +1,5 @@
 build/
+# The vendored Opus codec keeps its own folder layout (tools/vendor-opus.mjs).
+!void/features/telegram/vendor/opus/build/
 node_modules/
 void/features/*/clawd.json

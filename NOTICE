@@ -22,6 +22,12 @@ folders added later are covered too.
                                       resvg-js (@resvg/resvg-wasm 2.6.2) by yisibl and contributors,
                                       unmodified, Mozilla Public License 2.0; source code at
                                       https://github.com/yisibl/resvg-js
+     void/features/telegram/vendor/opus/
+                                      opusscript 0.1.1 by abalabahaha and contributors (its WebAssembly
+                                      build, unmodified, without index.js), MIT License (LICENSE), with
+                                      libopus 1.4 by Xiph.Org and contributors inside it, BSD 3-Clause
+                                      License (build/COPYING.libopus); source code at
+                                      https://github.com/abalabahaha/opusscript and https://opus-codec.org
 
 3. T3 Code
    This repository holds no copy of T3 Code. Void Code is applied to T3 Code's source when it is built, and

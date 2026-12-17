@@ -1,0 +1,15 @@
+{
+  "name": "opusscript",
+  "version": "0.1.1",
+  "license": "MIT (opusscript), BSD-3-Clause (libopus)",
+  "source": "https://github.com/abalabahaha/opusscript",
+  "tarball": "https://registry.npmjs.org/opusscript/-/opusscript-0.1.1.tgz",
+  "integrity": "sha512-mL0fZZOUnXdZ78woRXp18lApwpp0lF5tozJOD1Wut0dgrA9WuQTgSels/CSmFleaAZrJi/nci5KOVtbuxeWoQA==",
+  "sha256": {
+    "package.json": "c18c4d7d0fae6311568a2f7c4cba5b181d6af801c460093ecc45b3b75f0a117f",
+    "LICENSE": "4cd1d429bae80d10e538739e412b4300b8490786473e7b60280f9638cec683e3",
+    "build/opusscript_native_wasm.js": "176802f6e4a7616d3049c5361e2d448f6b2cadd6d9946f1d434e5ab5789d2fe3",
+    "build/opusscript_native_wasm.wasm": "e24b269dbfde9f357de19f5b4f6458010be356d7122b0bb8bfe439504a6d5c33",
+    "build/COPYING.libopus": "8338ce8d922bb4416ce3dd1e5680173332435e3f0755007ac7801ccd674fe682"
+  }
+}

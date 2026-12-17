@@ -306,6 +306,7 @@ describe('acceptance', () => {
       reply('ja', 581, { from: BOT_USER }),
       msg('ja', forwarded), reply('ja', 510, forwarded), // forwarded text is data, not the user's decision
       reply(null, 510, { voice: { file_id: 'v1', duration: 1 } }), // voice never approves
+      reply(null, 510, { voice: { file_id: 'v2', duration: 1, void_handled: true }, void_transcript: 'ja' }), // not even transcribed (7.1)
       reply('ja?', 510),
       reply('ja, aber erst nach dem Backup', 510),
     ]

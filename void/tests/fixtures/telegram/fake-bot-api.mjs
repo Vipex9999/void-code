@@ -1040,6 +1040,22 @@ export class FakeBotApi extends EventEmitter {
     return this._public(msg)
   }
 
+  /** Pins a message of the chat (the pin bar, A4); private chats allow it for bots. `chat.pinned` holds the id. */
+  m_pinChatMessage(params) {
+    const chat = this.chats.get(Number(params.chat_id))
+    const msg = chat?.messages.get(Number(params.message_id))
+    if (!msg || msg._deleted) throw bad('message to pin not found')
+    chat.pinned = msg.message_id
+    return true
+  }
+
+  m_unpinChatMessage(params) {
+    const chat = this.chats.get(Number(params.chat_id))
+    if (!chat) throw bad('chat not found')
+    if (params.message_id == null || Number(params.message_id) === chat.pinned) chat.pinned = null
+    return true
+  }
+
   m_deleteMessage(params) {
     const chat = this.chats.get(Number(params.chat_id))
     const msg = chat?.messages.get(Number(params.message_id))

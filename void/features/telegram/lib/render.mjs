@@ -1763,6 +1763,29 @@ export function notice({ lang: l, key, params, icon, loud = false } = {}) {
   return assemble({ head: [icon ? `${icon} ${text}` : text], loud })
 }
 
+/**
+ * What was understood of a voice note (plan 7.1 "Echo"), as a silent reply to it: short ones in one line, long ones
+ * folded after the first sentences, so the chat stays readable.
+ * @param {{ lang?: string, text: string }} o
+ */
+export function voiceEcho({ lang: l, text } = {}) {
+  const lang = resolveLang(l)
+  const [open, close] = lang === 'en' ? ['“', '”'] : ['„', '“']
+  const said = cleanText(String(text ?? '')).replace(/\s+/g, ' ').trim()
+  const room = 3600
+  const all = said.length > room ? `${said.slice(0, room).replace(/\s+\S*$/, '')} …` : said
+  if (all.length <= 280) return assemble({ head: [`🎙 <i>${escapeHtml(open + all + close)}</i>`], loud: false })
+  const cut = all.slice(0, 220)
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '))
+  const first = end > 80 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + ' …'
+  const rest = all.slice(first.replace(/ …$/, '').length).trim()
+  return {
+    text: `🎙 <i>${escapeHtml(open + first)}</i>\n<blockquote expandable>${escapeHtml(rest + close)}</blockquote>`,
+    parse_mode: 'HTML',
+    disable_notification: true,
+  }
+}
+
 // ---- long texts ---------------------------------------------------------------------------------------------------
 
 /**

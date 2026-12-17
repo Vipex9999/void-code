@@ -31,6 +31,10 @@ export interface TelegramConnection {
 export type TelegramMode = "away" | "always" | "followed";
 export type TelegramDetail = "full" | "summary" | "hint";
 export type TelegramDoneMode = "involved" | "all" | "none";
+/** Spoken answers: never, when the user's last message was a voice note, or to everything. */
+export type TelegramVoiceReplies = "off" | "voice" | "always";
+/** Who speaks: a Windows voice, or a voice model Void Code installed (Settings → Voice → Read aloud). */
+export type TelegramVoiceEngine = "system" | "t3";
 
 export interface TelegramQuiet {
   readonly enabled: boolean;
@@ -56,6 +60,16 @@ export interface TelegramSettings {
   readonly imageCards?: boolean;
   /** While away, a running thread shows one silent card that updates itself (default on). */
   readonly liveCards?: boolean;
+  /** Voice notes from the phone become text with Void Code's speech recognition (default on). */
+  readonly voiceIn?: boolean;
+  readonly voiceReplies?: TelegramVoiceReplies;
+  readonly voiceEngine?: TelegramVoiceEngine;
+  /** A Windows voice, or the voice of the T3 model; "" picks the first one for the bot's language. */
+  readonly voiceName?: string;
+  /** The T3 voice model; "" picks the first installed one for the bot's language. */
+  readonly voiceModel?: string;
+  /** 0.75 … 1.5 */
+  readonly voiceSpeed?: number;
   readonly mutedUntil: number | null;
   readonly keepAwake: boolean;
   readonly alwaysAsk: boolean;
@@ -567,4 +581,166 @@ export function wizardKind(value: string | null | undefined): WizardKind {
 /** The bot language that matches the window's locale: German for German, English for every other language. */
 export function windowBotLang(locale: string | null | undefined): "de" | "en" {
   return typeof locale === "string" && /^de(?:[-_]|$)/i.test(locale) ? "de" : "en";
+}
+
+// Voice messages (plan 7.1, 7.2): what the settings page shows about speech recognition and the voices.
+
+export type TelegramListenState =
+  | "ready"
+  | "no_model"
+  | "unsupported"
+  | "no_access"
+  | "offline"
+  | "failed";
+
+export interface TelegramSystemVoice {
+  readonly name: string;
+  readonly lang: string;
+}
+
+export interface TelegramVoiceModel {
+  readonly id: string;
+  readonly name: string;
+  readonly voices: readonly string[];
+  readonly voiceNames: Readonly<Record<string, string>>;
+  readonly languages: readonly string[];
+  readonly installed: boolean;
+}
+
+/** What POST voice/status says: speech recognition, the Windows voices, T3's voice models. */
+export interface TelegramVoiceStatus {
+  readonly listen: TelegramListenState;
+  readonly listenModel: string | null;
+  readonly systemSupported: boolean;
+  readonly systemVoices: readonly TelegramSystemVoice[];
+  readonly models: readonly TelegramVoiceModel[];
+}
+
+const LISTEN_STATES: readonly TelegramListenState[] = [
+  "ready",
+  "no_model",
+  "unsupported",
+  "no_access",
+  "offline",
+  "failed",
+];
+const record = (value: unknown): Readonly<Record<string, unknown>> =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** The service's answer to voice/status, read defensively (an older service answers 404, then this is null). */
+export function parseVoiceStatus(body: unknown): TelegramVoiceStatus | null {
+  const b = record(body);
+  if (b.ok !== true) return null;
+  const listen = record(b.listen);
+  const state = LISTEN_STATES.find((one) => one === listen.state) ?? "failed";
+  const system = record(b.system);
+  const t3 = record(b.t3);
+  return {
+    listen: state,
+    listenModel: text(listen.model) || null,
+    systemSupported: system.supported === true,
+    systemVoices: list(system.voices)
+      .map(record)
+      .filter((voice) => text(voice.name))
+      .map((voice) => ({ name: text(voice.name), lang: text(voice.lang) })),
+    models: list(t3.models)
+      .map(record)
+      .filter((model) => text(model.id))
+      .map((model) => {
+        const names = record(model.voiceNames);
+        return {
+          id: text(model.id),
+          name: text(model.name) || text(model.id),
+          voices: list(model.voices).map(text).filter(Boolean),
+          voiceNames: Object.fromEntries(
+            Object.entries(names).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          ),
+          languages: list(model.languages).map(text).filter(Boolean),
+          installed: model.installed !== false,
+        };
+      }),
+  };
+}
+
+const speaks = (tag: string, lang: "de" | "en") =>
+  tag.toLowerCase() === lang || tag.toLowerCase().startsWith(`${lang}-`);
+
+/** One entry of the voice picker; "" in both fields is "automatic". */
+export interface TelegramVoiceOption {
+  readonly value: string;
+  readonly label: string;
+  readonly voiceName: string;
+  readonly voiceModel: string;
+}
+
+/**
+ * The voices the picker offers for an engine: those of the bot's language (a German answer in an English voice
+ * sounds wrong), the chosen one always, "automatic" first. The value is unique per model and voice.
+ */
+export function voiceOptions(
+  status: TelegramVoiceStatus | null,
+  engine: TelegramVoiceEngine,
+  lang: "de" | "en",
+  chosen: { readonly voiceName: string; readonly voiceModel: string },
+): readonly TelegramVoiceOption[] {
+  const options: TelegramVoiceOption[] = [];
+  const add = (voiceModel: string, voiceName: string, label: string) => {
+    const value = JSON.stringify([voiceModel, voiceName]);
+    if (!options.some((option) => option.value === value))
+      options.push({ value, label, voiceName, voiceModel });
+  };
+  if (engine === "system") {
+    for (const voice of status?.systemVoices ?? []) {
+      if (speaks(voice.lang, lang) || voice.name === chosen.voiceName)
+        add("", voice.name, voice.name.replace(/^Microsoft /, ""));
+    }
+    if (chosen.voiceName) add("", chosen.voiceName, chosen.voiceName.replace(/^Microsoft /, ""));
+  } else {
+    for (const model of status?.models ?? []) {
+      if (!model.installed) continue;
+      if (
+        model.languages.length > 0 &&
+        !model.languages.some((tag) => speaks(tag, lang)) &&
+        model.id !== chosen.voiceModel
+      )
+        continue;
+      for (const voice of model.voices)
+        add(model.id, voice, `${model.name} · ${model.voiceNames[voice] ?? voice}`);
+    }
+    if (chosen.voiceModel)
+      add(
+        chosen.voiceModel,
+        chosen.voiceName,
+        [chosen.voiceModel, chosen.voiceName].filter(Boolean).join(" · "),
+      );
+  }
+  return options;
+}
+
+/** The picker's value for the saved choice ("" for automatic). */
+export function voiceOptionValue(
+  engine: TelegramVoiceEngine,
+  voiceName: string,
+  voiceModel: string,
+): string {
+  if (engine === "system") return voiceName ? JSON.stringify(["", voiceName]) : "";
+  return voiceModel ? JSON.stringify([voiceModel, voiceName]) : "";
+}
+
+/** The speeds offered (the service takes 0.75 … 1.5). */
+export const VOICE_SPEEDS = [0.85, 1, 1.2] as const;
+
+/** The offered speed closest to a saved one. */
+export function nearestVoiceSpeed(speed: number | undefined): (typeof VOICE_SPEEDS)[number] {
+  const value = typeof speed === "number" && Number.isFinite(speed) ? speed : 1;
+  return VOICE_SPEEDS.reduce(
+    (best, one) => (Math.abs(one - value) < Math.abs(best - value) ? one : best),
+    1 as (typeof VOICE_SPEEDS)[number],
+  );
 }

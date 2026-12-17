@@ -1091,6 +1091,38 @@ export function createT3Client({
       return { sequence: Number(value?.sequence) }
     },
 
+    /**
+     * One call to T3's HTTP API with our session (the voice endpoints: /api/voice/…, scope orchestration:operate).
+     * Waits for the connection like a command; the timeout covers the answer's body too.
+     * @param {string} pathname
+     * @param {{ method?: string, body?: Uint8Array|string, headers?: Record<string,string>, timeoutMs?: number, readyWaitMs?: number, as?: 'json'|'bytes' }} [o]
+     * @returns {Promise<{ ok: boolean, status: number, data: any }>} data: parsed JSON (null if none) or the bytes
+     */
+    async http(pathname, { method = 'GET', body, headers = {}, timeoutMs = 60_000, readyWaitMs, as = 'json' } = {}) {
+      await waitReady(readyWaitMs ?? T.readyWaitMs)
+      if (!session || !origin) throw new T3Error('offline', 'T3 is not connected')
+      const controller = new AbortController()
+      const timer = clock.setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetch(new URL(pathname, origin), { method, body, headers: { ...headers, authorization: `Bearer ${session.token}` }, signal: controller.signal })
+        let data = null
+        if (as === 'bytes') data = new Uint8Array(await res.arrayBuffer())
+        else {
+          const text = await res.text()
+          try {
+            data = text ? JSON.parse(text) : null
+          } catch {
+            data = null
+          }
+        }
+        return { ok: res.ok, status: res.status, data }
+      } catch (error) {
+        throw new T3Error(controller.signal.aborted ? 'timeout' : 'offline', redact(String(error?.message ?? error)))
+      } finally {
+        clock.clearTimeout(timer)
+      }
+    },
+
     get state() {
       return state
     },

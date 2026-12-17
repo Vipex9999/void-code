@@ -93,7 +93,7 @@ const COLUMNS = {
     provider: 'text', title_cache: 'text', topic_id: 'int', topic_state: 'text', topic_recreated_at: 'int',
     follow: 'bool', detail: 'text', busy_mode: 'text', tg_hint: 'bool', muted_until: 'int', last_loud_out_at: 'int',
     last_in_at: 'int', involved_run_id: 'text', mcp_sent_hour_count: 'int', created_at: 'int', updated_at: 'int',
-    last_in_mid: 'int',
+    last_in_mid: 'int', last_voice_at: 'int',
   },
   sent_msg: {
     chat_id: 'int', message_id: 'int', thread_id: 'text', request_id: 'int', kind: 'text', topic_id: 'int',
@@ -363,6 +363,8 @@ export const MIGRATIONS = Object.freeze([
   `),
   // v2: the Telegram message that went to the thread last, so the agent's answer can quote it.
   db => db.exec('ALTER TABLE thread_link ADD COLUMN last_in_mid INTEGER'),
+  // v3: when the user last spoke to the thread (a voice message), so its answer can come as one too.
+  db => db.exec('ALTER TABLE thread_link ADD COLUMN last_voice_at INTEGER'),
 ])
 
 // ---- value conversion ----

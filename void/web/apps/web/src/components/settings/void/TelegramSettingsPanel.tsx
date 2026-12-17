@@ -2,11 +2,13 @@
 // Settings → Extensions in place of the plain option and step rows (plan 4.6). Everything comes from and goes to
 // the Telegram service (useTelegram); keep awake and quiet hours on/off go through the extension host, which
 // hands them to the service, so both show the same value.
+import { useNavigate } from "@tanstack/react-router";
 import { useGT, useLocale } from "gt-react";
 import {
   CircleXIcon,
   ExternalLinkIcon,
   HourglassIcon,
+  MicIcon,
   SendIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -18,6 +20,7 @@ import { ensureLocalApi } from "../../../localApi";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Radio, RadioGroup } from "../../ui/radio-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
 import { Spinner } from "../../ui/spinner";
 import { Switch } from "../../ui/switch";
 import { toastManager } from "../../ui/toast";
@@ -27,9 +30,14 @@ import {
   BOTFATHER_URL,
   botChatUrl,
   isNewWizardRequest,
+  nearestVoiceSpeed,
+  parseVoiceStatus,
   strangerSummary,
   telegramStatus,
   validTime,
+  VOICE_SPEEDS,
+  voiceOptions,
+  voiceOptionValue,
   windowBotLang,
   wizardKind,
   type TelegramDetail,
@@ -38,6 +46,9 @@ import {
   type TelegramSettings,
   type TelegramStatus,
   type TelegramStatusShape,
+  type TelegramVoiceEngine,
+  type TelegramVoiceReplies,
+  type TelegramVoiceStatus,
   type WizardKind,
 } from "./telegram.logic";
 import { formatDate, formatTime, openLink, relative, serviceError } from "./telegramUi";
@@ -54,6 +65,12 @@ type SettingsPatch = {
   readonly view?: "flat" | "topic";
   readonly imageCards?: boolean;
   readonly liveCards?: boolean;
+  readonly voiceIn?: boolean;
+  readonly voiceReplies?: TelegramVoiceReplies;
+  readonly voiceEngine?: TelegramVoiceEngine;
+  readonly voiceName?: string;
+  readonly voiceModel?: string;
+  readonly voiceSpeed?: number;
   readonly quiet?: {
     readonly from?: string;
     readonly to?: string;
@@ -493,6 +510,13 @@ function PairedSettings({
         />
       </Section>
 
+      <VoiceSection
+        telegram={telegram}
+        shown={shown}
+        botLang={shown.lang ?? shown.uiLang ?? "de"}
+        save={save}
+      />
+
       <SecuritySection telegram={telegram} onOpenSetup={onOpenSetup} />
 
       <Section
@@ -552,6 +576,190 @@ function PairedSettings({
         </div>
       </details>
     </>
+  );
+}
+
+/**
+ * Voice messages both ways (plan 7.1, 7.2). Voice notes become text with Void Code's own speech recognition (Settings
+ * → Voice); answers can come back as a voice message, spoken by Windows or by a voice model Void Code installed.
+ * What this PC offers comes from the service (voice/status), once per visit.
+ */
+function VoiceSection({
+  telegram,
+  shown,
+  botLang,
+  save,
+}: {
+  telegram: TelegramHandle;
+  shown: TelegramSettings;
+  botLang: "de" | "en";
+  save: (patch: SettingsPatch) => Promise<void>;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const [status, setStatus] = useState<TelegramVoiceStatus | null>(null);
+  const [checked, setChecked] = useState(false);
+  const post = telegram.post;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the local service once what this PC can do
+  useEffect(() => {
+    let alive = true;
+    void post("voice/status").then((answer) => {
+      if (!alive) return;
+      setStatus(parseVoiceStatus(answer.body));
+      setChecked(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [post]);
+
+  const listenOn = shown.voiceIn !== false;
+  const replies = shown.voiceReplies ?? "voice";
+  const engine = shown.voiceEngine ?? "system";
+  const voiceName = shown.voiceName ?? "";
+  const voiceModel = shown.voiceModel ?? "";
+  const options = voiceOptions(status, engine, botLang, { voiceName, voiceModel });
+  // "auto" stands for "the first voice for the language" (both names empty in the settings).
+  const selected = voiceOptionValue(engine, voiceName, voiceModel) || "auto";
+  const automatic = gt`Automatic`;
+  const selectedLabel = options.find((option) => option.value === selected)?.label ?? automatic;
+  const openVoiceSettings = (hash?: string) =>
+    void navigate({ to: "/settings/voice", ...(hash ? { hash } : {}) });
+
+  return (
+    <Section title={gt`Voice messages`}>
+      <ToggleLine
+        label={gt`Turn voice messages into text`}
+        description={gt`A voice message reaches the thread as text, made by Void Code's speech recognition on this PC. You see what was understood as a quiet reply.`}
+        checked={listenOn}
+        onChange={(voiceIn) => void save({ voiceIn })}
+      />
+      {listenOn ? (
+        <Line
+          text={
+            <span className="inline-flex items-center gap-1.5">
+              {checked ? (
+                <MicIcon className="size-3.5 shrink-0" aria-hidden />
+              ) : (
+                <Spinner aria-hidden size="xs" tone="muted" className="motion-reduce:hidden" />
+              )}
+              {!checked
+                ? gt`Checking the speech recognition…`
+                : status?.listen === "ready"
+                  ? gt`Speech recognition is ready.`
+                  : status?.listen === "no_model"
+                    ? gt`No speech recognition model yet. Until there is one, the thread gets voice messages as a file.`
+                    : status?.listen === "unsupported"
+                      ? gt`This PC has no speech recognition. The thread gets voice messages as a file.`
+                      : gt`Couldn't check the speech recognition right now.`}
+            </span>
+          }
+        >
+          {checked && status?.listen === "no_model" ? (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => openVoiceSettings("voice-transcription")}
+            >
+              {gt`Set up`}
+            </Button>
+          ) : null}
+        </Line>
+      ) : null}
+      <Choice
+        label={gt`Answer with a voice message`}
+        caption={gt`Answer with a voice message`}
+        value={replies}
+        onChange={(value) =>
+          void save({ voiceReplies: value === "off" || value === "always" ? value : "voice" })
+        }
+        options={[
+          { value: "off", label: gt`Never` },
+          { value: "voice", label: gt`When I spoke` },
+          { value: "always", label: gt`Always` },
+        ]}
+      />
+      <p className="text-muted-foreground text-xs leading-normal">
+        {replies === "always"
+          ? gt`Every finished answer also comes as a voice message after its text, without a sound.`
+          : replies === "voice"
+            ? gt`When your last message to a thread was a voice message, its finished answer also comes as a voice message after the text, without a sound.`
+            : gt`Answers come as text only.`}
+      </p>
+      {replies !== "off" ? (
+        <>
+          <Choice
+            label={gt`Who speaks`}
+            caption={gt`Who speaks`}
+            value={engine}
+            onChange={(value) =>
+              void save({
+                voiceEngine: value === "t3" ? "t3" : "system",
+                voiceName: "",
+                voiceModel: "",
+              })
+            }
+            options={[
+              { value: "system", label: gt`A Windows voice` },
+              { value: "t3", label: gt`A voice model of Void Code` },
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+            <span className="text-muted-foreground">{gt`Voice`}</span>
+            <Select
+              value={selected}
+              onValueChange={(value) => {
+                const option = options.find((one) => one.value === value);
+                void save({
+                  voiceName: option?.voiceName ?? "",
+                  voiceModel: option?.voiceModel ?? "",
+                });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-auto min-w-40" aria-label={gt`Voice`}>
+                <SelectValue>{selectedLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="auto">{automatic}</SelectItem>
+                {options.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+          {checked && options.length === 0 ? (
+            <Line
+              text={
+                engine === "system"
+                  ? gt`Windows has no voice for the bot's language here. Add one under Windows Settings → Time & language → Speech → Add voices; until then a voice model of Void Code speaks, if one is installed.`
+                  : gt`No voice model for the bot's language is installed. Until there is one, a Windows voice speaks.`
+              }
+            >
+              {engine === "t3" ? (
+                <Button size="xs" variant="outline" onClick={() => openVoiceSettings()}>
+                  {gt`Set up`}
+                </Button>
+              ) : null}
+            </Line>
+          ) : null}
+          <Choice
+            label={gt`Speed`}
+            caption={gt`Speed`}
+            value={String(nearestVoiceSpeed(shown.voiceSpeed))}
+            onChange={(value) =>
+              void save({ voiceSpeed: VOICE_SPEEDS.find((one) => String(one) === value) ?? 1 })
+            }
+            options={[
+              { value: String(VOICE_SPEEDS[0]), label: gt`Slower` },
+              { value: String(VOICE_SPEEDS[1]), label: gt`Normal` },
+              { value: String(VOICE_SPEEDS[2]), label: gt`Faster` },
+            ]}
+          />
+        </>
+      ) : null}
+    </Section>
   );
 }
 
@@ -949,6 +1157,12 @@ function merge(settings: TelegramSettings, patch: SettingsPatch | null): Telegra
     ...(patch.view ? { view: patch.view } : {}),
     ...(patch.imageCards !== undefined ? { imageCards: patch.imageCards } : {}),
     ...(patch.liveCards !== undefined ? { liveCards: patch.liveCards } : {}),
+    ...(patch.voiceIn !== undefined ? { voiceIn: patch.voiceIn } : {}),
+    ...(patch.voiceReplies ? { voiceReplies: patch.voiceReplies } : {}),
+    ...(patch.voiceEngine ? { voiceEngine: patch.voiceEngine } : {}),
+    ...(patch.voiceName !== undefined ? { voiceName: patch.voiceName } : {}),
+    ...(patch.voiceModel !== undefined ? { voiceModel: patch.voiceModel } : {}),
+    ...(patch.voiceSpeed !== undefined ? { voiceSpeed: patch.voiceSpeed } : {}),
     quiet: { ...settings.quiet, ...patch.quiet },
   };
 }

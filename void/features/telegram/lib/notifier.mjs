@@ -97,11 +97,22 @@ export const DEFAULT_SETTINGS = Object.freeze({
   imageCards: true,
   // A silent card per running thread while the user is away, edited as it goes.
   liveCards: true,
+  // Voice messages (lib/voice.mjs): transcribe the user's; answer with one when the user spoke ('voice'), always or never.
+  voiceIn: true,
+  voiceReplies: 'voice',
+  voiceEngine: 'system',
+  voiceName: '',
+  voiceModel: '',
+  voiceSpeed: 1,
 })
 
 const MODES = ['away', 'always', 'followed']
 const DETAILS = ['full', 'summary', 'hint']
 const DONE_MODES = ['involved', 'all', 'none']
+const VOICE_REPLIES = ['off', 'voice', 'always']
+const VOICE_ENGINES = ['system', 't3']
+/** A voice or model name from the panel: short, one line. */
+const voiceId = v => (typeof v === 'string' && v.length <= 160 && !/[\u0000-\u001f\u007f]/.test(v) ? v : '')
 const QUIET_KEY = 'notifier.quiet'
 
 /** Settings from config.json merged over the defaults; unknown values fall back to the default. */
@@ -125,6 +136,12 @@ export function resolveSettings(raw = {}) {
     mutedUntil: Number.isFinite(Number(r.mutedUntil)) && r.mutedUntil !== null ? Number(r.mutedUntil) : null,
     imageCards: typeof r.imageCards === 'boolean' ? r.imageCards : D.imageCards,
     liveCards: typeof r.liveCards === 'boolean' ? r.liveCards : D.liveCards,
+    voiceIn: typeof r.voiceIn === 'boolean' ? r.voiceIn : D.voiceIn,
+    voiceReplies: VOICE_REPLIES.includes(r.voiceReplies) ? r.voiceReplies : D.voiceReplies,
+    voiceEngine: VOICE_ENGINES.includes(r.voiceEngine) ? r.voiceEngine : D.voiceEngine,
+    voiceName: voiceId(r.voiceName),
+    voiceModel: voiceId(r.voiceModel),
+    voiceSpeed: Number.isFinite(Number(r.voiceSpeed)) && Number(r.voiceSpeed) >= 0.75 && Number(r.voiceSpeed) <= 1.5 ? Number(r.voiceSpeed) : D.voiceSpeed,
   }
 }
 
@@ -344,6 +361,17 @@ export function onTelegram({ link, info, involvedSlackMs = DEFAULT_NOTIFIER_TIMI
   return userAt == null || lastIn >= userAt - involvedSlackMs
 }
 
+/**
+ * Whether the user's last word to this thread was a Telegram voice message (responder sets last_voice_at, a typed
+ * message or answer clears it), and nothing was written at the PC since: then its answer may come spoken (7.2).
+ */
+export function spokeLast(link, info, involvedSlackMs = DEFAULT_NOTIFIER_TIMING.involvedSlackMs) {
+  const spoke = Number(link?.last_voice_at)
+  if (link?.last_voice_at == null || !Number.isFinite(spoke) || spoke <= 0) return false
+  const userAt = Number(info?.latestUserMessageAt)
+  return !Number.isFinite(userAt) || info?.latestUserMessageAt == null || spoke >= userAt - involvedSlackMs
+}
+
 export function involvement({ link, info, runId, durationMs, away, longRunMs = DEFAULT_NOTIFIER_TIMING.longRunMs, involvedSlackMs = DEFAULT_NOTIFIER_TIMING.involvedSlackMs }) {
   const reasons = []
   if (onTelegram({ link, info, involvedSlackMs })) reasons.push('telegram')
@@ -420,8 +448,10 @@ function offersAllow(msg) {
  * @param {(row: object) => unknown} [deps.enqueue]  default store.enqueue
  * @param {(threadId: string) => Promise<object>} [deps.plans]  a thread's plans and runs, for the live card's tasks
  * @param {Partial<import('./livecards.mjs').LIVE_TIMING>} [deps.liveTiming]
+ * @param {(o: { threadId: string, runId: string, text: string, replyTo: number|null, notBefore: number|null, lang: string }) => unknown} [deps.speak]
+ *   the answer as a voice message (service: lib/voice.mjs, then sendVoice); called after the text card is queued
  */
-export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null, plans = null, liveTiming = {} } = {}) {
+export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null, plans = null, liveTiming = {}, speak = null } = {}) {
   if (!store) throw new TypeError('notifier: store required')
   const T = { ...DEFAULT_NOTIFIER_TIMING, ...timing }
   const now = () => (typeof clock.now === 'function' ? clock.now() : Date.now())
@@ -815,6 +845,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     let softQuestion = null
     let preview = ''
     let image = null
+    let spoken = null
     if (e.outcome === 'completed') {
       let text = ''
       let level = detail
@@ -829,6 +860,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       }
       const card = { lang: s.lang, thread, markdown: text, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined, asksBack: Boolean(softQuestion), detail: level, view: s.view, loud: inv.involved }
       msg = doneCard(card)
+      spoken = { text, level }
       preview = level === 'hint' ? '' : excerpt(stripMarkdown(text), 120)
       // C1: a picture with the text as its caption. Not for a soft question: its card is edited when answered,
       // and a picture's text cannot become a text message. The outbox sends the text card if no picture comes.
@@ -884,9 +916,28 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     }
     sendResult(item, loud, at)
     event('done', threadId, { run: e.runId, outcome: e.outcome, loud, reasons: inv.reasons })
+    if (spoken) speakAnswer(item, spoken, { info, quoted })
 
     function skip(reason) {
       event('done_skipped', threadId, { run: e.runId, outcome: e.outcome, reason })
+    }
+  }
+
+  /**
+   * 7.2: the answer also as a voice message, when the user spoke to this thread last (voiceReplies 'voice') or always.
+   * Only text that may leave the PC (not detail 'hint', the redactor worked). The text card stays and goes first; the
+   * voice follows silently, and a voice that fails costs only the voice.
+   */
+  function speakAnswer(item, { text, level }, { info, quoted }) {
+    if (!speak) return
+    const s = cfg()
+    if (s.voiceReplies === 'off' || level === 'hint' || !String(text ?? '').trim()) return
+    if (s.voiceReplies === 'voice' && !spokeLast(item.link, info, T.involvedSlackMs)) return
+    try {
+      speak({ threadId: item.threadId, runId: item.runId, text, replyTo: quoted ?? null, notBefore: item.notBefore ?? null, lang: s.lang })
+      event('done_spoken', item.threadId, { run: item.runId })
+    } catch (error) {
+      logger('warn', `notifier: no spoken answer: ${error?.message ?? error}`)
     }
   }
 
