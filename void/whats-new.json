@@ -1,18 +1,23 @@
 {
-  "next": [
-    {
-      "extension": "telegram",
-      "title": {
-        "en": "Telegram: calmer voice messages, clearer pinned line",
-        "de": "Telegram: ruhigere Sprachnachrichten, klarere Kopfzeile"
-      },
-      "text": {
-        "en": "A voice message no longer gets its transcript sent back; turn \"Show what was understood\" on in the Telegram settings if you want it. Spoken answers are a little faster by default. The pinned line at the top now starts with the thread's name, so the switch button no longer hides where you are writing.",
-        "de": "Auf eine Sprachnachricht kommt ihr Text nicht mehr zurück; wer ihn sehen will, schaltet „Zeigen, was verstanden wurde“ in den Telegram-Einstellungen ein. Gesprochene Antworten sind standardmäßig etwas schneller. Die angeheftete Zeile oben beginnt jetzt mit dem Namen des Threads, so verdeckt der Wechseln-Knopf nicht mehr, wohin du schreibst."
-      }
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.16-void.6",
+      "upstream": "v0.1.16",
+      "items": [
+        {
+          "extension": "telegram",
+          "title": {
+            "en": "Telegram: calmer voice messages, clearer pinned line",
+            "de": "Telegram: ruhigere Sprachnachrichten, klarere Kopfzeile"
+          },
+          "text": {
+            "en": "A voice message no longer gets its transcript sent back; turn \"Show what was understood\" on in the Telegram settings if you want it. Spoken answers are a little faster by default. The pinned line at the top now starts with the thread's name, so the switch button no longer hides where you are writing.",
+            "de": "Auf eine Sprachnachricht kommt ihr Text nicht mehr zurück; wer ihn sehen will, schaltet „Zeigen, was verstanden wurde“ in den Telegram-Einstellungen ein. Gesprochene Antworten sind standardmäßig etwas schneller. Die angeheftete Zeile oben beginnt jetzt mit dem Namen des Threads, so verdeckt der Wechseln-Knopf nicht mehr, wohin du schreibst."
+          }
+        }
+      ]
+    },
     {
       "version": "0.1.16-void.5",
       "upstream": "v0.1.16",
@@ -447,6 +452,6 @@
       ]
     }
   ],
-  "current": "0.1.16-void.5",
+  "current": "0.1.16-void.6",
   "upstream": "v0.1.16"
 }
