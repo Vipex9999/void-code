@@ -101,7 +101,7 @@ const KV_BOT_SETUP = 'telegram:botSetup'
 const BOT_ROUTES = new Set(['token', 'import-file', 'pairing/start', 'setup-bot', 'webhook/delete', 'test-message', 'retry', 'topics/cleanup'])
 /** Why a voice note was not transcribed → what the user is told (texts m.voice*). */
 const VOICE_FAILURE_KEYS = { no_model: 'm.voiceNoModel', unsupported: 'm.voiceUnsupported', empty: 'm.voiceEmpty' }
-const SETTINGS_KEYS = ['mode', 'detail', 'doneMode', 'quiet', 'keepAwake', 'lang', 'uiLang', 'alwaysAsk', 'timeZone', 'imageCards', 'liveCards', 'view', 'voiceIn', 'voiceReplies', 'voiceEngine', 'voiceName', 'voiceModel', 'voiceSpeed']
+const SETTINGS_KEYS = ['mode', 'detail', 'doneMode', 'quiet', 'keepAwake', 'lang', 'uiLang', 'alwaysAsk', 'timeZone', 'imageCards', 'liveCards', 'view', 'voiceIn', 'voiceEcho', 'voiceReplies', 'voiceEngine', 'voiceName', 'voiceModel', 'voiceSpeed']
 
 // Same Host rule as the extension host and Computer Use (void/extensions/host.mjs).
 const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
@@ -223,6 +223,7 @@ export function validateSettings(patch) {
       case 'imageCards':
       case 'liveCards':
       case 'voiceIn':
+      case 'voiceEcho':
         if (typeof value !== 'boolean') return { error: 'bad_value', key }
         break
       case 'voiceReplies':
@@ -799,7 +800,7 @@ export function createTelegramService(deps) {
       imageCards: () => notifierSettings().imageCards === true,
     })
     engine.commands = commands
-    // The pinned "Du schreibst an …" line follows the conversation partner the router uses.
+    // The pinned line ("✍️ 🟠 Login-Refactor") follows the conversation partner the router uses.
     engine.pinbar = createPinBar({
       store,
       outbox: sink,
@@ -1302,12 +1303,15 @@ export function createTelegramService(deps) {
       media.void_path = file
       const heard = await voice().transcribe(file, { lang: s.lang })
       media.void_handled = true
-      const answer = heard.ok
-        ? voiceEcho({ lang: lang(), text: heard.text })
-        : notice({ lang: lang(), key: VOICE_FAILURE_KEYS[heard.reason] ?? 'm.voiceFailed', icon: '🎙' })
       if (heard.ok) msg.void_transcript = heard.text
-      const params = { text: answer.text, parse_mode: 'HTML', disable_notification: true, reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true } }
-      safe(() => engine.outbox.enqueue({ chatId, kind: 'echo', payload: { method: 'sendMessage', params } }))
+      // What was understood only when asked for (voiceEcho); why there is no text, always.
+      const answer = !heard.ok
+        ? notice({ lang: lang(), key: VOICE_FAILURE_KEYS[heard.reason] ?? 'm.voiceFailed', icon: '🎙' })
+        : s.voiceEcho ? voiceEcho({ lang: lang(), text: heard.text }) : null
+      if (answer) {
+        const params = { text: answer.text, parse_mode: 'HTML', disable_notification: true, reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true } }
+        safe(() => engine.outbox.enqueue({ chatId, kind: 'echo', payload: { method: 'sendMessage', params } }))
+      }
       event(heard.ok ? 'voice.heard' : 'voice.not_heard', heard.ok ? { seconds: Math.round(heard.seconds) } : { reason: heard.reason })
     } catch (error) {
       log.warn(`voice: ${error?.message ?? error}`)

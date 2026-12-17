@@ -66,6 +66,7 @@ type SettingsPatch = {
   readonly imageCards?: boolean;
   readonly liveCards?: boolean;
   readonly voiceIn?: boolean;
+  readonly voiceEcho?: boolean;
   readonly voiceReplies?: TelegramVoiceReplies;
   readonly voiceEngine?: TelegramVoiceEngine;
   readonly voiceName?: string;
@@ -630,9 +631,16 @@ function VoiceSection({
     <Section title={gt`Voice messages`}>
       <ToggleLine
         label={gt`Turn voice messages into text`}
-        description={gt`A voice message reaches the thread as text, made by Void Code's speech recognition on this PC. You see what was understood as a quiet reply.`}
+        description={gt`A voice message reaches the thread as text, made by Void Code's speech recognition on this PC.`}
         checked={listenOn}
         onChange={(voiceIn) => void save({ voiceIn })}
+      />
+      <ToggleLine
+        label={gt`Show what was understood`}
+        description={gt`The text comes back as a quiet reply to your voice message.`}
+        checked={shown.voiceEcho === true}
+        disabled={!listenOn}
+        onChange={(voiceEcho) => void save({ voiceEcho })}
       />
       {listenOn ? (
         <Line
@@ -1158,6 +1166,7 @@ function merge(settings: TelegramSettings, patch: SettingsPatch | null): Telegra
     ...(patch.imageCards !== undefined ? { imageCards: patch.imageCards } : {}),
     ...(patch.liveCards !== undefined ? { liveCards: patch.liveCards } : {}),
     ...(patch.voiceIn !== undefined ? { voiceIn: patch.voiceIn } : {}),
+    ...(patch.voiceEcho !== undefined ? { voiceEcho: patch.voiceEcho } : {}),
     ...(patch.voiceReplies ? { voiceReplies: patch.voiceReplies } : {}),
     ...(patch.voiceEngine ? { voiceEngine: patch.voiceEngine } : {}),
     ...(patch.voiceName !== undefined ? { voiceName: patch.voiceName } : {}),

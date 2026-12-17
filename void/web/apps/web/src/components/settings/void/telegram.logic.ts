@@ -62,6 +62,8 @@ export interface TelegramSettings {
   readonly liveCards?: boolean;
   /** Voice notes from the phone become text with Void Code's speech recognition (default on). */
   readonly voiceIn?: boolean;
+  /** What was understood comes back as a quiet reply to the voice message (default off). */
+  readonly voiceEcho?: boolean;
   readonly voiceReplies?: TelegramVoiceReplies;
   readonly voiceEngine?: TelegramVoiceEngine;
   /** A Windows voice, or the voice of the T3 model; "" picks the first one for the bot's language. */
@@ -733,14 +735,14 @@ export function voiceOptionValue(
   return voiceModel ? JSON.stringify([voiceModel, voiceName]) : "";
 }
 
-/** The speeds offered (the service takes 0.75 … 1.5). */
-export const VOICE_SPEEDS = [0.85, 1, 1.2] as const;
+/** The speeds offered (the service takes 0.75 … 1.5); the middle one is the default. */
+export const VOICE_SPEEDS = [0.95, 1.1, 1.3] as const;
 
 /** The offered speed closest to a saved one. */
 export function nearestVoiceSpeed(speed: number | undefined): (typeof VOICE_SPEEDS)[number] {
-  const value = typeof speed === "number" && Number.isFinite(speed) ? speed : 1;
+  const value = typeof speed === "number" && Number.isFinite(speed) ? speed : VOICE_SPEEDS[1];
   return VOICE_SPEEDS.reduce(
     (best, one) => (Math.abs(one - value) < Math.abs(best - value) ? one : best),
-    1 as (typeof VOICE_SPEEDS)[number],
+    VOICE_SPEEDS[1] as (typeof VOICE_SPEEDS)[number],
   );
 }

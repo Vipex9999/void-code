@@ -99,11 +99,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   liveCards: true,
   // Voice messages (lib/voice.mjs): transcribe the user's; answer with one when the user spoke ('voice'), always or never.
   voiceIn: true,
+  // The transcript as a quiet reply to the voice note (off: the thread gets it, the chat stays calm).
+  voiceEcho: false,
   voiceReplies: 'voice',
   voiceEngine: 'system',
   voiceName: '',
   voiceModel: '',
-  voiceSpeed: 1,
+  voiceSpeed: 1.1,
 })
 
 const MODES = ['away', 'always', 'followed']
@@ -137,6 +139,7 @@ export function resolveSettings(raw = {}) {
     imageCards: typeof r.imageCards === 'boolean' ? r.imageCards : D.imageCards,
     liveCards: typeof r.liveCards === 'boolean' ? r.liveCards : D.liveCards,
     voiceIn: typeof r.voiceIn === 'boolean' ? r.voiceIn : D.voiceIn,
+    voiceEcho: typeof r.voiceEcho === 'boolean' ? r.voiceEcho : D.voiceEcho,
     voiceReplies: VOICE_REPLIES.includes(r.voiceReplies) ? r.voiceReplies : D.voiceReplies,
     voiceEngine: VOICE_ENGINES.includes(r.voiceEngine) ? r.voiceEngine : D.voiceEngine,
     voiceName: voiceId(r.voiceName),

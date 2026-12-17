@@ -1,4 +1,5 @@
-// The pinned line at the top of the chat: "✍️ Du schreibst an 🟠 Login-Refactor · Webshop" (proposal A4).
+// The pinned line at the top of the chat: "✍️ 🟠 Login-Refactor · Webshop", then "Hierhin gehen deine Nachrichten."
+// (proposal A4; the thread first, so the one-line pin bar shows it).
 //
 // Whatever the user just writes goes to the conversation partner (router: conversationPartner). This line shows who
 // that is, so a message never lands somewhere unexpected. It is one message, sent silently and pinned once

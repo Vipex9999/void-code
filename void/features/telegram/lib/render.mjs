@@ -657,18 +657,19 @@ export function liveCard(o) {
 
 /**
  * The pinned line at the top of the chat: who the next message goes to. Pinned once and only edited afterwards
- * (edits never ring). [⇄ Wechseln] lists threads to write to instead.
+ * (edits never ring). [⇄ Wechseln] lists threads to write to instead. The thread comes first: Telegram's pin bar
+ * shows one line, and its button covers the end of it.
  * @param {{ lang?: string, thread?: ThreadRef|null }} [o]
  */
 export function pinBar({ lang: l, thread = null } = {}) {
   const lang = resolveLang(l)
-  let line = ht(lang, 'pb.none')
+  const head = [`✍️ ${ht(lang, 'pb.none')}`]
   if (thread) {
     const proj = truncate(thread.project, 28)
-    const who = `${agentInfo(thread.provider, thread.agent).dot} <b>${escapeHtml(threadName(thread))}</b>${proj ? ` · ${escapeHtml(proj)}` : ''}`
-    line = ht(lang, 'pb.to', { who: html(who) })
+    head[0] = `✍️ ${agentInfo(thread.provider, thread.agent).dot} <b>${escapeHtml(threadName(thread))}</b>${proj ? ` · ${escapeHtml(proj)}` : ''}`
+    head.push(ht(lang, 'pb.to'))
   }
-  return assemble({ head: [`✍️ ${line}`], rows: [[button(t(lang, 'b.switch'), encodeCallback(CB.overview, 'ov', 'switch'))]], loud: false })
+  return assemble({ head, rows: [[button(t(lang, 'b.switch'), encodeCallback(CB.overview, 'ov', 'switch'))]], loud: false })
 }
 
 /**

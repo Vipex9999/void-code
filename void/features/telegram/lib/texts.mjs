@@ -51,7 +51,7 @@ const de = {
   'st.details': '{name} · ganzer Inhalt der Freigabe',
 
   // the pinned line: who the next message goes to
-  'pb.to': 'Du schreibst an {who}',
+  'pb.to': 'Hierhin gehen deine Nachrichten.',
   'pb.none': 'Gerade an niemanden – ich frage, wohin',
   'pb.pick': 'An wen willst du schreiben?',
   'pb.now': 'Du schreibst jetzt an {who}',
@@ -426,7 +426,7 @@ const en = {
   'st.fullPlan': '{name} · full plan',
   'st.details': '{name} · full approval request',
 
-  'pb.to': 'You are writing to {who}',
+  'pb.to': 'Your messages go here.',
   'pb.none': 'Not writing to anyone – I will ask where',
   'pb.pick': 'Who do you want to write to?',
   'pb.now': 'You are now writing to {who}',

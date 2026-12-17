@@ -470,10 +470,11 @@ describe("voice messages", () => {
     expect(voiceOptions(null, "t3", "de", none)).toEqual([]);
   });
 
-  it("speeds snap to the offered ones", () => {
-    expect(nearestVoiceSpeed(undefined)).toBe(1);
-    expect(nearestVoiceSpeed(0.75)).toBe(0.85);
-    expect(nearestVoiceSpeed(1.5)).toBe(1.2);
-    expect(nearestVoiceSpeed(1.05)).toBe(1);
+  it("speeds snap to the offered ones; the default is the middle one", () => {
+    expect(nearestVoiceSpeed(undefined)).toBe(1.1);
+    expect(nearestVoiceSpeed(0.75)).toBe(0.95);
+    expect(nearestVoiceSpeed(1.5)).toBe(1.3);
+    expect(nearestVoiceSpeed(1)).toBe(0.95);
+    expect(nearestVoiceSpeed(1.2)).toBe(1.1);
   });
 });

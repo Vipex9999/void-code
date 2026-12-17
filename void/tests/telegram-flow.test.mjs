@@ -152,7 +152,7 @@ test('the pinned line is sent once, pinned without a sound, then only edited whe
   const [send] = r.items
   assert.equal(send.method, 'sendMessage')
   assert.equal(send.kind, 'pin')
-  assert.equal(send.params.text, '✍️ Du schreibst an 🟠 <b>Login-Refactor</b> · Webshop')
+  assert.equal(send.params.text, '✍️ 🟠 <b>Login-Refactor</b> · Webshop\nHierhin gehen deine Nachrichten.')
   assert.equal(send.params.disable_notification, true)
   assert.equal(send.params.reply_markup.inline_keyboard[0][0].text, '⇄ Wechseln')
   assert.equal(r.bar.refresh().action, 'sending', 'no second line while the first is on its way')
@@ -168,7 +168,7 @@ test('the pinned line is sent once, pinned without a sound, then only edited whe
   const edit = r.items.at(-1)
   assert.equal(edit.method, 'editMessageText')
   assert.equal(edit.params.message_id, 900)
-  assert.equal(edit.params.text, '✍️ Du schreibst an 🔵 <b>Migration v3</b> · Backend')
+  assert.equal(edit.params.text, '✍️ 🔵 <b>Migration v3</b> · Backend\nHierhin gehen deine Nachrichten.')
   r.state.partner = null
   r.bar.refresh()
   assert.equal(r.items.at(-1).params.text, '✍️ Gerade an niemanden – ich frage, wohin')

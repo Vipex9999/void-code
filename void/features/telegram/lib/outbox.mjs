@@ -57,7 +57,7 @@ export const OUTBOX_KINDS = Object.freeze({
   reaction: Object.freeze({ priority: PRIORITY.receipt, sent: null }),
   // The silent card of a running thread, edited while it runs and deleted when the thread needs the user.
   live: Object.freeze({ priority: PRIORITY.info, sent: 'live' }),
-  // The pinned "Du schreibst an …" line.
+  // The pinned line naming the thread messages go to.
   pin: Object.freeze({ priority: PRIORITY.info, sent: 'pin' }),
 })
 

@@ -18,7 +18,7 @@ export const VOICE_DEFAULTS = Object.freeze({
   voiceEngine: 'system', // 'system' (Windows voices) | 't3' (a voice model of T3)
   voiceName: '', // a Windows voice ('Microsoft Katja'), or the T3 model's voice; '' = the first for the language
   voiceModel: '', // the T3 voice model; '' = the first installed one that speaks the language
-  voiceSpeed: 1, // 0.75 … 1.5
+  voiceSpeed: 1.1, // 0.75 … 1.5; a touch faster than the voices' own pace, which sounds slow on a phone
 })
 
 /** Longest text spoken in one voice message; the rest stays in the text answer (≈ 2½ min of speech). */

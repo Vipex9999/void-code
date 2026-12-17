@@ -414,11 +414,12 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     }
   }
 
-  test('7.1: a voice note is heard: the transcript answers the card, the user sees it quietly, the file is loaded once', async t => {
+  test('7.1: a voice note is heard: the transcript answers the card, the user sees it quietly if asked, the file is loaded once', async t => {
     const voice = fakeVoice({ ok: true, text: 'Nimm nur die inaktiven', seconds: 3 })
     const h = await harness(t, { paired: true, voice, threads: [waitingThread('thread-1', { id: 'q-1', kind: 'user_input' })] })
     h.fake.setProjection('thread-1', questionProjection('q-1'))
-    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
+    // The echo is off by default (wish of the user); this test turns it on.
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false }, voiceEcho: true } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
     const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card', timeoutMs: 10_000 })
@@ -499,6 +500,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     assert.deepEqual(sent.files.voice.data, fs.readFileSync(spokenFile))
     assert.equal(sent.files.voice.contentType, 'audio/ogg')
     // The done card (an image card with the text as its caption, C1) goes out first.
+    assert.ok(!bot.callsOf('sendMessage').some(c => /🎙/.test(c.params.text ?? '')), 'no echo of the transcript by default')
     const textCard = bot.calls.findIndex(c => ['sendMessage', 'sendPhoto'].includes(c.method) && /38 Tests/.test(c.params.text ?? c.params.caption ?? ''))
     assert.ok(textCard >= 0 && textCard < bot.calls.indexOf(sent), 'the text comes first, the voice after it')
   })
@@ -509,10 +511,12 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     assert.equal(st.status, 200, JSON.stringify(st.json))
     assert.deepEqual(st.json.listen, { state: 'ready', model: 'parakeet' })
     assert.equal(st.json.system.voices[0].name, 'Microsoft Katja')
-    const good = await h.api('POST', '/v1/telegram/settings', { body: { voiceReplies: 'always', voiceEngine: 't3', voiceModel: 'qwen3-tts', voiceName: 'Serena', voiceSpeed: 1.25 } })
+    const before = (await h.api('GET', '/v1/telegram/state')).json?.settings
+    assert.deepEqual([before?.voiceEcho, before?.voiceSpeed], [false, 1.1], 'defaults: no echo, a touch faster')
+    const good = await h.api('POST', '/v1/telegram/settings', { body: { voiceEcho: true, voiceReplies: 'always', voiceEngine: 't3', voiceModel: 'qwen3-tts', voiceName: 'Serena', voiceSpeed: 1.25 } })
     assert.equal(good.status, 200, JSON.stringify(good.json))
-    assert.deepEqual(['voiceReplies', 'voiceEngine', 'voiceModel', 'voiceName', 'voiceSpeed'].map(k => good.json.settings[k]), ['always', 't3', 'qwen3-tts', 'Serena', 1.25])
-    for (const bad of [{ voiceReplies: 'loud' }, { voiceEngine: 'cloud' }, { voiceSpeed: 3 }, { voiceIn: 'yes' }, { voiceName: 'x'.repeat(500) }]) {
+    assert.deepEqual(['voiceEcho', 'voiceReplies', 'voiceEngine', 'voiceModel', 'voiceName', 'voiceSpeed'].map(k => good.json.settings[k]), [true, 'always', 't3', 'qwen3-tts', 'Serena', 1.25])
+    for (const bad of [{ voiceReplies: 'loud' }, { voiceEngine: 'cloud' }, { voiceSpeed: 3 }, { voiceIn: 'yes' }, { voiceEcho: 1 }, { voiceName: 'x'.repeat(500) }]) {
       const r = await h.api('POST', '/v1/telegram/settings', { body: bad })
       assert.equal(r.status, 400, `refused: ${JSON.stringify(bad)} → ${r.status} ${JSON.stringify(r.json)}`)
     }

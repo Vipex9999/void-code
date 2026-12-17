@@ -539,8 +539,8 @@ describe('createVoice: speaking', () => {
     createVoice({ t3: fakeT3({}), dir: path.join(dir, 'missing') }).sweep()
   })
 
-  test('defaults: transcribe on, answer by voice when I spoke, the Windows voice', () => {
-    assert.deepEqual({ ...VOICE_DEFAULTS }, { voiceIn: true, voiceReplies: 'voice', voiceEngine: 'system', voiceName: '', voiceModel: '', voiceSpeed: 1 })
+  test('defaults: transcribe on, answer by voice when I spoke, the Windows voice, a touch faster', () => {
+    assert.deepEqual({ ...VOICE_DEFAULTS }, { voiceIn: true, voiceReplies: 'voice', voiceEngine: 'system', voiceName: '', voiceModel: '', voiceSpeed: 1.1 })
     assert.equal(LISTEN_MAX_SECONDS, 900)
     assert.throws(() => createVoice({ dir: tmp }), /t3 required/)
     assert.throws(() => createVoice({ t3: fakeT3({}) }), /dir required/)
