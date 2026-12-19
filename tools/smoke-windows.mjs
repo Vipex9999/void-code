@@ -611,8 +611,9 @@ try {
     for (const [route, hits] of Object.entries(found)) console.log(`INFO brand ${route}: ${hits.join(' | ').slice(0, 400)}`)
     check('the brand sweep read every page of Settings', routes.length >= 10, String(routes.length))
     // What may name T3: T3's own service (T3 Connect, T3 Chat), the file t3.json, and the licence rows that credit
-    // T3 Code (About Void Code and the open-source licences). Everything else says Void Code.
-    const allowed = (route, hit) => /T3 Connect|T3 Chat|t3\.chat|\bt3\.json\b/i.test(hit) ||
+    // T3 Code (About Void Code and the open-source licences); and the folders of this copy's own test projects (/tmp/t3-…).
+    // Everything else says Void Code.
+    const allowed = (route, hit) => /T3 Connect|T3 Chat|t3\.chat|\bt3\.json\b/i.test(hit) || /^\/tmp\/t3-/.test(hit) ||
       (/void-about|licen/i.test(route) && /T3 Tools|T3 Code|pingdotgg|t3\.codes/i.test(hit))
     const left = Object.entries(found).flatMap(([route, hits]) => hits.filter(h => !allowed(route, h)).map(h => `${route}: ${h}`))
     check('every page says Void Code, not T3 (beyond T3 Connect, T3 Chat and the licence)', left.length === 0, left.slice(0, 6).join(' | '))
