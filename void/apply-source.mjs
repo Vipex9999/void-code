@@ -1,27 +1,48 @@
 // Step 1, before the build: turns a clean T3 Code checkout into Void Code.
 //   node void/apply-source.mjs <checkout>
 // Every edit names an anchor. A missing anchor stops the build: better no release than a half-branded one.
+//   node void/apply-source.mjs <checkout> --probe
+// writes nothing and prints JSON instead: which T3 Code files Void Code touches and which anchors are missing. It always
+// ends with 0, so the T3 Code evaluation (tools/t3-evaluate.mjs) can show the work a new version would bring.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UPSTREAM_TEAM } from './text-rules.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const ROOT = path.resolve(process.argv[2] ?? '')
+const PROBE = process.argv.includes('--probe')
+const ROOT = path.resolve(process.argv.slice(2).find(a => a !== '--probe') ?? '')
+// In a probe stdout carries the JSON; the notes go to stderr.
+const say = PROBE ? (...a) => console.error(...a) : console.log
 const brand = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8'))
 if (!fs.existsSync(path.join(ROOT, 'scripts/build-desktop-artifact.ts'))) throw new Error(`Not a T3 Code checkout: ${ROOT}`)
 
 const edits = []
 // Every missing anchor is collected, so one run names all the places a new T3 version moved.
 const missing = []
+// The T3 Code files Void Code changes or replaces, for the probe.
+const touched = new Set()
+// A probe goes on where a file is gone; a build stops there, as always.
+const gone = new Set()
+function readT3(file) {
+  const p = path.join(ROOT, file)
+  if (PROBE && !fs.existsSync(p)) {
+    if (!gone.has(file)) missing.push({ file, anchor: null, found: 0 })
+    gone.add(file)
+    return ''
+  }
+  return fs.readFileSync(p, 'utf8')
+}
 function edit(file, ...pairs) {
   const p = path.join(ROOT, file)
+  touched.add(file)
   // A file edited twice builds on the first edit, which is only written at the end.
   const earlier = edits.findIndex(([q]) => q === p)
-  let text = earlier >= 0 ? edits.splice(earlier, 1)[0][1] : fs.readFileSync(p, 'utf8')
+  let text = earlier >= 0 ? edits.splice(earlier, 1)[0][1] : readT3(file)
+  if (gone.has(file)) return
   for (const [from, to] of pairs) {
     const n = text.split(from).length - 1
-    if (n !== 1) { missing.push(`${file}: expected the anchor once, found it ${n} times:\n  ${from}`); continue }
+    if (n !== 1) { missing.push({ file, anchor: from, found: n }); continue }
     text = text.replace(from, () => to)
   }
   edits.push([p, text])
@@ -50,9 +71,9 @@ edit('apps/server/src/environment/ServerEnvironment.ts', ['    serverVersion: pa
 // the ones already stored stay out of the timeline. Servers the user added still ask for their sign-in.
 const adapter = 'apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts'
 // The name T3 Code's own fix (#40085) uses; once it is in a release, only the stored notices are ours to hide.
-const adapterText = fs.readFileSync(path.join(ROOT, adapter), 'utf8')
+const adapterText = readT3(adapter)
 if (adapterText.includes('isClaudePluginMcpServer')) {
-  console.log('T3 Code skips plugin sign-in notices itself; the adapter edit can go.')
+  say('T3 Code skips plugin sign-in notices itself; the adapter edit can go.')
 } else {
   // T3 Code 0.1.14 checks the claude.ai scope on its own line, before it decides whether a server needs a sign-in
   // ("needs-auth", or "failed" behind T3's gateway); up to 0.1.13 both sat in one condition.
@@ -78,9 +99,9 @@ edits.push([path.join(ROOT, 'apps/web/src/void-plugin-notices.test.ts'), fs.read
 // and it waits in the Notification Center. T3 kept it open because Windows may drop a click from there; the sidebar
 // still shows which thread finished.
 const notifier = 'apps/web/src/components/ThreadNotificationCoordinator.tsx'
-const notifierText = fs.readFileSync(path.join(ROOT, notifier), 'utf8')
+const notifierText = readT3(notifier)
 if (!notifierText.includes('requireInteraction')) {
-  console.log('T3 Code no longer keeps completion notifications open; the notification edit can go.')
+  if (!gone.has(notifier)) say('T3 Code no longer keeps completion notifications open; the notification edit can go.')
 } else {
   // T3 Code 0.1.15 asks once per notification (`const windows = isWindowsPlatform(...)`); up to 0.1.14 inline.
   const keepOpen = notifierText.includes('requireInteraction: kind === "completion" && windows,')
@@ -211,22 +232,42 @@ edit('apps/web/src/routes/__root.tsx',
 const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])
 for (const file of webFiles(path.join(HERE, 'web'))) {
   const target = path.join(ROOT, path.relative(path.join(HERE, 'web'), file))
-  if (fs.existsSync(target)) throw new Error(`${path.relative(ROOT, target)} exists upstream now; rename ours`)
+  if (fs.existsSync(target)) {
+    const file = path.relative(ROOT, target).split(path.sep).join('/')
+    if (!PROBE) throw new Error(`${file} exists upstream now; rename ours`)
+    missing.push({ file, anchor: null, found: 1, note: 'exists upstream now; ours needs another name' })
+    continue
+  }
   fs.mkdirSync(path.dirname(target), { recursive: true })
   edits.push([target, fs.readFileSync(file, 'utf8')])
 }
 
 // The small "T3" drawing at the top left; "Code" next to it is plain text and stays.
+// A probe names it as gone when T3 Code drops the file; the build writes ours either way, as always.
+if (fs.existsSync(path.join(ROOT, 'apps/web/src/components/T3Wordmark.tsx'))) touched.add('apps/web/src/components/T3Wordmark.tsx')
+else if (PROBE) missing.push({ file: 'apps/web/src/components/T3Wordmark.tsx', anchor: null, found: 0 })
 edits.push([path.join(ROOT, 'apps/web/src/components/T3Wordmark.tsx'), fs.readFileSync(path.join(HERE, 'assets/Wordmark.tsx'), 'utf8')])
 
 // Icons: same file names as upstream, our pictures.
 const icons = path.join(HERE, 'assets/icons')
 for (const name of fs.readdirSync(icons)) {
   const target = path.join(ROOT, 'assets/prod', name)
-  if (!fs.existsSync(target)) throw new Error(`assets/prod/${name} no longer exists upstream`)
+  if (!fs.existsSync(target)) {
+    if (!PROBE) throw new Error(`assets/prod/${name} no longer exists upstream`)
+    missing.push({ file: `assets/prod/${name}`, anchor: null, found: 0 })
+    continue
+  }
+  touched.add(`assets/prod/${name}`)
   edits.push([target, fs.readFileSync(path.join(icons, name))])
 }
 
-if (missing.length) throw new Error(`${missing.length} anchor(s) not found, nothing written:\n${missing.join('\n')}`)
-for (const [p, content] of edits) fs.writeFileSync(p, content)
-console.log(`Void Code: ${edits.length} files written.`)
+if (PROBE) {
+  // Only files that exist in this T3 Code version: a gone one shows up under "missing".
+  const files = [...touched].filter(f => !gone.has(f)).sort()
+  console.log(JSON.stringify({ files, missing }, null, 2))
+} else {
+  const lines = missing.map(m => `${m.file}: expected the anchor once, found it ${m.found} times:\n  ${m.anchor}`)
+  if (missing.length) throw new Error(`${missing.length} anchor(s) not found, nothing written:\n${lines.join('\n')}`)
+  for (const [p, content] of edits) fs.writeFileSync(p, content)
+  console.log(`Void Code: ${edits.length} files written.`)
+}

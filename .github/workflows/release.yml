@@ -1,15 +1,18 @@
 name: T3 Code sync and release
-run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily check for a new T3 Code release' || 'Manual run' }}
+run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily T3 Code evaluation' || 'Manual run' }}
 
-# Once a day (started by clock.yml; the schedule is only the reserve): is there a new stable T3 Code release? If so, apply Void Code to it, build, test, publish.
-# Anything red stops before publishing; in an automatic run an issue tells the owner. The installed app just stays where it is.
+# Once a day (started by clock.yml; the schedule is only the reserve): is there a stable T3 Code release newer than the
+# base in release.json? Then the daily run builds nothing: it opens one issue per version with the commits sorted ahead
+# (tools/t3-evaluate.mjs, label t3-auswertung), a Void Code task on the owner's PC writes the assessment, and only the
+# owner's OK switches the base: a manual run with upstream=v0.1.x. Manual runs build, test and publish as before; without
+# upstream they build the base. Anything red stops before publishing; in an automatic run an issue tells the owner.
 on:
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
       upstream:
-        description: "T3 Code tag to build (empty: latest stable)"
+        description: "T3 Code version to switch to (empty: the current base from release.json)"
         type: string
         default: ""
       force:
@@ -20,6 +23,10 @@ on:
         description: "Publish when everything is green"
         type: boolean
         default: true
+      evaluate:
+        description: "Only evaluate T3 Code, build nothing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,8 +44,14 @@ jobs:
     if: github.repository == 'Vipex9999/void-code'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
     outputs:
       build: ${{ steps.v.outputs.build }}
+      evaluate: ${{ steps.v.outputs.evaluate }}
+      base: ${{ steps.v.outputs.base }}
+      latest: ${{ steps.v.outputs.latest }}
       tag: ${{ steps.v.outputs.tag }}
       sha: ${{ steps.v.outputs.sha }}
       previous: ${{ steps.v.outputs.previous }}
@@ -50,11 +63,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.upstream }}
           FORCE: ${{ inputs.force || false }}
+          EVALUATE: ${{ inputs.evaluate || false }}
+          AUTOMATIC: ${{ github.event_name == 'schedule' || github.actor == 'github-actions[bot]' }}
         run: |
           set -euo pipefail
-          tag="$INPUT_TAG"
-          if [[ -z "$tag" ]]; then tag="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"; fi
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a stable tag: $tag" >&2; exit 1; }
+          stable='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          # The base: the T3 Code version of the last release. Only a manual run with upstream moves away from it.
+          base="$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/release.json?ref=$GITHUB_SHA" --jq .upstream)"
+          [[ "$base" =~ $stable ]] || { echo "No stable base in release.json: $base" >&2; exit 1; }
+          tag="${INPUT_TAG:-$base}"
+          [[ "$tag" =~ $stable ]] || { echo "Not a stable tag: $tag" >&2; exit 1; }
+          latest="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"
+          [[ "$latest" =~ $stable ]] || { echo "Not a stable tag: $latest" >&2; exit 1; }
           # The stable release just before this one, for the update test. All pages: T3 Code publishes several
           # nightlies a day, so the newest 100 releases reach back only a few weeks.
           previous="$(gh api --paginate "repos/$UPSTREAM/releases?per_page=100" --jq '.[] | select((.prerelease or .draft) | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')"
@@ -67,9 +87,93 @@ jobs:
           installed="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""')"
           build=true
           if [[ -n "$last" && "$FORCE" != "true" ]]; then build=false; fi
+          # A new T3 Code version is never built on its own: automatic runs and "evaluate" only evaluate it.
+          evaluate=false
+          if [[ "$AUTOMATIC" == "true" || "$EVALUATE" == "true" ]]; then
+            build=false
+            newest="$(printf '%s\n' "$base" "$latest" | sort -V | tail -1)"
+            if [[ "$latest" == "$base" || "$newest" != "$latest" ]]; then
+              echo "Nothing new: T3 Code $latest, base $base." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              # One evaluation per version, also when the owner has closed it already.
+              titles="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&labels=t3-auswertung&per_page=100" --jq '.[].title' 2>/dev/null || true)"
+              if grep -qE "^T3 Code (v[0-9.]+ bis )?${latest//./\\.}: Auswertung$" <<<"$titles"; then
+                echo "T3 Code $latest has been evaluated already." | tee -a "$GITHUB_STEP_SUMMARY"
+              else
+                evaluate=true
+              fi
+            fi
+          fi
           version="${tag#v}-void.$(( ${last:-0} + 1 ))"
-          printf '%s\n' "build=$build" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
-          echo "T3 Code $tag, previous $previous, Void Code $version, build: $build" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "build=$build" "evaluate=$evaluate" "base=$base" "latest=$latest" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
+          echo "T3 Code $tag (base $base, newest $latest), previous $previous, Void Code $version, build: $build, evaluate: $evaluate" >> "$GITHUB_STEP_SUMMARY"
+
+  evaluate:
+    name: Evaluate the new T3 Code version
+    needs: check
+    if: needs.check.outputs.evaluate == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      BASE: ${{ needs.check.outputs.base }}
+      LATEST: ${{ needs.check.outputs.latest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            void
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      # The whole history without file contents; the probe then checks out the new version as lean as the build does.
+      - name: T3 Code history
+        run: |
+          git clone -q --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" t3
+          git -C t3 fetch -q --tags
+          git -C t3 sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C t3 checkout -q "$LATEST"
+      - name: Anchor probe
+        run: node overlay/void/apply-source.mjs t3 --probe > probe.json
+      - name: Write the evaluation
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          date="$(gh api "repos/$UPSTREAM/releases/tags/$LATEST" --jq .published_at)"
+          node overlay/tools/t3-evaluate.mjs report --repo t3 --base "$BASE" --target "$LATEST" --probe probe.json \
+            --date "$date" --run "$RUN" --out body.md --title-out title.txt --summary "$GITHUB_STEP_SUMMARY"
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node overlay/tools/t3-evaluate.mjs open --title "$(cat title.txt)" --body body.md
+
+  remind:
+    name: Remind of waiting evaluations
+    if: github.repository == 'Vipex9999/void-code' && (github.event_name == 'schedule' || github.actor == 'github-actions[bot]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            void/extensions
+      # An evaluation open for more than 14 days gets one reminder.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node tools/t3-evaluate.mjs remind --days 14
 
   clock:
     name: Keep the daily clock running
@@ -179,7 +283,7 @@ jobs:
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
           (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts src/components/settings/void/telegram.logic.test.ts src/components/chat/voidComputerCard.test.ts src/components/void/voidWhatsNew.test.ts src/components/void/voidPorts.test.ts src/components/void/voidLimitsRefresh.test.ts src/components/void/voidAnswerNotice.test.ts src/components/void/voidTaskDock.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/telegram-botapi.test.mjs ../overlay/void/tests/telegram-store.test.mjs ../overlay/void/tests/telegram-render.test.mjs ../overlay/void/tests/telegram-router.test.mjs ../overlay/void/tests/telegram-pairing.test.mjs ../overlay/void/tests/telegram-t3client.test.mjs ../overlay/void/tests/telegram-poller.test.mjs ../overlay/void/tests/telegram-notifier.test.mjs ../overlay/void/tests/telegram-responder.test.mjs ../overlay/void/tests/telegram-service.test.mjs ../overlay/void/tests/telegram-watcher-runs.test.mjs ../overlay/void/tests/telegram-outbox-retry.test.mjs ../overlay/void/tests/telegram-flow.test.mjs ../overlay/void/tests/telegram-images.test.mjs ../overlay/void/tests/telegram-live.test.mjs ../overlay/void/tests/telegram-topics.test.mjs ../overlay/void/tests/telegram-voice.test.mjs ../overlay/void/tests/token-optimizer-handover.test.mjs
+          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/telegram-botapi.test.mjs ../overlay/void/tests/telegram-store.test.mjs ../overlay/void/tests/telegram-render.test.mjs ../overlay/void/tests/telegram-router.test.mjs ../overlay/void/tests/telegram-pairing.test.mjs ../overlay/void/tests/telegram-t3client.test.mjs ../overlay/void/tests/telegram-poller.test.mjs ../overlay/void/tests/telegram-notifier.test.mjs ../overlay/void/tests/telegram-responder.test.mjs ../overlay/void/tests/telegram-service.test.mjs ../overlay/void/tests/telegram-watcher-runs.test.mjs ../overlay/void/tests/telegram-outbox-retry.test.mjs ../overlay/void/tests/telegram-flow.test.mjs ../overlay/void/tests/telegram-images.test.mjs ../overlay/void/tests/telegram-live.test.mjs ../overlay/void/tests/telegram-topics.test.mjs ../overlay/void/tests/telegram-voice.test.mjs ../overlay/void/tests/token-optimizer-handover.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs
           # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules. Since T3 Code
           # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows.
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
@@ -444,6 +548,8 @@ jobs:
           fi
           # An earlier failure report for this version is settled now.
           gh issue list -R "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title | startswith("Void Code could not be built")) | .number' | xargs -r -n1 gh issue close -R "$GITHUB_REPOSITORY" --comment "Released as $VERSION."
+          # So are the evaluations up to this T3 Code version: the owner said yes to it.
+          GH_REPO="$GITHUB_REPOSITORY" node tools/t3-evaluate.mjs settle --tag "$TAG" --version "$VERSION"
       - name: Remember it (also keeps the daily schedule alive)
         env:
           VERSION: ${{ needs.check.outputs.version }}
@@ -511,9 +617,11 @@ jobs:
 
   report:
     name: Report a failure
-    needs: [check, monitor, build, smoke, update, publish]
+    needs: [check, monitor, build, smoke, update, publish, evaluate, remind]
     # Only the automatic runs (schedule, or clock.yml through the bot) open an issue. A manual run or re-run
-    # is watched by whoever started it, so a red one must not set off the automatic "issue → fix" thread.
+    # is watched by whoever started it. Automatic runs build nothing any more, so what fails there is the evaluation;
+    # its title must never start with "Void Code could not be built" (that sets off the "issue → fix" thread) and it
+    # carries no label (that would wake the evaluation task).
     if: failure() && (github.event_name == 'schedule' || github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -522,10 +630,10 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.check.outputs.tag }}
+          LATEST: ${{ needs.check.outputs.latest }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="Void Code could not be built for ${TAG:-the latest T3 Code}"
+          title="T3-Auswertung für ${LATEST:-die neueste T3-Version} fehlgeschlagen"
           if [[ -z "$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[].number')" ]]; then
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The installed app stays on its current version. Details: $RUN"
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "Der tägliche Lauf konnte T3 Code nicht auswerten. Die installierte App bleibt, wie sie ist. Details: $RUN"
           fi
