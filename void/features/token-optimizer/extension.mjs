@@ -415,7 +415,11 @@ function limitSourceCheck(ctx) {
     icon: 'check',
     required: false,
     title: t('Limits in the usage views', 'Limits in den Nutzungsansichten'),
-    description: t('Void Code as a usage source in the settings.', 'Void Code als Nutzungsquelle in den Einstellungen.'),
+    description: t(
+      'Shows the limits only Void Code can read on the Usage page too.',
+      'Zeigt die Limits, die nur Void Code lesen kann, auch auf der Seite „Nutzung“.',
+    ),
+    tech: t('Void Code as an HTTP usage source in userdata/settings.json (id "void-code").', 'Void Code als HTTP-Nutzungsquelle in userdata/settings.json (Kennung „void-code“).'),
   }
   const state = blocked({ t3Home: ctx.paths.t3 }) ?? inspect({ t3Home: ctx.paths.t3 })
   switch (state) {
@@ -430,11 +434,11 @@ function limitSourceCheck(ctx) {
     case 'stale':
       return { ...base, state: 'warning', action: 'add-limits-source', detail: t('Listed with an old address.', 'Mit einer alten Adresse eingetragen.') }
     case 'taken':
-      return { ...base, state: 'warning', detail: t('Another usage source already uses the id "void-code"; nothing was changed.', 'Eine andere Nutzungsquelle hat schon die Kennung „void-code“; nichts wurde geändert.') }
+      return { ...base, state: 'warning', detail: t('Another usage source already has this name, so nothing was changed.', 'Eine andere Nutzungsquelle hat schon diesen Namen, darum wurde nichts geändert.') }
     case 'unreadable':
-      return { ...base, state: 'warning', detail: t('The settings file (userdata/settings.json) could not be read, so it was left as it is.', 'Die Einstellungsdatei (userdata/settings.json) ließ sich nicht lesen und bleibt deshalb, wie sie ist.') }
+      return { ...base, state: 'warning', detail: t('The settings could not be read, so they stay as they are.', 'Die Einstellungen ließen sich nicht lesen und bleiben deshalb, wie sie sind.') }
     case 'none':
-      return { ...base, state: 'skipped', detail: t('T3 Code\'s data folder (userdata) was not found.', 'Der Datenordner von T3 Code (userdata) wurde nicht gefunden.') }
+      return { ...base, state: 'skipped', detail: t('The data folder of the app was not found.', 'Der Datenordner der App wurde nicht gefunden.') }
     default:
       return { ...base, state: 'skipped', detail: t('Not available in this copy of the app.', 'In dieser Kopie der App nicht verfügbar.') }
   }
@@ -502,10 +506,16 @@ export default {
       id: 'python',
       icon: 'python',
       required: true,
-      title: t('Python', 'Python'),
-      description: t("Token Optimizer's scripts run on Python 3.9 or newer.", 'Die Skripte des Token Optimizers laufen mit Python 3.9 oder neuer.'),
+      title: t('Helper program', 'Hilfsprogramm'),
+      description: t(
+        'Token Optimizer needs a free helper program on this PC. Void Code installs it for you.',
+        'Token Optimizer braucht ein kostenloses Hilfsprogramm auf diesem PC. Void Code installiert es für dich.',
+      ),
       state: python ? 'ok' : 'missing',
-      detail: python ? t(`Python ${python.version}`, `Python ${python.version}`) : t('Not found on this computer.', 'Auf diesem Computer nicht gefunden.'),
+      detail: python ? t('Installed.', 'Installiert.') : t('Not on this PC yet.', 'Noch nicht auf diesem PC.'),
+      tech: python
+        ? t(`Python ${python.version}: ${python.executable}`, `Python ${python.version}: ${python.executable}`)
+        : t('Needs Python 3.9 or newer; Void Code installs Python 3.12 with winget.', 'Braucht Python 3.9 oder neuer; Void Code installiert Python 3.12 mit winget.'),
       action: python || process.platform !== 'win32' ? null : 'install-python',
     })
 
@@ -513,11 +523,12 @@ export default {
     const plugin = {
       id: 'plugin',
       icon: 'plugin',
-      title: t('Token Optimizer in the Claude CLI', 'Token Optimizer in der Claude-CLI'),
+      title: t('Savings in your Claude threads', 'Sparen in deinen Claude-Threads'),
+      description: t('Saves tokens in your Claude threads and scores their quality.', 'Spart Tokens in deinen Claude-Threads und bewertet ihre Qualität.'),
       // Void Code's Claude threads run on the Claude CLI, which keeps its plugins in ~/.claude.
-      description: t(
-        "The edition that ships with Void Code, in the Claude CLI's folder (~/.claude). Your Claude threads run on it; it saves tokens and scores their quality.",
-        'Die Fassung, die mit Void Code kommt, im Ordner der Claude-CLI (~/.claude). Darüber laufen deine Claude-Threads; sie spart Tokens und bewertet die Qualität.',
+      tech: t(
+        `The plugin token-optimizer, Void edition ${MANIFEST.version}, in the Claude CLI (~/.claude).`,
+        `Das Plugin token-optimizer, Void-Fassung ${MANIFEST.version}, in der Claude-CLI (~/.claude).`,
       ),
     }
     let installed = null
@@ -527,8 +538,8 @@ export default {
         required: false,
         state: 'skipped',
         detail: t(
-          'The Claude CLI is not set up in Void Code yet (Settings → Providers). The bar works without it.',
-          'Die Claude-CLI ist in Void Code noch nicht eingerichtet (Einstellungen → Anbieter). Die Leiste läuft auch ohne.',
+          'Claude is not set up in Void Code yet (Settings → Providers). The bar works without it.',
+          'Claude ist in Void Code noch nicht eingerichtet (Einstellungen → Anbieter). Die Leiste läuft auch ohne.',
         ),
       })
     } else {
@@ -550,20 +561,23 @@ export default {
         facts: { installed: Boolean(ours) },
         detail: ok
           ? resting
-            ? t(`Void edition ${MANIFEST.version} is installed and turns on with this switch.`, `Void-Fassung ${MANIFEST.version} ist installiert und geht mit diesem Schalter an.`)
-            : t(`Void edition ${MANIFEST.version} is active.`, `Void-Fassung ${MANIFEST.version} ist aktiv.`)
+            ? t('Ready; turns on with this switch.', 'Bereit; geht mit diesem Schalter an.')
+            : t('Active.', 'Aktiv.')
           : originalActive && !ours
             ? t(
-                'The original from GitHub is active. Switch to the edition that ships with Void Code; your history is kept.',
-                'Das Original von GitHub ist aktiv. Wechsle zur Fassung, die mit Void Code kommt; dein Verlauf bleibt erhalten.',
+                'The version from GitHub is on. Switch to the one that comes with Void Code; your history stays.',
+                'Die Fassung von GitHub ist an. Wechsle zu der, die mit Void Code kommt; dein Verlauf bleibt.',
               )
             : ours && ours.version !== MANIFEST.version
-              ? t(`Version ${ours.version} is installed; Void Code brings ${MANIFEST.version}.`, `Version ${ours.version} ist installiert; Void Code bringt ${MANIFEST.version} mit.`)
+              ? t('An older version is set up; Void Code brings a newer one.', 'Eine ältere Fassung ist eingerichtet; Void Code bringt eine neuere mit.')
               : ours && ours.enabled === false
-                ? t('Set up, but switched off in the Claude CLI.', 'Eingerichtet, aber in der Claude-CLI ausgeschaltet.')
+                ? t('Set up, but switched off in Claude.', 'Eingerichtet, aber in Claude ausgeschaltet.')
                 : originalActive
-                  ? t('The original from GitHub is still on as well; hooks would run twice.', 'Das Original von GitHub ist zusätzlich noch an; die Hooks liefen doppelt.')
-                  : t('Not set up in the Claude CLI yet.', 'Noch nicht in der Claude-CLI eingerichtet.'),
+                  ? t('The version from GitHub is still on as well, so everything would run twice.', 'Die Fassung von GitHub ist zusätzlich noch an; alles liefe doppelt.')
+                  : t('Not set up for Claude yet.', 'Noch nicht für Claude eingerichtet.'),
+        ...(ours && ours.version !== MANIFEST.version
+          ? { tech: t(`Installed: ${ours.version}. Void Code brings ${MANIFEST.version}.`, `Installiert: ${ours.version}. Void Code bringt ${MANIFEST.version} mit.`) }
+          : {}),
       })
     }
 
@@ -572,10 +586,11 @@ export default {
       icon: 'check',
       required: false,
       title: t('Self-test', 'Selbsttest'),
-      description: t("Token Optimizer's own check of its hooks and data.", 'Die eigene Prüfung des Token Optimizers für seine Hooks und Daten.'),
+      description: t('Token Optimizer checks that everything works.', 'Token Optimizer prüft, ob alles läuft.'),
+      tech: t('Its own check of its hooks and data files.', 'Seine eigene Prüfung der Hooks und Datendateien.'),
     }
     if (!installed || !python) {
-      checks.push({ ...selftest, state: 'skipped', detail: t('Runs once Token Optimizer is set up in the Claude CLI.', 'Läuft, sobald Token Optimizer in der Claude-CLI eingerichtet ist.') })
+      checks.push({ ...selftest, state: 'skipped', detail: t('Runs once it is set up for Claude.', 'Läuft, sobald es für Claude eingerichtet ist.') })
     } else {
       const report = await doctor(ctx, python, installed.installPath)
       if (report.error || !Array.isArray(report.checks)) {
@@ -597,11 +612,11 @@ export default {
 
   actions: {
     'install-python': {
-      label: { en: 'Install Python', de: 'Python installieren' },
+      label: { en: 'Install', de: 'Installieren' },
       kind: 'primary',
       placement: 'check',
       async run(ctx, op) {
-        op.progress({ en: 'Installing Python 3.12 with winget. Windows may ask for permission.', de: 'Python 3.12 wird mit winget installiert. Windows fragt eventuell nach.' })
+        op.progress({ en: 'Installing the helper program. Windows may ask for permission.', de: 'Das Hilfsprogramm wird installiert. Windows fragt eventuell nach.' })
         const r = await ctx.run(
           'winget',
           [
@@ -613,15 +628,15 @@ export default {
         )
         if (r.missing) {
           throw userError(
-            'winget is not available. Install Python 3.12 from python.org, then check again.',
-            'winget ist nicht verfügbar. Installiere Python 3.12 von python.org und prüfe dann erneut.',
+            'Windows could not install the helper program. Install Python from python.org, then check again.',
+            'Windows konnte das Hilfsprogramm nicht installieren. Installiere Python von python.org und prüfe dann erneut.',
           )
         }
         const python = await ctx.findPython()
         if (!python) {
           throw userError(
-            `Python could not be installed (winget exit ${r.code}). Install it from python.org, then check again.`,
-            `Python ließ sich nicht installieren (winget Code ${r.code}). Installiere es von python.org und prüfe dann erneut.`,
+            'The helper program could not be installed. Install Python from python.org, then check again.',
+            'Das Hilfsprogramm ließ sich nicht installieren. Installiere Python von python.org und prüfe dann erneut.',
           )
         }
         pythonDirs(python.executable).forEach(ctx.addToPath)
@@ -635,10 +650,10 @@ export default {
       placement: 'check',
       async run(ctx, op) {
         const claude = ctx.findClaude()
-        if (!claude) throw userError('The Claude CLI was not found.', 'Die Claude-CLI wurde nicht gefunden.')
-        op.progress({ en: 'Preparing the Void edition…', de: 'Die Void-Fassung wird vorbereitet…' })
+        if (!claude) throw userError('Claude was not found on this PC.', 'Claude wurde auf diesem PC nicht gefunden.')
+        op.progress({ en: 'Getting it ready…', de: 'Wird vorbereitet…' })
         prepareMarketplace(ctx)
-        op.progress({ en: 'Adding it to the Claude CLI…', de: 'Sie wird in der Claude-CLI eingetragen…' })
+        op.progress({ en: 'Connecting it to Claude…', de: 'Wird mit Claude verbunden…' })
         await ctx.marketplace.ensureInClaude(claude, line => op.log(line))
         carryOverData(ctx, op)
         op.progress({ en: 'Installing Token Optimizer…', de: 'Token Optimizer wird installiert…' })
@@ -647,7 +662,7 @@ export default {
         else if (before.ours.version !== MANIFEST.version) await claudeJson(ctx, op, claude, ['plugin', 'update', OURS])
         if (before.ours?.enabled === false) await claudeJson(ctx, op, claude, ['plugin', 'enable', OURS])
         if (before.original && before.original.enabled !== false) {
-          op.progress({ en: 'Switching off the original…', de: 'Das Original wird ausgeschaltet…' })
+          op.progress({ en: 'Switching off the version from GitHub…', de: 'Die Fassung von GitHub wird ausgeschaltet…' })
           await claudeJson(ctx, op, claude, ['plugin', 'disable', ORIGINAL])
         }
         await handOverDashboard(ctx, await claudePlugins(ctx, claude), { log: line => op.log(line), progress: message => op.progress(message) })
@@ -685,17 +700,17 @@ export default {
     },
 
     'remove-plugin': {
-      label: { en: 'Remove from the Claude CLI', de: 'Aus der Claude-CLI entfernen' },
+      label: { en: 'Remove from Claude', de: 'Aus Claude entfernen' },
       kind: 'danger',
       confirm: {
-        en: 'Remove Token Optimizer from the Claude CLI? Its history stays on this computer, and the bar keeps working.',
-        de: 'Token Optimizer aus der Claude-CLI entfernen? Sein Verlauf bleibt auf diesem Computer, und die Leiste läuft weiter.',
+        en: 'Remove Token Optimizer from Claude? Its history stays on this computer, and the bar keeps working.',
+        de: 'Token Optimizer aus Claude entfernen? Sein Verlauf bleibt auf diesem Computer, und die Leiste läuft weiter.',
       },
       available: view => view.checks.some(c => c.id === 'plugin' && c.facts?.installed),
       async run(ctx, op) {
         const claude = ctx.findClaude()
-        if (!claude) throw userError('The Claude CLI was not found.', 'Die Claude-CLI wurde nicht gefunden.')
-        op.progress({ en: 'Removing Token Optimizer from the Claude CLI…', de: 'Token Optimizer wird aus der Claude-CLI entfernt…' })
+        if (!claude) throw userError('Claude was not found on this PC.', 'Claude wurde auf diesem PC nicht gefunden.')
+        op.progress({ en: 'Removing Token Optimizer from Claude…', de: 'Token Optimizer wird aus Claude entfernt…' })
         const { ours } = await claudePlugins(ctx, claude)
         if (ours) await claudeJson(ctx, op, claude, ['plugin', 'uninstall', OURS])
       },

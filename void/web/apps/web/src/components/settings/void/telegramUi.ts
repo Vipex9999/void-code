@@ -12,15 +12,15 @@ type GT = ReturnType<typeof useGT>;
 export function serviceError(error: string | null | undefined, gt: GT): string {
   switch (error) {
     case "unreachable":
-      return gt`The Telegram service doesn't answer. Restart Void Code, then try again.`;
+      return gt`Telegram Remote doesn't answer. Restart Void Code, then try again.`;
     case "standby":
-      return gt`Another Void Code on this PC handles Telegram.`;
+      return gt`Another Void Code on this PC handles Telegram Remote.`;
     case "not_ready":
-      return gt`Telegram is still starting. Try again in a moment.`;
+      return gt`Telegram Remote is still starting. Try again in a moment.`;
     case "not_paired":
       return gt`Not paired with your Telegram yet.`;
     case "not_polling":
-      return gt`Telegram isn't connected right now.`;
+      return gt`Telegram Remote isn't connected right now.`;
     case "no_token":
       return gt`No bot is set up yet.`;
     case "test_copy":

@@ -221,6 +221,7 @@ function ExtensionRows({
           className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           aria-expanded={open}
           aria-controls={detailsId}
+          data-void-extension={extension.id}
           onClick={() => onOpenChange(!open)}
         >
           <ChevronRightIcon
@@ -296,7 +297,13 @@ function ExtensionRows({
                 : (statusLine ?? gt`What ${{ name: extension.name }} needs on this computer.`)
             }
             control={
-              <Button size="xs" variant="outline" disabled={busy} onClick={() => onOpenSetup()}>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                data-void-open-setup={extension.id}
+                onClick={() => onOpenSetup()}
+              >
                 {gt`Details`}
               </Button>
             }

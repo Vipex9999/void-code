@@ -176,9 +176,9 @@ function useStatusText(status: TelegramStatus, telegram: TelegramHandle): string
   const bot = state?.bot?.username ? `@${state.bot.username}` : (state?.token ?? "");
   switch (status.kind) {
     case "unreachable":
-      return gt`The Telegram service doesn't answer. Restart Void Code, then try again.`;
+      return gt`Telegram Remote doesn't answer. Restart Void Code, then try again.`;
     case "unsupported":
-      return gt`Telegram works on Windows for now.`;
+      return gt`Telegram Remote works on Windows for now.`;
     case "off":
       return gt`Off`;
     case "not_set_up":
@@ -196,7 +196,7 @@ function useStatusText(status: TelegramStatus, telegram: TelegramHandle): string
         ? gt`Telegram can't be reached since ${{ time: formatTime(status.since, locale) }} · still trying`
         : gt`Telegram can't be reached right now · still trying`;
     case "conflict":
-      return gt`Another program or another PC is polling this bot`;
+      return gt`Another program or another PC is using this bot`;
     case "unauthorized":
       return gt`Token not valid – was it renewed?`;
     case "bot_mismatch":
@@ -240,7 +240,7 @@ function StatusBlock({
         ? gt`1 open request`
         : gt`${{ count: state.openRequests }} open requests`
       : null,
-    state?.locked ? gt`Locked: Telegram answers nothing until you unlock it here` : null,
+    state?.locked ? gt`Locked: Telegram Remote answers nothing until you unlock it here` : null,
   ].filter((fact): fact is string => fact !== null);
 
   const run = async (id: string, work: () => Promise<void>) => {
@@ -274,7 +274,7 @@ function StatusBlock({
   const removeWebhook = () =>
     run("webhook", async () => {
       const confirmed = await ensureLocalApi().dialogs.confirm(
-        gt`Remove the webhook of this bot? A program that receives messages through it stops getting them; Void Code polls instead.`,
+        gt`Remove the webhook of this bot? A program that receives messages through it stops getting them; Void Code receives them itself instead.`,
       );
       if (!confirmed) return;
       const answer = await telegram.post("webhook/delete");
@@ -348,11 +348,11 @@ function StatusBlock({
       </div>
       {status.action === "checklist" ? (
         <div className="ms-4.5 space-y-1.5 rounded-md bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
-          <p className="font-medium text-foreground">{gt`Only one program at a time can poll a bot.`}</p>
+          <p className="font-medium text-foreground">{gt`Only one program at a time can receive a bot's messages.`}</p>
           <ul className="list-disc space-y-0.5 ps-4">
             <li>{gt`Is another program running with this bot? For example old bot scripts, other agent tools or a development build.`}</li>
             <li>{gt`Does a second PC use this bot? Then this PC needs a bot of its own.`}</li>
-            <li>{gt`Is a webhook set for the bot?`}</li>
+            <li>{gt`Does the bot send its messages to a web address (webhook)?`}</li>
           </ul>
           {state?.connection?.reason === "webhook" ? (
             <Button size="xs" variant="outline" disabled={busy !== null} onClick={removeWebhook}>
@@ -404,7 +404,7 @@ function PairedSettings({
     if (!answer.ok)
       toastManager.add({
         type: "error",
-        title: gt`Couldn't save the Telegram setting`,
+        title: gt`Couldn't save the Telegram Remote setting`,
         description: serviceError(answer.error, gt),
       });
   };
@@ -422,7 +422,7 @@ function PairedSettings({
     if (!answer.ok)
       toastManager.add({
         type: "error",
-        title: gt`Couldn't save the Telegram setting`,
+        title: gt`Couldn't save the Telegram Remote setting`,
         description: answer.error ?? "",
       });
   };
@@ -853,7 +853,7 @@ function SecuritySection({
     if (!answer.ok)
       toastManager.add({
         type: "error",
-        title: locked ? gt`Couldn't lock Telegram` : gt`Couldn't unlock Telegram`,
+        title: locked ? gt`Couldn't lock Telegram Remote` : gt`Couldn't unlock Telegram Remote`,
         description: serviceError(answer.error, gt),
       });
   };
@@ -920,7 +920,7 @@ function SecuritySection({
           onClick={() => void lock(!state.locked)}
         >
           {busy === "lock" ? <Spinner size="xs" /> : null}
-          {state.locked ? gt`Unlock Telegram` : gt`Lock Telegram`}
+          {state.locked ? gt`Unlock Telegram Remote` : gt`Lock Telegram Remote`}
         </Button>
       </Line>
     </Section>

@@ -23,6 +23,11 @@ export const VIEWS = [
   { id: 'sidebar', thread: true, sidebar: true },
   { id: 'appearance', hash: '#/settings/appearance' },
   { id: 'extensions', hash: '#/settings/extensions', voidPage: true },
+  // extension: its row is opened; setup: its setup window too (found by data-void-extension / data-void-open-setup).
+  { id: 'telegram', hash: '#/settings/extensions', voidPage: true, extension: 'telegram' },
+  { id: 'setup-token-optimizer', hash: '#/settings/extensions', voidPage: true, extension: 'token-optimizer', setup: true },
+  { id: 'setup-computer-use', hash: '#/settings/extensions', voidPage: true, extension: 'computer-use', setup: true },
+  { id: 'setup-telegram', hash: '#/settings/extensions', voidPage: true, extension: 'telegram', setup: true },
 ]
 
 export function shotName(view, width) {

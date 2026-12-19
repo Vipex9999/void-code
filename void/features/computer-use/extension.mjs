@@ -335,10 +335,12 @@ function writeJsonAgents(ctx, on) {
   }
 }
 
+const AGENT_NAMES = { antigravity: 'Antigravity', gemini: 'Gemini CLI' }
+
 async function installJsonAgent(ctx, op, agent) {
   copyMcpServer(ctx)
   const file = JSON_AGENTS[agent].file(ctx)
-  op.progress({ en: `Adding the server to ${file}…`, de: `Der Server wird in ${file} eingetragen…` })
+  op.progress({ en: `Connecting it to ${AGENT_NAMES[agent]}…`, de: `Wird mit ${AGENT_NAMES[agent]} verbunden…` })
   writeJsonAgent(file, agentEntry(ctx, agent), ctx.enabled())
   writeState(ctx, { [agent]: true })
   op.log(`${file}: ${ctx.enabled() ? 'added' : 'kept off until the switch is on'}`)
@@ -446,16 +448,20 @@ export default {
       required: true,
       title: t('Engine', 'Motor'),
       description: t(
-        'A small Windows program for screenshots, mouse and keyboard. Void Code builds it on this PC from its own source with the C# compiler that is part of Windows; nothing is downloaded.',
-        'Ein kleines Windows-Programm für Screenshots, Maus und Tastatur. Void Code baut es auf diesem PC aus eigenem Quelltext mit dem C#-Compiler, der zu Windows gehört; es wird nichts heruntergeladen.',
+        'A small program for screenshots, mouse and keyboard. Void Code builds it on this PC; nothing is downloaded.',
+        'Ein kleines Programm für Screenshots, Maus und Tastatur. Void Code baut es auf diesem PC; es wird nichts heruntergeladen.',
+      ),
+      tech: t(
+        "Built from Void Code's own source with the C# compiler of Windows (.NET Framework 4.x).",
+        'Gebaut aus dem eigenen Quelltext von Void Code mit dem C#-Compiler von Windows (.NET Framework 4.x).',
       ),
       state: built ? 'ok' : 'missing',
       action: built ? null : 'build-engine',
       detail: built
-        ? t('Built and current.', 'Gebaut und aktuell.')
+        ? t('Ready and up to date.', 'Bereit und aktuell.')
         : compiler()
-          ? t('Not built yet (or Void Code brings a newer one).', 'Noch nicht gebaut (oder Void Code bringt einen neueren mit).')
-          : t('The C# compiler of Windows (.NET Framework 4) is missing.', 'Der C#-Compiler von Windows (.NET Framework 4) fehlt.'),
+          ? t('Not built yet, or Void Code brings a newer one.', 'Noch nicht gebaut, oder Void Code bringt einen neueren mit.')
+          : t('A part of Windows it needs is missing.', 'Ein Teil von Windows, den es braucht, fehlt.'),
     })
 
     const claude = ctx.findClaude()
@@ -464,12 +470,16 @@ export default {
       icon: 'plugin',
       title: t('In Claude threads', 'In Claude-Threads'),
       description: t(
-        'The tools for Claude threads, as the plugin "void-computer" in the Claude CLI (~/.claude). Each click needs no extra prompt; each app needs your approval in the thread.',
-        'Die Werkzeuge für Claude-Threads, als Plugin „void-computer“ in der Claude-CLI (~/.claude). Klicks brauchen keine eigene Nachfrage; jede App braucht deine Freigabe im Thread.',
+        'Claude threads can see and control this PC. Each app needs your approval in the thread.',
+        'Claude-Threads können diesen PC sehen und bedienen. Jede App braucht deine Freigabe im Thread.',
+      ),
+      tech: t(
+        'The plugin "void-computer" in the Claude CLI (~/.claude), with an allow rule so clicks need no extra prompt.',
+        'Das Plugin „void-computer“ in der Claude-CLI (~/.claude), mit einer Erlaubnisregel, damit Klicks keine eigene Nachfrage brauchen.',
       ),
     }
     if (!claude) {
-      checks.push({ ...claudeCheck, required: false, state: 'skipped', detail: t('The Claude CLI is not set up in Void Code.', 'Die Claude-CLI ist in Void Code nicht eingerichtet.') })
+      checks.push({ ...claudeCheck, required: false, state: 'skipped', detail: t('Claude is not set up in Void Code.', 'Claude ist in Void Code nicht eingerichtet.') })
     } else {
       const ours = await ctx.claudePlugin(claude, `${PLUGIN}@${ctx.marketplace.name}`)
       const resting = ours?.enabled === false && !ctx.enabled()
@@ -486,7 +496,7 @@ export default {
             : t('Set up.', 'Eingerichtet.')
           : ours
             ? t('Set up for an older Void Code; set it up again.', 'Für eine ältere Void Code eingerichtet; neu einrichten.')
-            : t('Not set up in the Claude CLI yet.', 'Noch nicht in der Claude-CLI eingerichtet.'),
+            : t('Not set up for Claude yet.', 'Noch nicht für Claude eingerichtet.'),
       })
     }
 
@@ -495,7 +505,8 @@ export default {
       icon: 'plugin',
       required: false,
       title: t('In Codex threads', 'In Codex-Threads'),
-      description: t('The same tools for Codex threads, as the server "void_computer" in ~/.codex/config.toml.', 'Dieselben Werkzeuge für Codex-Threads, als Server „void_computer“ in ~/.codex/config.toml.'),
+      description: t('Codex threads can do the same.', 'Codex-Threads können dasselbe.'),
+      tech: t('The MCP server "void_computer" in ~/.codex/config.toml.', 'Der MCP-Server „void_computer“ in ~/.codex/config.toml.'),
     }
     if (!fs.existsSync(codexHome(ctx))) {
       checks.push({ ...codexCheck, state: 'skipped', detail: t('Codex is not set up on this PC.', 'Codex ist auf diesem PC nicht eingerichtet.') })
@@ -510,7 +521,7 @@ export default {
         action: ok || codex.foreign ? null : 'install-codex',
         facts: { installed: wanted },
         detail: codex.foreign
-          ? t('config.toml already has a server named void_computer that Void Code did not write.', 'config.toml hat schon einen Server void_computer, den nicht Void Code geschrieben hat.')
+          ? t('Codex already has another entry with this name, so Void Code leaves it alone.', 'Codex hat schon einen anderen Eintrag mit diesem Namen, darum lässt Void Code ihn in Ruhe.')
           : ok
             ? resting
               ? t('Set up; turns on with this switch.', 'Eingerichtet; geht mit diesem Schalter an.')
@@ -525,23 +536,28 @@ export default {
       antigravity: {
         title: t('In Antigravity threads', 'In Antigravity-Threads'),
         description: t(
-          'The same tools for Antigravity threads, as the server "void-computer" in ~/.gemini/config/mcp_config.json. Antigravity does not pass approval questions on, so Void Code shows the card in the thread itself. New Antigravity threads pick it up.',
-          'Dieselben Werkzeuge für Antigravity-Threads, als Server „void-computer“ in ~/.gemini/config/mcp_config.json. Antigravity reicht Freigabe-Fragen nicht weiter, darum zeigt Void Code die Karte selbst im Thread. Neue Antigravity-Threads übernehmen es.',
+          'Antigravity threads can do the same. Void Code shows the approval card in the thread; new threads pick it up.',
+          'Antigravity-Threads können dasselbe. Void Code zeigt die Freigabekarte im Thread; neue Threads übernehmen es.',
+        ),
+        tech: t(
+          'The MCP server "void-computer" in ~/.gemini/config/mcp_config.json. Antigravity does not pass approval questions on.',
+          'Der MCP-Server „void-computer“ in ~/.gemini/config/mcp_config.json. Antigravity reicht Freigabe-Fragen nicht weiter.',
         ),
         missing: t('Antigravity is not set up in Void Code.', 'Antigravity ist in Void Code nicht eingerichtet.'),
       },
       gemini: {
         title: t('In Gemini CLI threads', 'In Gemini-CLI-Threads'),
         description: t(
-          'The same tools for Gemini CLI threads, as the server "void-computer" in ~/.gemini/settings.json. Void Code shows the approval card in the thread itself.',
-          'Dieselben Werkzeuge für Gemini-CLI-Threads, als Server „void-computer“ in ~/.gemini/settings.json. Void Code zeigt die Freigabekarte selbst im Thread.',
+          'Gemini CLI threads can do the same. Void Code shows the approval card in the thread.',
+          'Gemini-CLI-Threads können dasselbe. Void Code zeigt die Freigabekarte im Thread.',
         ),
+        tech: t('The MCP server "void-computer" in ~/.gemini/settings.json.', 'Der MCP-Server „void-computer“ in ~/.gemini/settings.json.'),
         missing: t('The Gemini CLI is not set up in Void Code.', 'Die Gemini-CLI ist in Void Code nicht eingerichtet.'),
       },
     }
     for (const agent of Object.keys(JSON_AGENTS)) {
       const text = AGENT_TEXT[agent]
-      const check = { id: agent, icon: 'plugin', required: false, title: text.title, description: text.description }
+      const check = { id: agent, icon: 'plugin', required: false, title: text.title, description: text.description, tech: text.tech }
       const wanted = readState(ctx)[agent] === true
       if (!AGENT_INSTALLED[agent](ctx) && !wanted) {
         checks.push({ ...check, state: 'skipped', detail: text.missing })
@@ -557,10 +573,11 @@ export default {
         state: blocked ? 'warning' : ok ? 'ok' : 'missing',
         action: ok || blocked ? null : `install-${agent}`,
         facts: { installed: wanted },
+        ...(now.broken ? { tech: t(now.broken, now.broken) } : {}),
         detail: now.broken
-          ? now.broken
+          ? t('Its settings file could not be read, so Void Code leaves it alone.', 'Seine Einstellungsdatei ließ sich nicht lesen, darum lässt Void Code sie in Ruhe.')
           : now.foreign
-            ? t(`${path.basename(file)} already has a server named void-computer that Void Code did not write.`, `${path.basename(file)} hat schon einen Server void-computer, den nicht Void Code geschrieben hat.`)
+            ? t('It already has another entry with this name, so Void Code leaves it alone.', 'Dort gibt es schon einen anderen Eintrag mit diesem Namen, darum lässt Void Code ihn in Ruhe.')
             : ok
               ? resting
                 ? t('Set up; turns on with this switch.', 'Eingerichtet; geht mit diesem Schalter an.')
@@ -602,9 +619,9 @@ export default {
       placement: 'check',
       async run(ctx, op) {
         const claude = ctx.findClaude()
-        if (!claude) throw userError('The Claude CLI was not found.', 'Die Claude-CLI wurde nicht gefunden.')
+        if (!claude) throw userError('Claude was not found on this PC.', 'Claude wurde auf diesem PC nicht gefunden.')
         copyMcpServer(ctx)
-        op.progress({ en: 'Adding the plugin to the Claude CLI…', de: 'Das Plugin wird in der Claude-CLI eingetragen…' })
+        op.progress({ en: 'Connecting it to Claude…', de: 'Wird mit Claude verbunden…' })
         preparePlugin(ctx)
         await ctx.marketplace.ensureInClaude(claude, line => op.log(line))
         const id = `${PLUGIN}@${ctx.marketplace.name}`
@@ -626,7 +643,7 @@ export default {
       placement: 'check',
       async run(ctx, op) {
         copyMcpServer(ctx)
-        op.progress({ en: 'Adding the server to Codex…', de: 'Der Server wird in Codex eingetragen…' })
+        op.progress({ en: 'Connecting it to Codex…', de: 'Wird mit Codex verbunden…' })
         writeState(ctx, { codex: true })
         writeCodex(ctx, ctx.enabled())
         op.log(`${codexConfig(ctx)}: ${ctx.enabled() ? 'added' : 'kept off until the switch is on'}`)
@@ -651,8 +668,8 @@ export default {
       label: { en: 'Remove from all agents', de: 'Aus allen Agenten entfernen' },
       kind: 'danger',
       confirm: {
-        en: 'Remove computer use from the Claude CLI, Codex, Antigravity and the Gemini CLI? You can set it up again at any time.',
-        de: 'Computer Use aus der Claude-CLI, Codex, Antigravity und der Gemini-CLI entfernen? Du kannst es jederzeit neu einrichten.',
+        en: 'Remove computer use from Claude, Codex, Antigravity and the Gemini CLI? You can set it up again at any time.',
+        de: 'Computer Use aus Claude, Codex, Antigravity und der Gemini-CLI entfernen? Du kannst es jederzeit neu einrichten.',
       },
       available: view => view.checks.some(c => ['claude', 'codex', ...Object.keys(JSON_AGENTS)].includes(c.id) && c.facts?.installed),
       async run(ctx, op) {

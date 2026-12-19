@@ -3,8 +3,8 @@
     {
       "extension": "telegram",
       "title": {
-        "en": "Telegram: the pinned line comes back after clearing the chat",
-        "de": "Telegram: Die angeheftete Zeile kommt nach dem Leeren des Chats zurück"
+        "en": "Telegram Remote: the pinned line comes back after clearing the chat",
+        "de": "Telegram Remote: Die angeheftete Zeile kommt nach dem Leeren des Chats zurück"
       },
       "text": {
         "en": "Clearing the chat with the bot used to remove the pinned \"who you are writing to\" line for good. Void Code now notices within a few minutes and pins it again; sending /start brings it back at once.",

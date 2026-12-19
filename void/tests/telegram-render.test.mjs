@@ -732,7 +732,7 @@ test('welcome, help, takeover, offline, online, away, morning summary, notices',
   assert.deepEqual(choicesOf(takeover), ['yes', 'no'])
   assert.equal(r.offlineLine({ reason: 'suspend' }).text, '💤 PC schläft – Nachrichten kommen an, sobald Void Code wieder läuft.')
   assert.equal(r.offlineLine({ reason: 'suspend' }).disable_notification, true)
-  assert.equal(r.offlineLine({ lang: 'en', reason: 'disabled' }).text, '⏻ Telegram was switched off in Void Code.')
+  assert.equal(r.offlineLine({ lang: 'en', reason: 'disabled' }).text, '⏻ Telegram Remote was switched off in Void Code.')
   assert.equal(r.onlineAgain({ caughtUp: 3, expired: true }).text, '✦ Wieder da – 3 Nachrichten nachgeholt.\nÄltere Nachrichten sind bei Telegram verfallen.')
   assert.equal(r.awayLine({ running: [K7, Q4] }).text, 'Du bist weg · 2 Threads laufen: #K7 Login-Refactor, #Q4 Migration v3')
   assert.equal(r.awayLine({ running: [K7, Q4] }).disable_notification, true)

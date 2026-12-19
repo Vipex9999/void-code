@@ -43,19 +43,19 @@ function connectionCheck(t, view) {
     case 'offline':
       return { ...base, state: 'warning', detail: t('Telegram cannot be reached right now; Void Code keeps trying.', 'Telegram ist gerade nicht erreichbar; Void Code versucht es weiter.') }
     case 'conflict':
-      return { ...base, state: 'warning', detail: t('Another program polls this bot (an old script or another PC). Stop it, then Void Code takes over.', 'Ein anderes Programm fragt diesen Bot ab (ein altes Skript oder ein anderer PC). Beende es, dann übernimmt Void Code.') }
+      return { ...base, state: 'warning', detail: t('Another program uses this bot (an old script or another PC). Stop it, then Void Code takes over.', 'Ein anderes Programm nutzt diesen Bot (ein altes Skript oder ein anderer PC). Beende es, dann übernimmt Void Code.') }
     case 'unauthorized':
       return { ...base, state: 'error', action: 'wizard', detail: t('Telegram refuses the token (revoked in @BotFather?). Enter the new one.', 'Telegram lehnt den Token ab (bei @BotFather erneuert?). Gib den neuen ein.') }
     case 'blocked':
       return { ...base, state: 'warning', detail: t('The bot was blocked in Telegram. Unblock it there.', 'Der Bot wurde in Telegram blockiert. Gib ihn dort wieder frei.') }
     case 'standby':
-      return { ...base, state: 'skipped', detail: t('Another Void Code on this PC handles Telegram.', 'Eine andere Void-Code-Instanz auf diesem PC kümmert sich um Telegram.') }
+      return { ...base, state: 'skipped', detail: t('Another Void Code on this PC handles Telegram Remote.', 'Eine andere Void-Code-Instanz auf diesem PC kümmert sich um Telegram Remote.') }
     case 'test_copy':
       return { ...base, state: 'skipped', detail: t('A test copy of Void Code never uses your bot.', 'Eine Testkopie von Void Code nutzt deinen Bot nie.') }
     case 'secret_error':
       return { ...base, state: 'error', action: 'wizard', detail: t('The stored token cannot be read on this Windows account. Enter it again.', 'Der gespeicherte Token lässt sich unter diesem Windows-Konto nicht lesen. Gib ihn neu ein.') }
     default:
-      return { ...base, state: 'skipped', detail: t('Starts when Telegram is switched on.', 'Startet, wenn Telegram eingeschaltet ist.') }
+      return { ...base, state: 'skipped', detail: t('Starts when Telegram Remote is switched on.', 'Startet, wenn Telegram Remote eingeschaltet ist.') }
   }
 }
 
@@ -94,8 +94,8 @@ export default {
       id: 'quietHours',
       label: { en: 'Quiet hours', de: 'Ruhezeiten' },
       description: {
-        en: 'From 22:00 to 07:00 messages arrive without a sound, and in the morning one message sums up the night. The times can be changed in the Telegram settings.',
-        de: 'Von 22:00 bis 07:00 kommen Nachrichten ohne Ton, und morgens fasst eine Nachricht die Nacht zusammen. Die Zeiten lassen sich in den Telegram-Einstellungen ändern.',
+        en: 'From 22:00 to 07:00 messages arrive without a sound, and in the morning one message sums up the night. The times can be changed in the Telegram Remote settings.',
+        de: 'Von 22:00 bis 07:00 kommen Nachrichten ohne Ton, und morgens fasst eine Nachricht die Nacht zusammen. Die Zeiten lassen sich in den Einstellungen von Telegram Remote ändern.',
       },
       default: true,
     },
@@ -112,7 +112,7 @@ export default {
   async checks(ctx) {
     const t = ctx.text
     if (process.platform !== 'win32' || !service) {
-      return [{ id: 'platform', icon: 'alert', required: true, state: 'error', title: t('Windows only', 'Nur Windows'), detail: t('Telegram works on Windows for now.', 'Telegram läuft vorerst nur unter Windows.') }]
+      return [{ id: 'platform', icon: 'alert', required: true, state: 'error', title: t('Windows only', 'Nur Windows'), detail: t('Telegram Remote works on Windows for now.', 'Telegram Remote läuft vorerst nur unter Windows.') }]
     }
     const view = await service.checkState()
     const checks = []
@@ -125,8 +125,12 @@ export default {
       required: true,
       title: t('Your bot', 'Dein Bot'),
       description: t(
-        'A bot of your own from @BotFather. Its token is stored encrypted for your Windows account and never leaves this PC.',
-        'Ein eigener Bot von @BotFather. Sein Token wird für dein Windows-Konto verschlüsselt gespeichert und verlässt diesen PC nie.',
+        'A bot of your own in Telegram. Its key is stored encrypted and never leaves this PC.',
+        'Ein eigener Bot in Telegram. Sein Schlüssel wird verschlüsselt gespeichert und verlässt diesen PC nie.',
+      ),
+      tech: t(
+        'Made with @BotFather. The token is encrypted for your Windows account (DPAPI).',
+        'Angelegt mit @BotFather. Der Token ist für dein Windows-Konto verschlüsselt (DPAPI).',
       ),
     }
     if (view.secretsError) {
@@ -165,18 +169,22 @@ export default {
       required: false,
       title: t('Access to your threads', 'Zugriff auf deine Threads'),
       description: t(
-        'Void Code reads the state of your threads and passes your answers on, with a session of its own that ends when Void Code closes.',
-        'Void Code liest den Stand deiner Threads und gibt deine Antworten weiter, mit einer eigenen Sitzung, die endet, wenn Void Code schließt.',
+        'Void Code reads the state of your threads and passes your answers on.',
+        'Void Code liest den Stand deiner Threads und gibt deine Antworten weiter.',
+      ),
+      tech: t(
+        'With a session of its own on the local server, which ends when Void Code closes.',
+        'Mit einer eigenen Sitzung am lokalen Server, die endet, wenn Void Code schließt.',
       ),
       ...(t3 === 'ready'
         ? { state: 'ok', detail: t('Connected.', 'Verbunden.') }
         : t3 === 'connecting'
           ? { state: 'warning', detail: t('Connecting…', 'Verbindet…') }
           : t3 === 'no-access'
-            ? { state: 'error', detail: t('T3 refused the session.', 'T3 hat die Sitzung abgelehnt.') }
+            ? { state: 'error', detail: t('Void Code did not let it in. Restart Void Code.', 'Void Code hat den Zugang abgelehnt. Starte Void Code neu.') }
             : t3 === 'offline'
               ? { state: 'warning', detail: t('Not reachable right now; Void Code keeps trying.', 'Gerade nicht erreichbar; Void Code versucht es weiter.') }
-              : { state: 'skipped', detail: t('Starts when Telegram is switched on.', 'Startet, wenn Telegram eingeschaltet ist.') }),
+              : { state: 'skipped', detail: t('Starts when Telegram Remote is switched on.', 'Startet, wenn Telegram Remote eingeschaltet ist.') }),
     })
 
     checks.push(connectionCheck(t, view))
@@ -196,7 +204,7 @@ export default {
   actions: {
     wizard: {
       label: { en: 'Set up', de: 'Einrichten' },
-      title: { en: 'Set up Telegram', de: 'Telegram einrichten' },
+      title: { en: 'Set up Telegram Remote', de: 'Telegram Remote einrichten' },
       kind: 'primary',
       placement: 'check',
       // The panel watches the service's state and opens its three steps (bot, pairing, done) when asked.

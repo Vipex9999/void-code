@@ -152,9 +152,15 @@ edit('apps/web/src/components/chat/ThreadDetailsTasks.tsx',
 // A draft has no server thread, so it gets no ref and no subscription.
 edit('apps/web/src/components/chat/ChatComposer.tsx',
   ['import { ReadAloudBar } from "./ReadAloudBar";\n',
-    'import { ReadAloudBar } from "./ReadAloudBar";\nimport { VoidTaskDock } from "../void/VoidTaskDock";\n'],
+    'import { ReadAloudBar } from "./ReadAloudBar";\nimport { VoidSignInNotice } from "../void/VoidSignInNotice";\nimport { VoidTaskDock } from "../void/VoidTaskDock";\n'],
   ['          <ReadAloudBar />\n',
-    '          <VoidTaskDock threadRef={routeKind === "server" ? routeThreadRef : null} />\n          <ReadAloudBar />\n'])
+    '          <VoidSignInNotice environmentId={environmentId} status={selectedProviderEntry?.snapshot ?? null} />\n          <VoidTaskDock threadRef={routeKind === "server" ? routeThreadRef : null} />\n          <ReadAloudBar />\n'])
+// V13: "… is not signed in" needs the user, so it sits in that stack on top of the task list (VoidSignInNotice, for the
+// provider the composer sends with) instead of over the first message. The banner above the chat leaves that case out;
+// every other provider state keeps its banner there.
+edit('apps/web/src/components/chat/ProviderStatusBanner.tsx',
+  ['  const setup = canManageProviders ? welcomeSetupFor(status) : null;\n',
+    '  const setup = canManageProviders ? welcomeSetupFor(status) : null;\n  if (setup !== null) return null;\n'])
 
 // Gold details in the default design (void/web/apps/web/src/void-theme.css): the tokens, and a thin gold line at the
 // active thread. Other designs set data-theme-id; there the line is transparent. Buttons keep T3 Code's blue.
@@ -220,6 +226,43 @@ edit('apps/web/src/components/chat/MessagesTimeline.tsx',
     'import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";\nimport { VoidComputerWindowCards } from "./VoidComputerWindowCards";\n'],
   ['      {footer}\n      {unmatchedPendingApprovals.length > 0 ? (',
     '      {footer}\n      <VoidComputerWindowCards\n        key={routeThreadKey}\n        threadKey={routeThreadKey}\n        canOperate={canOperateThread}\n      />\n      {unmatchedPendingApprovals.length > 0 ? ('])
+// V1/V2: the task list lives above the composer (VoidTaskDock). In the chat it only repeated itself: a grey
+// "Tasks 2/5 · …" row per update and Claude's TaskCreate/TaskUpdate calls. Both leave the timeline before anything is
+// grouped (void/web/…/void/voidTaskRows.ts), so the rows around them group as if they had never been there. The server
+// keeps turning those calls into the list.
+edit('apps/web/src/components/chat/MessagesTimeline.logic.ts',
+  ['import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";\n',
+    'import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";\nimport { withoutVoidTaskRows } from "../void/voidTaskRows";\n'],
+  ['  const entries = withoutSupersededBlankReplies(input.timelineEntries);\n',
+    '  const entries = withoutSupersededBlankReplies(withoutVoidTaskRows(input.timelineEntries));\n'])
+// V3: texts the server writes in English (provider status, thread notices) get the window's words where they show
+// (void/web/…/void/serverTexts.ts); the server keeps its English for logs and other clients. Five places: the notice row
+// in the chat, the reason after "Run interrupted", the provider status in the banner and the model picker, the model
+// picker's sidebar, and the provider summary in Settings.
+edit('apps/web/src/session-logic.ts',
+  ['import { m, type MessageResolver } from "./i18n/messages";\n',
+    'import { m, type MessageResolver } from "./i18n/messages";\nimport { voidServerText } from "./components/void/serverTexts";\n'],
+  ['          label: item.summary,\n', '          label: voidServerText(item.summary, input.resolve ?? m),\n'])
+edit('apps/web/src/components/chat/V2LifecycleRow.tsx',
+  ['import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";\n',
+    'import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";\nimport { voidStopReason } from "../void/serverTexts";\n'],
+  ['    const reason = runStopReasonLabel(item.message, m);\n',
+    '    const reason = voidStopReason(item.message, m) ?? runStopReasonLabel(item.message, m);\n'])
+edit('apps/web/src/components/chat/ProviderStatusBanner.tsx',
+  ['import { SharedTooltipTrigger } from "../ui/shared-tooltip";\n',
+    'import { SharedTooltipTrigger } from "../ui/shared-tooltip";\nimport { voidServerText } from "../void/serverTexts";\n'],
+  ['  if (status.message) return status.message;\n', '  if (status.message) return voidServerText(status.message, resolve);\n'])
+edit('apps/web/src/components/chat/ModelPickerSidebar.tsx',
+  ['import type { MessageResolver } from "../../i18n/messages";\n',
+    'import type { MessageResolver } from "../../i18n/messages";\nimport { voidOptionalServerText } from "../void/serverTexts";\n'],
+  ['  const message = entry.snapshot.message?.trim();\n',
+    '  const message = voidOptionalServerText(entry.snapshot.message?.trim(), resolve);\n'])
+edit('apps/web/src/components/settings/providerStatus.ts',
+  ['import { m, type MessageResolver } from "../../i18n/messages";\n',
+    'import { m, type MessageResolver } from "../../i18n/messages";\nimport { voidProviderTexts } from "../void/serverTexts";\n'],
+  ['export function getProviderSummary(\n  provider: ServerProvider | undefined,\n  resolve: MessageResolver = m,\n) {\n',
+    'export function getProviderSummary(\n  serverProvider: ServerProvider | undefined,\n  resolve: MessageResolver = m,\n) {\n  const provider = voidProviderTexts(serverProvider, resolve);\n'])
+
 // "New in Void Code": once after an update, next to T3 Code's own dialog hosts. Beside it, VoidLimitsRefresh:
 // the Token Optimizer bar's ask for fresh usage limits goes to T3 Code's own limit refresh.
 // The import sits under CommandPalette's: T3 Code 0.1.15 moved the dialog hosts' imports (LazyRootDialogs).

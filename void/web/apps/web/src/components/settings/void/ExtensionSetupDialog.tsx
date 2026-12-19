@@ -1,7 +1,8 @@
 // Void Code: the setup dialog of an extension, built like the SnapShots setup (ui/wizard and the
 // permission checklist's rows). Every check the extension reports is a row; a row that is not in place
-// offers the step that fixes it, and "Set up everything" runs them all in order.
-import { T, useGT, useLocale } from "gt-react";
+// offers the step that fixes it, and "Set up everything" runs them all in order. Each row says in one sentence
+// what the step does for you; programs, paths and logs wait behind "Show technical details" (V8).
+import { useGT, useLocale } from "gt-react";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -18,6 +19,7 @@ import { Button } from "../../ui/button";
 import { Dialog, DialogDescription } from "../../ui/dialog";
 import { Spinner } from "../../ui/spinner";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../../ui/wizard";
+import { VoidTechDetails } from "../../void/ui/VoidTechDetails";
 import {
   canRunSetup,
   checkAction,
@@ -54,9 +56,11 @@ export function ExtensionSetupDialog({
   const busy = extensionBusy(extension) || checking;
   const operation = extension.operation;
   const failed = operation?.phase === "failed" ? hostText(operation.message, locale) : null;
-  const notes = extension.checks.flatMap((check) =>
-    (check.notes ?? []).map((note) => `${hostText(check.title, locale)}: ${note}`),
-  );
+  const tech = extension.checks.flatMap((check) => {
+    const step = hostText(check.title, locale);
+    const lines = check.tech ? [hostText(check.tech, locale)] : [];
+    return [...lines, ...(check.notes ?? [])].map((line) => `${step}: ${line}`);
+  });
   const doneCount = extension.checks.filter(
     (check) => check.state === "ok" || check.state === "skipped",
   ).length;
@@ -86,7 +90,12 @@ export function ExtensionSetupDialog({
           description={hostText(extension.description, locale)}
         />
         <WizardPanel>
-          <div className="space-y-4 text-sm">
+          {/* The smoke test finds this window by the marker, not by a word in it. */}
+          <div
+            className="space-y-4 text-sm"
+            data-void-setup={extension.id}
+            data-void-setup-ready={extension.ready ? "" : undefined}
+          >
             <div className="space-y-2" aria-live="polite">
               <div className="flex items-baseline justify-between gap-3">
                 <h3 className="flex items-center gap-2 font-medium">{title}</h3>
@@ -122,24 +131,17 @@ export function ExtensionSetupDialog({
                 {failed}
               </p>
             ) : null}
-            {notes.length > 0 || (operation?.log.length ?? 0) > 0 ? (
-              <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer">
-                  <T>Advanced</T>
-                </summary>
-                <div className="mt-3 space-y-3">
-                  {notes.map((note) => (
-                    <p key={note} className="break-words">
-                      {note}
-                    </p>
-                  ))}
-                  {operation && operation.log.length > 0 ? (
-                    <pre className="max-h-48 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-                      {operation.log.join("\n")}
-                    </pre>
-                  ) : null}
-                </div>
-              </details>
+            {tech.length > 0 || (operation?.log.length ?? 0) > 0 ? (
+              <VoidTechDetails>
+                {tech.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+                {operation && operation.log.length > 0 ? (
+                  <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted/40 p-2 whitespace-pre-wrap">
+                    {operation.log.join("\n")}
+                  </pre>
+                ) : null}
+              </VoidTechDetails>
             ) : null}
           </div>
         </WizardPanel>

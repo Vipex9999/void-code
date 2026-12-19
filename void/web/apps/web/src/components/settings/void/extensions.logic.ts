@@ -18,6 +18,8 @@ export interface ExtensionCheck {
   readonly state: ExtensionCheckState;
   readonly detail?: HostText;
   readonly notes?: readonly string[];
+  /** Paths, programs and services behind the step: shown only under "Show technical details". */
+  readonly tech?: HostText;
   readonly action?: string | null;
 }
 

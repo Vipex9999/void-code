@@ -6,7 +6,7 @@
 //   extension.mjs  default export:
 //     start(ctx)                once at start, whatever the switch says (cheap: e.g. a local service that answers "off")
 //     defaultEnabled(ctx)       the switch for someone who never touched it
-//     checks(ctx)               what is in place: [{ id, icon, title, description, required, state, detail, action }]
+//     checks(ctx)               what is in place: [{ id, icon, title, description, required, state, detail, tech, action }]
 //                               state: ok | missing | warning | error | skipped; action: id of a step that fixes it
 //     actions: { [id]: { label, title, description, kind, placement, confirm, available(view), run(ctx, op) } }
 //                               placement "check": offered next to the check it fixes; "row": its own settings row

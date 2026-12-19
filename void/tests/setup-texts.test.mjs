@@ -1,0 +1,47 @@
+// V8: the setup window speaks everyday language. A step's title, its sentence and its state name no programs,
+// paths or services; those belong in "tech", which the window shows only under "Show technical details".
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+const EXTENSIONS = ['computer-use', 'telegram', 'token-optimizer'].map(id => path.join(ROOT, 'features', id, 'extension.mjs'))
+
+// "Gemini CLI" is a product name; the Claude CLI is just "Claude" in the window.
+const TECH = /\b(?:python|venv|plugins?|hooks?|mcp|winget|csc|dpapi|json|toml|userdata)\b|~\/|\b(?<!Gemini[ -])CLI\b|\bT3\b/i
+
+/** The English and German of every title, description and detail written as t('…', '…') in an extension. */
+function mainTexts(file) {
+  const source = fs.readFileSync(file, 'utf8')
+  const texts = []
+  const call = /\b(title|description|detail):\s*(?:[^,]*?\?\s*)?t\(\s*(['"`])((?:\\.|(?!\2).)*)\2\s*,\s*(['"`])((?:\\.|(?!\4).)*)\4/gs
+  for (const match of source.matchAll(call)) texts.push({ field: match[1], en: match[3], de: match[5] })
+  return texts
+}
+
+test('the extensions write their setup steps as t() texts this test can read', () => {
+  for (const file of EXTENSIONS) assert.ok(mainTexts(file).length >= 5, path.basename(path.dirname(file)))
+})
+
+test('no technical words in the main texts of the setup steps', () => {
+  const found = []
+  for (const file of EXTENSIONS) {
+    for (const text of mainTexts(file)) {
+      for (const lang of ['en', 'de']) {
+        if (TECH.test(text[lang])) found.push(`${path.basename(path.dirname(file))} ${text.field} (${lang}): ${text[lang]}`)
+      }
+    }
+  }
+  assert.deepEqual(found, [])
+})
+
+test('the rule catches what it is meant to catch', () => {
+  for (const bad of ['Python 3.12', 'Not set up in the Claude CLI yet.', 'the plugin "void-computer"', '~/.codex/config.toml', 'T3 refused the session.']) {
+    assert.ok(TECH.test(bad), bad)
+  }
+  for (const fine of ['In Gemini CLI threads', 'Helper program', 'Not set up for Claude yet.', 'Telegram refuses the token']) {
+    assert.ok(!TECH.test(fine), fine)
+  }
+})

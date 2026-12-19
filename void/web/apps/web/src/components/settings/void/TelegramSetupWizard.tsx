@@ -82,7 +82,7 @@ export function TelegramSetupWizard({
     if (step === 1) void telegram.post("pairing/cancel");
     onClose(customize);
   };
-  const titles = [gt`Connect Telegram`, gt`Pair with your Telegram`, gt`Done`];
+  const titles = [gt`Connect Telegram Remote`, gt`Pair with your Telegram`, gt`Done`];
 
   return (
     <Dialog
@@ -92,8 +92,10 @@ export function TelegramSetupWizard({
       }}
     >
       <WizardPopup>
+        {/* The smoke test finds every setup window by this marker. */}
+        <span hidden data-void-setup="telegram" />
         <WizardHeader
-          title={step === null ? gt`Connect Telegram` : titles[step]}
+          title={step === null ? gt`Connect Telegram Remote` : titles[step]}
           description={
             step === 0
               ? gt`Your agents can write to you on Telegram, ask questions and send files.`
@@ -107,7 +109,7 @@ export function TelegramSetupWizard({
             <p role="status" className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" aria-hidden />
               {telegram.unreachable
-                ? gt`The Telegram service doesn't answer. Restart Void Code, then try again.`
+                ? gt`Telegram Remote doesn't answer. Restart Void Code, then try again.`
                 : gt`Checking…`}
             </p>
           </WizardPanel>
@@ -510,9 +512,9 @@ function ProblemText({ problem }: { problem: TokenProblem }) {
       case "secret_store":
         return gt`The token couldn't be stored safely on this Windows account.`;
       case "unsupported":
-        return gt`Telegram works on Windows for now.`;
+        return gt`Telegram Remote works on Windows for now.`;
       case "busy":
-        return gt`Telegram is still starting. Try again in a moment.`;
+        return gt`Telegram Remote is still starting. Try again in a moment.`;
       case "service":
         return gt`Something went wrong. Try again.`;
     }
@@ -534,7 +536,7 @@ function WebhookNote({ telegram, host }: { telegram: TelegramHandle; host: strin
     <div className="space-y-2 rounded-lg border border-warning/40 px-3 py-2 text-xs">
       <p className="flex items-start gap-1.5">
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
-        {gt`This bot sends its messages to a webhook (${{ host }}). Void Code can only receive them once it is removed.`}
+        {gt`This bot sends its messages to a web address (${{ host }}), a so-called webhook. Void Code can only receive them once it is removed.`}
       </p>
       <Button
         size="xs"
@@ -542,7 +544,7 @@ function WebhookNote({ telegram, host }: { telegram: TelegramHandle; host: strin
         disabled={state === "busy"}
         onClick={async () => {
           const confirmed = await ensureLocalApi().dialogs.confirm(
-            gt`Remove the webhook of this bot? A program that receives messages through it stops getting them; Void Code polls instead.`,
+            gt`Remove the webhook of this bot? A program that receives messages through it stops getting them; Void Code receives them itself instead.`,
           );
           if (!confirmed) return;
           setState("busy");
@@ -730,7 +732,7 @@ function ImportFromFile({
   return (
     <div className="mt-3 space-y-2 text-xs">
       <label htmlFor={pathId} className="block text-muted-foreground">
-        {gt`Path of the file (JSON, .env or text). Only the bot token and your chat id are read from it; the file stays as it is.`}
+        {gt`Where the file is on this PC. Only the bot token and your chat are read from it; the file stays as it is.`}
       </label>
       <div className="flex gap-2">
         <Input
@@ -1005,13 +1007,13 @@ function PairingConflict({ telegram }: { telegram: TelegramHandle }) {
     <div role="alert" className="space-y-1.5 rounded-lg border border-warning/40 px-3 py-2 text-xs">
       <p className="flex items-start gap-1.5 font-medium">
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
-        {gt`Another program or another PC is polling this bot`}
+        {gt`Another program or another PC is using this bot`}
       </p>
-      <p className="text-muted-foreground">{gt`Only one program at a time can poll a bot.`}</p>
+      <p className="text-muted-foreground">{gt`Only one program at a time can receive a bot's messages.`}</p>
       <ul className="list-disc space-y-0.5 ps-4 text-muted-foreground">
         <li>{gt`Is another program running with this bot? For example old bot scripts, other agent tools or a development build.`}</li>
         <li>{gt`Does a second PC use this bot? Then this PC needs a bot of its own.`}</li>
-        <li>{gt`Is a webhook set for the bot?`}</li>
+        <li>{gt`Does the bot send its messages to a web address (webhook)?`}</li>
       </ul>
       <Button
         size="xs"
@@ -1164,11 +1166,11 @@ function DoneStep({
         setError(
           answer.error === "setup-required"
             ? gt`Something is still missing. Check the steps under Setup.`
-            : (answer.error ?? gt`Couldn't turn Telegram on.`),
+            : (answer.error ?? gt`Couldn't turn Telegram Remote on.`),
         );
         return;
       }
-      toastManager.add({ type: "success", title: gt`Telegram is on` });
+      toastManager.add({ type: "success", title: gt`Telegram Remote is on` });
     }
     onClose(customize);
   };

@@ -13,6 +13,7 @@ import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 import { HEIGHT, VIEWS, WIDTHS, germanTexts, languageFindings, serverTexts, shotName, textMatcher } from './lib/screens.mjs'
+import { addTaskList } from './lib/fixture-tasks.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const LANG = process.argv[5] ?? 'de'
@@ -23,6 +24,14 @@ const { env, userdata, ports, isolatedPorts } = await isolatedEnv(root)
 const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`
 console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 3}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
+// The copy's thread gets an agent's task list, so the pictures show where it goes (V1, V2).
+let taskListAdded = false
+try {
+  addTaskList(path.join(userdata, 'statev2.sqlite'))
+  taskListAdded = true
+} catch (error) {
+  console.log(`INFO no task list in the thread: ${error?.message ?? error}`)
+}
 // Marks first launch as done, so the app never touches the real PATH.
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: LANG, onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
@@ -66,7 +75,7 @@ try {
     ws.send(JSON.stringify({ id: n, method, params }))
   })
   const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value
-  const shot = async name => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); if (r?.data) fs.writeFileSync(path.join(outDir, name), Buffer.from(r.data, 'base64')) }
+  const shot = async name => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); if (r?.data) fs.writeFileSync(path.join(outDir, name), Buffer.from(r.data, 'base64')); return Boolean(r?.data) }
   globalThis.shot = shot
   const thread = `[...document.querySelectorAll('li[data-thread-item]')].find(e => e.textContent.includes('Release launch check'))`
   await until('finding the seeded thread', () => js(`!!${thread}`))
@@ -96,6 +105,26 @@ try {
   check('the thread opens', opened)
   const threadHash = await js('location.hash')
   await new Promise(r => setTimeout(r, 6000))
+  if (taskListAdded) {
+    // V1, V2: the list stays above the composer; the chat shows neither the grey list row nor the tool calls that filled it.
+    const chat = await js('document.body.innerText') ?? ''
+    check('the task list sits above the composer', await js(`!!document.querySelector('[data-void-task-dock]')`))
+    check('no task tool rows in the chat', !/\bTask(?:Create|Update)\b/.test(chat), (chat.match(/.{0,30}Task(?:Create|Update).{0,30}/) ?? [''])[0])
+  }
+  {
+    // V13: "… is not signed in" sits in the stack above the composer, on top of the task list, not over the chat.
+    const notice = await js(`(() => {
+      const n = document.querySelector('[data-void-sign-in-notice]')
+      if (!n) return null
+      const dock = document.querySelector('[data-void-task-dock]')
+      return { inStack: !!n.closest('[data-chat-composer-form]'), aboveTasks: !dock || !!(n.compareDocumentPosition(dock) & Node.DOCUMENT_POSITION_FOLLOWING) }
+    })()`)
+    const lane = await js(`[...document.querySelectorAll('.chat-banner-lane')].map(l => l.innerText).join(' ')`) ?? ''
+    if (notice) check('the sign-in notice sits above the composer, over the task list', notice.inStack && notice.aboveTasks, JSON.stringify(notice))
+    else console.log('INFO no sign-in notice in this copy (no provider to set up)')
+    check('no sign-in notice over the chat', !/is not (?:signed in|set up) on|ist auf .* nicht (?:angemeldet|eingerichtet)/.test(lane), lane.slice(0, 120))
+    await shot('thread-stack.png')
+  }
   check('wordmark is VOID', await js(`!!document.querySelector('svg[aria-label="Void"]')`))
   // The search field's placeholder; it is not part of innerText.
   const search = LANG === 'de' ? 'Suchen' : 'Search'
@@ -136,8 +165,8 @@ try {
   const clickSwitch = () => js(`document.querySelector('[aria-label=${JSON.stringify(turnOn)}]')?.click()`)
   await clickSwitch()
   await new Promise(r => setTimeout(r, 2500))
-  // Settings is a dialog itself; the setup dialog is the one that lists the checks.
-  const setupDialog = `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes('Python'))`
+  // Settings is a dialog itself; the setup dialog is the one with the marker (its words may change, the marker stays).
+  const setupDialog = `document.querySelector('[data-void-setup]')?.closest('[role=dialog]')`
   const dialog = await js(`!!${setupDialog}`)
   await shot(dialog ? 'extension-setup.png' : 'extension-on.png')
   const button = (...labels) => `[...${setupDialog}.querySelectorAll('button')].find(b => ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
@@ -146,8 +175,7 @@ try {
     check('the setup dialog opens', true)
     // Everything happens in this run's own home folder: Claude Code installs the plugin there, not for the user.
     await js(`${button(LANG === 'de' ? 'Alles einrichten' : 'Set up everything')}?.click()`)
-    const done = LANG === 'de' ? 'Alles ist eingerichtet' : 'Everything is in place'
-    const ready = await until('setting everything up', () => js(`${setupDialog}?.innerText.includes(${JSON.stringify(done)})`), 180_000).catch(() => false)
+    const ready = await until('setting everything up', () => js(`!!document.querySelector('[data-void-setup-ready]')`), 180_000).catch(() => false)
     await shot('extension-ready.png')
     check('"set up everything" gets every step in place', ready)
     // T3 Code already translates "Turn on" ("Aktivieren"); ours only adds what it lacks.
@@ -198,6 +226,7 @@ try {
   const language = { untranslatedMatch: textMatcher(untranslatedList), serverMatch: textMatcher(serverTexts()), german: germanTexts() }
   const failures = [], report = [], skipped = []
   let pictures = 0
+  const missing = []
   const sidebarOpen = () => js(`(() => { const r = document.querySelector('[data-sidebar="sidebar"]')?.getBoundingClientRect(); return !!r && r.width > 40 && r.right > 40 })()`)
   for (const view of VIEWS) {
     const hash = view.thread ? threadHash : view.hash
@@ -217,8 +246,19 @@ try {
         await new Promise(r => setTimeout(r, 900))
         opened = true
       }
-      await shot(path.join('screens', shotName(view.id, width)))
-      pictures++
+      if (view.extension) {
+        const id = JSON.stringify(view.extension)
+        const found = await js(`(() => { const b = document.querySelector('[data-void-extension=' + ${JSON.stringify(id)} + ']'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); return !!b })()`)
+        if (!found) { skipped.push(`${view.id}-${width}`); continue }
+        await new Promise(r => setTimeout(r, 900))
+        if (view.setup) {
+          await js(`document.querySelector('[data-void-open-setup=' + ${JSON.stringify(id)} + ']')?.click()`)
+          await new Promise(r => setTimeout(r, 1800))
+        }
+      }
+      // A window that does not paint (display off, locked screen) answers no screenshot: only real pictures count.
+      if (await shot(path.join('screens', shotName(view.id, width)))) pictures++
+      else missing.push(shotName(view.id, width))
       if (width === WIDTHS[0]) {
         const found = languageFindings({ lang: LANG, view, visible: await js('document.body.innerText'), ...language })
         failures.push(...found.failures)
@@ -228,10 +268,15 @@ try {
         await js(`document.querySelector('[data-sidebar="trigger"]')?.click()`)
         await new Promise(r => setTimeout(r, 600))
       }
+      if (view.setup) {
+        // Closes the setup window only; the settings around it stay.
+        for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        await new Promise(r => setTimeout(r, 900))
+      }
     }
   }
   await cdp('Emulation.clearDeviceMetricsOverride')
-  check('pictures of the main views in three widths', pictures > 0, `${pictures} pictures${skipped.length ? `, skipped (not there yet): ${skipped.join(', ')}` : ''}`)
+  check('pictures of the main views in three widths', pictures > 0 && missing.length === 0, `${pictures} pictures${missing.length ? `, no picture: ${missing.join(', ')}` : ''}${skipped.length ? `, skipped (not there yet): ${skipped.join(', ')}` : ''}`)
   check(LANG === 'de' ? 'no English left on Void Code pages or in server texts' : 'no German on Void Code pages', failures.length === 0, failures.slice(0, 6).join(' | '))
   const languageReport = [
     `### Sprachprüfung im Rauchtest (${LANG})`, '',
