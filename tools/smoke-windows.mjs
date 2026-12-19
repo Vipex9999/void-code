@@ -44,7 +44,10 @@ fs.writeFileSync(path.join(outDir, 'registry-before.txt'), before.join('\n----\n
 if (before[0]) execFileSync('reg', ['export', KEYS[0], path.join(outDir, 't3code-protocol.reg'), '/y'], { stdio: 'ignore' })
 
 await assertPortsFree(ports)
-const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+// Chromium counts a window as hidden while the display is off and then paints nothing, so no picture could be taken.
+// These switches keep the test copy painting; they apply to this copy only.
+const PAINT_WHILE_HIDDEN = ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding']
+const child = spawn(exe, ['--remote-debugging-port=0', ...PAINT_WHILE_HIDDEN], { env, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = ''
 for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
 const until = async (what, fn, ms = 60_000) => {
@@ -104,6 +107,11 @@ try {
   const opened = await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000).catch(() => false)
   check('the thread opens', opened)
   const threadHash = await js('location.hash')
+  {
+    // V4: with this one computer only, the sidebar names none.
+    const sidebarText = await js(`document.querySelector('[data-sidebar="sidebar"]')?.innerText ?? ''`) ?? ''
+    check('the sidebar names no computer while there is only one', !sidebarText.includes(os.hostname()), os.hostname())
+  }
   await new Promise(r => setTimeout(r, 6000))
   if (taskListAdded) {
     // V1, V2: the list stays above the composer; the chat shows neither the grey list row nor the tool calls that filled it.
@@ -134,6 +142,18 @@ try {
   await new Promise(r => setTimeout(r, 2500))
   await shot('settings.png')
   const settingsText = await js(`document.body.innerText`) ?? ''
+  {
+    // V7: the group "Void Code" with its five pages, below T3 Code's "Agents".
+    const pages = ['extensions', 'computer-use', 'telegram', 'token-optimizer', 'void-about']
+    const nav = await js(`(() => {
+      const links = ${JSON.stringify(pages)}.map(p => document.querySelector('[data-settings-section="/settings/' + p + '"]'))
+      const agents = document.querySelector('[data-settings-section="/settings/providers"]')
+      return { found: links.filter(Boolean).length, below: !!agents && links.every(l => l && (agents.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING)) }
+    })()`)
+    check('settings have the group "Void Code" with all five pages, below Agents', nav?.found === pages.length && nav?.below, JSON.stringify(nav))
+  }
+  // V6: Void Code's pages act on this computer only, so none shows T3 Code's scope sentence.
+  const scopeSentence = `/Applying settings for|Einstellungen gelten für/.test(document.querySelector('main')?.innerText ?? document.body.innerText)`
   // Settings → Extensions: our page, in the sidebar next to Labs.
   const extensionsLabel = LANG === 'de' ? 'Erweiterungen' : 'Extensions'
   await js(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === ${JSON.stringify(extensionsLabel)})?.click()`)
@@ -160,6 +180,10 @@ try {
   console.log(`INFO Computer Use self-test: ${selftest?.state} ${JSON.stringify(selftest?.detail ?? null)} ${JSON.stringify(selftest?.notes ?? [])}`)
   await new Promise(r => setTimeout(r, 1500))
   await shot('extensions.png')
+  check('the extensions page shows no scope sentence', !(await js(scopeSentence)))
+  // V5: the symbol is grey while off and gold while on.
+  const iconState = () => js(`document.querySelector('[data-void-extension-row="token-optimizer"] [data-void-icon]')?.dataset.voidIcon ?? null`)
+  check('the symbol of an extension that is off is grey', (await iconState()) === 'off', String(await iconState()))
   // The switch: straight on when everything is in place, else the setup dialog opens.
   const turnOn = LANG === 'de' ? 'Token Optimizer einschalten' : 'Turn on Token Optimizer'
   const clickSwitch = () => js(`document.querySelector('[aria-label=${JSON.stringify(turnOn)}]')?.click()`)
@@ -188,13 +212,38 @@ try {
   }
   await new Promise(r => setTimeout(r, 1500))
   await shot('extension-on.png')
+  check('and gold once it is on', (await until('the symbol turning gold', async () => (await iconState()) === 'on', 10_000).catch(() => false)))
   {
     await clickSwitch()
     await new Promise(r => setTimeout(r, 2000))
     const off = await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(() => ({}))
     check('and off again', byId(off, 'token-optimizer')?.enabled === false)
+    check('and grey again', (await until('the symbol turning grey', async () => (await iconState()) === 'off', 10_000).catch(() => false)))
   }
-  await js('history.back()')
+  {
+    // V7, V6: each extension's own page, without a scope sentence.
+    for (const page of ['computer-use', 'telegram', 'token-optimizer']) {
+      await js(`location.hash = '#/settings/${page}'`)
+      const shown = await until(`opening the page of ${page}`, () => js(`!!document.querySelector('[data-void-extension-page="${page}"]')`), 15_000).catch(() => false)
+      check(`the page of ${page} opens`, shown)
+      check(`the page of ${page} shows no scope sentence`, !(await js(scopeSentence)))
+    }
+    // Z6, Z5: About Void Code names this version; usage data to T3 Code is off.
+    await js(`location.hash = '#/settings/void-about'`)
+    const about = await until('opening About Void Code', () => js(`(() => { const v = document.querySelector('[data-void-about-version]'); return v && v.dataset.voidAboutVersion ? { version: v.dataset.voidAboutVersion, usage: document.querySelector('[data-void-usage-data]')?.dataset.voidUsageData } : null })()`), 20_000).catch(() => null)
+    check('About Void Code names this version', !!about && about.version === expected.current, JSON.stringify(about))
+    check('usage data to T3 Code is off on the page', about?.usage === 'off')
+    check('About Void Code shows no scope sentence', !(await js(scopeSentence)))
+    await shot('void-about.png')
+    // The desktop app says at the start which way it started.
+    check('the log says usage data is off', log.includes('[void] usage data to T3 Code: off'), (log.match(/\[void\] usage data[^\n]*/) ?? ['no line'])[0])
+    // V10: the Void Code design has its gold ring in both orbs.
+    await js(`location.hash = '#/settings/appearance'`)
+    const rings = await until('opening Appearance', () => js(`document.querySelectorAll('[data-void-theme-ring]').length || null`), 15_000).catch(() => 0)
+    check('the Void Code design shows its gold ring in both orbs', rings === 2, String(rings))
+  }
+  // The extensions overview once more: like the rest of Settings it names no T3 Code (About Void Code does, on purpose).
+  await js(`location.hash = '#/settings/extensions'`)
   await new Promise(r => setTimeout(r, 2500))
   const text = settingsText + String.fromCharCode(10) + (await js(`document.body.innerText`) ?? '')
   check('no visible "T3 Code"', !/T3 Code/.test(text), (text.match(/.{0,30}T3 Code.{0,30}/) ?? [''])[0])
@@ -246,15 +295,11 @@ try {
         await new Promise(r => setTimeout(r, 900))
         opened = true
       }
-      if (view.extension) {
-        const id = JSON.stringify(view.extension)
-        const found = await js(`(() => { const b = document.querySelector('[data-void-extension=' + ${JSON.stringify(id)} + ']'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); return !!b })()`)
+      if (view.setup) {
+        const id = JSON.stringify(view.setup)
+        const found = await until(`finding the setup of ${view.setup}`, () => js(`(() => { const b = document.querySelector('[data-void-open-setup-details=' + ${JSON.stringify(id)} + ']'); b?.click(); return !!b })()`), 15_000).catch(() => false)
         if (!found) { skipped.push(`${view.id}-${width}`); continue }
-        await new Promise(r => setTimeout(r, 900))
-        if (view.setup) {
-          await js(`document.querySelector('[data-void-open-setup=' + ${JSON.stringify(id)} + ']')?.click()`)
-          await new Promise(r => setTimeout(r, 1800))
-        }
+        await new Promise(r => setTimeout(r, 1800))
       }
       // A window that does not paint (display off, locked screen) answers no screenshot: only real pictures count.
       if (await shot(path.join('screens', shotName(view.id, width)))) pictures++

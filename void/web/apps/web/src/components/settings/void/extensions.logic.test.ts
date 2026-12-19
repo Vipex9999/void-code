@@ -4,8 +4,10 @@ import {
   blockingCheck,
   canRunSetup,
   checkAction,
+  extensionPagePath,
   extensionStatus,
   hostText,
+  overviewNeed,
   rowActions,
   type ExtensionCheck,
   type ExtensionView,
@@ -139,5 +141,24 @@ describe("actions", () => {
       canRunSetup(extension({ checks: [check({ state: "missing", action: "install-python" })] })),
     ).toBe(true);
     expect(canRunSetup(extension({ checks: [check({ state: "missing" })] }))).toBe(false);
+  });
+});
+
+describe("overview and pages", () => {
+  it("each extension of Void Code has its page; others stay on the overview", () => {
+    expect(extensionPagePath("computer-use")).toBe("/settings/computer-use");
+    expect(extensionPagePath("telegram")).toBe("/settings/telegram");
+    expect(extensionPagePath("token-optimizer")).toBe("/settings/token-optimizer");
+    expect(extensionPagePath("someone-elses")).toBe(null);
+    expect(extensionPagePath("constructor")).toBe(null);
+  });
+
+  it("a row says nothing while everything is in place, and what is missing otherwise", () => {
+    expect(overviewNeed(extension({ checks: [check({ state: "ok" })] }))).toBe(null);
+    const missing = check({ id: "engine", state: "missing", action: "install-python" });
+    expect(overviewNeed(extension({ ready: false, checks: [missing] }))).toEqual({
+      kind: "setup",
+      check: missing,
+    });
   });
 });

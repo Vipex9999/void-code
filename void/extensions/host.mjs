@@ -27,6 +27,8 @@
 // GET  /v1/whats-new                       what this version brings that the user has not seen (whats-new.mjs);
 //                                          an extension's switch only where the extension is new to the user
 // POST /v1/whats-new/seen                  the window was closed
+// GET  /v1/whats-new/current               the current version's points again (page About Void Code)
+// GET  /v1/about, GET/POST /v1/settings     Void Code's own settings and version (void-settings.mjs)
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,6 +36,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as runtime from './runtime.mjs'
 import { servicePort } from './ports.mjs'
 import { createWhatsNew } from './whats-new.mjs'
+import { createVoidSettings, SETTINGS_FILE_NAME } from './void-settings.mjs'
 
 export const PORT = servicePort('extensions')
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
@@ -57,7 +60,7 @@ export function allowedOrigin(origin) {
   return null
 }
 
-export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null, checksFreshMs = CHECKS_FRESH_MS }) {
+export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null, voidSettings = null, checksFreshMs = CHECKS_FRESH_MS }) {
   const state = runtime.readJson(stateFile, { version: 1, extensions: {} })
   state.extensions ??= {}
   const saveState = () => runtime.writeJson(stateFile, state)
@@ -196,6 +199,10 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       checks,
       operation: entry.operation,
       builtIn: meta.builtIn === true,
+      // feature.json "summary": one sentence on what it is for (the overview's row); "icon": a Lucide name the window
+      // knows (an unknown one gets the puzzle piece). Only plain names pass.
+      summary: textOf(meta.summary),
+      icon: typeof meta.icon === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.icon) ? meta.icon : null,
       // feature.json "panel": the window renders its own settings component of that name (a fixed list in the
       // window; an unknown name shows the usual rows). Only a plain name passes, never markup or a path.
       panel: typeof meta.panel === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.panel) ? meta.panel : null,
@@ -312,9 +319,12 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
 
   async function handle(method, url, body) {
     const parts = url.split('?')[0].split('/').filter(Boolean)
+    const own = voidSettings?.handle(method, parts, body)
+    if (own) return own
     if (parts[0] === 'v1' && parts[1] === 'whats-new' && whatsNew) {
       if (parts.length === 2 && method === 'GET') return [200, await whatsNew.view()]
       if (parts.length === 3 && parts[2] === 'seen' && method === 'POST') return [200, whatsNew.markSeen()]
+      if (parts.length === 3 && parts[2] === 'current' && method === 'GET') return [200, whatsNew.current()]
       return [404, { ok: false, error: 'not-found' }]
     }
     if (parts[0] !== 'v1' || parts[1] !== 'extensions') return [404, { ok: false, error: 'not-found' }]
@@ -350,6 +360,12 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
   const warmUp = () => Promise.all([...entries.values()].map(e => refreshChecks(e)))
 
   return { load, handle, entries, state, isNewToUser, warmUp }
+}
+
+/** An { en, de } text from feature.json, or null. */
+function textOf(value) {
+  if (!value || typeof value.en !== 'string') return null
+  return { en: value.en, ...(typeof value.de === 'string' ? { de: value.de } : {}) }
 }
 
 export function listen(host, port = PORT) {
@@ -401,7 +417,11 @@ export async function startExtensionHost(rootUrl) {
     seenFile: path.join(runtime.paths.void, 'whats-new-seen.json'),
     isNewExtension: id => host?.isNewToUser(id) ?? false,
   })
-  host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew })
+  const voidSettings = createVoidSettings({
+    file: path.join(runtime.paths.void, SETTINGS_FILE_NAME),
+    whatsNewFile: path.join(root, 'whats-new.json'),
+  })
+  host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew, voidSettings })
   listen(host)
   await host.load()
   setTimeout(() => void host.warmUp(), WARM_UP_MS).unref()

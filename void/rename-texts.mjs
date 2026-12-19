@@ -84,7 +84,10 @@ for (const app of Object.keys(APPS)) {
   for (const file of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const cat = json(path.join(dir, file))
     const next = file === 'en.json' ? now : Object.fromEntries(Object.keys(now).filter(k => map[k] && cat[map[k]] !== undefined).map(k => [k, deep(cat[map[k]])]))
-    if (file !== 'en.json' && Object.keys(next).length !== Object.keys(cat).length) problems.push(`${app}/${file}: ${Object.keys(cat).length} translations before, ${Object.keys(next).length} now`)
+    // Only texts the source still had count: an anchor that replaces one of T3 Code's texts (apply-source) drops its
+    // translation before renaming starts, and that is no loss.
+    const had = Object.keys(cat).filter(k => old[k] !== undefined).length
+    if (file !== 'en.json' && Object.keys(next).length !== had) problems.push(`${app}/${file}: ${had} translations before, ${Object.keys(next).length} now`)
     fs.writeFileSync(path.join(dir, file), JSON.stringify(next, null, 2) + '\n')
   }
 }

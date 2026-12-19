@@ -1,0 +1,386 @@
+// Void Code: the parts the extensions overview (ExtensionsSettingsPanel) and each extension's own page
+// (ExtensionSettingsPage) share: the symbol, the switch, the status line, the setup dialog and the rows of settings.
+import { useGT, useLocale } from "gt-react";
+import {
+  ExternalLinkIcon,
+  GaugeIcon,
+  type LucideIcon,
+  MousePointerIcon,
+  PuzzleIcon,
+  SendIcon,
+} from "lucide-react";
+import { type ComponentType, type ReactNode, useState } from "react";
+
+import { isElectron } from "~/env";
+import { ensureLocalApi } from "../../../localApi";
+import { Button } from "../../ui/button";
+import { Spinner } from "../../ui/spinner";
+import { Switch } from "../../ui/switch";
+import { toastManager } from "../../ui/toast";
+import { ExtensionSetupDialog } from "./ExtensionSetupDialog";
+import {
+  extensionBusy,
+  extensionStatus,
+  hostText,
+  rowActions,
+  type ExtensionAction,
+  type ExtensionOption,
+  type ExtensionView,
+} from "./extensions.logic";
+import { TelegramSettingsPanel } from "./TelegramSettingsPanel";
+import { TelegramSetupWizard } from "./TelegramSetupWizard";
+import type { ExtensionsHandle } from "./useExtensions";
+
+export interface ExtensionPanel {
+  readonly Settings: ComponentType<{
+    extension: ExtensionView;
+    handle: ExtensionsHandle;
+    onOpenSetup: (kind?: string) => void;
+  }>;
+  readonly Setup: ComponentType<{
+    extension: ExtensionView;
+    handle: ExtensionsHandle;
+    kind: string;
+    onClose: (customize?: boolean) => void;
+  }>;
+}
+
+// The panels this window knows, by the name in feature.json. Static imports only: the window is one bundle.
+const PANELS: Readonly<Record<string, ExtensionPanel>> = {
+  telegram: { Settings: TelegramSettingsPanel, Setup: TelegramSetupWizard },
+};
+
+/** Own keys only, so a name like "constructor" never picks up something of Object. */
+export function panelOf(extension: ExtensionView): ExtensionPanel | null {
+  const name = extension.panel;
+  return name && Object.hasOwn(PANELS, name) ? (PANELS[name] ?? null) : null;
+}
+
+// The symbols feature.json may name ("icon"); any other gets the puzzle piece.
+const ICONS: Readonly<Record<string, LucideIcon>> = {
+  "mouse-pointer": MousePointerIcon,
+  send: SendIcon,
+  gauge: GaugeIcon,
+};
+
+export function extensionIcon(extension: Pick<ExtensionView, "icon">): LucideIcon {
+  const name = extension.icon;
+  return name && Object.hasOwn(ICONS, name) ? (ICONS[name] ?? PuzzleIcon) : PuzzleIcon;
+}
+
+/** Why the extensions cannot be managed here, or undefined when they can. */
+export function useExtensionsUnavailable(handle: ExtensionsHandle): string | undefined {
+  const gt = useGT();
+  return !isElectron
+    ? gt`Extensions run in the Void Code desktop app on this computer. Open the app to manage them.`
+    : handle.unreachable
+      ? gt`Couldn't reach the extension service. Restart Void Code, then try again.`
+      : undefined;
+}
+
+export function useStatusLine(extension: ExtensionView): string | undefined {
+  const gt = useGT();
+  const locale = useLocale();
+  const status = extensionStatus(extension);
+  switch (status.kind) {
+    case "unavailable":
+      return gt`Couldn't load this extension: ${{ error: status.detail }}`;
+    case "working":
+      return hostText(status.detail, locale) || gt`Working…`;
+    case "failed":
+      return hostText(status.detail, locale) || gt`Setup failed. Try again.`;
+    case "setup":
+      return gt`Needs setup: ${{ step: hostText(status.check.title, locale) }}. ${{ detail: hostText(status.check.detail, locale) }}`.trim();
+    case "warning":
+      return gt`${{ step: hostText(status.check.title, locale) }}: ${{ detail: hostText(status.check.detail, locale) }}`;
+    case "ready":
+      return undefined;
+  }
+}
+
+/**
+ * The setup dialog of one extension at a time: the plain dialog with its checks, or the extension's own wizard
+ * (feature.json "panel"). `dialog` goes anywhere in the page.
+ */
+export function useExtensionSetup(handle: ExtensionsHandle, onCustomize?: (id: string) => void) {
+  const [setup, setSetup] = useState<{ readonly id: string; readonly kind: string } | null>(null);
+  const wizardId = setup?.id ?? null;
+  const wizard = handle.extensions?.find((extension) => extension.id === wizardId) ?? null;
+  // An extension that failed to load gets the plain dialog, which says so.
+  const wizardPanel = wizard && !wizard.loadError ? panelOf(wizard) : null;
+  const dialog =
+    wizard && wizardPanel && setup ? (
+      <wizardPanel.Setup
+        extension={wizard}
+        handle={handle}
+        kind={setup.kind}
+        onClose={(customize) => {
+          setSetup(null);
+          if (customize) onCustomize?.(wizard.id);
+        }}
+      />
+    ) : wizard ? (
+      <ExtensionSetupDialogContainer
+        extension={wizard}
+        handle={handle}
+        onClose={() => setSetup(null)}
+      />
+    ) : null;
+  return {
+    wizardId,
+    openSetup: (id: string, kind = "setup") => setSetup({ id, kind }),
+    dialog,
+  };
+}
+
+/** On and off. Turning on something that is not set up yet opens its setup instead. */
+export function ExtensionSwitch({
+  extension,
+  handle,
+  wizardOpen,
+  onOpenSetup,
+}: {
+  extension: ExtensionView;
+  handle: ExtensionsHandle;
+  wizardOpen: boolean;
+  onOpenSetup: () => void;
+}) {
+  const gt = useGT();
+  const [switching, setSwitching] = useState(false);
+  const turn = async (on: boolean) => {
+    if (on && !extension.ready) {
+      onOpenSetup();
+      return;
+    }
+    setSwitching(true);
+    const answer = await handle.setEnabled(extension.id, on).finally(() => setSwitching(false));
+    if (answer.error === "setup-required") onOpenSetup();
+    else if (!answer.ok)
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't switch ${{ name: extension.name }}`,
+        description: answer.error ?? "",
+      });
+  };
+  return (
+    <Switch
+      checked={extension.enabled || wizardOpen}
+      disabled={switching || extensionBusy(extension) || extension.loadError !== null}
+      aria-label={gt`Turn on ${{ name: extension.name }}`}
+      onCheckedChange={(checked) => void turn(Boolean(checked))}
+    />
+  );
+}
+
+export function InnerRow({
+  title,
+  description,
+  control,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  control?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-3 py-2.5">
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="font-medium text-foreground text-xs">{title}</div>
+        {description ? (
+          <div className="text-pretty text-muted-foreground text-xs leading-normal">
+            {description}
+          </div>
+        ) : null}
+      </div>
+      {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
+    </div>
+  );
+}
+
+export function OptionRow({
+  extension,
+  option,
+  handle,
+}: {
+  extension: ExtensionView;
+  option: ExtensionOption;
+  handle: ExtensionsHandle;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [saving, setSaving] = useState(false);
+  return (
+    <InnerRow
+      title={hostText(option.label, locale)}
+      description={option.description ? hostText(option.description, locale) : undefined}
+      control={
+        <Switch
+          checked={option.value}
+          disabled={saving}
+          aria-label={hostText(option.label, locale)}
+          onCheckedChange={(checked) => {
+            setSaving(true);
+            void handle
+              .setOption(extension.id, option.id, Boolean(checked))
+              .then((answer) => {
+                if (!answer.ok)
+                  toastManager.add({
+                    type: "error",
+                    title: gt`Couldn't change ${{ setting: hostText(option.label, locale) }}`,
+                    description: answer.error ?? "",
+                  });
+              })
+              .finally(() => setSaving(false));
+          }}
+        />
+      }
+    />
+  );
+}
+
+export function ActionRow({
+  extension,
+  action,
+  handle,
+}: {
+  extension: ExtensionView;
+  action: ExtensionAction;
+  handle: ExtensionsHandle;
+}) {
+  const locale = useLocale();
+  const running =
+    extension.operation?.phase === "running" && extension.operation.action === action.id;
+  return (
+    <InnerRow
+      title={hostText(action.title ?? action.label, locale)}
+      description={action.description ? hostText(action.description, locale) : undefined}
+      control={
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={extensionBusy(extension)}
+          onClick={() => void runRowAction(extension, action, handle, locale)}
+        >
+          {running ? <Spinner size="xs" /> : null}
+          {hostText(action.label, locale)}
+        </Button>
+      }
+    />
+  );
+}
+
+async function runRowAction(
+  extension: ExtensionView,
+  action: ExtensionAction,
+  handle: ExtensionsHandle,
+  locale: string,
+) {
+  if (action.confirm) {
+    const confirmed = await ensureLocalApi().dialogs.confirm(hostText(action.confirm, locale), {
+      variant: action.kind === "danger" ? "destructive" : "default",
+    });
+    if (!confirmed) return;
+  }
+  await handle.runAction(extension.id, action.id);
+}
+
+/**
+ * Version, and for extensions by someone else who made it, under which license and where it comes from.
+ * Built-in ones are part of Void Code, so there is no separate source. Plus the step that takes it out again.
+ */
+export function AboutRow({
+  extension,
+  handle,
+}: {
+  extension: ExtensionView;
+  handle: ExtensionsHandle;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const danger = rowActions(extension).filter((action) => action.kind === "danger");
+  const builtIn = extension.builtIn === true;
+  const facts = [
+    extension.version ? gt`Version ${{ version: extension.version }}` : null,
+    builtIn ? gt`Part of Void Code` : null,
+    !builtIn && extension.author ? gt`By ${{ author: extension.author.name }}` : null,
+    !builtIn && extension.license ? gt`License: ${{ license: extension.license.name }}` : null,
+  ].filter((fact): fact is string => fact !== null);
+  const failed =
+    extension.operation?.phase === "failed" &&
+    danger.some((action) => action.id === extension.operation?.action)
+      ? hostText(extension.operation.message, locale)
+      : undefined;
+  return (
+    <InnerRow
+      title={gt`About ${{ name: extension.name }}`}
+      description={
+        <>
+          {facts.join(" · ")}
+          {failed ? <span className="block text-destructive">{failed}</span> : null}
+        </>
+      }
+      control={
+        danger.length || (!builtIn && extension.homepage) ? (
+          <>
+            {danger.map((action) => (
+              <Button
+                key={action.id}
+                size="xs"
+                variant="ghost-destructive"
+                disabled={extensionBusy(extension)}
+                onClick={() => void runRowAction(extension, action, handle, locale)}
+              >
+                {hostText(action.label, locale)}
+              </Button>
+            ))}
+            {!builtIn && extension.homepage ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => void ensureLocalApi().shell.openExternal(extension.homepage ?? "")}
+              >
+                {gt`Source`}
+                <ExternalLinkIcon />
+              </Button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+}
+
+function ExtensionSetupDialogContainer({
+  extension,
+  handle,
+  onClose,
+}: {
+  extension: ExtensionView;
+  handle: ExtensionsHandle;
+  onClose: () => void;
+}) {
+  const gt = useGT();
+  const [checking, setChecking] = useState(false);
+  return (
+    <ExtensionSetupDialog
+      extension={extension}
+      checking={checking}
+      onRunAction={(action) => void handle.runAction(extension.id, action)}
+      onCheckAgain={() => {
+        setChecking(true);
+        void handle.check(extension.id).finally(() => setChecking(false));
+      }}
+      onTurnOn={() => {
+        void handle.setEnabled(extension.id, true).then((answer) => {
+          if (answer.ok) {
+            onClose();
+            toastManager.add({
+              type: "success",
+              title: gt`${{ name: extension.name }} is on`,
+            });
+          }
+        });
+      }}
+      onClose={onClose}
+    />
+  );
+}

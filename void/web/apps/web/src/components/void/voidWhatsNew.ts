@@ -63,6 +63,20 @@ export async function fetchWhatsNew(): Promise<WhatsNewEntry[]> {
   return parseWhatsNew(await response.json());
 }
 
+/** The current version's points again (page About Void Code), whatever this user has seen. */
+export async function fetchCurrentWhatsNew(): Promise<WhatsNewEntry[]> {
+  const response = await fetch(`${whatsNewUrl()}/current`, { cache: "no-store" });
+  if (!response.ok) return [];
+  return parseWhatsNew(await response.json());
+}
+
+/** Asks the window (VoidWhatsNew, mounted once in the app) to show the current points again. */
+export const OPEN_WHATS_NEW_EVENT = "void:open-whats-new";
+
+export function openWhatsNew(): void {
+  window.dispatchEvent(new Event(OPEN_WHATS_NEW_EVENT));
+}
+
 export async function markWhatsNewSeen(): Promise<void> {
   // text/plain keeps the request "simple", so the window sends it without a CORS preflight.
   await fetch(`${whatsNewUrl()}/seen`, {

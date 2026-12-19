@@ -8,6 +8,11 @@
     "en": "A bar above the prompt with Clawd, context, prompt cache and usage limits for every provider. In Claude threads it also shows the quality score, and Token Optimizer saves tokens and keeps your work across compactions.",
     "de": "Eine Leiste über dem Eingabefeld mit Clawd, Kontext, Prompt-Cache und Nutzungslimits für jeden Anbieter. In Claude-Threads zeigt sie außerdem den Qualitätswert, und Token Optimizer spart Tokens und hält deine Arbeit über Kompaktierungen hinweg fest."
   },
+  "summary": {
+    "en": "A bar with context, cache and limits; saves tokens in Claude.",
+    "de": "Leiste mit Kontext, Cache und Limits, spart Tokens in Claude."
+  },
+  "icon": "gauge",
   "author": {
     "name": "Alex Greenshpun",
     "url": "https://linkedin.com/in/alexgreensh"

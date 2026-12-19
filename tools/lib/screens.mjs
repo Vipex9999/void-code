@@ -23,11 +23,15 @@ export const VIEWS = [
   { id: 'sidebar', thread: true, sidebar: true },
   { id: 'appearance', hash: '#/settings/appearance' },
   { id: 'extensions', hash: '#/settings/extensions', voidPage: true },
-  // extension: its row is opened; setup: its setup window too (found by data-void-extension / data-void-open-setup).
-  { id: 'telegram', hash: '#/settings/extensions', voidPage: true, extension: 'telegram' },
-  { id: 'setup-token-optimizer', hash: '#/settings/extensions', voidPage: true, extension: 'token-optimizer', setup: true },
-  { id: 'setup-computer-use', hash: '#/settings/extensions', voidPage: true, extension: 'computer-use', setup: true },
-  { id: 'setup-telegram', hash: '#/settings/extensions', voidPage: true, extension: 'telegram', setup: true },
+  // The group "Void Code" (V7): one page per extension and About Void Code.
+  { id: 'computer-use', hash: '#/settings/computer-use', voidPage: true },
+  { id: 'telegram', hash: '#/settings/telegram', voidPage: true },
+  { id: 'token-optimizer', hash: '#/settings/token-optimizer', voidPage: true },
+  { id: 'void-about', hash: '#/settings/void-about', voidPage: true },
+  // setup: the extension's setup window, opened on its page (data-void-open-setup-details).
+  { id: 'setup-token-optimizer', hash: '#/settings/token-optimizer', voidPage: true, setup: 'token-optimizer' },
+  { id: 'setup-computer-use', hash: '#/settings/computer-use', voidPage: true, setup: 'computer-use' },
+  { id: 'setup-telegram', hash: '#/settings/telegram', voidPage: true, setup: 'telegram' },
 ]
 
 export function shotName(view, width) {

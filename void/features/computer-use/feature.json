@@ -7,6 +7,11 @@
     "en": "Lets Claude, Codex, Antigravity and Gemini CLI threads see your screen and use apps with the real mouse and keyboard. You approve every app per thread; apps you did not approve are hidden while it works, a gold frame shows that it is in control, and Esc stops it at once.",
     "de": "Lässt Claude-, Codex-, Antigravity- und Gemini-CLI-Threads deinen Bildschirm sehen und Apps mit echter Maus und Tastatur bedienen. Du gibst jede App pro Thread frei; nicht freigegebene Apps werden währenddessen ausgeblendet, ein goldener Rahmen zeigt, dass gesteuert wird, und Esc stoppt sofort."
   },
+  "summary": {
+    "en": "Agents see your screen and use the apps you approve.",
+    "de": "Agenten sehen deinen Bildschirm und bedienen Apps, die du freigibst."
+  },
+  "icon": "mouse-pointer",
   "author": {
     "name": "VpexZ",
     "url": "https://github.com/Vipex9999"

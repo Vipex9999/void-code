@@ -61,6 +61,10 @@ export interface ExtensionView {
   readonly options?: readonly ExtensionOption[];
   /** Its own settings panel in the window (feature.json "panel", e.g. "telegram"). Older hosts leave it out. */
   readonly panel?: string | null;
+  /** One sentence on what it is for, for the overview (feature.json "summary"). Older hosts leave it out. */
+  readonly summary?: HostText | null;
+  /** A Lucide symbol name (feature.json "icon"). Older hosts leave it out. */
+  readonly icon?: string | null;
   readonly name: string;
   readonly description: HostText;
   readonly author: { readonly name: string; readonly url?: string } | null;
@@ -131,4 +135,29 @@ export const rowActions = (extension: ExtensionView) =>
 /** True while the host still has to fix something the setup step can fix. */
 export function canRunSetup(extension: ExtensionView): boolean {
   return extension.checks.some((check) => checkAction(extension, check) !== null);
+}
+
+/**
+ * V7: the extensions with a page of their own in the settings group "Void Code", by id. The pages are always there;
+ * the overview opens them. Another extension keeps its row on the overview only.
+ */
+export const EXTENSION_PAGES = {
+  "computer-use": "/settings/computer-use",
+  telegram: "/settings/telegram",
+  "token-optimizer": "/settings/token-optimizer",
+} as const;
+
+export type ExtensionPageId = keyof typeof EXTENSION_PAGES;
+export type ExtensionPagePath = (typeof EXTENSION_PAGES)[ExtensionPageId];
+
+export function extensionPagePath(id: string): ExtensionPagePath | null {
+  return Object.hasOwn(EXTENSION_PAGES, id) ? EXTENSION_PAGES[id as ExtensionPageId] : null;
+}
+
+/** What an overview row says under the name (I3): nothing while everything is in place, else what is missing. */
+export function overviewNeed(
+  extension: ExtensionView,
+): Exclude<ExtensionStatus, { kind: "ready" }> | null {
+  const status = extensionStatus(extension);
+  return status.kind === "ready" ? null : status;
 }

@@ -8,6 +8,11 @@
     "en": "Your threads reach you on Telegram when you are away from the PC, or whenever you write to them from the phone: questions, approvals, plans and finished runs arrive as cards, and you answer with a tap or a reply. Everything runs on this PC with your own bot; nothing goes through a server of Void Code.",
     "de": "Deine Threads erreichen dich auf Telegram, wenn du nicht am PC bist oder ihnen vom Handy aus schreibst: Fragen, Freigaben, Pläne und fertige Läufe kommen als Karten, und du antwortest mit einem Tipp oder einer Antwort. Alles läuft auf diesem PC mit deinem eigenen Bot; nichts geht über einen Server von Void Code."
   },
+  "summary": {
+    "en": "Follow and answer your threads from the phone.",
+    "de": "Threads vom Handy verfolgen und beantworten."
+  },
+  "icon": "send",
   "author": {
     "name": "VpexZ",
     "url": "https://github.com/Vipex9999"

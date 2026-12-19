@@ -59,6 +59,11 @@ test('host: GET /v1/whats-new answers until the window was closed', async () => 
   assert.deepEqual(first.entries.map(e => e.version), ['0.1.13-void.10'])
   assert.equal((await host.handle('POST', '/v1/whats-new/seen', null))[0], 200)
   assert.deepEqual((await host.handle('GET', '/v1/whats-new', null))[1].entries, [])
+  // The page About Void Code can show the current points again, without switches and without changing what was seen.
+  const again = (await host.handle('GET', '/v1/whats-new/current', null))[1]
+  assert.deepEqual(again.entries.map(e => e.version), ['0.1.13-void.10'])
+  assert.equal(again.entries[0].items[0].extension, null)
+  assert.deepEqual((await host.handle('GET', '/v1/whats-new', null))[1].entries, [])
   assert.equal((await host.handle('GET', '/v1/whats-new/other', null))[0], 404)
   // A host without the texts (tests, older builds) still answers extensions only.
   const bare = createHost({ featuresDir: path.join(root, 'features'), features: [], stateFile: path.join(root, 'state2.json') })

@@ -7,6 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { voidSettingsTexts } from './settings-pages.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(process.argv[2] ?? '')
@@ -18,7 +19,8 @@ const german = json(path.join(HERE, 'i18n/de.json'))
 
 // Every literal our page files and search entry hand to gt()/msg(), plus the extension names (brand names).
 const files = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name)])
-const ours = new Set(['Extensions', 'plugins add-ons features'])
+// The settings group "Void Code": labels and search terms that apply-source writes into T3 Code's files.
+const ours = new Set(voidSettingsTexts())
 for (const file of files(path.join(HERE, 'web')).filter(f => !/\.test\.tsx?$/.test(f))) {
   const source = fs.readFileSync(file, 'utf8')
   for (const m of source.matchAll(/\b(?:gt|msg)\(\s*"((?:[^"\\]|\\.)*)"/g)) ours.add(JSON.parse(`"${m[1]}"`))

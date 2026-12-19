@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UPSTREAM_TEAM } from './text-rules.mjs'
+import { VOID_GROUP, VOID_PAGES, VOID_SEARCH as VOID_SEARCH_ITEMS } from './settings-pages.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PROBE = process.argv.includes('--probe')
@@ -195,23 +196,48 @@ edit(adapter,
   ['"T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks."',
     `"${brand.name} could not confirm Claude bypass permissions here, so Full access is running with approval checks."`])
 
-// Settings → Extensions: our own page (void/web), one entry in the settings sidebar under Labs' group, and one
-// search entry that also finds each extension by name. The page talks to void/extensions/host.mjs.
+// Settings → group "Void Code" below T3 Code's "Agents" (V7): the extensions overview, one page per extension, and
+// About Void Code, all our own pages (void/web). Search finds each page, the extensions also by name. The pages talk
+// to void/extensions/host.mjs and act on this computer only, so they show no scope menu (V6).
 const extensionNames = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })
   .filter(e => e.isDirectory())
   .map(e => JSON.parse(fs.readFileSync(path.join(HERE, 'features', e.name, 'feature.json'), 'utf8')).name)
+const VOID_SEARCH = VOID_SEARCH_ITEMS.map(item => item.id === 'extensions' ? { ...item, terms: [...item.terms, ...extensionNames] } : item)
+// Written the way T3 Code's formatter wants it (100 columns): the terms on one line while they fit.
+const voidSearchTerms = terms => {
+  const line = `    searchTerms: [${terms.map(t => `msg(${JSON.stringify(t)})`).join(', ')}],`
+  return line.length <= 100 ? `${line}\n` : `    searchTerms: [\n${terms.map(t => `      msg(${JSON.stringify(t)}),\n`).join('')}    ],\n`
+}
+const voidSearchItem = item => `  {\n    id: ${JSON.stringify(item.id)},\n    title: msg(${JSON.stringify(item.title)}),\n    to: "/settings/${item.page}",\n${voidSearchTerms(item.terms)}  },\n`
 edit('apps/web/src/components/settings/settingsSearch.ts',
-  ['  | "/settings/labs"\n', '  | "/settings/extensions"\n  | "/settings/labs"\n'],
-  ['  "/settings/labs": msg("Labs"),', '  "/settings/extensions": msg("Extensions"),\n  "/settings/labs": msg("Labs"),'],
-  ['paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],',
-    'paths: [\n      "/settings/maintenance",\n      "/settings/extensions",\n      "/settings/labs",\n      "/settings/about",\n      "/settings/archived",\n    ],'],
+  ['  | "/settings/labs"\n', `${VOID_PAGES.map(({ path: p }) => `  | "/settings/${p}"\n`).join('')}  | "/settings/labs"\n`],
+  ['  "/settings/labs": msg("Labs"),', `${VOID_PAGES.map(({ path: p, label }) => `  "/settings/${p}": msg(${JSON.stringify(label)}),\n`).join('')}  "/settings/labs": msg("Labs"),`],
+  ['      "/settings/scheduled-tasks",\n    ],\n  },\n',
+    `      "/settings/scheduled-tasks",\n    ],\n  },\n  {\n    heading: msg(${JSON.stringify(VOID_GROUP)}),\n    paths: [\n${VOID_PAGES.map(({ path: p }) => `      "/settings/${p}",\n`).join('')}    ],\n  },\n`],
   // Exported up to T3 Code 0.1.13, module-private since 0.1.14.
-  ['SETTINGS_SEARCH_ITEMS = [\n',
-    `SETTINGS_SEARCH_ITEMS = [\n  {\n    id: "extensions",\n    title: msg("Extensions"),\n    to: "/settings/extensions",\n    searchTerms: [msg("plugins add-ons features")${extensionNames.map(n => `, msg(${JSON.stringify(n)})`).join('')}],\n  },\n`],
-  ['  "/settings/labs": null,', '  "/settings/extensions": null,\n  "/settings/labs": null,'])
+  ['SETTINGS_SEARCH_ITEMS = [\n', `SETTINGS_SEARCH_ITEMS = [\n${VOID_SEARCH.map(voidSearchItem).join('')}`],
+  ['  "/settings/labs": null,', `${VOID_PAGES.map(({ path: p }) => `  "/settings/${p}": null,\n`).join('')}  "/settings/labs": null,`])
 edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
-  ['  FlaskConicalIcon,\n', '  FlaskConicalIcon,\n  PuzzleIcon,\n'],
-  ['  "/settings/labs": FlaskConicalIcon,', '  "/settings/extensions": PuzzleIcon,\n  "/settings/labs": FlaskConicalIcon,'])
+  ['  FlaskConicalIcon,\n', '  FlaskConicalIcon,\n  GaugeIcon,\n  MousePointerIcon,\n  PuzzleIcon,\n  SendIcon,\n'],
+  ['  "/settings/labs": FlaskConicalIcon,', `${VOID_PAGES.map(({ path: p, icon }) => `  "/settings/${p}": ${icon},\n`).join('')}  "/settings/labs": FlaskConicalIcon,`])
+edit('apps/web/src/components/settings/SettingsScopeSentence.tsx',
+  ['  "/settings/open-source-licenses",\n]);', `  "/settings/open-source-licenses",\n  // Void Code's pages act on this computer only.\n${VOID_PAGES.map(({ path: p }) => `  "/settings/${p}",\n`).join('')}]);`])
+// The Void Code design gets a gold inner ring in its two orbs (V10); the blue ring that marks the choice stays.
+edit('apps/web/src/components/settings/ThemePreviewCircles.tsx',
+  ['                <ThemePreviewCircle colors={preview.colors} mode={mode} />\n',
+    '                <ThemePreviewCircle colors={preview.colors} mode={mode} />\n                {previews === STANDARD_THEME_CARDS[0]?.previews ? (\n                  <span\n                    aria-hidden\n                    data-void-theme-ring\n                    className="pointer-events-none absolute inset-2 rounded-full"\n                    style={{ boxShadow: "inset 0 0 0 3px #e0a74e" }}\n                  />\n                ) : null}\n'])
+// Product usage data: Void Code sends none unless the user turns it on (Z5), so T3 Code's sentences that say it
+// collects some now say that (void/web/.../void/VoidUsageData.tsx). A managed policy keeps its own sentence.
+edit('apps/web/src/components/settings/SettingsPanels.tsx',
+  ['import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";\n',
+    'import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";\nimport { VoidPrivacySentence } from "../void/VoidUsageData";\n'],
+  ['            telemetryOff === undefined\n              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`\n              : gt`How we handle your data. ${{ telemetryOff }}`\n',
+    '            telemetryOff === undefined ? (\n              <VoidPrivacySentence />\n            ) : (\n              gt`How we handle your data. ${{ telemetryOff }}`\n            )\n'])
+edit('apps/web/src/components/onboarding/WelcomePage.tsx',
+  ['import { PRIVACY_POLICY_URL } from "../../legalLinks";\n',
+    'import { PRIVACY_POLICY_URL } from "../../legalLinks";\nimport { VoidUsageDataNotice } from "../void/VoidUsageData";\n'],
+  ['        <T>\n          T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{" "}\n          <a\n            className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"\n            href={PRIVACY_POLICY_URL}\n            target="_blank"\n            rel="noreferrer noopener"\n          >\n            privacy policy\n          </a>\n          .\n        </T>\n',
+    '        <VoidUsageDataNotice />\n'])
 // Computer Use asks for apps with an MCP elicitation; Void Code draws its own card for those (app icon, tier, warning).
 edit('apps/web/src/components/chat/TimelinePendingApprovalRow.tsx',
   // Under timelineRowContext's import: T3 Code 0.1.16 dropped the WorkLog import we used to sit under.
@@ -262,6 +288,21 @@ edit('apps/web/src/components/settings/providerStatus.ts',
     'import { m, type MessageResolver } from "../../i18n/messages";\nimport { voidProviderTexts } from "../void/serverTexts";\n'],
   ['export function getProviderSummary(\n  provider: ServerProvider | undefined,\n  resolve: MessageResolver = m,\n) {\n',
     'export function getProviderSummary(\n  serverProvider: ServerProvider | undefined,\n  resolve: MessageResolver = m,\n) {\n  const provider = voidProviderTexts(serverProvider, resolve);\n'])
+
+// V4: the sidebar names a thread's computer only when there are several (void/…/void/voidEnvironmentLabels.ts). The
+// rule sits where the labels are made, so rows, search and the "move to" menus follow it alike.
+edit('apps/web/src/components/Sidebar.tsx',
+  ['import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";\n',
+    'import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";\nimport { voidEnvironmentLabels } from "./void/voidEnvironmentLabels";\n'],
+  ['  const environmentLabelById = new Map(\n    environments.map((environment) => [environment.environmentId, environment.label] as const),\n  );\n',
+    '  const environmentLabelById = voidEnvironmentLabels(environments);\n'])
+
+// Z5: T3 Code's pseudonymous usage data is off in Void Code. Only the switch under About Void Code turns it on
+// (void/desktop/telemetry.cjs sets T3CODE_TELEMETRY_ENABLED=true for the server); a managed policy and DO_NOT_TRACK
+// keep winning. Tested in void/web/apps/server/src/telemetry/VoidTelemetryDefault.test.ts.
+edit('apps/server/src/telemetry/AnalyticsService.ts',
+  ['  const enabledByDefault = !isCiEnvironment(hostEnvironment);\n',
+    '  const enabledByDefault = (false as boolean) && !isCiEnvironment(hostEnvironment);\n'])
 
 // "New in Void Code": once after an update, next to T3 Code's own dialog hosts. Beside it, VoidLimitsRefresh:
 // the Token Optimizer bar's ask for fresh usage limits goes to T3 Code's own limit refresh.

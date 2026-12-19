@@ -96,6 +96,15 @@ export function createWhatsNew({ file, seenFile, isNewExtension = null }) {
       const seen = readJson(seenFile, {})?.seen ?? null
       return { ok: true, current: data?.current ?? null, entries: await offerOnlyNew(unseenEntries(data, seen), isNewExtension) }
     },
+    /** The current version's points again, for "New in Void Code" on the page About Void Code: no switches. */
+    current() {
+      const data = readJson(file, null)
+      const entries = unseenEntries(data, null).map(entry => ({
+        ...entry,
+        items: entry.items.map(item => ({ ...item, extension: null })),
+      }))
+      return { ok: true, current: data?.current ?? null, entries }
+    },
     markSeen() {
       const current = readJson(file, null)?.current
       if (typeof current !== 'string') return { ok: true }

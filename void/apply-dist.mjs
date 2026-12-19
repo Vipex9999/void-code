@@ -74,7 +74,10 @@ const desktopFeatures = features.filter(f => f.desktop)
   if (!bootAnchor.test(bootText)) throw new Error('boot.cjs changed shape: no require("./main.cjs") to anchor on')
   fs.copyFileSync(path.join(HERE, 'desktop', 'ports.cjs'), path.join(electronDir, 'void-ports.cjs'))
   fs.copyFileSync(path.join(HERE, 'desktop', 'ports-preload.cjs'), path.join(electronDir, 'void-ports-preload.cjs'))
-  const ports = 'require("./void-ports.cjs");'
+  // Usage data for T3 Code: off unless switched on under About Void Code (void/desktop/telemetry.cjs). Before the
+  // app's own main, which starts the server with this process's environment.
+  fs.copyFileSync(path.join(HERE, 'desktop', 'telemetry.cjs'), path.join(electronDir, 'void-telemetry.cjs'))
+  const ports = 'require("./void-ports.cjs");\ntry { require("./void-telemetry.cjs"); } catch (e) { console.error("[void] telemetry:", e); }'
   const requires = desktopFeatures.map(f => {
     const name = `void-${f.id}.cjs`
     fs.copyFileSync(path.join(HERE, 'features', f.id, f.desktop), path.join(electronDir, name))
