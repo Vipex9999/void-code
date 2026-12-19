@@ -1,101 +1,106 @@
 {
-  "next": [
-    {
-      "extension": "token-optimizer",
-      "title": {
-        "en": "Token Optimizer: a new bar above the composer",
-        "de": "Token Optimizer: eine neue Leiste über dem Eingabefeld"
-      },
-      "text": {
-        "en": "The bar now sits right above the composer and fits any window width. A figure for the model you use stands on it: Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model. Tap it for all values with a short explanation. A speech bubble speaks up only when something needs you, such as a nearly full limit or a cold cache.",
-        "de": "Die Leiste sitzt jetzt direkt über dem Eingabefeld und passt in jede Fensterbreite. Auf ihr steht eine Figur für das Modell, das du nutzt: Clawd für Claude, Prompti für GPT und Codex, Funkel für Gemini und die Void-Figur für alle anderen. Ein Tipp darauf zeigt alle Werte mit einem kurzen Satz. Eine Sprechblase meldet sich nur, wenn etwas dich braucht, etwa ein fast volles Limit oder ein kalter Cache."
-      }
-    },
-    {
-      "extension": "token-optimizer",
-      "title": {
-        "en": "Token Optimizer: figure and limits on the start screen",
-        "de": "Token Optimizer: Figur und Limits auf dem Startbildschirm"
-      },
-      "text": {
-        "en": "A new thread shows the figure of the picked model above the question and its limits below the composer, so you see what is left before you start.",
-        "de": "Ein neuer Thread zeigt über der Frage die Figur des gewählten Modells und unter dem Eingabefeld seine Limits. So siehst du vor dem Start, wie viel noch übrig ist."
-      }
-    },
-    {
-      "extension": "token-optimizer",
-      "title": {
-        "en": "Token Optimizer: no service in the background",
-        "de": "Token Optimizer: kein Dienst mehr im Hintergrund"
-      },
-      "text": {
-        "en": "The dashboard service no longer starts with Windows. After the update Void Code removes its scheduled task once; your history stays. Asked in a Claude thread, the Token Optimizer still opens the dashboard.",
-        "de": "Der Dashboard-Dienst startet nicht mehr mit Windows. Nach dem Update entfernt Void Code seine geplante Aufgabe einmal; dein Verlauf bleibt. Fragst du in einem Claude-Thread danach, öffnet der Token Optimizer das Dashboard weiterhin."
-      }
-    },
-    {
-      "title": {
-        "en": "Chat: the task list without repeats",
-        "de": "Chat: die Aufgabenliste ohne Wiederholungen"
-      },
-      "text": {
-        "en": "The steps an agent writes down now show only in the list above the composer; the grey list row and the tool calls that filled it are gone from the chat. A provider that is not signed in says so right above the composer instead of covering the first message.",
-        "de": "Die Schritte eines Agenten stehen jetzt nur noch in der Liste über dem Eingabefeld; die graue Listenzeile und die Werkzeugaufrufe dazu sind aus dem Chat verschwunden. Ist ein Anbieter nicht angemeldet, steht das direkt über dem Eingabefeld statt über der ersten Nachricht."
-      }
-    },
-    {
-      "title": {
-        "en": "Plainer words",
-        "de": "Einfachere Worte"
-      },
-      "text": {
-        "en": "Setting up an extension explains each step in one plain sentence; programs and paths are behind “Show technical details”. Messages from the server, such as a resumed thread or a provider's sign-in state, follow the app's language. The Telegram feature is called Telegram Remote everywhere.",
-        "de": "Beim Einrichten einer Erweiterung erklärt ein einfacher Satz jeden Schritt; Programme und Pfade stehen hinter „Technik anzeigen“. Meldungen des Servers, etwa ein fortgesetzter Thread oder der Anmeldestand eines Anbieters, erscheinen jetzt auf Deutsch. Die Telegram-Funktion heißt überall Telegram Remote."
-      }
-    },
-    {
-      "title": {
-        "en": "Settings: everything of Void Code in one group",
-        "de": "Einstellungen: alles von Void Code in einer Gruppe"
-      },
-      "text": {
-        "en": "Settings have a group “Void Code” below Agents: the extensions, one page each for Computer Use, Telegram Remote and Token Optimizer, and “About Void Code” with the version, the licences and “New in Void Code”. Each extension is one row with its switch. The sidebar names your computer only when there is more than one, and the Void Code design shows its gold in the preview.",
-        "de": "Die Einstellungen haben eine Gruppe „Void Code“ unter „Agenten“: die Erweiterungen, je eine Seite für Computer Use, Telegram Remote und Token Optimizer und „Über Void Code“ mit Version, Lizenzen und „Neu in Void Code“. Jede Erweiterung ist eine Zeile mit Schalter. Die Seitenleiste nennt deinen Rechner nur noch, wenn es mehr als einen gibt, und das Design „Void Code“ zeigt sein Gold in der Vorschau."
-      }
-    },
-    {
-      "title": {
-        "en": "Usage data to T3 Code is off",
-        "de": "Nutzungsdaten an T3 Code sind aus"
-      },
-      "text": {
-        "en": "Void Code no longer sends T3 Code's usage data. You can turn it on again under About Void Code; it applies from the next start.",
-        "de": "Void Code schickt keine Nutzungsdaten mehr an T3 Code. Unter „Über Void Code“ kannst du das wieder einschalten; es gilt ab dem nächsten Start."
-      }
-    },
-    {
-      "title": {
-        "en": "New T3 Code versions are checked first",
-        "de": "Neue T3-Code-Versionen werden zuerst geprüft"
-      },
-      "text": {
-        "en": "Void Code no longer takes a new T3 Code version on its own. Each one is looked at first and comes with a later update.",
-        "de": "Void Code übernimmt eine neue T3-Code-Version nicht mehr von selbst. Jede wird zuerst angesehen und kommt mit einem späteren Update."
-      }
-    },
-    {
-      "extension": "telegram",
-      "title": {
-        "en": "Telegram Remote: the pinned line comes back after clearing the chat",
-        "de": "Telegram Remote: Die angeheftete Zeile kommt nach dem Leeren des Chats zurück"
-      },
-      "text": {
-        "en": "Clearing the chat with the bot used to remove the pinned \"who you are writing to\" line for good. Void Code now notices within a few minutes and pins it again; sending /start brings it back at once.",
-        "de": "Wer den Chat mit dem Bot geleert hat, verlor bisher die angeheftete Zeile, an wen man schreibt, für immer. Void Code merkt das jetzt nach wenigen Minuten und heftet sie wieder an; /start holt sie sofort zurück."
-      }
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.16-void.7",
+      "upstream": "v0.1.16",
+      "items": [
+        {
+          "extension": "token-optimizer",
+          "title": {
+            "en": "Token Optimizer: a new bar above the composer",
+            "de": "Token Optimizer: eine neue Leiste über dem Eingabefeld"
+          },
+          "text": {
+            "en": "The bar now sits right above the composer and fits any window width. A figure for the model you use stands on it: Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model. Tap it for all values with a short explanation. A speech bubble speaks up only when something needs you, such as a nearly full limit or a cold cache.",
+            "de": "Die Leiste sitzt jetzt direkt über dem Eingabefeld und passt in jede Fensterbreite. Auf ihr steht eine Figur für das Modell, das du nutzt: Clawd für Claude, Prompti für GPT und Codex, Funkel für Gemini und die Void-Figur für alle anderen. Ein Tipp darauf zeigt alle Werte mit einem kurzen Satz. Eine Sprechblase meldet sich nur, wenn etwas dich braucht, etwa ein fast volles Limit oder ein kalter Cache."
+          }
+        },
+        {
+          "extension": "token-optimizer",
+          "title": {
+            "en": "Token Optimizer: figure and limits on the start screen",
+            "de": "Token Optimizer: Figur und Limits auf dem Startbildschirm"
+          },
+          "text": {
+            "en": "A new thread shows the figure of the picked model above the question and its limits below the composer, so you see what is left before you start.",
+            "de": "Ein neuer Thread zeigt über der Frage die Figur des gewählten Modells und unter dem Eingabefeld seine Limits. So siehst du vor dem Start, wie viel noch übrig ist."
+          }
+        },
+        {
+          "extension": "token-optimizer",
+          "title": {
+            "en": "Token Optimizer: no service in the background",
+            "de": "Token Optimizer: kein Dienst mehr im Hintergrund"
+          },
+          "text": {
+            "en": "The dashboard service no longer starts with Windows. After the update Void Code removes its scheduled task once; your history stays. Asked in a Claude thread, the Token Optimizer still opens the dashboard.",
+            "de": "Der Dashboard-Dienst startet nicht mehr mit Windows. Nach dem Update entfernt Void Code seine geplante Aufgabe einmal; dein Verlauf bleibt. Fragst du in einem Claude-Thread danach, öffnet der Token Optimizer das Dashboard weiterhin."
+          }
+        },
+        {
+          "title": {
+            "en": "Chat: the task list without repeats",
+            "de": "Chat: die Aufgabenliste ohne Wiederholungen"
+          },
+          "text": {
+            "en": "The steps an agent writes down now show only in the list above the composer; the grey list row and the tool calls that filled it are gone from the chat. A provider that is not signed in says so right above the composer instead of covering the first message.",
+            "de": "Die Schritte eines Agenten stehen jetzt nur noch in der Liste über dem Eingabefeld; die graue Listenzeile und die Werkzeugaufrufe dazu sind aus dem Chat verschwunden. Ist ein Anbieter nicht angemeldet, steht das direkt über dem Eingabefeld statt über der ersten Nachricht."
+          }
+        },
+        {
+          "title": {
+            "en": "Plainer words",
+            "de": "Einfachere Worte"
+          },
+          "text": {
+            "en": "Setting up an extension explains each step in one plain sentence; programs and paths are behind “Show technical details”. Messages from the server, such as a resumed thread or a provider's sign-in state, follow the app's language. The Telegram feature is called Telegram Remote everywhere.",
+            "de": "Beim Einrichten einer Erweiterung erklärt ein einfacher Satz jeden Schritt; Programme und Pfade stehen hinter „Technik anzeigen“. Meldungen des Servers, etwa ein fortgesetzter Thread oder der Anmeldestand eines Anbieters, erscheinen jetzt auf Deutsch. Die Telegram-Funktion heißt überall Telegram Remote."
+          }
+        },
+        {
+          "title": {
+            "en": "Settings: everything of Void Code in one group",
+            "de": "Einstellungen: alles von Void Code in einer Gruppe"
+          },
+          "text": {
+            "en": "Settings have a group “Void Code” below Agents: the extensions, one page each for Computer Use, Telegram Remote and Token Optimizer, and “About Void Code” with the version, the licences and “New in Void Code”. Each extension is one row with its switch. The sidebar names your computer only when there is more than one, and the Void Code design shows its gold in the preview.",
+            "de": "Die Einstellungen haben eine Gruppe „Void Code“ unter „Agenten“: die Erweiterungen, je eine Seite für Computer Use, Telegram Remote und Token Optimizer und „Über Void Code“ mit Version, Lizenzen und „Neu in Void Code“. Jede Erweiterung ist eine Zeile mit Schalter. Die Seitenleiste nennt deinen Rechner nur noch, wenn es mehr als einen gibt, und das Design „Void Code“ zeigt sein Gold in der Vorschau."
+          }
+        },
+        {
+          "title": {
+            "en": "Usage data to T3 Code is off",
+            "de": "Nutzungsdaten an T3 Code sind aus"
+          },
+          "text": {
+            "en": "Void Code no longer sends T3 Code's usage data. You can turn it on again under About Void Code; it applies from the next start.",
+            "de": "Void Code schickt keine Nutzungsdaten mehr an T3 Code. Unter „Über Void Code“ kannst du das wieder einschalten; es gilt ab dem nächsten Start."
+          }
+        },
+        {
+          "title": {
+            "en": "New T3 Code versions are checked first",
+            "de": "Neue T3-Code-Versionen werden zuerst geprüft"
+          },
+          "text": {
+            "en": "Void Code no longer takes a new T3 Code version on its own. Each one is looked at first and comes with a later update.",
+            "de": "Void Code übernimmt eine neue T3-Code-Version nicht mehr von selbst. Jede wird zuerst angesehen und kommt mit einem späteren Update."
+          }
+        },
+        {
+          "extension": "telegram",
+          "title": {
+            "en": "Telegram Remote: the pinned line comes back after clearing the chat",
+            "de": "Telegram Remote: Die angeheftete Zeile kommt nach dem Leeren des Chats zurück"
+          },
+          "text": {
+            "en": "Clearing the chat with the bot used to remove the pinned \"who you are writing to\" line for good. Void Code now notices within a few minutes and pins it again; sending /start brings it back at once.",
+            "de": "Wer den Chat mit dem Bot geleert hat, verlor bisher die angeheftete Zeile, an wen man schreibt, für immer. Void Code merkt das jetzt nach wenigen Minuten und heftet sie wieder an; /start holt sie sofort zurück."
+          }
+        }
+      ]
+    },
     {
       "version": "0.1.16-void.6",
       "upstream": "v0.1.16",
@@ -547,6 +552,6 @@
       ]
     }
   ],
-  "current": "0.1.16-void.6",
+  "current": "0.1.16-void.7",
   "upstream": "v0.1.16"
 }
