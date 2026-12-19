@@ -18,7 +18,8 @@ export const HEIGHT = 860
  * skipped and named. `sidebar`: the sidebar is opened first where the window is too narrow for it.
  */
 export const VIEWS = [
-  { id: 'new-thread', hash: '#/new' },
+  // The index starts a draft in the latest project: T3 Code's start screen (#/new is the page of prompt links).
+  { id: 'new-thread', hash: '#/' },
   { id: 'thread', thread: true },
   { id: 'sidebar', thread: true, sidebar: true },
   { id: 'appearance', hash: '#/settings/appearance' },

@@ -161,6 +161,20 @@ edit('apps/web/src/components/chat/ChatComposer.tsx',
     '      <VoidTokenBar\n        threadId={routeKind === "server" ? routeThreadRef.threadId : null}\n        instanceId={selectedModelSelection.instanceId}\n        model={selectedModelSelection.model}\n      />\n      <ComposerBanner.Dock>\n'],
   ['          <ReadAloudBar />\n',
     '          <VoidSignInNotice environmentId={environmentId} status={selectedProviderEntry?.snapshot ?? null} />\n          <VoidTaskDock threadRef={routeKind === "server" ? routeThreadRef : null} />\n          <ReadAloudBar />\n'])
+// V11, the start screen of a new thread, from the Token Optimizer's bar (void/web/…/void/VoidTokenBar.tsx): the figure
+// of the picked model above the question, and one line with its limits below the composer, where T3 Code puts the
+// start screen's notices (a notice takes the line's place). The bar stays away from the start screen. With the
+// extension off both stay empty and the start screen is T3 Code's.
+edit('apps/web/src/components/chat/DraftHeroHeadline.tsx',
+  ['import { TriageDraftHero } from "./TriageDraftHero";\n',
+    'import { TriageDraftHero } from "./TriageDraftHero";\nimport { VoidStartFigure } from "../void/VoidTokenBar";\n'],
+  ['    <div className="mx-auto flex w-full max-w-5xl flex-col items-center">\n',
+    '    <div className="mx-auto flex w-full max-w-5xl flex-col items-center">\n      <VoidStartFigure />\n'])
+edit('apps/web/src/components/ChatView.tsx',
+  ['import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";\n',
+    'import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";\nimport { VoidStartLimits } from "./void/VoidTokenBar";\n'],
+  ['                      {isDraftHeroState && composerBannerItems.length > 0 ? (\n',
+    '                      {isDraftHeroState ? <VoidStartLimits /> : null}\n                      {isDraftHeroState && composerBannerItems.length > 0 ? (\n'])
 // V13: "… is not signed in" needs the user, so it sits in that stack on top of the task list (VoidSignInNotice, for the
 // provider the composer sends with) instead of over the first message. The banner above the chat leaves that case out;
 // every other provider state keeps its banner there.

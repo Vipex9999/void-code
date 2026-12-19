@@ -450,5 +450,7 @@
   "{pct} of the context window is filled. Above about 80% quality tends to drop.": "{pct} des Kontextfensters belegt. Ab etwa 80 % sinkt die Qualität meist.",
   "{pct} of the last input came from the cache ({cached} of {input} tokens).": "{pct} der letzten Eingabe kamen aus dem Cache ({cached} von {input} Tokens).",
   "{provider} does not report how long the cache stays warm.": "{provider} meldet nicht, wie lange der Cache warm bleibt.",
-  "{tokens} tokens": "{tokens} Tokens"
+  "{tokens} tokens": "{tokens} Tokens",
+  "renews {when}": "erneuert {when}",
+  "Limits are being read": "Limits werden gelesen"
 }

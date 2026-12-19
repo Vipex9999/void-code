@@ -89,3 +89,33 @@ export function useTokenStatus(): TokenStatusSnapshot {
     () => snapshot,
   );
 }
+
+/** The model the composer's picker holds, for the start screen's figure and limits (V11). */
+export interface PickedModel {
+  readonly instanceId: string | null;
+  readonly model: string | null;
+}
+
+let picked: PickedModel = { instanceId: null, model: null };
+const pickedListeners = new Set<() => void>();
+
+export function setPickedModel(next: PickedModel) {
+  if (next.instanceId === picked.instanceId && next.model === picked.model) return;
+  picked = next;
+  for (const listener of pickedListeners) listener();
+}
+
+function subscribePicked(listener: () => void) {
+  pickedListeners.add(listener);
+  return () => {
+    pickedListeners.delete(listener);
+  };
+}
+
+export function usePickedModel(): PickedModel {
+  return useSyncExternalStore(
+    subscribePicked,
+    () => picked,
+    () => picked,
+  );
+}

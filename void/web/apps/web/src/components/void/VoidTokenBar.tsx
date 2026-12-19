@@ -31,9 +31,10 @@ import {
   resolveView,
   staleLimitsInstance,
   warningOf,
+  windowsOf,
 } from "./voidTokenBar";
 import { VOID_REFRESH_LIMITS_EVENT } from "./voidLimitsRefresh";
-import { useTokenStatus } from "./voidTokenStatus";
+import { setPickedModel, usePickedModel, useTokenStatus } from "./voidTokenStatus";
 
 // The values are in void-theme.css.
 const TONE: Readonly<Record<Tone, string>> = {
@@ -402,6 +403,12 @@ export function VoidTokenBar({
   const enabled = status !== null && status.enabled !== false;
   const view = enabled ? resolveView(status, threadId, { instanceId, model }) : null;
   const warning = warningOf(view, now);
+
+  // The start screen has no picker of its own: it shows the model this composer holds.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the picker's model to the start screen, which T3 Code renders outside this composer
+  useEffect(() => {
+    setPickedModel({ instanceId, model });
+  }, [instanceId, model]);
   const chips = chipsOf(view, now);
   const pill = pillChips(chips, warning);
   // What the pill says, so it is fitted again whenever a value or a word changes.
@@ -698,4 +705,50 @@ export function VoidTokenBar({
       </div>
     </div>
   );
+}
+
+/** V11: the figure of the picked model above the start screen's question (DraftHeroHeadline). */
+export function VoidStartFigure() {
+  const { status, pictures } = useTokenStatus();
+  const picked = usePickedModel();
+  const view =
+    status !== null && status.enabled !== false ? resolveView(status, null, picked) : null;
+  // The marker stays while the extension is off; it tells the bar to stay away from the start screen.
+  return (
+    <div data-void-start="figure">
+      {view ? (
+        <div data-vtb="start-figure">
+          <Figure view={view} pose="idle" rawPose="idle" mood="calm" pictures={pictures} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** V11: one quiet line with the picked model's limits below the start screen's composer. */
+export function VoidStartLimits() {
+  const gt = useGT();
+  const f = useFormat();
+  const { status } = useTokenStatus();
+  const picked = usePickedModel();
+  const view =
+    status !== null && status.enabled !== false ? resolveView(status, null, picked) : null;
+  if (!view) return null;
+  const parts: string[] = view.provider ? [view.provider] : [];
+  const lim = view.limits;
+  const wins = windowsOf(lim);
+  if (lim.kind === "balance") {
+    parts.push(`${gt`Balance`} ${money(lim.balance?.usd)}`);
+  } else if (wins.length > 0) {
+    for (const w of wins.slice(0, 4)) parts.push(`${periodLabel(gt, periodOf(w))} ${f.pct(w.pct)}`);
+    // The renewal of the fullest window: the one that would stop the work first.
+    const fullest = wins.reduce((a, b) => (b.pct > a.pct ? b : a));
+    if (fullest.resetsAt) parts.push(gt`renews ${{ when: f.clock(fullest.resetsAt) }}`);
+  } else if (lim.kind === "limits" || lim.pending) {
+    parts.push(gt`Limits are being read`);
+  } else {
+    // The service's own notes (sign-in, updates) are long and English; the details and the notices above say them.
+    parts.push(gt`This provider reports no usage limits.`);
+  }
+  return <p data-void-start="limits">{parts.join(" · ")}</p>;
 }

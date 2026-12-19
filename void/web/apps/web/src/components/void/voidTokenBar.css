@@ -598,3 +598,35 @@
     opacity: 0.8;
   }
 }
+
+/* V11, the start screen: the figure above the question, the limits below the composer, and no bar there. */
+[data-chat-composer-stack]:has([data-void-start]) [data-void-token-bar] {
+  display: none;
+}
+[data-void-start="figure"] [data-vtb="start-figure"] {
+  width: 72px;
+  height: 57px;
+  margin: 0 auto 10px;
+}
+[data-void-start="figure"] [data-vtb="start-figure"] > img,
+[data-void-start="figure"] [data-vtb="start-figure"] > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+[data-void-start="limits"] {
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  margin: 0;
+  padding: 10px 16px 0;
+  text-align: center;
+  text-wrap: balance;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+/* T3 Code's notices below the start screen's composer take that place. */
+[data-void-start="limits"]:has(+ div) {
+  display: none;
+}

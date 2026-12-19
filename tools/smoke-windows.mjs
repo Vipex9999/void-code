@@ -1,9 +1,10 @@
 // Starts a packaged Void Code on Windows against throwaway folders and checks what a user would see:
 // the seeded thread opens, the wordmark and names are ours, Settings → Extensions lists Token Optimizer and its
-// switch works, and the token bar above the composer follows the switch, opens its details and fits every state in three
-// widths (<out dir>/bar). At the end it photographs the main views in three widths into <out dir>/screens (Z2, compared
-// by tools/compare-screens.mjs) and reads their text for English left in German and German in English (Z3,
-// tools/lib/screens.mjs). VOID_UNTRANSLATED names the build's list of texts without German.
+// switch works, the token bar above the composer follows the switch, opens its details and fits every state in three
+// widths (<out dir>/bar), and the start screen shows the picked model's figure and limits (<out dir>/start). At the
+// end it photographs the main views in three widths into <out dir>/screens (Z2, compared by tools/compare-screens.mjs)
+// and reads their text for English left in German and German in English (Z3, tools/lib/screens.mjs).
+// VOID_UNTRANSLATED names the build's list of texts without German.
 //   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir> [de|en]
 // Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and T3 home are temporary,
 // T3CODE_* is dropped, and off GitHub the copy's services get their own ports, so it can run next to the user's own
@@ -15,6 +16,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 import { HEIGHT, VIEWS, WIDTHS, germanTexts, languageFindings, serverTexts, shotName, textMatcher } from './lib/screens.mjs'
 import { addTaskList } from './lib/fixture-tasks.mjs'
+import { START_PROJECTS, addStartProjects } from './lib/fixture-projects.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const LANG = process.argv[5] ?? 'de'
@@ -33,8 +35,19 @@ try {
 } catch (error) {
   console.log(`INFO no task list in the thread: ${error?.message ?? error}`)
 }
+// Three more projects whose default model is Claude, Gemini and another one, for the start screen (V11).
+let startProjectsAdded = false
+try {
+  addStartProjects(path.join(userdata, 'statev2.sqlite'))
+  startProjectsAdded = true
+} catch (error) {
+  console.log(`INFO no extra projects: ${error?.message ?? error}`)
+}
 // Marks first launch as done, so the app never touches the real PATH.
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
+// The copy's Codex knows the extra projects' model names, so it keeps them as they are (V11).
+const EXTRA_MODELS = [{ slug: 'claude-opus-5-5', name: 'Opus 5.5' }, { slug: 'gemini-3-pro', name: 'Gemini 3 Pro' }, { slug: 'kimi-k3', name: 'Kimi K3' }]
+fs.writeFileSync(path.join(userdata, 'settings.json'), JSON.stringify({ providerInstances: { codex: { driver: 'codex', config: { customModels: EXTRA_MODELS } } } }))
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: LANG, onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
 
 const reg = key => { try { return execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
@@ -397,6 +410,94 @@ try {
     await cdp('Emulation.clearDeviceMetricsOverride')
   } else {
     console.log('INFO the switch did not turn on here, so the bar was not checked')
+  }
+  if (barOn) {
+    // V11: the start screen of a new thread (the index starts a draft in the latest project). The figure of the
+    // picked model above the question, its limits below the composer, no bar there; switched off it is T3 Code's.
+    fs.mkdirSync(path.join(outDir, 'start'), { recursive: true })
+    const hero = `(() => {
+      const f = document.querySelector('[data-void-start="figure"]')
+      if (!f) return null
+      const r = e => e.getBoundingClientRect()
+      const bar = document.querySelector('[data-void-token-bar]')
+      const lim = document.querySelector('[data-void-start="limits"]')
+      const fig = f.querySelector('[data-void-figure]')
+      const composer = document.querySelector('[data-chat-composer-form]')
+      const label = document.querySelector('[data-chat-provider-model-picker-label]')?.innerText ?? ''
+      return {
+        kind: fig?.dataset.voidFigure ?? null,
+        label,
+        limits: lim && getComputedStyle(lim).display !== 'none' ? lim.innerText : null,
+        barHidden: !bar || getComputedStyle(bar).display === 'none',
+        figureAbove: !fig || !composer || r(fig).bottom <= r(composer).top + 1,
+        limitsBelow: !lim || !composer || r(lim).top >= r(composer).bottom - 1,
+        limitsInView: !lim || (r(lim).bottom <= innerHeight + 1 && r(lim).left >= -1 && r(lim).right <= innerWidth + 1),
+      }
+    })()`
+    // The same rule as figureFor in voidTokenBar.ts: by model, not by provider.
+    const expectedKind = text => /claude|opus|sonnet|haiku|fable/i.test(text) ? 'clawd' : /gpt|codex|openai|(^|[\s/_-])o\d/i.test(text) ? 'prompti' : /gemini/i.test(text) ? 'funkel' : 'voidf'
+    await cdp('Emulation.clearDeviceMetricsOverride')
+    await js(`location.hash = '#/'`)
+    const first = await until('opening the start screen', async () => { const h = await js(hero); return h?.kind ? h : null }, 20_000).catch(() => null)
+    check('the start screen shows the figure of the picked model', !!first && first.kind === expectedKind(first.label), JSON.stringify(first))
+    const startProblems = []
+    const startShots = async name => {
+      for (const width of WIDTHS) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+        await pause(1200)
+        await shot(path.join('start', `start-${name}-${width}.png`))
+        const h = await js(hero)
+        const where = `${name} ${width}`
+        if (!h?.kind) { startProblems.push(`${where}: no figure`); continue }
+        if (h.kind !== expectedKind(h.label)) startProblems.push(`${where}: ${h.kind} for "${h.label}"`)
+        if (!h.limits) startProblems.push(`${where}: no limits line`)
+        for (const k of ['barHidden', 'figureAbove', 'limitsBelow', 'limitsInView']) if (!h[k]) startProblems.push(`${where}: ${k}`)
+      }
+      await cdp('Emulation.clearDeviceMetricsOverride')
+    }
+    await startShots(first?.kind ?? 'first')
+    // The new thread moved to each extra project starts with that project's model (the project picker in the question).
+    const seen = new Set(first?.kind ? [first.kind] : [])
+    for (const project of startProjectsAdded ? START_PROJECTS : []) {
+      await cdp('Emulation.clearDeviceMetricsOverride')
+      await key('Escape', 'Escape', 27)
+      // The list is virtual, so the name goes into its search field first.
+      await js(`(async () => {
+        document.querySelector('[data-draft-project-trigger]')?.click()
+        await new Promise(r => setTimeout(r, 900))
+        const input = document.querySelector('[data-slot=combobox-input] input, input[data-slot=combobox-input]'); input?.focus(); input?.select?.()
+      })()`)
+      await cdp('Input.insertText', { text: project.title })
+      const clicked = await js(`(async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms))
+        await wait(900)
+        const options = [...document.querySelectorAll('[role=option]')]
+        const option = options.find(o => o.innerText.includes(${JSON.stringify(project.title)}))
+        option?.click()
+        await wait(900)
+        return option ? true : options.map(o => o.innerText.trim()).join(' | ') || 'no picker'
+      })()`)
+      if (clicked !== true) { startProblems.push(`${project.title}: not in the project picker (${clicked})`); continue }
+      const h = await until(`the start screen of ${project.title}`, async () => { const v = await js(hero); return v?.kind === project.kind ? v : null }, 12_000).catch(async () => js(hero))
+      console.log(`INFO start screen in ${project.title}: ${JSON.stringify(h)}`)
+      if (h?.kind !== project.kind || h.kind !== expectedKind(h.label)) startProblems.push(`${project.title}: ${h?.kind} for "${h?.label}"`)
+      else if (!seen.has(h.kind)) { seen.add(h.kind); await startShots(h.kind) }
+    }
+    check('the start screen shows each figure for its model', ['clawd', 'prompti', 'funkel', 'voidf'].every(k => seen.has(k)), [...seen].join(', '))
+    console.log(`INFO figures seen on the start screen: ${[...seen].join(', ')}`)
+    check('the start screen follows the picked model, fits three widths and shows no bar', startProblems.length === 0, startProblems.slice(0, 8).join(' | '))
+    // Switched off: no figure, no line, T3 Code's start screen.
+    await setSwitch(false)
+    const plain = await until('the start screen without the extension', async () => { const h = await js(hero); return h && !h.kind && !h.limits ? h : null }, 15_000).catch(() => null)
+    for (const width of WIDTHS) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+      await pause(1000)
+      await shot(path.join('start', `start-off-${width}.png`))
+    }
+    await cdp('Emulation.clearDeviceMetricsOverride')
+    check('switched off, the start screen is T3 Code\'s', !!plain, JSON.stringify(plain))
+    await setSwitch(true)
+    await until('the extension back on', async () => (await js(hero))?.kind, 15_000).catch(() => null)
   }
   // The switch stays on: the pictures of the thread below show the bar as a user sees it.
   await shot('window.png')
