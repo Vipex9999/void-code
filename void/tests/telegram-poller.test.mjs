@@ -54,8 +54,11 @@ after(async () => {
   await fake.close()
   fs.rmSync(TMP, { recursive: true, force: true })
 })
+let testNo = 0
 beforeEach(() => {
-  fake.reset()
+  // Each test gets its own update ids: a long poll of the test before (cut by its stop()) can still reach the fake
+  // after this reset on a slow machine, and its offset must not acknowledge this test's updates.
+  fake.reset({ firstUpdateId: 1000 * ++testNo })
   fake.token = FAKE_TOKEN
   logLines = []
 })
@@ -213,7 +216,7 @@ describe('poller', () => {
     await until(() => !pA.running, 'the crash')
     assert.equal(pA.delivered.length, 0)
     assert.equal(s1.getInbound(pushed[0]), null)
-    assert.equal(fake.confirmedUpTo, 0, 'nothing acknowledged')
+    assert.ok(fake.confirmedUpTo < pushed[0], 'nothing acknowledged')
     s1.close()
 
     const s2 = store(file)
