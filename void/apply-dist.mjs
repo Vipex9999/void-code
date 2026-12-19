@@ -29,18 +29,7 @@ const anchor = binText.startsWith(shebang) ? shebang
 if (!anchor) throw new Error('bin.mjs changed shape: no shebang or "node:fs" import line to anchor on')
 const hook = `// ${MARK}\nif (process.argv.includes("--bootstrap-fd")) import(new URL("./void/host.mjs", import.meta.url).href).catch((e) => console.error("[void]", e));\n`
 
-// Window: one inline loader per feature with a client script; a missing service changes nothing.
-const page = path.join(DIST, 'client/index.html')
-const html = fs.readFileSync(page, 'utf8')
-const end = html.lastIndexOf('</body>')
-if (end < 0) throw new Error('client/index.html changed shape: no </body>')
-// A test copy of the app hands its own port block to the window (window.voidPorts, void/desktop/ports.cjs).
-const loaders = features.filter(f => f.client).map(f => {
-  const offset = f.port - 24860
-  if (!Number.isInteger(offset) || offset < 0 || offset > 3) throw new Error(`${f.id}: feature.json "port" must be one of 24860-24863`)
-  const url = `(window.voidPorts?"http://127.0.0.1:"+(window.voidPorts.base+${offset}):${JSON.stringify(`http://127.0.0.1:${f.port}`)})+${JSON.stringify(f.client)}`
-  return `(function(){var u=${url};function go(n){fetch(u,{cache:"no-store"}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){var s=document.createElement("script");s.textContent=t;document.body.appendChild(s)}).catch(function(){if(n<40)setTimeout(function(){go(n+1)},3000)})}go(0)})();`
-})
+// The window needs no script of ours: everything it shows is built into it (void/web, apply-source.mjs).
 
 const out = path.join(DIST, 'void')
 fs.rmSync(out, { recursive: true, force: true })
@@ -57,7 +46,6 @@ fs.writeFileSync(path.join(out, 'features.json'), JSON.stringify(features, null,
 // "New in Void Code": the texts of every version, stamped by the release run (tools/whats-new.mjs).
 fs.copyFileSync(path.join(HERE, 'whats-new.json'), path.join(out, 'whats-new.json'))
 fs.writeFileSync(bin, binText.replace(anchor, () => anchor + hook))
-fs.writeFileSync(page, `${html.slice(0, end)}<script>/* ${MARK} */${loaders.join('')}</script>\n  ${html.slice(end)}`)
 
 // Desktop app: a feature.json "desktop" names a CommonJS file for Electron's main process (Computer Use draws
 // its overlay there). It is copied next to boot.cjs and required after the app's own main; a failing one

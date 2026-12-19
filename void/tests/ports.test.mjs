@@ -43,14 +43,6 @@ test('the server parts listen on the block of VOID_PORT_BASE', () => {
   assert.throws(() => ask({ VOID_PORT_BASE: 'nope' }), 'an unusable block does not start on the standard ports')
 })
 
-test('the bar asks its window for the port and keeps 24861 on a normal start', () => {
-  const bar = fs.readFileSync(path.join(HERE, '..', 'features', 'token-optimizer', 'bar.js'), 'utf8')
-  const line = /const BASE = (.+)\n/.exec(bar)[1]
-  const evaluate = window => new Function('window', `return ${line}`)(window)
-  assert.equal(evaluate({}), 'http://127.0.0.1:24861')
-  assert.equal(evaluate({ voidPorts: { bar: 34861 } }), 'http://127.0.0.1:34861')
-})
-
 /** Loads void/desktop/ports.cjs fresh with a recording stand-in for 'electron'. */
 function loadDesktop(env) {
   const calls = { ipc: [], whenReady: 0, blocked: null, preload: null, claimed: [] }

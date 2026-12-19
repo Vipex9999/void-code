@@ -151,9 +151,14 @@ edit('apps/web/src/components/chat/ThreadDetailsTasks.tsx',
 // line (void/web/…/void/VoidTaskDock.tsx). It joins T3 Code's banner stack, so the composer's own notices, the read-aloud
 // bar and a pending question keep their order and the bar's height is part of the space the chat reserves.
 // A draft has no server thread, so it gets no ref and no subscription.
+// Right above that stack (outside the dock, which hides itself without a banner) stands the Token Optimizer's bar
+// (void/web/…/void/VoidTokenBar.tsx): the figure of the model on the top edge of whatever is topmost, the task list or
+// the composer, and its height is part of the space the chat reserves. A draft shows the model of the picker.
 edit('apps/web/src/components/chat/ChatComposer.tsx',
   ['import { ReadAloudBar } from "./ReadAloudBar";\n',
-    'import { ReadAloudBar } from "./ReadAloudBar";\nimport { VoidSignInNotice } from "../void/VoidSignInNotice";\nimport { VoidTaskDock } from "../void/VoidTaskDock";\n'],
+    'import { ReadAloudBar } from "./ReadAloudBar";\nimport { VoidSignInNotice } from "../void/VoidSignInNotice";\nimport { VoidTaskDock } from "../void/VoidTaskDock";\nimport { VoidTokenBar } from "../void/VoidTokenBar";\n'],
+  ['      <ComposerBanner.Dock>\n',
+    '      <VoidTokenBar\n        threadId={routeKind === "server" ? routeThreadRef.threadId : null}\n        instanceId={selectedModelSelection.instanceId}\n        model={selectedModelSelection.model}\n      />\n      <ComposerBanner.Dock>\n'],
   ['          <ReadAloudBar />\n',
     '          <VoidSignInNotice environmentId={environmentId} status={selectedProviderEntry?.snapshot ?? null} />\n          <VoidTaskDock threadRef={routeKind === "server" ? routeThreadRef : null} />\n          <ReadAloudBar />\n'])
 // V13: "… is not signed in" needs the user, so it sits in that stack on top of the task list (VoidSignInNotice, for the

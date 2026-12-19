@@ -1,14 +1,11 @@
-// Token Optimizer bar for T3 Code: the local web service.
-//
-// extension.mjs starts it once (startBridge), whether the extension is on or off.
-// It listens on 127.0.0.1 only and answers T3 Code's window:
-//   GET  /bar.js      the bar's script, read fresh from disk
+// Token Optimizer bar for Void Code: the local web service behind the token bar above the composer
+// (void/web/…/void/VoidTokenBar.tsx). extension.mjs starts it once (startBridge), whether the extension is on or off.
+// It listens on 127.0.0.1 only and answers Void Code's window:
 //   GET  /clawd.json  Clawd's pictures (drawn at build time by gen-clawd.mjs)
 //   GET  /status      the figures and Clawd's pose, as JSON (service.mjs); { enabled: false } while off
 //   GET  /quota       limits only Void Code can read (Codex from its session files), in the format of
 //                     T3 Code's "HTTP quota source" (HttpQuotaResponse v1); no accounts while off
-//   POST /dashboard   opens Token Optimizer's dashboard in the browser (service.mjs)
-// service.mjs is re-imported whenever it changes on disk, so edits need no T3 Code restart.
+// service.mjs is re-imported whenever it changes on disk, so edits need no restart.
 import http from 'node:http'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -61,10 +58,9 @@ export function startBridge({ enabled = () => true, port = PORT } = {}) {
     try {
       const url = (req.url ?? '').split('?')[0]
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST' }).end()
-      } else if (req.method === 'GET' && (url === '/bar.js' || url === '/clawd.json')) {
-        const type = url.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'application/json'
-        send(200, type, await fs.readFile(path.join(HERE, url.slice(1)), 'utf8'))
+        res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET' }).end()
+      } else if (req.method === 'GET' && url === '/clawd.json') {
+        send(200, 'application/json', await fs.readFile(path.join(HERE, 'clawd.json'), 'utf8'))
       } else if (req.method === 'GET' && url === '/status' && !enabled()) {
         send(200, 'application/json', JSON.stringify({ ok: true, enabled: false }))
       } else if (req.method === 'GET' && url === '/status') {
@@ -75,10 +71,6 @@ export function startBridge({ enabled = () => true, port = PORT } = {}) {
         // or added by hand); it sends no Origin. quotaAsked tells extension.mjs that T3 Code reached it after the start.
         server.quotaAsked = true
         send(200, 'application/json', JSON.stringify(enabled() ? await (await loadService()).quota() : { version: 1, accounts: [] }))
-      } else if (req.method === 'POST' && url === '/dashboard' && enabled()) {
-        // A foreign Origin was already refused above. No Origin at all is T3 Code's window (it strips
-        // its own) or a local program; a web page in a browser always sends Origin on a POST.
-        send(200, 'application/json', JSON.stringify(await (await loadService()).openDashboard()))
       } else {
         send(404)
       }

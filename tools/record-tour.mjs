@@ -209,11 +209,11 @@ try {
     await js(`${thread}.querySelector('a,button,[role=button]')?.click() ?? ${thread}.click()`)
     await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000)
   }
-  await until('the Token Optimizer bar', () => js(`!!document.getElementById('to-t3-bar')?.isConnected`), 20_000).catch(() => null)
+  await until('the Token Optimizer bar', () => js(`!!document.querySelector('[data-void-token-bar]')`), 20_000).catch(() => null)
   await sleep(1200)
   await record()
   await sleep(1600)
-  await pointAt(`document.getElementById('to-t3-bar')`, 3000)
+  await pointAt(`document.querySelector('[data-void-token-bar] [data-void-token-pill]')`, 3000)
 
   // 3 · Settings → Extensions: every extension with its switch.
   await click(button('Settings'), 1400)

@@ -141,7 +141,7 @@ test('the local service answers the Void Code window and refuses other web pages
   }
 })
 
-test('the Token Optimizer bar service answers "off" while the switch is off and serves no dashboard', async () => {
+test('the Token Optimizer bar service answers "off" while the switch is off and serves no script or dashboard', async () => {
   const { startBridge } = await import('../features/token-optimizer/bridge.mjs')
   let on = false
   const server = startBridge({ enabled: () => on, port: 0 })
@@ -152,9 +152,10 @@ test('the Token Optimizer bar service answers "off" while the switch is off and 
     assert.equal((await fetch(`${base}/dashboard`, { method: 'POST' })).status, 404)
     // T3 Code's limit sources page gets no accounts while the extension is off.
     assert.deepEqual(await (await fetch(`${base}/quota`)).json(), { version: 1, accounts: [] })
-    const bar = await (await fetch(`${base}/bar.js`)).text()
-    // The bar removes itself when the service says it is off.
-    assert.match(bar, /data\?\.enabled === false/)
+    // The bar is built into the window now; the service serves no script and opens no dashboard.
+    assert.equal((await fetch(`${base}/bar.js`)).status, 404)
+    on = true
+    assert.equal((await fetch(`${base}/dashboard`, { method: 'POST' })).status, 404)
     assert.equal((await fetch(`${base}/status`, { headers: { Origin: 'https://evil.example' } })).status, 403)
   } finally {
     server.close()

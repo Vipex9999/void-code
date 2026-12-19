@@ -1,4 +1,4 @@
-// Token Optimizer bar for T3 Code: what /status, /quota and /dashboard answer.
+// Token Optimizer bar for Void Code: what /status and /quota answer.
 // Re-imported by bridge.mjs whenever this file changes.
 //
 // /status describes every recent T3 thread, whatever its provider, so the bar can show the
@@ -13,11 +13,10 @@
 //     OpenCode via Venice: the Venice account balance.
 // The readers for the providers' files live in void/extensions/usage (Void Code's own, Void Code License).
 // It reads files and the database; it calls Venice's free balance endpoint with the key
-// OpenCode stores (never returned); it runs only the dashboard command when asked.
+// OpenCode stores (never returned). It starts no program.
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { execFile } from 'node:child_process'
 import { codexHome, codexLastUsage, codexSessionFile, collectProviders, geminiHome, geminiLastUsage, geminiSessionFile, hitPct, missingLimitsNote, quotaResponse, windowsFor } from '../../extensions/usage/index.mjs'
 
 const HOME = os.homedir()
@@ -545,34 +544,4 @@ export async function status() {
  */
 export async function quota() {
   return quotaResponse(await collectProviders({ cachesDir: path.join(T3, 'caches'), codex: CODEX }))
-}
-
-// ---- the dashboard ----
-
-let dashboardRunning = null
-/** `measure.py dashboard --user`, as the desktop bar's "Full dashboard" link runs it. */
-export async function openDashboard() {
-  if (dashboardRunning) return dashboardRunning
-  dashboardRunning = (async () => {
-    const registry = await attempt(async () => JSON.parse(await fs.readFile(path.join(CLAUDE, 'plugins', 'installed_plugins.json'), 'utf8')), null)
-    // The edition that ships with Void Code first, the original from GitHub as a fallback.
-    const install = ['token-optimizer@void-code', 'token-optimizer@alexgreensh-token-optimizer'].map(id => registry?.plugins?.[id]?.[0]?.installPath).find(Boolean)
-    const measure = install ? path.join(install, 'skills', 'token-optimizer', 'scripts', 'measure.py') : null
-    // Only a script inside the Claude folder runs, as the desktop bar requires.
-    if (!measure || !path.resolve(measure).toLowerCase().startsWith(path.resolve(CLAUDE).toLowerCase() + path.sep)) return { ok: false, error: 'Token Optimizer not found' }
-    // cache/<marketplace>/token-optimizer/<version> keeps its data in data/token-optimizer-<marketplace>.
-    const marketplace = path.basename(path.dirname(path.dirname(install)))
-    const env = { ...process.env, TOKEN_OPTIMIZER_RUNTIME: 'claude', PYTHONUTF8: '1', CLAUDE_PLUGIN_ROOT: install, CLAUDE_PLUGIN_DATA: path.join(CLAUDE, 'plugins', 'data', `token-optimizer-${marketplace}`) }
-    for (const launcher of [['python'], ['py', '-3'], ['python3']]) {
-      const result = await new Promise(resolve =>
-        execFile(launcher[0], [...launcher.slice(1), measure, 'dashboard', '--user'], { env, timeout: 300_000, windowsHide: true }, (error, stdout, stderr) =>
-          resolve({ code: error ? (typeof error.code === 'number' ? error.code : -1) : 0, missing: error?.code === 'ENOENT', stderr: String(stderr ?? '') }),
-        ),
-      )
-      if (result.missing) continue
-      return result.code === 0 ? { ok: true } : { ok: false, error: result.stderr.trim().slice(0, 300) || `exit ${result.code}` }
-    }
-    return { ok: false, error: 'Python not found' }
-  })().finally(() => setTimeout(() => (dashboardRunning = null), 0))
-  return dashboardRunning
 }

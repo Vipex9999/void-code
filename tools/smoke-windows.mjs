@@ -1,8 +1,9 @@
 // Starts a packaged Void Code on Windows against throwaway folders and checks what a user would see:
 // the seeded thread opens, the wordmark and names are ours, Settings → Extensions lists Token Optimizer and its
-// switch works, and the Token Optimizer bar gets data. At the end it photographs the main views in three widths into
-// <out dir>/screens (Z2, compared by tools/compare-screens.mjs) and reads their text for English left in German and
-// German in English (Z3, tools/lib/screens.mjs). VOID_UNTRANSLATED names the build's list of texts without German.
+// switch works, and the token bar above the composer follows the switch, opens its details and fits every state in three
+// widths (<out dir>/bar). At the end it photographs the main views in three widths into <out dir>/screens (Z2, compared
+// by tools/compare-screens.mjs) and reads their text for English left in German and German in English (Z3,
+// tools/lib/screens.mjs). VOID_UNTRANSLATED names the build's list of texts without German.
 //   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir> [de|en]
 // Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and T3 home are temporary,
 // T3CODE_* is dropped, and off GitHub the copy's services get their own ports, so it can run next to the user's own
@@ -69,7 +70,8 @@ try {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
   let id = 0
   const waiting = new Map()
-  ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.result) }
+  const events = new Map()
+  ws.onmessage = m => { const d = JSON.parse(m.data); if (d.method) events.get(d.method)?.(d.params); else waiting.get(d.id)?.(d.result) }
   // No answer within a minute counts as none (a minimized window renders no frames, so a screenshot would wait forever).
   const cdp = (method, params = {}) => new Promise(r => {
     const n = ++id
@@ -251,21 +253,152 @@ try {
   check('bar service answers', status.ok, JSON.stringify(status).slice(0, 160))
   const pics = await fetch(`${BAR}/clawd.json`, { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(() => ({}))
   check('pictures ship with the app', Object.keys(pics).length > 80, `${Object.keys(pics).length}`)
-  check('bar script runs in the window', await js('!!window.__toT3Bar'))
   check('window can read the service', await js(`fetch(${JSON.stringify(`${BAR}/status`)}).then(r => r.ok, () => false)`))
   // The switch decides whether the bar is there. This copy's own services answer here, also next to the user's app.
   const setSwitch = on => fetch(`${EXT}/v1/extensions/token-optimizer/enabled`, { method: 'POST', body: JSON.stringify({ enabled: on }) }).then(r => r.json()).catch(() => ({}))
-  const barShown = () => js(`!!document.getElementById('to-t3-bar')?.isConnected`)
-  {
-    await setSwitch(false)
-    check('the bar is hidden while the switch is off', await until('hiding the bar', async () => !(await barShown()), 15_000).catch(() => false))
-    await shot('window-off.png')
-    if ((await setSwitch(true)).extension?.enabled) {
-      check('the bar comes back with the switch', await until('showing the bar', () => barShown(), 15_000).catch(() => false))
-      await shot('window-on.png')
-      await setSwitch(false)
+  const barShown = () => js(`!!document.querySelector('[data-void-token-bar]')`)
+  const pause = ms => new Promise(r => setTimeout(r, ms))
+  const key = async (key, code, vk, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, modifiers }) }
+  await js(`location.hash = ${JSON.stringify(threadHash)}`)
+  await pause(2500)
+  await setSwitch(false)
+  check('the bar is hidden while the switch is off', await until('hiding the bar', async () => !(await barShown()), 15_000).catch(() => false))
+  await shot('window-off.png')
+  const barOn = (await setSwitch(true)).extension?.enabled
+  if (barOn) {
+    check('the bar comes back with the switch', await until('showing the bar', () => barShown(), 20_000).catch(() => false))
+    await shot('window-on.png')
+    check('the bar shows a figure', await js(`!!document.querySelector('[data-void-token-bar] [data-void-token-open="figure"] :is(img,svg)')`))
+    // C, D1: every state of the bar, from the service's real answer with this thread's figures put in (they are made
+    // up: a fresh copy has measured nothing). The answer is changed in this window only, on its way from the service.
+    const threadId = decodeURIComponent(String(threadHash).split('/').filter(Boolean).pop() ?? '')
+    const H = 3_600_000, MIN = 60_000
+    const claude = { instance: 'claudeAgent', driver: 'claudeAgent', provider: 'Claude', model: 'claude-opus-5-5', modelName: 'Opus 5.5', scored: true }
+    const limits = (now, five, week) => ({ kind: 'limits', family: 'claude', source: 'claude', checkedAt: now, windows: [
+      { id: 'fiveHour', kind: 'session', mins: 300, pct: five, resetsAt: now + 2 * H },
+      { id: 'week', kind: 'weekly', mins: 10080, pct: week, resetsAt: now + 74 * H },
+    ] })
+    const base = now => ({ ...claude, pose: 'idle', mood: 'calm', working: false, quality: { score: 86, grade: 'A' },
+      context: { pct: 26, tokens: 52_000, window: 200_000 }, cache: { expiresAt: now + 52 * MIN, lifetimeS: 3600 },
+      tokens: { input: 52_000, output: 8_400, cached: 47_000 }, limits: limits(now, 12, 41),
+      details: { startedAt: now - 47 * MIN, toolCalls: 38, compactions: 0, checkpointAt: now - 12 * MIN } })
+    const STATES = [
+      { id: 'ok', kind: 'clawd', warning: null, make: now => base(now) },
+      { id: 'cachesoon', kind: 'clawd', warning: 'cacheSoon', focus: 'cache', make: now => ({ ...base(now), mood: 'worried', context: { pct: 64, tokens: 128_000, window: 200_000 }, cache: { expiresAt: now + 192_000, lifetimeS: 3600 } }) },
+      { id: 'cold', kind: 'clawd', warning: 'cold', focus: 'cache', make: now => ({ ...base(now), pose: 'cold', cache: { expiresAt: now - 4 * MIN, lifetimeS: 3600 } }) },
+      { id: 'limit', kind: 'clawd', warning: 'limit', focus: 'limit:week', make: now => ({ ...base(now), mood: 'worried', limits: limits(now, 38, 91) }) },
+      { id: 'quality', kind: 'clawd', warning: 'quality', focus: 'quality', make: now => ({ ...base(now), pose: 'think', mood: 'worried', quality: { score: 62, grade: 'C' }, context: { pct: 81, tokens: 162_000, window: 200_000 } }) },
+      { id: 'codex', kind: 'prompti', warning: null, make: now => ({ ...base(now), instance: 'codex', driver: 'codex', provider: 'Codex', model: 'gpt-5.5', modelName: 'GPT-5.5', scored: false, quality: null, cache: null, cacheHit: { pct: 72, cached: 36_000, input: 50_000 }, limits: { ...limits(now, 22, 35), family: 'codex', source: 'codex' } }) },
+      { id: 'gemini', kind: 'funkel', warning: null, make: now => ({ ...base(now), instance: 'antigravity', driver: 'antigravity', provider: 'Antigravity', model: 'gemini-3-pro', modelName: 'Gemini 3 Pro', scored: false, quality: null, cache: null, limits: { ...limits(now, 9, 18), family: 'gemini', source: 'antigravity' } }) },
+      { id: 'other', kind: 'voidf', warning: null, make: now => ({ ...base(now), instance: 'opencode', driver: 'opencode', provider: 'Venice', model: 'kimi-k3', modelName: 'Kimi K3', scored: false, quality: null, cache: null, limits: { kind: 'none' } }) },
+    ]
+    let state = STATES[0]
+    events.set('Fetch.requestPaused', async e => {
+      try {
+        const raw = await cdp('Fetch.getResponseBody', { requestId: e.requestId })
+        const body = JSON.parse(raw?.base64Encoded ? Buffer.from(raw.body, 'base64').toString('utf8') : raw?.body ?? '{}')
+        if (body.enabled !== false && threadId) body.threads = { ...(body.threads ?? {}), [threadId]: { threadId, ...state.make(Date.now()) } }
+        const responseHeaders = (e.responseHeaders ?? []).filter(h => !/^content-length$/i.test(h.name))
+        await cdp('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: e.responseStatusCode ?? 200, responseHeaders, body: Buffer.from(JSON.stringify(body)).toString('base64') })
+      } catch {
+        await cdp('Fetch.continueRequest', { requestId: e.requestId })
+      }
+    })
+    await cdp('Fetch.enable', { patterns: [{ urlPattern: `${BAR}/status*`, requestStage: 'Response' }] })
+    // Where the bar's parts sit: values whole inside the pill, nothing over the figure, the band hides the chat.
+    const geometry = `(() => {
+      const bar = document.querySelector('[data-void-token-bar]')
+      if (!bar) return null
+      const r = e => e.getBoundingClientRect()
+      const seen = e => { const b = r(e), cs = getComputedStyle(e); return b.width > 0 && b.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05 }
+      const inside = (a, b, t = 1) => a.left >= b.left - t && a.right <= b.right + t && a.top >= b.top - t && a.bottom <= b.bottom + t
+      const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1
+      const pill = bar.querySelector('[data-void-token-pill]'), lane = bar.querySelector('[data-vtb="lane"]'), fig = bar.querySelector('[data-void-token-open="figure"]')
+      const chips = [...pill.querySelectorAll('[data-void-token-chip]')].filter(seen)
+      const bubble = bar.querySelector('[data-vtb="bubble"]')
+      const scroll = [...document.querySelectorAll('[data-scroll-to-end]')].find(seen)
+      const parts = [r(pill), r(fig), ...(bubble ? [r(bubble)] : [])]
+      return {
+        kind: bar.dataset.voidTokenFigureKind,
+        chips: chips.map(c => c.dataset.voidTokenChip),
+        chipsInside: chips.every(c => inside(r(c), r(pill))),
+        pillInLane: inside(r(pill), r(lane), 2),
+        noOverflow: pill.scrollWidth <= pill.clientWidth + 1,
+        warning: bubble?.dataset.voidTokenWarning ?? null,
+        bubbleClear: !bubble || !overlap(r(bubble), r(fig)),
+        bubbleInView: !bubble || inside(r(bubble), { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, 2),
+        scrollClear: !scroll || parts.every(p => !overlap(r(scroll), p)),
+        band: getComputedStyle(bar).backgroundImage.includes('gradient'),
+      }
+    })()`
+    fs.mkdirSync(path.join(outDir, 'bar'), { recursive: true })
+    const problems = []
+    const rightPanelOpen = () => js(`!!document.querySelector('[data-right-panel-tabbar]')`)
+    for (const s of STATES) {
+      state = s
+      for (const width of [...WIDTHS, 'panel']) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width: width === 'panel' ? WIDTHS[0] : width, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+        if (width === 'panel' && !(await rightPanelOpen())) {
+          await js(`document.activeElement?.blur?.()`)
+          await key('b', 'KeyB', 66, 3)
+          await until('opening the right panel', () => rightPanelOpen(), 5_000).catch(() => false)
+        }
+        // The bar asks every 3 seconds; a state counts once the bar shows it.
+        const g = await until(`showing the bar state ${s.id}`, async () => {
+          const v = await js(geometry)
+          return v && v.kind === s.kind && v.warning === s.warning ? v : null
+        }, 12_000).catch(async () => js(geometry))
+        await pause(700)
+        await shot(path.join('bar', `bar-${s.id}-${width}.png`))
+        const where = `${s.id} ${width}`
+        if (!g) { problems.push(`${where}: no bar`); continue }
+        if (g.kind !== s.kind) problems.push(`${where}: figure ${g.kind}, expected ${s.kind}`)
+        if (g.warning !== s.warning) problems.push(`${where}: warning ${g.warning}, expected ${s.warning}`)
+        for (const k of ['chipsInside', 'pillInLane', 'noOverflow', 'bubbleClear', 'bubbleInView', 'scrollClear', 'band']) if (!g[k]) problems.push(`${where}: ${k}`)
+        if (g.chips.length === 0) problems.push(`${where}: no value in the pill`)
+        if (s.focus && !g.chips.includes(s.focus)) problems.push(`${where}: ${s.focus} not shown (${g.chips.join(',')})`)
+      }
+      if (await rightPanelOpen()) {
+        await key('b', 'KeyB', 66, 3)
+        await until('closing the right panel', async () => !(await rightPanelOpen()), 5_000).catch(() => false)
+        await js(`document.activeElement?.blur?.()`)
+      }
     }
+    check('the bar fits every state in three widths and next to the right panel', problems.length === 0, problems.slice(0, 8).join(' | '))
+    check('the right panel opened for the pictures', fs.existsSync(path.join(outDir, 'bar', 'bar-ok-panel.png')) && !problems.some(p => p.includes('panel: no bar')))
+    // D1: a tap on the figure opens the details, inside the window in every width; Escape closes them.
+    state = STATES[0]
+    const detailsProblems = []
+    for (const width of WIDTHS) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+      await until('showing the plain bar', async () => { const g = await js(geometry); return g?.kind === 'clawd' && g.warning === null && g.chips.length > 0 }, 12_000).catch(() => false)
+      await js(`document.querySelector('[data-void-token-open="figure"]')?.click()`)
+      const d = await until('opening the details', () => js(`(() => {
+        const el = document.querySelector('[data-void-token-details]')
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return { text: el.innerText, tiles: el.querySelectorAll('[data-void-token-tile]').length, inView: b.left >= -1 && b.top >= -1 && b.right <= innerWidth + 1 && b.bottom <= innerHeight + 1 }
+      })()`), 5_000).catch(() => null)
+      await pause(500)
+      await shot(path.join('bar', `details-${width}.png`))
+      const words = LANG === 'de' ? ['Kontext', 'Token Optimizer in den Einstellungen'] : ['Context', 'Token Optimizer in settings']
+      if (!d) detailsProblems.push(`${width}: no details`)
+      else {
+        if (!d.inView) detailsProblems.push(`${width}: outside the window`)
+        if (d.tiles < 4) detailsProblems.push(`${width}: ${d.tiles} values`)
+        for (const w of words) if (!d.text.includes(w)) detailsProblems.push(`${width}: "${w}" missing`)
+      }
+      await key('Escape', 'Escape', 27)
+      if (!(await until('closing the details', async () => !(await js(`!!document.querySelector('[data-void-token-details]')`)), 5_000).catch(() => false))) detailsProblems.push(`${width}: Escape left them open`)
+    }
+    check('a tap on the figure opens the details in every width, Escape closes them', detailsProblems.length === 0, detailsProblems.slice(0, 6).join(' | '))
+    events.delete('Fetch.requestPaused')
+    await cdp('Fetch.disable')
+    await cdp('Emulation.clearDeviceMetricsOverride')
+  } else {
+    console.log('INFO the switch did not turn on here, so the bar was not checked')
   }
+  // The switch stays on: the pictures of the thread below show the bar as a user sees it.
   await shot('window.png')
 
   // Z2 and Z3: the main views in three widths, and the text of each view (at the widest) read for leftovers.

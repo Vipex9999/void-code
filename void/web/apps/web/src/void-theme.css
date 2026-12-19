@@ -41,6 +41,48 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --void-wordmark-deep: currentColor;
 }
 
+/* The token bar above the composer (components/void/VoidTokenBar.tsx) and its figures (VoidFigures.tsx).
+   The tones mark good, caution, bad and a cold cache; the drawings keep their own colours in every design,
+   like a brand mark (Clawd comes as a picture from the Token Optimizer extension). */
+[data-void-token-bar],
+[data-void-figure] {
+  --void-tone-good: #2f9e55;
+  --void-tone-caution: #c98a1b;
+  --void-tone-bad: #d1453b;
+  --void-tone-cold: #4f8fd0;
+  --void-tone-none: rgb(127 127 127 / 0.55);
+  --void-tone-track: rgb(127 127 127 / 0.28);
+  --void-tone-badge-text: #fff;
+  --void-token-bubble-shadow: 0 8px 26px rgb(0 0 0 / 0.28);
+  --void-token-details-shadow: 0 14px 40px rgb(0 0 0 / 0.35);
+  --void-figure-ink: #2a2c30;
+  --void-figure-mint: #19c39c;
+  --void-figure-gray: #8d9098;
+  --void-figure-gold: #e9a820;
+  --void-figure-cold: #4f8fd0;
+  --void-figure-white: #fff;
+  --void-figure-black: #000;
+  --void-figure-shell: #dddcd6;
+  --void-figure-screen: #121418;
+  --void-figure-blush: #ffc2d4;
+  --void-figure-star-blue: #bcd3ff;
+  --void-figure-star-violet: #d6c7ff;
+  --void-figure-funkel-eyes: #171a3a;
+  --void-figure-void-gold: #e0a74e;
+  --void-figure-void-notch: #b8802e;
+  --void-figure-void-legs: #8a5a1c;
+  --void-figure-void-cheeks: #f6d79e;
+  --void-figure-void-eyes: #2a1a08;
+  --void-figure-desk: #3d3b37;
+  --void-figure-desk-dot: #9a958c;
+  --void-figure-sweat: #5aa9e6;
+  --void-figure-ground: rgb(127 127 127 / 0.22);
+  --void-figure-ground-float: rgb(127 127 127 / 0.35);
+  --void-figure-gradient-1: #4f8ff7;
+  --void-figure-gradient-2: #8b7cf6;
+  --void-figure-gradient-3: #d98bb5;
+}
+
 @theme inline {
   --color-void-gold: var(--void-gold);
   --color-void-gold-foreground: var(--void-gold-foreground);

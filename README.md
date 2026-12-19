@@ -66,12 +66,14 @@ Questions, approvals, plans and finished runs of every thread reach you on Teleg
 
 ### Token Optimizer
 
-A bar above the prompt shows the context, prompt cache and usage limits of the open thread, whatever the provider, and Token Optimizer's quality score in Claude threads.
+A small bar on the edge of the prompt shows a figure for the model of the open thread and its context, prompt cache and usage limits, whatever the provider, plus Token Optimizer's quality score in Claude threads. A tap on the figure opens the details.
 
-- **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, not after.
+- **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, in a bubble above the figure, not after.
+- **A figure per model.** Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model act out what the thread does. The values fit the width of the window: when it gets narrow, the least important goes first and nothing is cut off.
 - **Every provider.** Context and cache hit rate wherever T3 Code reports them, for Codex and Gemini CLI also from their own session files. Limits wherever T3 Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also from its own session files when T3 Code reads none, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.
 - **Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.
 - **Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included.
+- **No background service.** The bar reads its figures itself; Token Optimizer's always-on dashboard server is switched off.
 
 <!-- features:end -->
 
@@ -170,7 +172,6 @@ change. It shows up in Settings → Extensions with its own switch and guided se
 ```json
 {
   "extension": "extension.mjs",
-  "client": "/bar.js",
   "port": 24861,
   "name": "…",
   "description": { "en": "…", "de": "…" },
@@ -179,8 +180,8 @@ change. It shows up in Settings → Extensions with its own switch and guided se
 ```
 
 `extension.mjs` runs inside the app's own server and reports its checks and setup steps; the contract is at the top of
-[`void/extensions/host.mjs`](void/extensions/host.mjs). `client` is loaded into the window from
-`127.0.0.1:<port>`, and `build` runs once on the copy that goes into the app. An extension by someone else keeps its
+[`void/extensions/host.mjs`](void/extensions/host.mjs); `build` runs once on the copy that goes into the app. What an
+extension shows in the window is part of Void Code's own screens (`void/web/`). An extension by someone else keeps its
 own licence file in its folder, names that licence in `feature.json` and gets a line in [`NOTICE`](NOTICE); a test
 stops the build if one of these is missing.
 

@@ -1,12 +1,14 @@
 // Token Optimizer as a Void Code extension (contract: void/extensions/host.mjs).
 //
 // Two parts:
-//   - The bar above the prompt (bridge.mjs, service.mjs, bar.js). It reads T3 Code's own database, so
-//     context, cache and limits work for every provider without anything else installed.
+//   - The figures of the bar above the composer (bridge.mjs, service.mjs; the bar itself is part of Void Code's window,
+//     void/web/…/VoidTokenBar.tsx). They come from T3 Code's own database, so context, cache and limits work for every
+//     provider without anything else installed.
 //   - Token Optimizer itself, the Claude Code plugin by Alex Greenshpun. Void Code ships its own frozen copy
 //     (./plugin, see plugin/VENDOR.json) and installs it into Claude Code from a local marketplace, so the
-//     original's updates never change it. It needs Python and makes the quality score, the savings and the
-//     dashboard. An earlier install of the original is switched off (not removed) so hooks never run twice.
+//     original's updates never change it. It needs Python and makes the quality score and the savings; its always-on
+//     dashboard server is switched off (W1, below). An earlier install of the original is switched off (not removed)
+//     so hooks never run twice.
 // The option "limitsInApp" lists the bar service's /quota as a usage limit source in T3 Code's own settings
 // (limit-source.mjs), so those limits also show in T3 Code's own usage views; off by default. The option, the switch
 // and the check's button add it; a start only moves it to the current port, so a source the user removed or switched
@@ -172,11 +174,14 @@ const measurePy = installPath => path.join(installPath, 'skills', 'token-optimiz
 
 // ---- The dashboard server (http://localhost:24842/token-optimizer) ----
 //
-// The plugin runs it as one job per account: a scheduled task on Windows, a LaunchAgent on macOS, a systemd user
-// unit on Linux. The original's job keeps serving the original's data after the switch, and the plugin cannot see
-// that itself: it counts every path under the Claude folder as its own (_scheduler_job_points_elsewhere in
-// _measure/runtime.py), and the original's data folder is under it too. So the job is read here, read-only, and
-// handed over to our copy when it runs from the original's data folder.
+// W1: Void Code shows the figures in its own bar, so the plugin's dashboard server, a job per account that runs all
+// the time (a scheduled task on Windows, a LaunchAgent on macOS, a systemd user unit on Linux), goes. The plugin's
+// own command does it: `setup-daemon --uninstall` removes the job and writes the sticky opt-out `daemon_disabled`,
+// so its SessionStart self-heal never sets the server up again (_measure/daemon.py, setup_daemon). Opening the
+// dashboard once on request (`measure.py dashboard`) stays possible; it needs no server.
+// The job is read here, read-only, to see whose it is: only a job that runs from a data folder of this Claude folder
+// is removed. The plugin cannot tell that itself: it counts every path under the Claude folder as its own
+// (_scheduler_job_points_elsewhere in _measure/runtime.py).
 
 const ORIGINAL_MARKETPLACE = ORIGINAL.split('@')[1]
 const pluginData = (ctx, marketplace) => path.join(ctx.paths.claude, 'plugins', 'data', `token-optimizer-${marketplace}`)
@@ -200,20 +205,28 @@ function portFree(port) {
 }
 
 /**
- * What the hand-over runs on; tests swap it. retryMs: pause before our install is tried again. portWaitMs: how long
- * the original's server may take to let go of the dashboard port once its job is removed (it stops with the job only
- * when the job started it).
+ * What the removal runs on; tests swap it. portWaitMs: how long the server may take to let go of the dashboard port
+ * once its job is removed. testCopy: a copy of the app started next to the user's own for a test (it gets its own port
+ * block, tools/lib/isolated-app.mjs); scheduled tasks belong to the Windows account, so a test copy never removes one.
  */
-export const handOverSystem = { platform: process.platform, env: process.env, retryMs: 3_000, portFree, port: DASHBOARD_PORT, portWaitMs: 15_000, portPollMs: 500 }
+export const retireSystem = {
+  platform: process.platform,
+  env: process.env,
+  portFree,
+  port: DASHBOARD_PORT,
+  portWaitMs: 15_000,
+  portPollMs: 500,
+  testCopy: () => Boolean(process.env.VOID_PORT_BASE),
+}
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Waits until the dashboard port is free; false when it is still taken after portWaitMs. */
 async function waitForDashboardPort() {
-  const { port, portWaitMs, portPollMs } = handOverSystem
+  const { port, portWaitMs, portPollMs } = retireSystem
   const deadline = Date.now() + portWaitMs
   for (;;) {
-    if (await handOverSystem.portFree(port)) return true
+    if (await retireSystem.portFree(port)) return true
     if (Date.now() >= deadline) return false
     await sleep(portPollMs)
   }
@@ -228,7 +241,7 @@ const isAbsolute = p => /^([A-Za-z]:[\\/]|[\\/])/.test(p)
  * _measure/runtime.py). Read-only: `schtasks /Query` on Windows, the plist or the unit file elsewhere.
  * [] when there is no job or it cannot be read.
  */
-export async function dashboardJobPaths(ctx, { platform = handOverSystem.platform, env = handOverSystem.env } = {}) {
+export async function dashboardJobPaths(ctx, { platform = retireSystem.platform, env = retireSystem.env } = {}) {
   try {
     if (platform === 'win32') {
       const r = await ctx.run('schtasks', ['/Query', '/TN', DASHBOARD_JOB.task, '/XML', 'ONE'], { timeoutMs: 20_000 })
@@ -279,7 +292,7 @@ export async function dashboardJobPaths(ctx, { platform = handOverSystem.platfor
 }
 
 /** Whose data the job runs from: 'ours', 'original', 'other', or null when there is no job. */
-export function dashboardJobOwner(ctx, jobPaths, platform = handOverSystem.platform) {
+export function dashboardJobOwner(ctx, jobPaths, platform = retireSystem.platform) {
   const norm = p => {
     const resolved = path.resolve(p)
     return platform === 'win32' ? resolved.toLowerCase() : resolved
@@ -302,109 +315,104 @@ export function dashboardJobOwner(ctx, jobPaths, platform = handOverSystem.platf
 }
 
 // TOKEN_OPTIMIZER_PLUGIN_DATA pins the data folder. CLAUDE_PLUGIN_DATA alone is only taken for an install that is
-// still registered in Claude Code; for an original that was removed, the plugin would fall back to our folder and
-// the uninstall would hit our own dashboard (plugin_env.resolve_plugin_data_dir).
-const handOverEnv = (ctx, installPath, marketplace) => ({
+// still registered in Claude Code; for an original that was removed, the plugin would fall back to our folder
+// (plugin_env.resolve_plugin_data_dir).
+const pinnedEnv = (ctx, installPath, marketplace) => ({
   ...measureEnv(ctx, installPath, marketplace),
   TOKEN_OPTIMIZER_PLUGIN_DATA: pluginData(ctx, marketplace),
 })
 
-let handOverQueue = Promise.resolve()
+const optedOut = (ctx, marketplace) => ctx.readJson(path.join(pluginData(ctx, marketplace), 'config', 'config.json'), {})?.daemon_disabled === true
+// A real folder, not a link: the plugin refuses anything else and would fall back to our folder (see pinnedEnv).
+const realFolder = dir => {
+  try {
+    return fs.lstatSync(dir).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+let retireQueue = Promise.resolve()
 
 /**
- * Moves the dashboard server from the original to our copy: only when its job runs from the original's data folder
- * in this Claude folder, the original is off or gone, and ours is installed and on. Both steps run our own copy of
- * measure.py (its flags are the ones checked here, and it works when the original was removed): the original's
- * data folder with `setup-daemon --uninstall --this-install-only`, which removes the job and only that folder's
- * server files, then, once the dashboard port is free, ours with `setup-daemon` (not when our copy's dashboard server
- * was switched off on purpose). One hand-over at a time. Never throws; when our step fails, our
- * copy's own SessionStart check brings the dashboard server back with the next Claude session.
- * Returns what happened, for the log and the tests.
+ * Removes the dashboard server and keeps it from coming back. Both steps run our own copy of measure.py with
+ * `setup-daemon --uninstall --this-install-only` (only Claude's job and only that data folder's files, never another
+ * runtime's job): first for the original's data folder when there is one (its job, its opt-out), then for ours (our
+ * job, our opt-out). Nothing runs when the job is someone else's, in a test copy (it only reports), or when everything
+ * is already gone. One removal at a time; never throws. Returns what happened, for the log and the tests.
  */
-export function handOverDashboard(ctx, plugins, { log = () => {}, progress = () => {} } = {}) {
-  const run = handOverQueue.then(() => handOver(ctx, plugins, log, progress)).catch(error => {
-    log(`dashboard server: hand-over failed: ${error?.message ?? error}`)
+export function retireDashboard(ctx, plugins, { log = () => {}, progress = () => {} } = {}) {
+  const run = retireQueue.then(() => retire(ctx, plugins, log, progress)).catch(error => {
+    log(`dashboard server: removal failed: ${error?.message ?? error}`)
     return 'failed'
   })
-  handOverQueue = run
+  retireQueue = run
   return run
 }
 
-async function handOver(ctx, { ours, original } = {}, log, progress) {
-  const { platform } = handOverSystem
-  if (!ours?.installPath || ours.enabled === false) return 'ours-not-active'
-  if (original && original.enabled !== false) return 'original-active'
-  const originalData = pluginData(ctx, ORIGINAL_MARKETPLACE)
+async function retire(ctx, { ours } = {}, log, progress) {
+  const { platform } = retireSystem
   const owner = dashboardJobOwner(ctx, await dashboardJobPaths(ctx), platform)
-  if (owner !== 'original') return owner === 'ours' ? 'already-ours' : 'nothing-to-move'
-  // A real folder, not a link: the plugin refuses anything else and would fall back to our folder (see handOverEnv).
-  try {
-    if (!fs.lstatSync(originalData).isDirectory()) return 'nothing-to-move'
-  } catch {
-    return 'nothing-to-move'
+  const originalData = pluginData(ctx, ORIGINAL_MARKETPLACE)
+  const originalOpen = realFolder(originalData) && (owner === 'original' || !optedOut(ctx, ORIGINAL_MARKETPLACE))
+  const oursOpen = owner !== null || !optedOut(ctx, MARKETPLACE)
+  if (owner === 'other') {
+    log(`dashboard server: the scheduled job runs from outside this Claude folder; it is not this installation's, so it stays`)
+    return 'not-ours'
   }
+  if (!originalOpen && !oursOpen) return 'gone'
+  if (retireSystem.testCopy()) {
+    log(`dashboard server: a test copy leaves the job alone (job: ${owner ?? 'none'}, would switch it off)`)
+    return 'test-copy'
+  }
+  if (!ours?.installPath) return 'ours-not-installed'
   const python = await ctx.findPython()
   if (!python) return 'no-python'
-  progress({ en: 'Moving the dashboard server to the Void edition…', de: 'Der Dashboard-Dienst zieht zur Void-Fassung um…' })
-  log('dashboard server: runs from the original; handing it over to the Void edition')
+  progress({ en: 'Switching off the dashboard server…', de: 'Der Dashboard-Dienst wird abgeschaltet…' })
   const script = measurePy(ours.installPath)
-  const step = (args, marketplace) =>
-    ctx.run(python.executable, [script, ...args], { env: handOverEnv(ctx, ours.installPath, marketplace), timeoutMs: 120_000, onLine: log })
-  const removed = await step(['setup-daemon', '--uninstall', '--this-install-only'], ORIGINAL_MARKETPLACE)
-  if (removed?.code !== 0) {
-    // The plugin removes the job before it can still fail (or time out), so what counts is whether the job is gone.
-    const after = dashboardJobOwner(ctx, await dashboardJobPaths(ctx), platform)
-    if (after === 'original') {
-      log(`dashboard server: removing the original's job ended with exit ${removed?.code}; nothing changed`)
-      return 'uninstall-failed'
-    }
-    if (after === 'ours') return 'already-ours'
-    if (after === 'other') return 'nothing-to-move'
-    log(`dashboard server: removing the original's job ended with exit ${removed?.code}, but the job is gone; going on`)
+  const step = marketplace =>
+    ctx.run(python.executable, [script, 'setup-daemon', '--uninstall', '--this-install-only'], {
+      env: pinnedEnv(ctx, ours.installPath, marketplace),
+      timeoutMs: 120_000,
+      onLine: log,
+    })
+  if (originalOpen) {
+    const r = await step(ORIGINAL_MARKETPLACE)
+    log(`dashboard server: the original's data folder: exit ${r?.code}`)
   }
-  // Switched off on purpose for our copy (setup-daemon --uninstall wrote it): our install would switch it back on.
-  if (ctx.readJson(path.join(pluginData(ctx, MARKETPLACE), 'config', 'config.json'), {})?.daemon_disabled === true) {
-    log("dashboard server: the original's job is removed; the Void edition's dashboard server is switched off, so it stays off")
-    return 'removed-ours-off'
+  const r = await step(MARKETPLACE)
+  log(`dashboard server: the Void edition's data folder: exit ${r?.code}`)
+  const after = dashboardJobOwner(ctx, await dashboardJobPaths(ctx), platform)
+  if (after === 'ours' || after === 'original') {
+    log('dashboard server: the scheduled job is still there; the next start tries again')
+    return 'remove-failed'
   }
-  // The original's server stops with its job only when the job started it; until it lets go of the port, our install fails.
-  if (!(await waitForDashboardPort())) {
-    log(`dashboard server: port ${handOverSystem.port} is still in use ${Math.round(handOverSystem.portWaitMs / 1000)} s after the original's job was removed; trying anyway`)
+  if (!optedOut(ctx, MARKETPLACE)) {
+    log('dashboard server: the job is gone, but the opt-out was not written; the next start tries again')
+    return 'opt-out-missing'
   }
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const installed = await step(['setup-daemon'], MARKETPLACE)
-    // Our copy's own SessionStart check may have set it up meanwhile; what counts is whose job it is now.
-    const now = dashboardJobOwner(ctx, await dashboardJobPaths(ctx), platform)
-    if (now === 'ours') {
-      log('dashboard server: now runs from the Void edition')
-      return 'moved'
-    }
-    log(`dashboard server: setup-daemon exit ${installed?.code} (attempt ${attempt})`)
-    if (attempt === 1) await sleep(handOverSystem.retryMs)
+  if (owner !== null && !(await waitForDashboardPort())) {
+    log(`dashboard server: port ${retireSystem.port} is still in use; it frees up when that server stops`)
   }
-  log('dashboard server: not set up yet; it comes back with the next Claude session')
-  return 'install-failed'
+  log('dashboard server: removed; Token Optimizer will not set it up again')
+  return 'removed'
 }
 
-let autoHandOver = null
-// Outcomes the user can change within the same app start (Python installed, our copy switched on): the next checks
-// try again. Everything else is settled for this start; a failed step is not repeated with every check, the
-// "Set up" button still runs it, and our copy's SessionStart check sets up a missing dashboard server itself.
-const RETRY_LATER = new Set(['no-python', 'ours-not-active'])
+let autoRetire = null
+// Outcomes the user can change within the same app start (Python installed, our copy set up) are tried again by the
+// next checks, and so is a removal that did not finish; everything else is settled for this start.
+const RETRY_LATER = new Set(['no-python', 'ours-not-installed', 'remove-failed', 'opt-out-missing', 'failed'])
 
-/**
- * The repair for everyone who switched before the hand-over worked: once per app start, from the first checks
- * that know both plugins. In the background, never fatal; the result goes to the server log.
- */
-export function autoHandOverDashboard(ctx, plugins) {
-  if (!autoHandOver) {
-    const run = handOverDashboard(ctx, plugins, { log: line => console.log(`[void] token-optimizer: ${line}`) })
-    autoHandOver = run
+/** Once per app start, from the first checks that know the plugins: in the background, never fatal; logged. */
+export function autoRetireDashboard(ctx, plugins) {
+  if (!autoRetire) {
+    const run = retireDashboard(ctx, plugins, { log: line => console.log(`[void] token-optimizer: ${line}`) })
+    autoRetire = run
     run.then(result => {
-      if (RETRY_LATER.has(result) && autoHandOver === run) autoHandOver = null
+      if (RETRY_LATER.has(result) && autoRetire === run) autoRetire = null
     })
   }
-  return autoHandOver
+  return autoRetire
 }
 
 /** Whether the usage limit source is in T3 Code's settings, for the checks (only while the option is on). */
@@ -442,12 +450,6 @@ function limitSourceCheck(ctx) {
     default:
       return { ...base, state: 'skipped', detail: t('Not available in this copy of the app.', 'In dieser Kopie der App nicht verfügbar.') }
   }
-}
-
-let service = null
-async function loadService() {
-  service ??= await import('./service.mjs')
-  return service
 }
 
 export default {
@@ -544,9 +546,9 @@ export default {
       })
     } else {
       const { ours, original } = await claudePlugins(ctx, claude)
-      // Whoever switched before the dashboard server moved along gets it moved now (once per start, in the background).
-      // The host checks switched-off extensions too; those leave the system alone.
-      if (ctx.enabled()) void autoHandOverDashboard(ctx, { ours, original })
+      // W1: the dashboard server goes (once per start, in the background). The host checks switched-off extensions too;
+      // those leave the system alone.
+      if (ctx.enabled()) void autoRetireDashboard(ctx, { ours, original })
       // Switched off together with the extension (onEnabledChange); the switch turns it back on.
       const resting = ours?.enabled === false && !ctx.enabled()
       const oursCurrent = ours && ours.version === MANIFEST.version && (ours.enabled !== false || resting)
@@ -665,7 +667,7 @@ export default {
           op.progress({ en: 'Switching off the version from GitHub…', de: 'Die Fassung von GitHub wird ausgeschaltet…' })
           await claudeJson(ctx, op, claude, ['plugin', 'disable', ORIGINAL])
         }
-        await handOverDashboard(ctx, await claudePlugins(ctx, claude), { log: line => op.log(line), progress: message => op.progress(message) })
+        await retireDashboard(ctx, await claudePlugins(ctx, claude), { log: line => op.log(line), progress: message => op.progress(message) })
       },
     },
 
@@ -680,22 +682,6 @@ export default {
         if (outcome.result === 'failed' || outcome.result === 'skipped') {
           throw userError('The usage source could not be added; the settings file was left as it is.', 'Die Nutzungsquelle ließ sich nicht eintragen; die Einstellungsdatei bleibt, wie sie ist.')
         }
-      },
-    },
-
-    'open-dashboard': {
-      label: { en: 'Open dashboard', de: 'Dashboard öffnen' },
-      title: { en: 'Dashboard', de: 'Dashboard' },
-      description: {
-        en: 'Costs, savings, cache use and quality of your Claude sessions, in the browser.',
-        de: 'Kosten, Einsparungen, Cache-Nutzung und Qualität deiner Claude-Sitzungen, im Browser.',
-      },
-      kind: 'secondary',
-      available: view => view.enabled && view.checks.some(c => c.id === 'plugin' && c.state === 'ok'),
-      async run(ctx, op) {
-        op.progress({ en: 'Opening the dashboard…', de: 'Das Dashboard wird geöffnet…' })
-        const result = await (await loadService()).openDashboard()
-        if (!result.ok) throw userError(`The dashboard could not be opened: ${result.error}`, `Das Dashboard ließ sich nicht öffnen: ${result.error}`)
       },
     },
 

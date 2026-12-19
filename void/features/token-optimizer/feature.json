@@ -1,16 +1,15 @@
 {
   "extension": "extension.mjs",
   "build": "gen-clawd.mjs",
-  "client": "/bar.js",
   "port": 24861,
   "name": "Token Optimizer",
   "description": {
-    "en": "A bar above the prompt with Clawd, context, prompt cache and usage limits for every provider. In Claude threads it also shows the quality score, and Token Optimizer saves tokens and keeps your work across compactions.",
-    "de": "Eine Leiste über dem Eingabefeld mit Clawd, Kontext, Prompt-Cache und Nutzungslimits für jeden Anbieter. In Claude-Threads zeigt sie außerdem den Qualitätswert, und Token Optimizer spart Tokens und hält deine Arbeit über Kompaktierungen hinweg fest."
+    "en": "A bar on the edge of the prompt with a figure for the model (Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini, the Void figure for the rest), context, prompt cache and usage limits for every provider. A tap opens the details. In Claude threads it also shows the quality score, and Token Optimizer saves tokens and keeps your work across compactions.",
+    "de": "Eine Leiste auf der Kante des Eingabefelds mit einer Figur für das Modell (Clawd für Claude, Prompti für GPT und Codex, Funkel für Gemini, die Void-Figur für alle anderen), Kontext, Prompt-Cache und Nutzungslimits für jeden Anbieter. Ein Tipp öffnet die Details. In Claude-Threads zeigt sie außerdem den Qualitätswert, und Token Optimizer spart Tokens und hält deine Arbeit über Kompaktierungen hinweg fest."
   },
   "summary": {
-    "en": "A bar with context, cache and limits; saves tokens in Claude.",
-    "de": "Leiste mit Kontext, Cache und Limits, spart Tokens in Claude."
+    "en": "A figure per model with context, cache and limits; saves tokens in Claude.",
+    "de": "Figur je Modell mit Kontext, Cache und Limits, spart Tokens in Claude."
   },
   "icon": "gauge",
   "author": {
@@ -24,12 +23,14 @@
   "homepage": "https://github.com/alexgreensh/token-optimizer",
   "readme": {
     "order": 20,
-    "text": "A bar above the prompt shows the context, prompt cache and usage limits of the open thread, whatever the provider, and Token Optimizer's quality score in Claude threads.",
+    "text": "A small bar on the edge of the prompt shows a figure for the model of the open thread and its context, prompt cache and usage limits, whatever the provider, plus Token Optimizer's quality score in Claude threads. A tap on the figure opens the details.",
     "points": [
-      "**Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, not after.",
+      "**Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, in a bubble above the figure, not after.",
+      "**A figure per model.** Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model act out what the thread does. The values fit the width of the window: when it gets narrow, the least important goes first and nothing is cut off.",
       "**Every provider.** Context and cache hit rate wherever T3 Code reports them, for Codex and Gemini CLI also from their own session files. Limits wherever T3 Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also from its own session files when T3 Code reads none, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.",
       "**Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.",
-      "**Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included."
+      "**Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included.",
+      "**No background service.** The bar reads its figures itself; Token Optimizer's always-on dashboard server is switched off."
     ]
   }
 }
