@@ -3,17 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { parseAbout } from "./voidAbout";
 
 describe("parseAbout", () => {
-  it("reads version, the T3 Code it is based on and the usage data choice", () => {
-    expect(
-      parseAbout({ ok: true, version: "0.1.16-void.7", upstream: "v0.1.16", telemetry: true }),
-    ).toEqual({ version: "0.1.16-void.7", upstream: "0.1.16", telemetry: true });
-  });
-
-  it("reads usage data as off unless it is exactly on", () => {
-    expect(parseAbout({ ok: true, version: "0.1.16-void.7", telemetry: "yes" })).toEqual({
+  it("reads the version and the T3 Code it builds on", () => {
+    expect(parseAbout({ ok: true, version: "0.1.16-void.7", upstream: "v0.1.16" })).toEqual({
       version: "0.1.16-void.7",
-      upstream: null,
-      telemetry: false,
+      upstream: "0.1.16",
     });
   });
 
@@ -23,7 +16,6 @@ describe("parseAbout", () => {
     expect(parseAbout({ ok: true, version: " ", upstream: 3 })).toEqual({
       version: null,
       upstream: null,
-      telemetry: false,
     });
   });
 });

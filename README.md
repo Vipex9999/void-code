@@ -68,9 +68,9 @@ Questions, approvals, plans and finished runs of every thread reach you on Teleg
 
 A small bar on the edge of the prompt shows a figure for the model of the open thread and its context, prompt cache and usage limits, whatever the provider, plus Token Optimizer's quality score in Claude threads. A tap on the figure opens the details.
 
-- **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, in a bubble above the figure, not after.
+- **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, in a bubble above the figure, not after. A tap puts the bubble away until something new comes up.
 - **A figure per model.** Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model act out what the thread does. The values fit the width of the window: when it gets narrow, the least important goes first and nothing is cut off.
-- **Every provider.** Context and cache hit rate wherever T3 Code reports them, for Codex and Gemini CLI also from their own session files. Limits wherever T3 Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also from its own session files when T3 Code reads none, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.
+- **Every provider.** Context and cache hit rate wherever the app reports them, for Codex and Gemini CLI also from their own session files. Limits wherever Void Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also from its own session files when Void Code reads none, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.
 - **Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.
 - **Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included.
 - **No background service.** The bar reads its figures itself; Token Optimizer's always-on dashboard server is switched off.
@@ -100,13 +100,15 @@ T3 Code. To go back to the original, install [T3 Code](https://t3.codes) over Vo
 
 ## Updates
 
-Updates arrive inside the app. The release notes list what changed in Void Code, and when T3 Code itself changed,
-T3 Code's own notes follow word for word.
+Updates arrive inside the app. The release notes list what changed in Void Code, and when Void Code moves to a newer
+T3 Code, T3 Code's own notes follow word for word.
 
-A workflow checks once a day for a new stable T3 Code release. It builds Void Code from exactly that release, runs
-T3 Code's own tests for the parts Void Code touches, starts the app in English and German, and updates both the previous
-official T3 Code and the previous Void Code to the new build on a clean Windows. Only when all of that is green is the
-release published; otherwise you simply stay on the version you have.
+Void Code takes a new T3 Code release only after a review. A workflow checks once a day for a new stable T3 Code
+release and writes down what it changes and what it would mean for Void Code; the move follows when it is worth it.
+Every Void Code release is built in public: it runs T3 Code's own tests for the parts Void Code touches, starts the app
+in English and German, and updates both the previous official T3 Code and the previous Void Code to the new build on a
+clean Windows. Only when all of that is green is the release published; otherwise you simply stay on the version you
+have.
 
 ## FAQ
 

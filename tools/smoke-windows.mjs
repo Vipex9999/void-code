@@ -243,15 +243,13 @@ try {
       check(`the page of ${page} opens`, shown)
       check(`the page of ${page} shows no scope sentence`, !(await js(scopeSentence)))
     }
-    // Z6, Z5: About Void Code names this version; usage data to T3 Code is off.
+    // Z6, Z5: About Void Code names this version; Void Code sends no usage data, so there is no switch for it.
     await js(`location.hash = '#/settings/void-about'`)
     const about = await until('opening About Void Code', () => js(`(() => { const v = document.querySelector('[data-void-about-version]'); return v && v.dataset.voidAboutVersion ? { version: v.dataset.voidAboutVersion, usage: document.querySelector('[data-void-usage-data]')?.dataset.voidUsageData } : null })()`), 20_000).catch(() => null)
     check('About Void Code names this version', !!about && about.version === expected.current, JSON.stringify(about))
-    check('usage data to T3 Code is off on the page', about?.usage === 'off')
+    check('About Void Code has no usage data switch', !!about && about.usage === undefined, String(about?.usage))
     check('About Void Code shows no scope sentence', !(await js(scopeSentence)))
     await shot('void-about.png')
-    // The desktop app says at the start which way it started.
-    check('the log says usage data is off', log.includes('[void] usage data to T3 Code: off'), (log.match(/\[void\] usage data[^\n]*/) ?? ['no line'])[0])
     // V10: the Void Code design has its gold ring in both orbs.
     await js(`location.hash = '#/settings/appearance'`)
     const rings = await until('opening Appearance', () => js(`document.querySelectorAll('[data-void-theme-ring]').length || null`), 15_000).catch(() => 0)
@@ -342,6 +340,8 @@ try {
         bubbleInView: !bubble || inside(r(bubble), { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, 2),
         scrollClear: !scroll || parts.every(p => !overlap(r(scroll), p)),
         band: getComputedStyle(bar).backgroundImage.includes('gradient'),
+        // The band hides the chat at the edge only; above it the bubble floats with nothing behind it.
+        bandLow: getComputedStyle(bar).backgroundSize.endsWith(' 52px'),
       }
     })()`
     fs.mkdirSync(path.join(outDir, 'bar'), { recursive: true })
@@ -367,7 +367,7 @@ try {
         if (!g) { problems.push(`${where}: no bar`); continue }
         if (g.kind !== s.kind) problems.push(`${where}: figure ${g.kind}, expected ${s.kind}`)
         if (g.warning !== s.warning) problems.push(`${where}: warning ${g.warning}, expected ${s.warning}`)
-        for (const k of ['chipsInside', 'pillInLane', 'noOverflow', 'bubbleClear', 'bubbleInView', 'scrollClear', 'band']) if (!g[k]) problems.push(`${where}: ${k}`)
+        for (const k of ['chipsInside', 'pillInLane', 'noOverflow', 'bubbleClear', 'bubbleInView', 'scrollClear', 'band', 'bandLow']) if (!g[k]) problems.push(`${where}: ${k}`)
         if (g.chips.length === 0) problems.push(`${where}: no value in the pill`)
         if (s.focus && !g.chips.includes(s.focus)) problems.push(`${where}: ${s.focus} not shown (${g.chips.join(',')})`)
       }
@@ -378,6 +378,22 @@ try {
       }
     }
     check('the bar fits every state in three widths and next to the right panel', problems.length === 0, problems.slice(0, 8).join(' | '))
+    {
+      // A tap on the bubble puts it away for as long as that warning lasts; a new warning brings it back.
+      await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTHS[1], height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+      state = STATES.find(x => x.id === 'quality')
+      const bubbleIs = warning => async () => ((await js(`document.querySelector('[data-vtb="bubble"]:not([data-leaving])')?.dataset.voidTokenWarning ?? null`)) === warning ? true : null)
+      const shown = await until('showing the quality bubble', bubbleIs('quality'), 12_000).catch(() => false)
+      await js(`document.querySelector('[data-vtb="bubble"] [data-vtb="say"]')?.click()`)
+      const leaving = await js(`document.querySelector('[data-vtb="bubble"]')?.dataset.leaving ?? null`)
+      const gone = await until('hiding the bubble', async () => ((await js(`!document.querySelector('[data-vtb="bubble"]')`)) ? true : null), 3_000).catch(() => false)
+      await pause(7_000)
+      const stays = await js(`!document.querySelector('[data-vtb="bubble"]')`)
+      await shot(path.join('bar', 'bubble-hidden.png'))
+      state = STATES.find(x => x.id === 'limit')
+      const back = await until('a new warning speaks up', bubbleIs('limit'), 12_000).catch(() => false)
+      check('a tap puts the bubble away, a new warning brings it back', shown && leaving === 'true' && gone && stays && back, JSON.stringify({ shown, leaving, gone, stays, back }))
+    }
     check('the right panel opened for the pictures', fs.existsSync(path.join(outDir, 'bar', 'bar-ok-panel.png')) && !problems.some(p => p.includes('panel: no bar')))
     // D1: a tap on the figure opens the details, inside the window in every width; Escape closes them.
     state = STATES[0]
@@ -390,7 +406,10 @@ try {
         const el = document.querySelector('[data-void-token-details]')
         if (!el) return null
         const b = el.getBoundingClientRect()
-        return { text: el.innerText, tiles: el.querySelectorAll('[data-void-token-tile]').length, inView: b.left >= -1 && b.top >= -1 && b.right <= innerWidth + 1 && b.bottom <= innerHeight + 1 }
+        // The inside scrolls, inset from the panel's round corners, so its scrollbar stays within the panel.
+        const s = el.querySelector('[data-vtb="in"]').getBoundingClientRect()
+        return { text: el.innerText, tiles: el.querySelectorAll('[data-void-token-tile]').length, inView: b.left >= -1 && b.top >= -1 && b.right <= innerWidth + 1 && b.bottom <= innerHeight + 1,
+          inset: s.top - b.top >= 6 && b.bottom - s.bottom >= 6 && b.right - s.right >= 3 }
       })()`), 5_000).catch(() => null)
       await pause(500)
       await shot(path.join('bar', `details-${width}.png`))
@@ -398,6 +417,7 @@ try {
       if (!d) detailsProblems.push(`${width}: no details`)
       else {
         if (!d.inView) detailsProblems.push(`${width}: outside the window`)
+        if (!d.inset) detailsProblems.push(`${width}: the scrolling part reaches the panel's edge`)
         if (d.tiles < 4) detailsProblems.push(`${width}: ${d.tiles} values`)
         for (const w of words) if (!d.text.includes(w)) detailsProblems.push(`${width}: "${w}" missing`)
       }
@@ -566,6 +586,37 @@ try {
   ].join('\n')
   fs.writeFileSync(path.join(outDir, 'language.md'), languageReport)
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, languageReport + '\n')
+  {
+    // The brand sweep: every page of Settings and the Welcome page, read for "T3" (T3 Code, T3 Connect, t3.codes …),
+    // with placeholders, tooltips and the labels screen readers read. Findings go to <out dir>/brand.json.
+    await js(`location.hash = '#/settings/general'`)
+    await until('opening Settings for the brand sweep', () => js(`document.querySelectorAll('[data-settings-section]').length || null`), 15_000).catch(() => 0)
+    const routes = await js(`[...new Set([...document.querySelectorAll('[data-settings-section]')].map(e => e.getAttribute('data-settings-section')))]`) ?? []
+    const read = `(() => {
+      const hit = s => /\\bT3\\b|t3\\.(codes|chat)/i.test(s)
+      const lines = (document.body.innerText ?? '').split(String.fromCharCode(10)).map(l => l.trim()).filter(hit)
+      const attrs = [...document.querySelectorAll('[placeholder],[aria-label],[title]')]
+        .flatMap(e => ['placeholder', 'aria-label', 'title'].map(a => e.getAttribute(a)).filter(v => v && hit(v)).map(v => '@' + v))
+      const links = [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')).filter(h => /t3\\.(codes|chat)|pingdotgg/.test(h)).map(h => 'link ' + h)
+      return [...new Set([...lines, ...attrs, ...links])]
+    })()`
+    const found = {}
+    for (const route of [...routes, '/welcome']) {
+      await js(`location.hash = ${JSON.stringify('#' + route)}`)
+      await new Promise(r => setTimeout(r, 2500))
+      const hits = await js(read) ?? []
+      if (hits.length) found[route] = hits
+    }
+    fs.writeFileSync(path.join(outDir, 'brand.json'), JSON.stringify({ routes: [...routes, '/welcome'], found }, null, 2))
+    for (const [route, hits] of Object.entries(found)) console.log(`INFO brand ${route}: ${hits.join(' | ').slice(0, 400)}`)
+    check('the brand sweep read every page of Settings', routes.length >= 10, String(routes.length))
+    // What may name T3: T3's own service (T3 Connect, T3 Chat), the file t3.json, and the licence rows that credit
+    // T3 Code (About Void Code and the open-source licences). Everything else says Void Code.
+    const allowed = (route, hit) => /T3 Connect|T3 Chat|t3\.chat|\bt3\.json\b/i.test(hit) ||
+      (/void-about|licen/i.test(route) && /T3 Tools|T3 Code|pingdotgg|t3\.codes/i.test(hit))
+    const left = Object.entries(found).flatMap(([route, hits]) => hits.filter(h => !allowed(route, h)).map(h => `${route}: ${h}`))
+    check('every page says Void Code, not T3 (beyond T3 Connect, T3 Chat and the licence)', left.length === 0, left.slice(0, 6).join(' | '))
+  }
 } catch (error) {
   check('run', false, String(error?.message ?? error))
   await globalThis.shot?.('failure.png').catch(() => {})

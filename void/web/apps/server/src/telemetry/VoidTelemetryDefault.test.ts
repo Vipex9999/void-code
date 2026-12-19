@@ -1,5 +1,5 @@
-// Void Code (Z5): T3 Code's usage data stays off unless the user turns it on under About Void Code, which starts the
-// server with T3CODE_TELEMETRY_ENABLED=true (void/desktop/telemetry.cjs). DO_NOT_TRACK still wins.
+// Void Code (Z5): Void Code sends no product usage data. T3 Code's sending stays off, even when the environment asks
+// for it with T3CODE_TELEMETRY_ENABLED=true.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -53,22 +53,17 @@ const requestsFor = (config: Readonly<Record<string, unknown>>, env: NodeJS.Proc
   });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Void Code usage data", (it) => {
-  it.effect("sends nothing while the switch is off", () =>
+  it.effect("sends nothing by default", () =>
     Effect.gen(function* () {
       assert.strictEqual(yield* requestsFor({}, {}), 0);
     }),
   );
 
-  it.effect("sends once the switch is on", () =>
+  it.effect("sends nothing even when the environment turns it on", () =>
     Effect.gen(function* () {
-      assert.isAbove(yield* requestsFor({ T3CODE_TELEMETRY_ENABLED: true }, {}), 0);
-    }),
-  );
-
-  it.effect("sends nothing with DO_NOT_TRACK, switch or not", () =>
-    Effect.gen(function* () {
+      assert.strictEqual(yield* requestsFor({ T3CODE_TELEMETRY_ENABLED: true }, {}), 0);
       assert.strictEqual(
-        yield* requestsFor({ T3CODE_TELEMETRY_ENABLED: true }, { DO_NOT_TRACK: "1" }),
+        yield* requestsFor({}, { T3CODE_TELEMETRY_ENABLED: "true" }),
         0,
       );
     }),

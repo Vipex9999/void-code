@@ -11,7 +11,7 @@ import { leftoverT3, phraseRules, renameSourceLine, renameText } from './text-ru
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(process.argv[2] ?? '')
-const { name } = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8'))
+const { name, updateRepository } = JSON.parse(fs.readFileSync(path.join(HERE, 'brand.json'), 'utf8'))
 // "T3 Code" and a fixed list of phrases such as "T3 thread" or "T3-Server" (void/text-rules.mjs).
 const used = new Set()
 const rename = s => renameText(s, name, used)
@@ -56,6 +56,41 @@ for (const [dir, whole] of [['apps/web/src', true], ['apps/desktop/src', false],
     if (next !== text) { fs.writeFileSync(f, next); touched++ }
   }
 }
+// The server's and the packages' own texts: notices and errors in a thread, pages in the browser, the CLI, and what
+// agents are told about the app they run in. Only "T3 Code" changes, and never in a comment. Names other programs check
+// stay T3 Code's: the GitHub App, Git's author of internal commits, MCP and ACP client names, the peer link label,
+// managed policies and the background service's unit.
+const SERVER_KEEP_FILES = new Set([
+  'apps/server/src/policy/policyTemplates.ts',
+  'packages/shared/src/managedPolicyFile.ts',
+  'apps/server/src/cloud/bootService.ts',
+  'apps/server/src/peer/handoff/HandoffGit.ts',
+  'apps/server/src/vcs/GitVcsDriver.ts',
+  'packages/source-control-github/src/server/githubStackRebase.ts',
+  'packages/source-control-github/src/shared/definition.ts',
+  'packages/provider-testing/src/replayWorkspace.ts',
+  'packages/client-runtime/src/state/peerPairingCode.ts',
+  'packages/contracts/src/relay.ts',
+  'packages/ssh/src/auth.ts',
+])
+const SERVER_KEEP_LINE = /CLIENT_NAME|clientInfo|agent_name_hint|GIT_(?:AUTHOR|COMMITTER)_NAME|GIT_CONFIG_VALUE|LINK_CLIENT_NAME_PREFIX|\(upstream\)|^\s*name: "T3 Code",?\s*$/
+const T3_PLAIN = /T3 Code/g
+// The note an agent's message carries names the app's thread: "[T3 Code: the agent in T3 thread …".
+const T3_THREAD = /(\[T3 Code: .*\bin )T3 thread/g
+let serverTouched = 0
+const serverDirs = ['apps/server/src', ...fs.readdirSync(path.join(ROOT, 'packages')).map(p => `packages/${p}/src`)]
+for (const dir of serverDirs.filter(d => fs.existsSync(path.join(ROOT, d)))) {
+  for (const f of files(path.join(ROOT, dir))) {
+    const rel = path.relative(ROOT, f).split(path.sep).join('/')
+    if (SERVER_KEEP_FILES.has(rel) || /(?:^|\/)(?:test|testkit|fixtures?)\//.test(rel) || /\.(?:testkit|fixture)\.ts$/.test(rel)) continue
+    const text = fs.readFileSync(f, 'utf8')
+    if (!text.includes('T3 Code')) continue
+    const next = text.split('\n').map(l => /^\s*(\/\/|\*|\/\*)/.test(l) || SERVER_KEEP_LINE.test(l) ? l : l.replace(T3_THREAD, `$1${name} thread`).replace(T3_PLAIN, name)).join('\n')
+      // A page the server writes links the app's own home.
+      .replaceAll(`[${name}](https://t3.codes)`, `[${name}](https://github.com/${updateRepository})`)
+    if (next !== text) { fs.writeFileSync(f, next); serverTouched++ }
+  }
+}
 for (const f of ['apps/web/index.html', 'apps/web/public/manifest.webmanifest']) {
   const p = path.join(ROOT, f)
   fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replaceAll('T3 Code (Beta)', name).replaceAll('T3 Code', name))
@@ -94,4 +129,4 @@ for (const app of Object.keys(APPS)) {
 // A phrase T3 Code no longer uses costs nothing; say so, so the list can shrink.
 for (const [pattern] of phraseRules(name)) if (!used.has(pattern.source)) console.log(`Rename rule /${pattern.source}/ matched nothing; T3 Code may have reworded it.`)
 if (problems.length) { console.error(problems.slice(0, 40).join('\n')); throw new Error(`${problems.length} problems renaming texts`) }
-console.log(`Void Code: ${touched} source files renamed, ${moved} texts moved to their new keys, nothing lost.`)
+console.log(`Void Code: ${touched} source files renamed, ${moved} texts moved to their new keys, nothing lost; ${serverTouched} server and package files renamed.`)

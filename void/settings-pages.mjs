@@ -17,7 +17,6 @@ export const VOID_SEARCH = [
   { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote'] },
   { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings'] },
   { id: 'void-about', page: 'void-about', title: 'About Void Code', terms: ["version licenses source code what's new"] },
-  { id: 'void-usage-data', page: 'void-about', title: 'Send usage data', terms: ['telemetry analytics privacy statistics'] },
 ]
 
 /** Every text these hand to msg(), for add-texts.mjs. */

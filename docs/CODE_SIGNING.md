@@ -28,14 +28,10 @@ All of them use multi-factor authentication for GitHub and SignPath.
 
 ## Privacy policy
 
-Void Code adds no analytics or telemetry of its own. It connects to other systems for these reasons:
+Void Code sends no analytics, telemetry or product usage data. The usage events T3 Code's server can send are
+switched off in Void Code's build, and no setting or environment variable turns them on. It connects to other systems
+for these reasons:
 
-- **Product usage data (on by default, inherited from T3 Code):** T3 Code's server sends lightweight usage events
-  to T3 Code's ingest service (`ingest.t3.codes`) under a hashed random install ID: for example the provider and
-  model used, reasoning effort, turn outcome, duration and token counts. Prompts, responses, file contents and
-  credentials are never included. Switch it off by setting the user environment variable
-  `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` and restarting Void Code; details are in
-  [T3 Code's documentation](https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md).
 - **Updates:** it checks the [releases](https://github.com/Vipex9999/void-code/releases) of this repository on GitHub
   and downloads a new version from there.
 - **Coding agents:** the agents you installed and signed in to (for example Claude Code or Codex) talk to their

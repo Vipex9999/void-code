@@ -1,5 +1,37 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "token-optimizer",
+      "title": {
+        "en": "Token Optimizer: tap the bubble away",
+        "de": "Token Optimizer: Sprechblase wegtippen"
+      },
+      "text": {
+        "en": "The speech bubble now sits on the composer without a strip behind it. A tap puts it away with a short animation, and it stays away until something new comes up. The details panel keeps its scrollbar inside its edges.",
+        "de": "Die Sprechblase sitzt jetzt ohne Streifen dahinter auf dem Eingabefeld. Ein Tipp lässt sie mit einer kurzen Animation verschwinden, und sie bleibt weg, bis sich etwas Neues meldet. Die Detailansicht hält ihre Scrollleiste innerhalb ihrer Ränder."
+      }
+    },
+    {
+      "title": {
+        "en": "Void Code sends no usage data",
+        "de": "Void Code sendet keine Nutzungsdaten"
+      },
+      "text": {
+        "en": "Void Code no longer contains the code that sent product usage data, so the switch in About Void Code is gone too. The privacy notes say the same.",
+        "de": "Void Code enthält den Code zum Senden von Nutzungsdaten nicht mehr, deshalb ist auch der Schalter unter Über Void Code weg. Die Datenschutzhinweise sagen dasselbe."
+      }
+    },
+    {
+      "title": {
+        "en": "Void Code everywhere",
+        "de": "Überall Void Code"
+      },
+      "text": {
+        "en": "Settings, messages, the command line and agent notes now name Void Code. The command `void` works next to `t3`, and new branches start with void/. Agents no longer send feedback to the T3 Code team. T3 Connect and T3 Chat keep their names: they are T3's services, and signing in and sharing work as before.",
+        "de": "Einstellungen, Meldungen, Kommandozeile und Hinweise an Agenten nennen jetzt Void Code. Der Befehl `void` funktioniert neben `t3`, und neue Branches beginnen mit void/. Agenten senden kein Feedback mehr an das T3-Code-Team. T3 Connect und T3 Chat behalten ihren Namen: Das sind Dienste von T3, Anmelden und Freigeben funktionieren wie bisher."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.7",

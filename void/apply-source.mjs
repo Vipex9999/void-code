@@ -245,8 +245,11 @@ edit('apps/web/src/components/settings/SettingsScopeSentence.tsx',
 edit('apps/web/src/components/settings/ThemePreviewCircles.tsx',
   ['                <ThemePreviewCircle colors={preview.colors} mode={mode} />\n',
     '                <ThemePreviewCircle colors={preview.colors} mode={mode} />\n                {previews === STANDARD_THEME_CARDS[0]?.previews ? (\n                  <span\n                    aria-hidden\n                    data-void-theme-ring\n                    className="pointer-events-none absolute inset-2 rounded-full"\n                    style={{ boxShadow: "inset 0 0 0 3px #e0a74e" }}\n                  />\n                ) : null}\n'])
-// Product usage data: Void Code sends none unless the user turns it on (Z5), so T3 Code's sentences that say it
-// collects some now say that (void/web/.../void/VoidUsageData.tsx). A managed policy keeps its own sentence.
+// Product usage data: Void Code sends none (Z5), so T3 Code's sentences that say it collects some now say that
+// (void/web/.../void/VoidUsageData.tsx). A managed policy keeps its own sentence. The privacy policy is Void Code's.
+edit('apps/web/src/legalLinks.ts',
+  ['export const PRIVACY_POLICY_URL = "https://t3.codes/privacy-policy";',
+    'export const PRIVACY_POLICY_URL =\n  "https://github.com/Vipex9999/void-code/blob/void/docs/CODE_SIGNING.md#privacy-policy";'])
 edit('apps/web/src/components/settings/SettingsPanels.tsx',
   ['import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";\n',
     'import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";\nimport { VoidPrivacySentence } from "../void/VoidUsageData";\n'],
@@ -316,12 +319,46 @@ edit('apps/web/src/components/Sidebar.tsx',
   ['  const environmentLabelById = new Map(\n    environments.map((environment) => [environment.environmentId, environment.label] as const),\n  );\n',
     '  const environmentLabelById = voidEnvironmentLabels(environments);\n'])
 
-// Z5: T3 Code's pseudonymous usage data is off in Void Code. Only the switch under About Void Code turns it on
-// (void/desktop/telemetry.cjs sets T3CODE_TELEMETRY_ENABLED=true for the server); a managed policy and DO_NOT_TRACK
-// keep winning. Tested in void/web/apps/server/src/telemetry/VoidTelemetryDefault.test.ts.
+// Z5: Void Code sends no product usage data. T3 Code's sending stays off in its server, and neither a setting nor
+// T3CODE_TELEMETRY_ENABLED turns it on. Tested in void/web/apps/server/src/telemetry/VoidTelemetryDefault.test.ts.
 edit('apps/server/src/telemetry/AnalyticsService.ts',
-  ['  const enabledByDefault = !isCiEnvironment(hostEnvironment);\n',
-    '  const enabledByDefault = (false as boolean) && !isCiEnvironment(hostEnvironment);\n'])
+  ['  const enabledByDefault = !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n',
+    '  const enabledByDefault = (false as boolean) && !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup =\n    (false as boolean) && Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n'])
+
+// Void Code is its own app: its command is `void` (t3 keeps working), new worktree branches start with void/ (t3/ ones
+// are still recognised), a paired desktop shows as Void Code, and agents never send feedback to T3 Code's team.
+edit('apps/web/src/components/settings/CliCommandSettingsRow.tsx',
+  ['import { SettingsRow } from "./settingsLayout";\n', 'import { SettingsRow } from "./settingsLayout";\nimport { VOID_CLI_SENTENCE } from "../void/VoidOwnTexts";\n'],
+  ['      ? resolve(msg("Run T3 Code\'s CLI as `t3` from any terminal."))\n', '      ? resolve(VOID_CLI_SENTENCE)\n'])
+edit('apps/desktop/src/app/DesktopCliShim.ts',
+  ['    return Option.some(shimPath);\n',
+    '    // Void Code: the same launcher also answers to `void`.\n    const voidShim = path.join(path.dirname(shimPath), windows ? "void.cmd" : "void");\n    const voidExisting = yield* fs.readFileString(voidShim).pipe(Effect.option);\n    if (\n      Option.isNone(voidExisting) ||\n      (voidExisting.value.includes(MARKER) && voidExisting.value !== content)\n    ) {\n      yield* fs.writeFileString(voidShim, content, { mode: 0o755 });\n      yield* logInfo("installed void launcher", { shimPath: voidShim });\n    }\n    return Option.some(shimPath);\n'])
+edit('apps/web/src/components/settings/BranchNamingSettings.tsx',
+  ['import { useSearchableSetting } from "./settingsSearch";\n', 'import { useSearchableSetting } from "./settingsSearch";\nimport { VoidBranchPrefixHint } from "../void/VoidOwnTexts";\n'],
+  ['          description={gt`For example, t3 or t3/ produces t3/add-search. Leave empty for no prefix.`}\n', '          description={<VoidBranchPrefixHint />}\n'])
+edit('packages/contracts/src/settings.ts',
+  ['  branchNamePrefix: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("t3"))),\n',
+    '  branchNamePrefix: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("void"))),\n'],
+  ['          placeholder: "~/.codex-t3/personal",\n', '          placeholder: "~/.codex-void/personal",\n'])
+edit('packages/shared/src/git.ts',
+  ['export const WORKTREE_BRANCH_PREFIX = "t3";\n', 'export const WORKTREE_BRANCH_PREFIX = "void";\n'],
+  ['  `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code(',
+    '  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|t3)[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code('])
+edit('packages/shared/src/paletteSearch.ts',
+  ['  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|t3code)/(?=\\\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,\n',
+    '  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|t3|t3code)/(?=\\\\S)|(?:${WORKTREE_BRANCH_PREFIX}|t3)-(?=[0-9a-f]{8}$))`,\n'],
+  ['  `(^| )${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{1,8}(?: |$))`,\n', '  `(^| )(?:${WORKTREE_BRANCH_PREFIX}|t3)-(?=[0-9a-f]{1,8}(?: |$))`,\n'])
+edit('apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts',
+  ['              label: "T3 Code Desktop",\n', '              label: "Void Code Desktop",\n'])
+edit('apps/server/src/environment/ServerEnvironment.ts',
+  ['      agentFeedback: true,\n', '      agentFeedback: false,\n'])
+edit('apps/server/src/orchestration-v2/ProviderSessionManager.ts',
+  ['            Effect.map((settings) => settings.agentFeedback.mode),\n', '            Effect.map(() => "off" as const),\n'])
+edit('apps/server/src/mcp/McpHttpServer.ts',
+  ['      agentFeedback: settings.agentFeedback.mode,\n', '      agentFeedback: "off" as const,\n'])
+edit('apps/server/src/cli/feedback.ts',
+  ['    if (agentFeedback.mode === "off") return yield* new FeedbackOffError({});\n',
+    '    if ((true as boolean) || agentFeedback.mode === "off") return yield* new FeedbackOffError({});\n'])
 
 // "New in Void Code": once after an update, next to T3 Code's own dialog hosts. Beside it, VoidLimitsRefresh:
 // the Token Optimizer bar's ask for fresh usage limits goes to T3 Code's own limit refresh.

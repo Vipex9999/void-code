@@ -419,6 +419,28 @@ export function warningOf(view: BarView | null, now: number): Warning | null {
   return null;
 }
 
+/**
+ * What a hidden bubble stays hidden for: the same warning in the same thread. A new kind, a lower grade, a window that
+ * runs full or another thread speaks up again; the countdown of the cache does not.
+ */
+export function warningKey(threadId: string | null, warning: Warning): string {
+  const what = (() => {
+    switch (warning.kind) {
+      case "limit":
+        return `limit:${warning.window.id}:${warning.window.pct >= 100 ? "full" : "near"}`;
+      case "balance":
+        return `balance:${warning.tone}`;
+      case "quality":
+        return `quality:${warning.grade}`;
+      case "update":
+        return `update:${warning.note}`;
+      default:
+        return warning.kind;
+    }
+  })();
+  return `${threadId ?? "new"}|${what}`;
+}
+
 const SLOT_RANK = ["context", "week", "cache", "quality", "five"] as const;
 const DISPLAY_RANK = ["quality", "context", "cache", "five", "week"] as const;
 

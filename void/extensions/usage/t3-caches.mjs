@@ -104,9 +104,9 @@ export function missingLimitsNote(entry) {
   if (!entry) return null
   const usage = entry.usage
   if (usage?.unavailable?.message) return usage.unavailable.message
-  if (usage?.needsUsageAccess) return `T3 Code needs your permission to read ${entry.label}'s limits (Settings → Providers).`
+  if (usage?.needsUsageAccess) return `Void Code needs your permission to read ${entry.label}'s limits (Settings → Providers).`
   if (usage?.unavailable?.reason === 'unsupported') return `${entry.label} does not report usage limits.`
-  if (usage?.unavailable?.reason === 'probeFailed') return `T3 Code could not read ${entry.label}'s limits.`
+  if (usage?.unavailable?.reason === 'probeFailed') return `Void Code could not read ${entry.label}'s limits.`
   if (usage) return null
   // No reading at all. Antigravity reports limits only from 1.5.22 on (`agy usage`, antigravityUsageLimits.ts).
   // Only Antigravity: for other providers an older version says nothing about whether they would report limits.

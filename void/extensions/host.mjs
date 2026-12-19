@@ -36,7 +36,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as runtime from './runtime.mjs'
 import { servicePort } from './ports.mjs'
 import { createWhatsNew } from './whats-new.mjs'
-import { createVoidSettings, SETTINGS_FILE_NAME } from './void-settings.mjs'
+import { createVoidSettings } from './void-settings.mjs'
 
 export const PORT = servicePort('extensions')
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
@@ -417,10 +417,7 @@ export async function startExtensionHost(rootUrl) {
     seenFile: path.join(runtime.paths.void, 'whats-new-seen.json'),
     isNewExtension: id => host?.isNewToUser(id) ?? false,
   })
-  const voidSettings = createVoidSettings({
-    file: path.join(runtime.paths.void, SETTINGS_FILE_NAME),
-    whatsNewFile: path.join(root, 'whats-new.json'),
-  })
+  const voidSettings = createVoidSettings({ whatsNewFile: path.join(root, 'whats-new.json') })
   host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew, voidSettings })
   listen(host)
   await host.load()

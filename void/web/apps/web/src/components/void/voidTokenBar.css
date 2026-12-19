@@ -7,7 +7,9 @@
   z-index: 20;
   height: 52px;
   pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--background) 16px);
+  /* Only the band at the edge hides the chat; above it the bubble floats on its own. */
+  background: linear-gradient(to bottom, transparent, var(--background) 16px) bottom / 100% 52px
+    no-repeat;
   font-size: 12px;
   line-height: 1.3;
   color: var(--foreground);
@@ -161,6 +163,35 @@
   background: var(--popover);
   color: var(--popover-foreground, var(--foreground));
   box-shadow: var(--void-token-bubble-shadow);
+  cursor: pointer;
+  transform-origin: 45px calc(100% + 6px);
+  animation: vtb-bubble-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+}
+/* A tap hides it; the time matches BUBBLE_OUT_MS in VoidTokenBar.tsx. */
+[data-void-token-bar] [data-vtb="bubble"][data-leaving] {
+  pointer-events: none;
+  animation: vtb-bubble-out 0.18s ease-in both;
+}
+@keyframes vtb-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.9);
+  }
+}
+@keyframes vtb-bubble-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.86);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-void-token-bar] [data-vtb="bubble"],
+  [data-void-token-bar] [data-vtb="bubble"][data-leaving] {
+    animation: none;
+  }
+  [data-void-token-bar] [data-vtb="bubble"][data-leaving] {
+    opacity: 0;
+  }
 }
 [data-void-token-bar] [data-vtb="bubble"]::after {
   content: "";
@@ -221,8 +252,12 @@
   left: 22px;
   bottom: 56px;
   width: min(560px, calc(100% - 44px));
+  /* The panel clips; the inside scrolls, inset so the scrollbar stays clear of the round corners. */
+  display: flex;
+  flex-direction: column;
   max-height: min(470px, calc(100vh - 220px));
-  overflow: auto;
+  padding: 8px 4px 8px 0;
+  overflow: hidden;
   z-index: 6;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -233,7 +268,9 @@
 }
 [data-vtb="details"] [data-vtb="in"] {
   container: vtbd / inline-size;
-  padding: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 10px 6px 14px;
   font-size: 13px;
 }
 [data-vtb="details"] [data-vtb="head"] {

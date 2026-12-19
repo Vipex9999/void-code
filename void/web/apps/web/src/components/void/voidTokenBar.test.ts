@@ -14,6 +14,7 @@ import {
   resolveView,
   staleLimitsInstance,
   stepCount,
+  warningKey,
   warningOf,
 } from "./voidTokenBar";
 
@@ -222,6 +223,28 @@ describe("values and warnings", () => {
       grade: "C",
       action: "clean",
     });
+  });
+
+  it("keeps a hidden bubble hidden for the same warning only", () => {
+    const c = warningOf(view({ quality: { score: 62, grade: "C" } }), NOW)!;
+    const d = warningOf(view({ quality: { score: 55, grade: "D" } }), NOW)!;
+    expect(warningKey("t1", c)).toBe(warningKey("t1", { ...c }));
+    expect(warningKey("t1", c)).not.toBe(warningKey("t1", d));
+    expect(warningKey("t1", c)).not.toBe(warningKey("t2", c));
+    expect(warningKey(null, c)).toBe("new|quality:C");
+    const soon = { expiresAt: NOW + 3 * 60_000, lifetimeS: 3600 };
+    const early = warningOf(view({ cache: soon, working: false }), NOW)!;
+    const later = warningOf(view({ cache: soon, working: false }), NOW + 60_000)!;
+    expect(warningKey("t1", early)).toBe(warningKey("t1", later));
+    const near = view({
+      limits: { ...claudeLimits, windows: [{ ...claudeLimits.windows[0]!, pct: 91 }] },
+    });
+    const full = view({
+      limits: { ...claudeLimits, windows: [{ ...claudeLimits.windows[0]!, pct: 100 }] },
+    });
+    expect(warningKey("t1", warningOf(near, NOW)!)).not.toBe(
+      warningKey("t1", warningOf(full, NOW)!),
+    );
   });
 
   it("warns about the cache only while the agent rests", () => {

@@ -30,6 +30,7 @@ import {
   pillChips,
   resolveView,
   staleLimitsInstance,
+  warningKey,
   warningOf,
   windowsOf,
 } from "./voidTokenBar";
@@ -47,6 +48,10 @@ const TONE: Readonly<Record<Tone, string>> = {
 const TRACK = "var(--void-tone-track)";
 const BADGE_TEXT = "var(--void-tone-badge-text)";
 const EDITOR = '[data-composer-rich-text="true"]';
+// A tap on the bubble hides it for as long as that warning lasts (voidTokenBar.ts, warningKey); while the window is
+// open, so another thread or a remount does not bring it back. Its going away takes as long as in voidTokenBar.css.
+const hiddenWarnings = new Set<string>();
+const BUBBLE_OUT_MS = 180;
 type GT = ReturnType<typeof useGT>;
 
 function Ring({ pct, tone, size = 17 }: { pct: number | null; tone: Tone; size?: number }) {
@@ -396,6 +401,8 @@ export function VoidTokenBar({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const [, setHiddenCount] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -517,7 +524,18 @@ export function VoidTokenBar({
   const pose = figurePose(rawPose);
   const mood = moodOf(view.mood);
   const worded = warning ? wordWarning(gt, warning, f) : null;
-  const bubble = worded !== null && !open;
+  const warnKey = warning ? warningKey(threadId, warning) : null;
+  const bubble = worded !== null && !open && !(warnKey !== null && hiddenWarnings.has(warnKey));
+  const hideBubble = (target: EventTarget) => {
+    if (warnKey === null || leaving === warnKey) return;
+    if (target instanceof Element && target.closest('[data-vtb="action"]')) return;
+    setLeaving(warnKey);
+    window.setTimeout(() => {
+      hiddenWarnings.add(warnKey);
+      setLeaving(null);
+      setHiddenCount((count) => count + 1);
+    }, BUBBLE_OUT_MS);
+  };
   const action = worded?.action ?? null;
   const toggle = () => setOpen((value) => !value);
 
@@ -648,7 +666,14 @@ export function VoidTokenBar({
         </div>
       ) : null}
       {bubble && worded && warning ? (
-        <div data-vtb="bubble" data-tone={warning.tone} data-void-token-warning={warning.kind}>
+        <div
+          key={warnKey}
+          data-vtb="bubble"
+          data-tone={warning.tone}
+          data-void-token-warning={warning.kind}
+          data-leaving={leaving === warnKey ? "true" : undefined}
+          onClick={(event) => hideBubble(event.target)}
+        >
           <div data-vtb="warn">
             <span data-vtb="say" role="status">
               <span data-vtb="mark" aria-hidden>

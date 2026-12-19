@@ -48,8 +48,9 @@ const SERVER_TEXT_PATTERNS: ReadonlyArray<
   readonly [RegExp, (match: RegExpExecArray) => ServerTextMsg]
 > = [
   [
-    // The space is written as \x20: void/rename-texts.mjs renames every plain "T3 Code" in the window's files.
-    /^(.+) is disabled in T3\x20Code settings\.$/,
+    // The space is written as \x20: void/rename-texts.mjs renames every plain "T3 Code" in the window's files. The
+    // server says Void Code too since it is renamed as well; a server of T3 Code's own still says T3 Code.
+    /^(.+) is disabled in (?:T3|Void)\x20Code settings\.$/,
     (match) => msg`${{ provider: match[1] }} is disabled in Void Code settings.`,
   ],
   [
