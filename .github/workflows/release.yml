@@ -139,6 +139,15 @@ jobs:
           git -C t3 checkout -q "$LATEST"
       - name: Anchor probe
         run: node overlay/void/apply-source.mjs t3 --probe > probe.json
+      # Z3: how many texts the new version adds without German. Only a number in the evaluation; never stops it.
+      - name: New texts without German
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cat="apps/web/src/i18n/translations"
+          mkdir -p "base/$cat"
+          for f in en de; do git -C t3 show "$BASE:$cat/$f.json" > "base/$cat/$f.json"; done
+          node overlay/void/untranslated.mjs t3 --base base --out untranslated.json
       - name: Write the evaluation
         env:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -146,8 +155,10 @@ jobs:
         run: |
           set -euo pipefail
           date="$(gh api "repos/$UPSTREAM/releases/tags/$LATEST" --jq .published_at)"
+          texts=()
+          if [[ -s untranslated.json ]]; then texts=(--untranslated "$(node -p 'require("./untranslated.json").length')"); fi
           node overlay/tools/t3-evaluate.mjs report --repo t3 --base "$BASE" --target "$LATEST" --probe probe.json \
-            --date "$date" --run "$RUN" --out body.md --title-out title.txt --summary "$GITHUB_STEP_SUMMARY"
+            --date "$date" --run "$RUN" --out body.md --title-out title.txt --summary "$GITHUB_STEP_SUMMARY" "${texts[@]}"
       - name: Open the issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -274,6 +285,9 @@ jobs:
           node ../overlay/void/apply-source.mjs .
           node ../overlay/void/rename-texts.mjs .
           node ../overlay/void/add-texts.mjs .
+          # T3 Code's texts without German (Z3): a report here, a list for the smoke test.
+          mkdir -p "$RUNNER_TEMP/texts"
+          node ../overlay/void/untranslated.mjs . --out "$RUNNER_TEMP/texts/untranslated.json" --summary "$GITHUB_STEP_SUMMARY"
           node scripts/update-release-package-versions.ts "$VERSION"
       - name: T3 Code's own tests for the parts Void Code touches
         working-directory: src
@@ -282,8 +296,8 @@ jobs:
           grep -rlZ 'T3 Code' packages/client-runtime/src/connection --include='*.test.ts' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
-          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts src/components/settings/void/telegram.logic.test.ts src/components/chat/voidComputerCard.test.ts src/components/void/voidWhatsNew.test.ts src/components/void/voidPorts.test.ts src/components/void/voidLimitsRefresh.test.ts src/components/void/voidAnswerNotice.test.ts src/components/void/voidTaskDock.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/telegram-botapi.test.mjs ../overlay/void/tests/telegram-store.test.mjs ../overlay/void/tests/telegram-render.test.mjs ../overlay/void/tests/telegram-router.test.mjs ../overlay/void/tests/telegram-pairing.test.mjs ../overlay/void/tests/telegram-t3client.test.mjs ../overlay/void/tests/telegram-poller.test.mjs ../overlay/void/tests/telegram-notifier.test.mjs ../overlay/void/tests/telegram-responder.test.mjs ../overlay/void/tests/telegram-service.test.mjs ../overlay/void/tests/telegram-watcher-runs.test.mjs ../overlay/void/tests/telegram-outbox-retry.test.mjs ../overlay/void/tests/telegram-flow.test.mjs ../overlay/void/tests/telegram-images.test.mjs ../overlay/void/tests/telegram-live.test.mjs ../overlay/void/tests/telegram-topics.test.mjs ../overlay/void/tests/telegram-voice.test.mjs ../overlay/void/tests/token-optimizer-handover.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs
+          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts src/components/settings/void/telegram.logic.test.ts src/components/chat/voidComputerCard.test.ts src/components/void/voidWhatsNew.test.ts src/components/void/voidPorts.test.ts src/components/void/voidLimitsRefresh.test.ts src/components/void/voidAnswerNotice.test.ts src/components/void/voidTaskDock.test.ts src/components/void/ui/voidUi.test.ts)
+          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/telegram-botapi.test.mjs ../overlay/void/tests/telegram-store.test.mjs ../overlay/void/tests/telegram-render.test.mjs ../overlay/void/tests/telegram-router.test.mjs ../overlay/void/tests/telegram-pairing.test.mjs ../overlay/void/tests/telegram-t3client.test.mjs ../overlay/void/tests/telegram-poller.test.mjs ../overlay/void/tests/telegram-notifier.test.mjs ../overlay/void/tests/telegram-responder.test.mjs ../overlay/void/tests/telegram-service.test.mjs ../overlay/void/tests/telegram-watcher-runs.test.mjs ../overlay/void/tests/telegram-outbox-retry.test.mjs ../overlay/void/tests/telegram-flow.test.mjs ../overlay/void/tests/telegram-images.test.mjs ../overlay/void/tests/telegram-live.test.mjs ../overlay/void/tests/telegram-topics.test.mjs ../overlay/void/tests/telegram-voice.test.mjs ../overlay/void/tests/token-optimizer-handover.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs
           # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules. Since T3 Code
           # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows.
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
@@ -424,12 +438,22 @@ jobs:
           path: src/scripts/fixtures/desktop-launch/statev2.sqlite
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: texts
+          path: ${{ runner.temp }}/texts/untranslated.json
+          if-no-files-found: error
+          retention-days: 7
 
   smoke:
     name: Start the app (${{ matrix.lang }})
     needs: [check, build]
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 30
+    # actions: read finds and fetches the pictures of the comparison base.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -442,10 +466,14 @@ jobs:
         with: { name: installer, path: installer }
       - uses: actions/download-artifact@v8
         with: { name: fixture, path: fixture }
+      - uses: actions/download-artifact@v8
+        with: { name: texts, path: texts }
       - uses: actions/setup-node@v6
         with: { node-version: 24 }
       - name: Unpack and start
         shell: bash
+        env:
+          VOID_UNTRANSLATED: texts/untranslated.json
         run: |
           7z x -y -oapp installer/*.exe > /dev/null
           7z x -y -oapp/win 'app/$PLUGINSDIR/app-64.7z' > /dev/null
@@ -456,6 +484,37 @@ jobs:
           name: smoke-${{ matrix.lang }}
           path: smoke-out
           retention-days: 7
+      # Z2: the pictures stay 90 days, as the comparison base of later builds.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens-${{ matrix.lang }}
+          path: smoke-out/screens
+          retention-days: 90
+          if-no-files-found: ignore
+      # Information only: a picture that changed never fails the build.
+      - name: Compare the pictures with the last release
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VOID_LANG: ${{ matrix.lang }}
+        run: |
+          read -r base kind <<<"$(node tools/compare-screens.mjs baseline --lang "$VOID_LANG" --exclude "$GITHUB_RUN_ID")" || true
+          note=""
+          if [[ -n "${base:-}" ]]; then
+            gh run download "$base" -R "$GITHUB_REPOSITORY" -n "screens-$VOID_LANG" -D baseline || true
+            note="Vergleichsbasis: Lauf $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$base ($([[ "$kind" == published ]] && echo "veröffentlicht" || echo "letzter erfolgreicher Lauf mit Bildern"))"
+          fi
+          node tools/compare-screens.mjs compare baseline smoke-out/screens screens-diff --summary "$GITHUB_STEP_SUMMARY" --title "Bildvergleich ($VOID_LANG)" --base "$note"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens-diff-${{ matrix.lang }}
+          path: screens-diff
+          retention-days: 90
+          if-no-files-found: ignore
 
   update:
     name: Update from ${{ matrix.from }}

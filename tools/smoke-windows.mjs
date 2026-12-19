@@ -1,7 +1,9 @@
 // Starts a packaged Void Code on Windows against throwaway folders and checks what a user would see:
 // the seeded thread opens, the wordmark and names are ours, Settings → Extensions lists Token Optimizer and its
-// switch works, and the Token Optimizer bar gets data.
-//   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir>
+// switch works, and the Token Optimizer bar gets data. At the end it photographs the main views in three widths into
+// <out dir>/screens (Z2, compared by tools/compare-screens.mjs) and reads their text for English left in German and
+// German in English (Z3, tools/lib/screens.mjs). VOID_UNTRANSLATED names the build's list of texts without German.
+//   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir> [de|en]
 // Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and T3 home are temporary,
 // T3CODE_* is dropped, and off GitHub the copy's services get their own ports, so it can run next to the user's own
 // Void Code without ever reaching it. Afterwards the tripwire checks that nothing of the real app changed.
@@ -10,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
+import { HEIGHT, VIEWS, WIDTHS, germanTexts, languageFindings, serverTexts, shotName, textMatcher } from './lib/screens.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const LANG = process.argv[5] ?? 'de'
@@ -91,6 +94,7 @@ try {
   await js(`${thread}.querySelector('a,button,[role=button]')?.click() ?? ${thread}.click()`)
   const opened = await until('opening the thread', () => js(`document.body.innerText.includes('The release opens and shows this thread.')`), 20_000).catch(() => false)
   check('the thread opens', opened)
+  const threadHash = await js('location.hash')
   await new Promise(r => setTimeout(r, 6000))
   check('wordmark is VOID', await js(`!!document.querySelector('svg[aria-label="Void"]')`))
   // The search field's placeholder; it is not part of innerText.
@@ -147,6 +151,8 @@ try {
     await shot('extension-ready.png')
     check('"set up everything" gets every step in place', ready)
     // T3 Code already translates "Turn on" ("Aktivieren"); ours only adds what it lacks.
+    // "Everything is in place" shows up while the last check still runs and every button is still disabled.
+    await until('the buttons to come back', () => js(`${button('Turn on', 'Aktivieren', 'Einschalten')}?.disabled === false`), 60_000).catch(() => false)
     await js(`${button('Turn on', 'Aktivieren', 'Einschalten')}?.click()`)
     check('"turn on" switches the extension on', await until('switching on', () => extensionOn(), 15_000).catch(() => false))
   } else {
@@ -184,6 +190,58 @@ try {
     }
   }
   await shot('window.png')
+
+  // Z2 and Z3: the main views in three widths, and the text of each view (at the widest) read for leftovers.
+  fs.mkdirSync(path.join(outDir, 'screens'), { recursive: true })
+  const listFile = process.env.VOID_UNTRANSLATED
+  const untranslatedList = listFile && fs.existsSync(listFile) ? JSON.parse(fs.readFileSync(listFile, 'utf8')) : []
+  const language = { untranslatedMatch: textMatcher(untranslatedList), serverMatch: textMatcher(serverTexts()), german: germanTexts() }
+  const failures = [], report = [], skipped = []
+  let pictures = 0
+  const sidebarOpen = () => js(`(() => { const r = document.querySelector('[data-sidebar="sidebar"]')?.getBoundingClientRect(); return !!r && r.width > 40 && r.right > 40 })()`)
+  for (const view of VIEWS) {
+    const hash = view.thread ? threadHash : view.hash
+    if (!hash) { skipped.push(view.id); continue }
+    if (view.nav) {
+      await js(`location.hash = '#/settings/general'`)
+      await new Promise(r => setTimeout(r, 1500))
+      if (!(await js(`!!document.querySelector('a[href$=${JSON.stringify(view.nav)}]')`))) { skipped.push(view.id); continue }
+    }
+    for (const width of WIDTHS) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+      await js(`location.hash = ${JSON.stringify(hash)}`)
+      await new Promise(r => setTimeout(r, 1800))
+      let opened = false
+      if (view.sidebar && !(await sidebarOpen())) {
+        await js(`document.querySelector('[data-sidebar="trigger"]')?.click()`)
+        await new Promise(r => setTimeout(r, 900))
+        opened = true
+      }
+      await shot(path.join('screens', shotName(view.id, width)))
+      pictures++
+      if (width === WIDTHS[0]) {
+        const found = languageFindings({ lang: LANG, view, visible: await js('document.body.innerText'), ...language })
+        failures.push(...found.failures)
+        report.push(...found.report)
+      }
+      if (opened) {
+        await js(`document.querySelector('[data-sidebar="trigger"]')?.click()`)
+        await new Promise(r => setTimeout(r, 600))
+      }
+    }
+  }
+  await cdp('Emulation.clearDeviceMetricsOverride')
+  check('pictures of the main views in three widths', pictures > 0, `${pictures} pictures${skipped.length ? `, skipped (not there yet): ${skipped.join(', ')}` : ''}`)
+  check(LANG === 'de' ? 'no English left on Void Code pages or in server texts' : 'no German on Void Code pages', failures.length === 0, failures.slice(0, 6).join(' | '))
+  const languageReport = [
+    `### Sprachprüfung im Rauchtest (${LANG})`, '',
+    `${untranslatedList.length} Texte ohne Deutsch im Katalog, ${language.german.length} deutsche Texte von Void Code bekannt.`,
+    ...(skipped.length ? [`Übersprungen (gibt es noch nicht): ${skipped.join(', ')}`] : []),
+    '', failures.length ? '**Fehler:**' : 'Keine Fehler.', ...failures.map(f => `- ${f}`),
+    ...(report.length ? ['', 'Englisch auf Ansichten von T3 Code (nur Bericht):', ...report.map(r => `- ${r}`)] : []), '',
+  ].join('\n')
+  fs.writeFileSync(path.join(outDir, 'language.md'), languageReport)
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, languageReport + '\n')
 } catch (error) {
   check('run', false, String(error?.message ?? error))
   await globalThis.shot?.('failure.png').catch(() => {})

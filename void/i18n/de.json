@@ -316,5 +316,7 @@
   "Something went wrong. Try again; if it keeps failing, copy the diagnostics under Advanced.": "Etwas ist schiefgegangen. Versuche es erneut; klappt es weiter nicht, kopiere die Diagnose unter Erweitert.",
   "Couldn't open the link": "Der Link ließ sich nicht öffnen",
   "Keep the current token": "Aktuellen Token behalten",
-  "Hide the finished task list": "Fertige Aufgabenliste ausblenden"
+  "Hide the finished task list": "Fertige Aufgabenliste ausblenden",
+  "Show technical details": "Technik anzeigen",
+  "Hide technical details": "Technik ausblenden"
 }

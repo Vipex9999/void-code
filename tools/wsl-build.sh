@@ -15,6 +15,7 @@ t() { local s=$SECONDS; echo "== $1"; shift; "$@"; echo "   took $((SECONDS - s)
 t "apply source" node "$HERE/void/apply-source.mjs" .
 t "rename texts" node "$HERE/void/rename-texts.mjs" .
 t "german texts" node "$HERE/void/add-texts.mjs" .
+t "untranslated" node "$HERE/void/untranslated.mjs" . --out "$HERE/build/untranslated.json"
 t "version" node scripts/update-release-package-versions.ts "$VERSION"
 t "build" vp run build:desktop
 t "web icons" node scripts/apply-web-brand-assets.ts production apps/server/dist/client
