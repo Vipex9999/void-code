@@ -91,6 +91,12 @@ for (const dir of serverDirs.filter(d => fs.existsSync(path.join(ROOT, d)))) {
     if (next !== text) { fs.writeFileSync(f, next); serverTouched++ }
   }
 }
+// T3 Code's own test of the agent note expects the note as the server now writes it.
+{
+  const p = path.join(ROOT, 'packages/contracts/src/orchestrationV2.test.ts')
+  const text = fs.readFileSync(p, 'utf8')
+  fs.writeFileSync(p, text.split('\n').map(l => l.includes('[T3 Code: ') ? l.replace(T3_THREAD, `$1${name} thread`).replace(T3_PLAIN, name) : l).join('\n'))
+}
 for (const f of ['apps/web/index.html', 'apps/web/public/manifest.webmanifest']) {
   const p = path.join(ROOT, f)
   fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replaceAll('T3 Code (Beta)', name).replaceAll('T3 Code', name))

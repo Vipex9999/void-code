@@ -19,9 +19,17 @@ export const VOID_SEARCH = [
   { id: 'void-about', page: 'void-about', title: 'About Void Code', terms: ["version licenses source code what's new"] },
 ]
 
+// Settings → Worktrees → Project folders (void/folders-source.mjs writes these into the settings search).
+export const VOID_FOLDER_SEARCH = [
+  { id: 'void-projects-folder', title: 'Folder for new projects', terms: ['project folders location directory path new projects'] },
+  { id: 'void-scratch-folder', title: 'Folder for threads without a project', terms: ['no project scratch folder location directory path'] },
+  { id: 'void-move-folders', title: 'Move existing folders', terms: ['move relocate project folders data folder'] },
+]
+
 /** Every text these hand to msg(), for add-texts.mjs. */
 export const voidSettingsTexts = () => [
   VOID_GROUP,
   ...VOID_PAGES.map(page => page.label),
   ...VOID_SEARCH.flatMap(item => [item.title, ...item.terms]),
+  ...VOID_FOLDER_SEARCH.flatMap(item => [item.title, ...item.terms]),
 ]

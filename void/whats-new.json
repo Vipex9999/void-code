@@ -1,6 +1,16 @@
 {
   "next": [
     {
+      "title": {
+        "en": "Project folders of your own choice",
+        "de": "Projektordner nach Wahl"
+      },
+      "text": {
+        "en": "Settings → Worktrees → Project folders sets where new projects and threads without a project get their folders, instead of the Void Code data folder. A thread without a project that becomes a project moves into the projects folder, and new folders keep the name as written. Move brings projects and thread folders still in the data folder to the new places in one go.",
+        "de": "Unter Einstellungen → Worktrees → Projektordner legst du fest, wo neue Projekte und Threads ohne Projekt ihre Ordner bekommen, statt im Void-Code-Datenordner. Ein Thread ohne Projekt, der zum Projekt wird, zieht in den Projektordner, und neue Ordner behalten den Namen so, wie du ihn schreibst. Umziehen bringt Projekte und Thread-Ordner, die noch im Datenordner liegen, auf einmal an die neuen Orte."
+      }
+    },
+    {
       "extension": "token-optimizer",
       "title": {
         "en": "Token Optimizer: tap the bubble away",
