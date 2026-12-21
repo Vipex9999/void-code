@@ -60,9 +60,13 @@ const desktopFeatures = features.filter(f => f.desktop)
   const bootAnchor = /require\(["']\.\/main\.cjs["']\);?/
   if (bootText.includes(MARK)) throw new Error('boot.cjs already carries the feature host; build from a clean dist')
   if (!bootAnchor.test(bootText)) throw new Error('boot.cjs changed shape: no require("./main.cjs") to anchor on')
-  fs.copyFileSync(path.join(HERE, 'desktop', 'ports.cjs'), path.join(electronDir, 'void-ports.cjs'))
+  // home: the data folder, decided first. move: takes an earlier Void Code's data along, instead of the app, then relaunches.
+  // links: which Windows links are ours.
+  for (const name of ['home', 'move', 'move-steps', 'links', 'ports']) {
+    fs.copyFileSync(path.join(HERE, 'desktop', `${name}.cjs`), path.join(electronDir, `void-${name}.cjs`))
+  }
   fs.copyFileSync(path.join(HERE, 'desktop', 'ports-preload.cjs'), path.join(electronDir, 'void-ports-preload.cjs'))
-  const ports = 'require("./void-ports.cjs");'
+  const before = 'const voidHome = require("./void-home.cjs");\nrequire("./void-ports.cjs");'
   const requires = desktopFeatures.map(f => {
     const name = `void-${f.id}.cjs`
     fs.copyFileSync(path.join(HERE, 'features', f.id, f.desktop), path.join(electronDir, name))
@@ -70,6 +74,6 @@ const desktopFeatures = features.filter(f => f.desktop)
   })
   // Name and gold of the brand, for the Computer Use overlay (void-brand.json, next to it).
   fs.copyFileSync(path.join(HERE, 'brand.json'), path.join(electronDir, 'void-brand.json'))
-  fs.writeFileSync(boot, bootText.replace(bootAnchor, m => `// ${MARK}\n${ports}\n${m}\n${requires.join('\n')}`))
+  fs.writeFileSync(boot, bootText.replace(bootAnchor, m => `// ${MARK}\n${before}\nif (voidHome.moving) require("./void-move.cjs");\nelse {\nrequire("./void-links.cjs");\n${m}\n${requires.join('\n')}\n}`))
 }
 console.log(`Void Code: features added: ${features.map(f => f.id).join(', ')}${desktopFeatures.length ? ` (desktop: ${desktopFeatures.map(f => f.id).join(', ')})` : ''}.`)
