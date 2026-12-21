@@ -144,7 +144,11 @@ export function start(exe, port, env = {}) {
   const child = spawn(exe, [`--remote-debugging-port=${port}`], { env: appEnv(env), cwd: home, stdio: 'ignore', detached: true })
   child.on('error', error => console.log(`could not start ${exe}: ${error.message}`))
   child.unref()
+  return child
 }
+
+/** The move of the data is over: everything that holds it is in the new place, only the tidying up may still run. */
+export const moveOver = () => ['committed', 'done'].includes(readJson(places.journal)?.state)
 
 /** Runs a setup and waits for its end. The arguments of the updater are `--updated /S --force-run`. */
 export function setup(exe, args = ['/S'], env = {}) {

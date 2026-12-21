@@ -5,7 +5,7 @@
 // Every folder is passed in (see `places` below), so void/tests/old-home.test.mjs runs the same code in a temp folder.
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 
 export const WORKTREE_THREAD = 'launch-check-other'
@@ -51,6 +51,15 @@ const write = (file, value) => {
 }
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Void Code test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+/**
+ * What git would throw away as a worktree that is gone, '' when nothing: a worktree whose link in the repository still
+ * names the old place. The server prunes like that on its own. git says it on stderr.
+ */
+export function wouldPrune(repo) {
+  const r = spawnSync('git', ['worktree', 'prune', '--dry-run', '--verbose'], { cwd: repo, encoding: 'utf8', windowsHide: true })
+  if (r.error) throw r.error
+  return `${r.stdout}${r.stderr}`.trim()
+}
 const slashes = file => file.split(path.sep).join('/')
 
 /** Puts everything into a home whose app has run once and is closed (its database has today's tables then). */
@@ -160,6 +169,33 @@ function seedThreads(p) {
 }
 const noteText = p => `Please look into ${p.worktree}`
 
+// ---- the move, killed ----
+
+/**
+ * The value of VOID_MOVE_TEST_KILL that ends the move in the middle of a step. With this seed some steps have no
+ * middle (they only look, copy, or find nothing to change), and after the last one the data is over, but nothing is
+ * tidied up yet: those end right after.
+ */
+export const killPoint = step => `${step}:${['wait', 'backup', 'files', 'commit'].includes(step) ? 'after' : 'mid'}`
+
+/**
+ * '' when a move was begun and cut off, otherwise what happened instead, by what it wrote down (move-journal.cjs):
+ * `pointerFile` is t3-move.json. With `at`, a killPoint(), it also has to be cut off exactly there. Without this a kill
+ * that never came would pass as a move that survived it.
+ */
+export function notCutOff(pointerFile, at = null) {
+  const read = file => (fs.existsSync(file) ? json(file) : null)
+  const pointer = read(pointerFile)
+  if (!pointer?.dir) return 'no move began'
+  if (pointer.state !== 'running') return `the move ended: ${pointer.state}`
+  const journal = read(path.join(pointer.dir, 'journal.json'))
+  const done = Object.keys(journal?.steps ?? {})
+  if (!at) return journal?.state === 'running' && done.length ? '' : `${journal?.state} after ${done.join(', ') || 'nothing'}`
+  const [step, moment] = at.split(':')
+  if (!fs.existsSync(path.join(pointer.dir, `test-KILL-${step}-${moment}`))) return `it never came to ${at}; done: ${done.join(', ')}`
+  return done.includes(step) === (moment === 'after') && (moment !== 'after' || done.at(-1) === step) ? '' : `killed at ${at}, but it went on; done: ${done.join(', ')}`
+}
+
 // ---- after the move ----
 
 /**
@@ -215,7 +251,7 @@ export function movedHomeChecks(before, now) {
   check('the git worktree works', () => {
     const status = git(now.worktree, 'status', '--porcelain', '--branch')
     const listed = git(now.repo, 'worktree', 'list', '--porcelain')
-    const prune = git(now.repo, 'worktree', 'prune', '--dry-run', '--verbose')
+    const prune = wouldPrune(now.repo)
     return [
       status.includes(BRANCH) && status.includes('unsaved.txt') ? '' : `status: ${status}`,
       slashes(listed).toLowerCase().includes(slashes(now.worktree).toLowerCase()) ? '' : `list: ${listed}`,
