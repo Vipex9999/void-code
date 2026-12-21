@@ -12,6 +12,7 @@ import { VOID_GROUP, VOID_PAGES, VOID_SEARCH as VOID_SEARCH_ITEMS } from './sett
 import { applyFolders } from './folders-source.mjs'
 import { applyIdentity, checkIdentity } from './identity-source.mjs'
 import { applyNames } from './names-source.mjs'
+import { applyInstaller } from './installer-source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PROBE = process.argv.includes('--probe')
@@ -388,6 +389,7 @@ applyFolders(edit)
 // Void Code's own identity next to T3 Code (void/identity-source.mjs), and the T3 names still in sight (void/names-source.mjs).
 applyIdentity(edit, editAll)
 applyNames(edit)
+applyInstaller(edit)
 
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.
 const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])

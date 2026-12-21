@@ -6,7 +6,7 @@
 // and reads their text for English left in German and German in English (Z3, tools/lib/screens.mjs).
 // VOID_UNTRANSLATED names the build's list of texts without German.
 //   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir> [de|en]
-// Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and T3 home are temporary,
+// Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and data folder are temporary,
 // T3CODE_* is dropped, and off GitHub the copy's services get their own ports, so it can run next to the user's own
 // Void Code without ever reaching it. Afterwards the tripwire checks that nothing of the real app changed.
 import fs from 'node:fs'
@@ -51,11 +51,13 @@ fs.writeFileSync(path.join(userdata, 'settings.json'), JSON.stringify({ provider
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: LANG, onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
 
 const reg = key => { try { return execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
-const KEYS = ['HKCU\\Software\\Classes\\t3code', 'HKCU\\Environment', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run']
+// The links first: T3 Code's, which Void Code only borrows for a sign-in in the browser, then its own.
+const LINKS = ['t3code', 'voidcode']
+const KEYS = [...LINKS.map(scheme => `HKCU\\Software\\Classes\\${scheme}`), 'HKCU\\Environment', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run']
 const before = KEYS.map(reg)
 fs.writeFileSync(path.join(outDir, 'registry-before.txt'), before.join('\n----\n'))
 
-if (before[0]) execFileSync('reg', ['export', KEYS[0], path.join(outDir, 't3code-protocol.reg'), '/y'], { stdio: 'ignore' })
+LINKS.forEach((scheme, i) => before[i] && execFileSync('reg', ['export', KEYS[i], path.join(outDir, `${scheme}-protocol.reg`), '/y'], { stdio: 'ignore' }))
 
 await assertPortsFree(ports)
 // Chromium counts a window as hidden while the display is off and then paints nothing, so no picture could be taken.
@@ -643,16 +645,20 @@ try {
   // Only our own process tree, by PID; the user's running T3 Code has other PIDs.
   try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
   await new Promise(r => setTimeout(r, 2000))
-  // A normal start claims t3code:// for itself; a test copy leaves it with the user's app (void/desktop/ports.cjs).
-  // Should it have claimed it anyway, it goes back to the installed app at once, and the run fails.
-  const restore = path.join(outDir, 't3code-protocol.reg')
-  const claimed = Boolean(before[0]) && reg(KEYS[0]) !== before[0]
-  if (claimed) execFileSync('reg', ['import', restore], { stdio: 'ignore' })
-  if (isolatedPorts) check("the test copy left t3code:// with the user's app", !claimed)
   const after = KEYS.map(reg)
-  // On a build machine nothing owned t3code:// before, so there is nothing to protect.
-  // An empty key that Windows creates on its own (no values) is no change.
-  KEYS.forEach((k, i) => (i > 0 || before[0]) && check(`registry unchanged: ${k}`, before[i].trim() === after[i].trim()))
+  // A normal start claims voidcode://, and never t3code://, also when nothing owns it. A test copy leaves both alone
+  // (void/desktop/links.cjs). An empty key that Windows creates on its own (no values) is no change.
+  KEYS.forEach((k, i) => {
+    const same = before[i].trim() === after[i].trim()
+    if (LINKS[i] === 'voidcode' && !isolatedPorts) return check('voidcode:// belongs to this app', after[i].toLowerCase().includes(`"${exe}" "%1"`.toLowerCase()), after[i].trim())
+    check(`registry unchanged: ${k}`, same)
+    // Claimed by this copy anyway: it goes back to the installed app at once, and the run fails.
+    if (same || !LINKS[i] || !after[i].toLowerCase().includes(exe.toLowerCase())) return
+    try {
+      execFileSync('reg', ['delete', k, '/f'], { stdio: 'ignore' })
+      if (before[i]) execFileSync('reg', ['import', path.join(outDir, `${LINKS[i]}-protocol.reg`)], { stdio: 'ignore' })
+    } catch (error) { console.log(`INFO ${k} could not be put back: ${error?.message ?? error}`) }
+  })
   fs.writeFileSync(path.join(outDir, 'registry-after.txt'), after.join('\n----\n'))
   // The test copy's window found nothing at the user's app: its desktop app logs every request it had to block.
   const blocked = log.split(/\r?\n/).filter(line => line.includes("blocked a request to the user's app"))
