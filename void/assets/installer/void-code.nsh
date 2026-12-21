@@ -51,6 +51,14 @@
         MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" IDOK +2
         Quit
       ${EndIf}
+    ${ElseIfNot} ${isUpdated}
+      # A silent setup by hand or by WinGet: T3 Code's part starts the app again if it was open, but it also looks only
+      # into the new folder. Not for the updater: it says itself (--force-run) whether the app comes back.
+      nsProcess::_FindProcess /NOUNLOAD "${VOID_EXE}"
+      Pop $0
+      ${If} $0 == 0
+        StrCpy $t3AppWasRunning 1
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ClearErrors

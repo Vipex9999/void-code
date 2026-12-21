@@ -40,7 +40,7 @@ test('no module of the overlay reads or sets T3CODE_HOME', () => {
 })
 
 test('Computer Use and Telegram in the main process find it both in the source and in the built app', () => {
-  // The built app has every file in one folder, the data folder's module as void-home.cjs.
+  // The built app has every file in one folder, those of void/desktop as void-<name>.
   const flat = fs.mkdtempSync(path.join(home, 'electron-'))
   const load = file => {
     const code = fs.readFileSync(file, 'utf8')
@@ -53,12 +53,16 @@ test('Computer Use and Telegram in the main process find it both in the source a
       return execFileSync(process.execPath, [probe], { encoding: 'utf8' }).trim()
     }
   }
-  fs.copyFileSync(path.join(import.meta.dirname, '..', 'desktop', 'home.cjs'), path.join(flat, 'void-home.cjs'))
   // As in the source: void/features/<name>/x.cjs with void/desktop/home.cjs two folders up.
   const source = fs.mkdtempSync(path.join(home, 'source-'))
   fs.mkdirSync(path.join(source, 'features', 'probe'), { recursive: true })
   fs.mkdirSync(path.join(source, 'desktop'))
-  fs.copyFileSync(path.join(import.meta.dirname, '..', 'desktop', 'home.cjs'), path.join(source, 'desktop', 'home.cjs'))
+  // With everything beside it, as apply-dist.mjs copies it: home.cjs may need a neighbour.
+  const desktopDir = path.join(import.meta.dirname, '..', 'desktop')
+  for (const name of fs.readdirSync(desktopDir).filter(n => n.endsWith('.cjs'))) {
+    fs.copyFileSync(path.join(desktopDir, name), path.join(flat, `void-${name}`))
+    fs.copyFileSync(path.join(desktopDir, name), path.join(source, 'desktop', name))
+  }
   for (const file of ['computer-use/overlay.cjs', 'telegram/presence.cjs']) {
     const run = load(path.join(import.meta.dirname, '..', 'features', file))
     assert.equal(run(flat, 'probe.cjs'), testHome, file)

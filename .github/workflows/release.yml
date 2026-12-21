@@ -293,14 +293,15 @@ jobs:
         working-directory: src
         run: |
           # These check user texts word for word.
-          grep -rlZ 'T3 Code' packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts --include='*.test.ts' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
+          grep -rlZ 'T3 Code' packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts apps/server/src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts apps/server/src/cli apps/server/src/cloud packages/provider-*/src --include='*.test.ts' --exclude='[vV]oid*' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
-          (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts -t "sign in to")
+          (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts)
           # Project folders (Settings → Worktrees): where new projects and No project threads go, the move button.
           vp test run packages/shared/src/path.test.ts packages/contracts/src/orchestrationV2.test.ts
           (cd apps/server && vp test run src/project/ManagedProjectFolders.test.ts)
-          (cd apps/server && vp test run src/orchestration-v2/runtimeLayer.test.ts -t "Void Code project folders|turning a No project thread into a project")
-          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/void/extensions.logic.test.ts src/components/settings/void/telegram.logic.test.ts src/components/chat/voidComputerCard.test.ts src/components/void/voidWhatsNew.test.ts src/components/void/voidPorts.test.ts src/components/void/voidTokenBar.test.ts src/components/void/voidLimitsRefresh.test.ts src/components/void/voidAnswerNotice.test.ts src/components/void/voidTaskDock.test.ts src/components/void/ui/voidUi.test.ts src/components/void/voidTaskRows.test.ts src/components/void/serverTexts.test.ts src/components/chat/MessagesTimeline.logic.test.ts src/components/chat/ProviderStatusBanner.test.ts src/components/settings/providerStatus.test.ts src/components/void/voidEnvironmentLabels.test.ts src/components/settings/void/voidAbout.test.ts src/components/settings/void/voidProjectFolders.logic.test.ts)
+          (cd apps/server && vp test run src/orchestration-v2/runtimeLayer.test.ts)
+          # The two folders of our own run whole, so a new test there needs no change here.
+          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/chat/voidComputerCard.test.ts src/components/chat/MessagesTimeline.logic.test.ts src/components/chat/ProviderStatusBanner.test.ts src/components/settings/providerStatus.test.ts src/components/void/ src/components/settings/void/)
           # Usage data: Void Code sends none, whatever the environment says (Z5). T3 Code's own AnalyticsService tests
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
@@ -308,11 +309,20 @@ jobs:
           # Void Code's own identity: home folder, move, links, registrations, installer (also on Windows, job
           # windows-tests). New test files of these parts are picked up by their names.
           shopt -s nullglob
-          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/installer.test.mjs)
+          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs)
           shopt -u nullglob
           T3_CHECKOUT="$PWD" node --test "${own[@]}"
-          # >>> T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs)
-          # <<<
+          # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
+          # our own beside them. Left out are the ones for the names of T3 Code's Beta, and "t3 theme" (one case needs a
+          # folder its user cannot write to).
+          (cd apps/desktop && vp test run src/app src/backend src/settings src/snapShot src/wsl -t '^(?!.*(uses a valid native User-Agent product name|prepares a (missing|stale) Linux desktop entry))')
+          (cd packages/shared && vp test run src/voidLinks.test.ts src/voidMcpToolNames.test.ts)
+          vp test run packages/provider-acp packages/provider-core packages/provider-cursor packages/provider-muse packages/provider-opencode packages/provider-pi scripts/build-desktop-artifact.test.ts scripts/dev-runner.test.ts
+          (cd apps/server && vp test run src/cli/app.test.ts src/cli/browser.test.ts src/cli/install.test.ts src/cli/policy.test.ts src/cli/thread.test.ts src/cli/update.test.ts src/cli/config.test.ts src/cli/doctor.test.ts src/cli/invocation.test.ts src/cli/pair.test.ts src/cli/up.test.ts src/cloud/VoidReleases.test.ts src/cloud/CliTokenManager.test.ts src/cloud/HostEnrollment.test.ts src/cloud/bootService.test.ts src/cloud/selfUpdate.test.ts src/serviceLauncher.test.ts src/serverRuntimeState.test.ts src/feedback src/terminal/Manager.test.ts src/preview/ServerBrowserStream.test.ts src/preview/PreviewBrowser.test.ts src/provider/CodexManagedRuntime.test.ts src/orchestration-v2/voidToolNames.test.ts src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRecovery.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts)
+          # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
+          # of the sed, which would also change a log line its test waits for.
+          (cd apps/server && vp test run src/orchestration-v2/Adapters/AcpAdapterV2.test.ts -t '^(?!.*projects ACP v2 fidelity updates into first-class orchestration items)')
+          (cd apps/server && vp test run src/orchestration-v2/Adapters/CodexAdapterV2.test.ts -t '^(?!.*refuses to open a session on a Codex version marked broken)')
           # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules. Since T3 Code
           # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows.
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
@@ -540,7 +550,7 @@ jobs:
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -552,7 +562,7 @@ jobs:
         run: |
           shopt -s nullglob
           # The patterns are filled in here, so a part without tests yet does not stop the others.
-          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/installer.test.mjs)
+          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/void-home.test.mjs void/tests/installer.test.mjs void/tests/isolat*.test.mjs void/tests/names.test.mjs void/tests/ports.test.mjs)
           printf '%s\n' "${tests[@]}"
           node --test "${tests[@]}"
 
@@ -564,7 +574,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: [check, build]
     runs-on: windows-2025
-    timeout-minutes: 25
+    # tools/move-faults-windows.mjs begins no new round after 26 minutes; the rest is for the last one and the installers.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

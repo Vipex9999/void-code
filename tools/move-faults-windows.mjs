@@ -8,9 +8,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { spawn, spawnSync } from 'node:child_process'
-import { movedHomeChecks, oldHomePlaces, seedOldHome } from './lib/old-home.mjs'
+import { killPoint, movedHomeChecks, notCutOff, oldHomePlaces, seedOldHome } from './lib/old-home.mjs'
 import {
-  AS_UPDATER, OLD_GUID, OWN, OWN_GUID, T3, appEnv, commandOnPath, connect, desktopShot, extensionHost, hasThread, linkCommand, onPath, onlyOnGitHub, places, processesIn,
+  AS_UPDATER, OLD_GUID, OWN, OWN_GUID, T3, appEnv, commandOnPath, connect, desktopShot, extensionHost, hasThread, linkCommand, moveOver, onPath, onlyOnGitHub, places, processesIn,
   readJson, regDelete, regValue, regWrite, report, saveEvidence, setup, shortcut, start, stop, until, userPath, wait, windowsEntries,
 } from './lib/windows-app.mjs'
 
@@ -62,9 +62,11 @@ async function earlierVoidCode() {
 /** Waits until every place is right and the app answers; reports it as one check with all that is still wrong. */
 async function arrives(name, ms = 240_000) {
   const wrong = () => movedHomeChecks(old, now).filter(c => !c.ok)
-  await until('everything in its place', async () => wrong().length === 0 && await extensionHost(), ms, 3000).catch(() => {})
+  // First the end, then the looking: an open database or a git in a worktree would get in the way of the move.
+  const up = await until('the end of the move and the app itself', async () => moveOver() && await extensionHost(), ms, 1000).catch(() => false)
+  if (up) await until('everything in its place', () => wrong().length === 0, 90_000, 3000).catch(() => {})
   const left = wrong().map(c => `${c.name}: ${c.detail}`)
-  if (!await extensionHost().catch(() => false)) left.push('the app did not come up')
+  if (!up) left.unshift(moveOver() ? 'the app did not come up' : `the move did not end: ${JSON.stringify(readJson(places.journal))?.slice(0, 300)}`)
   if (readJson(places.moved)?.version !== 1) left.push(`no ${places.moved}`)
   if (fs.existsSync(T3.profile) || !fs.existsSync(path.join(OWN.profile, 'Local State'))) left.push('the profile is not in its new place')
   return check(name, left.length === 0, left.join(' | '))
@@ -116,13 +118,16 @@ async function setupFaults() {
   }
   await stopAll()
 
-  step('a file of the old program folder is in use')
+  step('the old version runs, a file of its folder is in use, and somebody starts the new setup with /S')
+  start(places.oldExe, ++port)
+  await until('the old version', extensionHost, 120_000)
   const archive = path.join(T3.programs, 'resources', 'app.asar')
   release = await hold(archive)
   try {
-    const result = setup(ours, AS_UPDATER)
+    const result = setup(ours)
     check('the setup installs the new version all the same', fs.existsSync(places.ownExe) && windowsEntries().some(e => e.guid === OWN_GUID), `code ${result.code}, ${result.seconds} s, ${JSON.stringify(windowsEntries())}`)
     check('it left its mark for the app', same(regValue(MARK, 'ReplacedInstall'), T3.programs) || readJson(places.moved)?.version === 1)
+    check('the new version starts, because the old one was open', await until('the new app', () => processesIn(OWN.programs).length > 0, 60_000, 2000).catch(() => false))
     await arrives('the data moves although the old folder is still there')
     info(`the old program folder: ${fs.existsSync(T3.programs) ? fs.readdirSync(T3.programs).slice(0, 8).join(', ') : 'gone'}`)
   } finally {
@@ -209,30 +214,42 @@ async function killedMoves() {
   check('no data has moved yet', fs.existsSync(old.database) && !fs.existsSync(OWN.home))
   putAside()
 
-  const ends = []
-  for (const [i, name] of mine.entries()) {
+  const rounds = mine.map(killPoint).map(at => [`killed at "${at}"`, async () => {
+    start(places.ownExe, ++port, { VOID_MOVE_TEST_KILL: at })
+    const how = await outcome()
+    const wrong = notCutOff(places.journal, at)
+    check(`killed at "${at}": the move really died there`, how === 'the app died' && !wrong, [how, wrong].filter(Boolean).join('; '))
+    return how
+  }])
+  // And without any help of the mover, the way the task manager does it.
+  if (half === '1') rounds.push(['killed from outside', killFromOutside])
+  for (const [i, [name, begin]] of rounds.entries()) {
     // Said here, with the evidence so far, instead of the job being cut off by its time limit.
-    if (process.uptime() > 19 * 60) {
-      check('there was time for every step', false, `not tried: ${mine.slice(i).join(', ')}; split the steps over more jobs`)
+    if (process.uptime() > 26 * 60) {
+      check('there was time for every round', false, `not tried: ${rounds.slice(i).map(r => r[0]).join(', ')}; split the steps over more jobs`)
       break
     }
-    ends.push(await round(`killed at "${name}"`, async () => {
-      start(places.ownExe, ++port, { VOID_MOVE_TEST_KILL: name })
-      return outcome()
-    }))
+    await round(name, begin)
   }
-  // A step after the commit may end quietly, but if no round was cut off at all, the switch does not work.
-  check('the test really cut the move off', ends.some(how => how !== 'the app came up on the moved data'), ends.join(', '))
+}
 
-  // And without any help of the mover, the way a power cut or the task manager does it.
-  if (half === '1') {
-    await round('killed from outside', async () => {
-      start(places.ownExe, ++port)
-      await until('the start of the move', () => fs.existsSync(places.journal), 60_000, 20)
-      for (const p of processesIn(OWN.programs)) spawnSync('taskkill', ['/PID', String(p.ProcessId), '/T', '/F'], { stdio: 'ignore' })
-      return fs.existsSync(places.moved) ? 'killed after the move was done' : 'killed in the middle'
-    })
+/** Ends the running move once the data folder has its new name and nothing in it is changed yet. */
+async function killFromOutside() {
+  let late
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) await bringBack()
+    const app = start(places.ownExe, ++port)
+    await until('the data on its way', () => !fs.existsSync(T3.home) && fs.existsSync(OWN.home), 60_000, 5)
+    // Directly: the rest of the move takes about as long as a taskkill needs to start. Windows ends the steps with
+    // the window, they are in its job.
+    process.kill(app.pid, 'SIGKILL')
+    await stopAll()
+    late = notCutOff(places.journal)
+    if (!late) break
+    info(`attempt ${attempt} came too late: ${late}`)
   }
+  check('killed from outside: the move really was in the middle', !late, late)
+  return late || 'the app died'
 }
 
 try {

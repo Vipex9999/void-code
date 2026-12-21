@@ -168,12 +168,14 @@ try {
   // ---- the next update: the same setup once more, as the updater starts it, over the running app ----
   step('running the setup over itself, as the updater does')
   const movedBefore = fs.existsSync(places.moved) ? fs.readFileSync(places.moved, 'utf8') : ''
-  const backupsBefore = fs.existsSync(places.backups) ? fs.readdirSync(places.backups).sort().join() : ''
+  // Only the moves: beside them every start may leave its lock and its notes.
+  const moveFolders = () => (fs.existsSync(places.backups) ? fs.readdirSync(places.backups).filter(name => /^t3-move-\d/.test(name)).sort().join() : '')
+  const backupsBefore = moveFolders()
   const again = setup(ourSetup, AS_UPDATER)
   await until('the app starting again', () => processesIn(OWN.programs).length > 0, 120_000, 2000)
   await until('the app after the second setup (extension host)', extensionHost, 180_000)
   check('the setup runs over itself', again.code === 0, `code ${again.code}, ${again.seconds} s`)
-  check('nothing moves twice', (fs.existsSync(places.moved) ? fs.readFileSync(places.moved, 'utf8') : '') === movedBefore && (fs.existsSync(places.backups) ? fs.readdirSync(places.backups).sort().join() : '') === backupsBefore && !fs.existsSync(T3.home))
+  check('nothing moves twice', (fs.existsSync(places.moved) ? fs.readFileSync(places.moved, 'utf8') : '') === movedBefore && moveFolders() === backupsBefore && !fs.existsSync(T3.home))
   installed()
   await stopVoid()
   app = await looks(9404, 'after the second setup')

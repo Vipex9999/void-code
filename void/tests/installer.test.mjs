@@ -61,6 +61,21 @@ test('a real T3 Code under the same entry is never taken for an old Void Code', 
   assert.match(init, /\$\{AndIf\} \$0 != \$INSTDIR/)
 })
 
+test('an open old version is asked about, or started again after a silent setup that is not the updater\'s', () => {
+  const lines = macro('customInit').split('\n').map(line => line.trim()).filter(Boolean)
+  const asks = lines.indexOf('${IfNot} ${Silent}'), silent = lines.indexOf('${ElseIfNot} ${isUpdated}')
+  assert.ok(asks > 0 && silent > asks)
+  assert.ok(lines.slice(asks, silent).some(line => line.startsWith('MessageBox')))
+  const after = lines.slice(silent + 1, silent + 6)
+  assert.deepEqual(after, ['nsProcess::_FindProcess /NOUNLOAD "${VOID_EXE}"', 'Pop $0', '${If} $0 == 0', 'StrCpy $t3AppWasRunning 1', '${EndIf}'])
+})
+
+test('T3 Code\'s installer still starts the app again by that variable', { skip: !process.env.T3_CHECKOUT && 'needs T3_CHECKOUT' }, () => {
+  const applied = fs.readFileSync(path.join(process.env.T3_CHECKOUT, INSTALLER), 'utf8').replace(text.trimEnd(), '')
+  assert.match(applied, /^\s*Var t3AppWasRunning$/m)
+  assert.match(applied, /\$t3AppWasRunning == 1/)
+})
+
 test('the old copy goes only once the new one is whole, and quietly, without its links or data', () => {
   const leave = macro('voidLeaveOldIdentity')
   const at = part => { const i = leave.indexOf(part); assert.ok(i >= 0, part); return i }
@@ -111,11 +126,28 @@ test('the "void" folder leaves PATH, everything else stays as it was', { skip: p
   assert.equal(run(others), '', 'nothing to do, nothing written')
 })
 
+const release = fs.readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
+test('release.yml: every test here runs, and those of the move, the folders and the installer on Windows too', () => {
+  const step = name => release.slice(release.indexOf(`- name: ${name}`)).split(/\n {6}- |\n\n/)[0]
+  const run = (part, name) => [...part.matchAll(/void\/tests\/([\w*.-]+\.test\.mjs)/g)].some(m => new RegExp(`^${m[1].replaceAll('.', '\\.').replaceAll('*', '.*')}$`).test(name))
+  const linux = step("T3 Code's own tests for the parts Void Code touches"), windows = step('Move, home folder, registrations, installer')
+  const all = fs.readdirSync(import.meta.dirname).filter(name => name.endsWith('.test.mjs'))
+  assert.deepEqual(all.filter(name => !run(linux, name)), [], 'on Linux')
+  assert.deepEqual(all.filter(name => /^(move|home|void-home|old-home|registrations|links|installer|isolat|names|ports)/.test(name) && !run(windows, name)), [], 'on Windows')
+})
+
+test('release.yml: the fault test says itself that it ran out of time, before GitHub cuts it off', () => {
+  const tool = fs.readFileSync(new URL('../../tools/move-faults-windows.mjs', import.meta.url), 'utf8')
+  const own = Number(/process\.uptime\(\) > (\d+) \* 60/.exec(tool)[1])
+  const job = Number(/\n  update:\n[\s\S]*?timeout-minutes: (\d+)/.exec(release)[1])
+  // One round more, the downloads before it and the evidence after it.
+  assert.ok(job >= own + 12, `${job} minutes for a test that begins rounds until ${own}`)
+})
+
 test('release.yml: the versions the update tests install are never taken down', () => {
-  const yml = fs.readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
-  const pinned = [...new Set([...yml.matchAll(/void: (v[\d.]+-void\.\d+)/g)].map(m => m[1]))]
+  const pinned = [...new Set([...release.matchAll(/void: (v[\d.]+-void\.\d+)/g)].map(m => m[1]))]
   assert.deepEqual(pinned.sort(), ['v0.1.15-void.7', 'v0.1.16-void.8'])
-  const [, last, min] = /retire-releases\.mjs (v\S+) (\d+) \\/.exec(yml)
+  const [, last, min] = /retire-releases\.mjs (v\S+) (\d+) \\/.exec(release)
   assert.deepEqual(toRetire([...pinned, 'v0.1.16-void.9', 'v0.1.17-void.1'], last, Number(min)), [])
 })
 
