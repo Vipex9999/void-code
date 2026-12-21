@@ -267,8 +267,9 @@ function loadInApp({ platform = 'win32', base } = {}) {
   const set = () => true
   const app = { setAsDefaultProtocolClient: set, removeAsDefaultProtocolClient: set, isDefaultProtocolClient: () => false, requestSingleInstanceLock: () => false, on() {} }
   const dir = fs.mkdtempSync(path.join(home, 'boot-'))
-  fs.copyFileSync(LINKS, path.join(dir, 'void-links.cjs'))
-  fs.copyFileSync(path.join(import.meta.dirname, '..', 'desktop', 'home.cjs'), path.join(dir, 'void-home.cjs'))
+  // As apply-dist.mjs lays them out: every file of void/desktop as void-<name>.cjs.
+  const desktop = path.dirname(LINKS)
+  for (const file of fs.readdirSync(desktop).filter(f => f.endsWith('.cjs'))) fs.copyFileSync(path.join(desktop, file), path.join(dir, `void-${file}`))
   Module._load = function (request, ...rest) {
     return request === 'electron' ? { app, ipcMain: { handle() {} }, dialog: {} } : original.call(this, request, ...rest)
   }

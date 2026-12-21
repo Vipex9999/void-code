@@ -479,6 +479,5 @@
   "no project scratch folder location directory path": "kein Projekt Ordner Ort Verzeichnis Pfad no project scratch",
   "move relocate project folders data folder": "umziehen verschieben Projektordner Datenordner move relocate",
   "Another Void Code server is using this data folder. Stop that server, then reopen Void Code. You can also set a separate VOIDCODE_HOME and pair with the running server.": "Ein anderer Void-Code-Server benutzt diesen Datenordner. Beende ihn und öffne Void Code dann erneut. Du kannst auch ein separates VOIDCODE_HOME setzen und dich mit dem laufenden Server koppeln.",
-  "Use at your own risk.": "Nutzung auf eigene Gefahr.",
-  "Another Void Code server is using this data folder. Stop that server, then open Void Code again. You can also set a separate VOIDCODE_HOME and pair with the running server.": "Ein anderer Void-Code-Server verwendet diesen Datenordner. Beende diesen Server und öffne Void Code dann erneut. Du kannst auch ein separates VOIDCODE_HOME setzen und mit dem laufenden Server koppeln."
+  "Use at your own risk.": "Nutzung auf eigene Gefahr."
 }

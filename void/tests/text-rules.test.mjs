@@ -65,7 +65,6 @@ test('T3 Connect, T3 Chat and T3 Code\'s own names stay', () => {
     'Upgrade on T3 Chat',
     'Link T3 Chat Pro for up to {count} tunnels',
     'Das T3-Chat-Konto konnte nicht getrennt werden.',
-    'in userdata/settings.json in its folder (~/.t3 by default)',
     'You confirm the link on t3.chat.',
     't3.json is invalid',
   ]) {
@@ -168,12 +167,6 @@ test('other languages: T3 as the app\'s name, T3 Code where the reports really g
   assert.equal(renameRestOfT3('T3スレッドを開始', 'Start a T3 thread', 'Void Code'), 'Void Codeスレッドを開始')
   assert.equal(renameRestOfT3('Skicka till T3-teamet', `Send to the ${UPSTREAM_TEAM.en}`, 'Void Code'), 'Skicka till T3 Code-teamet')
   assert.equal(renameRestOfT3('T3 Connect, T3 Chat, t3.codes', 'x', 'Void Code'), 'T3 Connect, T3 Chat, t3.codes')
-})
-
-test('the variable of the data folder and the command to stop a server are our own', () => {
-  assert.equal(rename('Set T3CODE_HOME to a separate folder.'), 'Set VOIDCODE_HOME to a separate folder.')
-  assert.equal(rename('Stop `t3 serve`, or remove it with `t3 service uninstall`.'), 'Stop `void serve`, or remove it with `void service uninstall`.')
-  assert.equal(rename('Run `t3 serve --host` there.'), 'Run `t3 serve --host` there.')
 })
 
 test('renamed text has no T3 left; what slipped through is caught', () => {

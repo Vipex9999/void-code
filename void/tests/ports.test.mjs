@@ -163,15 +163,3 @@ test('desktop: the preload hands the block to the page only when there is one', 
   assert.deepEqual(run({ base: 34860, bar: 34861 }), [['voidPorts', { base: 34860, bar: 34861 }]])
   assert.deepEqual(run(null), [])
 })
-
-test("the build copies the desktop modules and loads them before the app's own main, without a try", () => {
-  const source = fs.readFileSync(path.join(HERE, '..', 'apply-dist.mjs'), 'utf8')
-  const names = /for \(const name of \[([^\]]*)\]\) \{\n[^\n]*'desktop', `\$\{name\}\.cjs`\)/.exec(source)
-  for (const name of ['home', 'links', 'ports']) assert.ok(names?.[1].includes(`'${name}'`), `void-${name}.cjs is copied next to boot.cjs`)
-  assert.match(source, /'ports-preload\.cjs'\), path\.join\(electronDir, 'void-ports-preload\.cjs'\)/)
-  // The data folder, then the ports (which hold every link in a test copy), then the links, then the app's own main.
-  const boot = /const before = '([^']*)'/.exec(source)?.[1] ?? ''
-  assert.ok(boot.indexOf('./void-home.cjs') >= 0 && boot.indexOf('./void-home.cjs') < boot.indexOf('./void-ports.cjs'), boot)
-  assert.ok(source.includes('${before}\\nif (voidHome.moving)'), 'both come first')
-  assert.ok(source.includes('else {\\nrequire("./void-links.cjs");\\n${m}'), "the links before the app's own main")
-})

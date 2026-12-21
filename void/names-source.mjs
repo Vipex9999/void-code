@@ -108,7 +108,6 @@ export function applyNames(edit) {
     ['/^Run mcp_t3-code_(?<tool>', '/^Run mcp_(?:t3|void)-code_(?<tool>'],
     ['rawInput?.ServerName === "t3-code" &&', `(rawInput?.ServerName === "${MCP_SERVER}" || rawInput?.ServerName === "t3-code") &&`])
   edit('apps/server/src/feedback/FeedbackReport.ts',
-    ['  "t3",\n  "t3 help",', '  "void",\n  "t3 help",'],
     ['/^(?:mcp[-_]{1,2})?t3[-_]?code(?:[-_]direct)?', '/^(?:mcp[-_]{1,2})?(?:t3|void)[-_]?code(?:[-_]direct)?'],
     ['if (!/^t3-code-/iu.test(name))', 'if (!/^(?:t3|void)-code-/iu.test(name))'])
   edit('apps/server/src/orchestration-v2/ProviderEventIngestor.ts',
@@ -140,24 +139,14 @@ export function applyNames(edit) {
       '            environment: {\n              ...options.environment,\n              T3CODE_THREAD_ID: input.threadId,\n              VOID_THREAD_ID: input.threadId,\n            },\n'])
   // A terminal never inherits the app's own variables; the thread's id is set last.
   edit('apps/server/src/terminal/Manager.ts',
-    ['  if (normalizedKey.startsWith("T3CODE_")) {\n', '  if (normalizedKey.startsWith("T3CODE_") || normalizedKey.startsWith("VOIDCODE_")) {\n'],
     ['  spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;\n', '  spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;\n  spawnEnv[PortScanner.VOID_THREAD_ENV] = threadId;\n'])
 
   // --- The command ----------------------------------------------------------------------------------------------
-  // Help and usage name the root command; a hint names the command that exists on this computer. T3 Code's own
-  // package on npm stays "t3" (npx t3 …), and so does what the app runs on a computer it reaches over SSH.
+  // Its name and texts are in identity-source.mjs, which runs first.
   edit('apps/server/src/binCli.ts',
-    ['  Command.make("t3", {', '  Command.make("void", {'],
-    ['commandPath: ["t3", "connect"]', 'commandPath: ["void", "connect"]'],
-    ['commandPath: ["t3"], errors', 'commandPath: ["void"], errors'],
     // An issue about Void Code does not belong in T3 Code's tracker, where triage files it.
     ['import { triageCommand } from "./cli/triage.ts";\n', ''],
     ['      triageCommand,\n', ''])
-  edit('apps/server/src/cli/invocation.ts',
-    ['return `t3 ${input.subcommand}`;', 'return `void ${input.subcommand}`;'],
-    ['if (command !== `t3 ${subcommand}`)', 'if (command !== `void ${subcommand}`)'],
-    ['yield* resolveCommandPath("t3");', 'yield* resolveCommandPath("void");'])
-
   // --- Links and features that led to T3 Code --------------------------------------------------------------------
   edit('apps/web/src/branding.ts', ['"https://t3.codes/download"', JSON.stringify(`${REPO}/releases/latest`)])
   edit('apps/desktop/src/app/DesktopStartupRecovery.ts', ['"https://github.com/pingdotgg/t3code/releases"', JSON.stringify(`${REPO}/releases`)])
@@ -191,10 +180,6 @@ export function applyNames(edit) {
   edit('apps/desktop/src/window/DesktopFrontendPages.ts',
     ['<p>${escapeHtml(m(msg("Use at your own risk. T3 Tools’ liability is limited.")))} <a href="${TERMS}">${escapeHtml(m(msg("Terms of Service")))}</a></p>',
       '<p>${escapeHtml(m(msg("Use at your own risk.")))}</p>'])
-  // The advice was T3 Code's CLI from npm, which would run the original on our data folder.
-  edit('apps/desktop/src/backend/DesktopHomeOwner.ts',
-    ["Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
-      'Another Void Code server is using this data folder. Stop that server, then open Void Code again. You can also set a separate VOIDCODE_HOME and pair with the running server.'])
   // Pi keeps the tool names, but its notice is a text for the user.
   edit('packages/provider-pi/src/server/mcpExtensionSource.ts',
     ['t3-code MCP unavailable: T3_MCP_URL', 'Void Code tools unavailable: T3_MCP_URL'],
@@ -225,8 +210,6 @@ const TESTS = {
   'apps/server/src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts': [[/Note: the T3 server/g, 'Note: the Void Code server']],
   // Waits for this line of the log; without it the test runs into its time limit.
   'apps/server/src/serviceLauncher.test.ts': [[/owns this T3 home/g, 'owns this Void Code data folder']],
-  'apps/server/src/feedback/FeedbackReport.test.ts': [[/"t3 thread send"/, '"void thread send"']],
-  'apps/server/src/feedback/FeedbackService.test.ts': [[/"t3 thread show"/g, '"void thread show"']],
   'packages/provider-acp/src/server/mcpOverAcpBridge.test.ts': [[/serverId: "t3-code"/g, `serverId: "${MCP_SERVER}"`]],
   'packages/provider-cursor/src/server/adapter.test.ts': [[/"t3-code"/g, `"${MCP_SERVER}"`]],
   'packages/provider-muse/src/server/adapter.test.ts': [[/"t3-code"/g, `"${MCP_SERVER}"`]],
