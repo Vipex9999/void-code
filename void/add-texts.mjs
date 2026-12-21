@@ -3,7 +3,8 @@
 // T3 Code keys translations by a hash of the English text (and its context). rename-texts.mjs has just written
 // apps/web's English catalog with every text, ours included; here each of our texts gets its German from
 // void/i18n/de.json (English → German). Other languages show the English. A text of ours without German, or
-// with other {placeholders} than the English, stops the build.
+// with other {placeholders} than the English, stops the build. The desktop app's catalog is complete in German, so there
+// every text without one is ours (void/names-source.mjs and the like put them into T3 Code's files).
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,7 +42,7 @@ for (const name of names) {
 
 const placeholders = s => [...String(s).matchAll(/\{(\w+)/g)].map(m => m[1]).sort().join(',')
 const problems = []
-let added = 0
+let added = 0, desktopAdded = 0
 const found = new Set()
 // gt 3 stores a text with values as parts: [["name"], " is on."] is "{name} is on.".
 const flat = v => typeof v === 'string' ? v
@@ -62,6 +63,19 @@ for (const [key, entry] of Object.entries(en)) {
     added++
   }
 }
+const desktopDir = path.join(ROOT, 'apps/desktop/src/i18n/translations')
+const desktopDe = json(path.join(desktopDir, 'de.json'))
+for (const [key, entry] of Object.entries(json(path.join(desktopDir, 'en.json')))) {
+  if (desktopDe[key] !== undefined) continue
+  const text = flat(entry)
+  const value = german[text]
+  if (value === undefined) problems.push(`no German for the desktop app's ${JSON.stringify(entry)}`)
+  else if (placeholders(value) !== placeholders(text)) problems.push(`placeholders differ: ${JSON.stringify(text)} -> ${JSON.stringify(value)}`)
+  else {
+    desktopDe[key] = typeof entry === 'string' ? value : parts(value)
+    desktopAdded++
+  }
+}
 for (const text of ours) if (!found.has(text)) problems.push(`not in the English catalog (did gt generate see our files?): ${JSON.stringify(text)}`)
 // The desktop app has a catalog of its own. A text apply-source writes there anew has lost T3 Code's translation; its
 // German is in void/i18n/de.json as well.
@@ -79,4 +93,5 @@ if (problems.length) {
 }
 fs.writeFileSync(path.join(desktop, 'de.json'), JSON.stringify(desktopDe, null, 2) + '\n')
 fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify(de, null, 2) + '\n')
-console.log(`Void Code: ${added} German texts added for our pages (${ours.size} texts of ours, the rest T3 Code already has).`)
+fs.writeFileSync(path.join(desktopDir, 'de.json'), JSON.stringify(desktopDe, null, 2) + '\n')
+console.log(`Void Code: ${added} German texts added for our pages (${ours.size} texts of ours, the rest T3 Code already has), ${desktopAdded} for the desktop app.`)

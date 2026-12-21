@@ -2,7 +2,10 @@
 //   node --test void/tests/text-rules.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { leftoverT3, phraseRules, renameSourceLine, renameText, UPSTREAM_TEAM } from '../text-rules.mjs'
+import {
+  leftoverCommand, leftoverT3, mapTranslated, phraseRules, renameCommand, renameCommandInProse, renameCommandsInSource, renameOwnText,
+  renameRestOfT3, renameSourceLine, renameText, renameTranslation, UPSTREAM_TEAM,
+} from '../text-rules.mjs'
 
 const rename = s => renameText(s, 'Void Code')
 
@@ -55,16 +58,116 @@ test('feedback goes to T3 Code\'s team upstream, and the texts say so', () => {
   assert.equal(leftoverT3(rename('Feedback for the T3 team')), false)
 })
 
-test('T3 Connect, T3 Chat, the t3 command and ~/.t3 keep their names', () => {
+test('T3 Connect, T3 Chat and T3 Code\'s own names stay', () => {
   for (const text of [
     'Sign in to T3 Connect',
     'Dein T3-Connect-Konto',
     'Upgrade on T3 Chat',
     'Link T3 Chat Pro for up to {count} tunnels',
     'Das T3-Chat-Konto konnte nicht getrennt werden.',
-    'Run `t3 connect link` on that machine.',
     'in userdata/settings.json in its folder (~/.t3 by default)',
-  ]) assert.equal(rename(text), text)
+    'You confirm the link on t3.chat.',
+    't3.json is invalid',
+  ]) {
+    assert.equal(rename(text), text)
+    assert.equal(renameTranslation(text, text, 'Void Code'), text)
+    assert.equal(renameOwnText(text, 'Void Code'), text)
+  }
+})
+
+test('the command is void, in every language', () => {
+  const cases = {
+    'Could not install t3': 'Could not install void',
+    't3 command': 'void command',
+    'The t3 command is unavailable.': 'The void command is unavailable.',
+    'Add its folder to your PATH to run `t3`.': 'Add its folder to your PATH to run `void`.',
+    'Der t3-Befehl ist nicht verfügbar.': 'Der void-Befehl ist nicht verfügbar.',
+    'No se pudo cargar el estado del comando t3.': 'No se pudo cargar el estado del comando void.',
+    't3 명령을 사용할 수 없습니다. `t3`를': 'void 명령을 사용할 수 없습니다. `void`를',
+    'Uruchom ponownie \\`t3 connect\\` w terminalu': 'Uruchom ponownie \\`void connect\\` w terminalu',
+    'Stop it with `t3 service uninstall`, and set a separate T3CODE_HOME': 'Stop it with `void service uninstall`, and set a separate VOIDCODE_HOME',
+    'e.g. claude mcp add --transport http t3 ': 'e.g. claude mcp add --transport http voidcode ',
+    'Run hermes mcp login t3code.': 'Run hermes mcp login voidcode.',
+    'Füge t3code unter mcp_servers in ~/.hermes/config.yaml hinzu': 'Füge voidcode unter mcp_servers in ~/.hermes/config.yaml hinzu',
+  }
+  for (const [from, to] of Object.entries(cases)) {
+    assert.equal(renameTranslation(from, from, 'Void Code'), to)
+    assert.equal(renameTranslation(to, to, 'Void Code'), to, 'a second run changes nothing')
+    assert.equal(leftoverCommand(to), false)
+  }
+  assert.equal(leftoverCommand('Could not install t3'), true)
+})
+
+test('a computer that may run either app gets both commands, once', () => {
+  const both = 'Run `void connect link` / `t3 connect link` on the host'
+  assert.equal(renameCommand('Run `t3 connect link` on the host'), both)
+  assert.equal(renameCommand(both), both)
+  assert.equal(renameOwnText(`msg("${both}")`, 'Void Code'), `msg("${both}")`)
+  assert.equal(renameCommand('From there, or t3 pair'), 'From there, or void pair / t3 pair')
+  assert.equal(renameCommand('From there, or void pair / t3 pair'), 'From there, or void pair / t3 pair')
+  assert.equal(leftoverCommand(both), false)
+})
+
+test('the English decides: search words and T3 Code\'s own package keep t3 in every language', () => {
+  const stays = {
+    'report bug problem t3 team send feedback': 'informe error problema t3 equipo enviar comentarios',
+    'webhook automations t3 connect': 'webhook automatisierungen t3 connect',
+    'managed tunnel limit t3 chat': 'verwalteter tunnel limit t3 chat',
+    'Run `{command}` on {serverLabel}, then restart t3 with your usual options.': 'Führe `{command}` aus und starte t3 dann neu.',
+    'Stop t3 on {serverLabel}, then relaunch. This does not update an installed t3 command.': 'Stoppe t3. Ein installierter t3-Befehl wird nicht aktualisiert.',
+  }
+  for (const [english, german] of Object.entries(stays)) {
+    assert.equal(renameTranslation(english, english, 'Void Code'), english)
+    assert.equal(renameTranslation(german, english, 'Void Code'), german)
+    assert.equal(leftoverCommand(german, english), false)
+  }
+  assert.equal(renameTranslation('The t3@1.2.3 update failed.', 'x', 'Void Code'), 'The t3@1.2.3 update failed.')
+})
+
+test('the command in source: only inside texts and in the <code> of a text', () => {
+  assert.equal(renameCommandsInSource('const t3 = "t3"; fail(msg("Could not remove t3"), t3)'), 'const t3 = "t3"; fail(msg("Could not remove void"), t3)')
+  assert.equal(renameCommandsInSource('gt({ context: "the t3 command" })`Install t3`'), 'gt({ context: "the void command" })`Install void`')
+  assert.equal(renameCommandsInSource('Use <code className="font-mono">t3</code> from any terminal'), 'Use <code className="font-mono">void</code> from any terminal')
+  assert.equal(renameCommandsInSource('<T>Skip the install if you already have <code>t3</code>.</T>'), '<T>Skip the install if you already have <code>t3</code>.</T>')
+  assert.equal(mapTranslated('msg(\n  "a",\n)', () => 'X'), 'X,\n)')
+})
+
+test('texts without a translation: server, desktop app, packages', () => {
+  const own = s => renameOwnText(s, 'Void Code')
+  const cases = {
+    '"T3 wakes you on failed checks"': '"Void Code wakes you on failed checks"',
+    '`T3\'s headless browser is missing`': '`Void Code\'s headless browser is missing`',
+    '"This MCP client is not running inside a T3 thread."': '"This MCP client is not running inside a thread."',
+    '"Start T3 to provision the link."': '"Start Void Code to provision the link."',
+    '"in its T3 home (~/.t3 by default)"': '"in its Void Code data folder (~/.void by default)"',
+    '"(equivalent to T3CODE_HOME)."': '"(equivalent to VOIDCODE_HOME)."',
+    '{ command: "t3 up --lan" }': '{ command: "void up --lan" }',
+    'return `\\`t3 app\\` is not supported`': 'return `\\`void app\\` is not supported`',
+    '<strong>T3</strong> Code</div>': '<strong>Void</strong> Code</div>',
+  }
+  for (const [from, to] of Object.entries(cases)) assert.equal(own(from), to)
+  // Names that are not the app's: code, headers, T3 Connect's account and tunnels, paths, npm's package.
+  for (const text of [
+    'env.T3CODE_HOME ?? undefined', 'delete env["T3CODE_HOME"]', 'export T3CODE_HOME="$home"', '"T3-Mode-Limit must be"', 'T3: { ...t3, workflow },',
+    'Add-Type -Namespace T3 -Name Env', 'raisedByT3 !== true', '"the T3 Connect page of your T3 account"', '"Installing the T3 relay client"',
+    '"$HOME/.t3/runtime"', '["t3.cmd", "t3.exe"]', 'command: "sudo npx t3 browser setup"', '`t3@${version}`',
+  ]) assert.equal(own(text), text)
+})
+
+test('the command in a sentence of the CLI, never in its code', () => {
+  assert.equal(renameCommandInProse('`Could not repoint the t3 launcher at ${launcher}.`'), '`Could not repoint the void launcher at ${launcher}.`')
+  assert.equal(renameCommandInProse('"Remove t3 from this machine?"'), '"Remove void from this machine?"')
+  assert.equal(renameCommandInProse('"Update t3."'), '"Update void."')
+  for (const text of ['const t3 = api', '"Could not list t3 releases."', '"Keep using npx t3."', 'npm uninstall -g t3`', 'path.join(dir, "t3")', '({ t3, workflow }) => t3 .run', '`Update to t3@${version}`']) {
+    assert.equal(renameCommandInProse(text), text)
+  }
+})
+
+test('other languages: T3 as the app\'s name, T3 Code where the reports really go', () => {
+  assert.equal(renameRestOfT3('Iniciar un hilo de T3.', 'Start a T3 thread', 'Void Code'), 'Iniciar un hilo de Void Code.')
+  assert.equal(renameRestOfT3('T3スレッドを開始', 'Start a T3 thread', 'Void Code'), 'Void Codeスレッドを開始')
+  assert.equal(renameRestOfT3('Skicka till T3-teamet', `Send to the ${UPSTREAM_TEAM.en}`, 'Void Code'), 'Skicka till T3 Code-teamet')
+  assert.equal(renameRestOfT3('T3 Connect, T3 Chat, t3.codes', 'x', 'Void Code'), 'T3 Connect, T3 Chat, t3.codes')
 })
 
 test('the variable of the data folder and the command to stop a server are our own', () => {

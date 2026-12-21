@@ -345,11 +345,8 @@ edit('apps/server/src/telemetry/AnalyticsService.ts',
   ['  const enabledByDefault = !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n',
     '  const enabledByDefault = (false as boolean) && !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup =\n    (false as boolean) && Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n'])
 
-// Void Code is its own app: its command is `void` (void/identity-source.mjs), new worktree branches start with void/ (t3/ ones
-// are still recognised), a paired desktop shows as Void Code, and agents never send feedback to T3 Code's team.
-edit('apps/web/src/components/settings/CliCommandSettingsRow.tsx',
-  ['import { SettingsRow } from "./settingsLayout";\n', 'import { SettingsRow } from "./settingsLayout";\nimport { VOID_CLI_SENTENCE } from "../void/VoidOwnTexts";\n'],
-  ['      ? resolve(msg("Run T3 Code\'s CLI as `t3` from any terminal."))\n', '      ? resolve(VOID_CLI_SENTENCE)\n'])
+// Void Code is its own app: its command is `void` (void/identity-source.mjs, texts: void/text-rules.mjs), new worktree branches
+// start with void/ (t3/ ones are still recognised), a paired desktop shows as Void Code, and agents never send feedback to T3 Code's team.
 edit('apps/web/src/components/settings/BranchNamingSettings.tsx',
   ['import { useSearchableSetting } from "./settingsSearch";\n', 'import { useSearchableSetting } from "./settingsSearch";\nimport { VoidBranchPrefixHint } from "../void/VoidOwnTexts";\n'],
   ['          description={gt`For example, t3 or t3/ produces t3/add-search. Leave empty for no prefix.`}\n', '          description={<VoidBranchPrefixHint />}\n'])
