@@ -200,10 +200,12 @@ function MoveRow({
         : (item.detail ?? gt`could not be moved`);
 
   const description =
-    !plan.customProjects && !plan.customScratch ? (
-      gt`Choose a folder above first.`
-    ) : summary.planned.length === 0 && summary.skipped.length === 0 ? (
-      gt`Nothing is left in the Void Code data folder.`
+    summary.planned.length === 0 && summary.skipped.length === 0 ? (
+      !plan.customProjects && !plan.customScratch ? (
+        gt`Choose a folder above first.`
+      ) : (
+        gt`Nothing is left in the Void Code data folder.`
+      )
     ) : (
       <span className="block">
         {summary.planned.length > 0 ? (

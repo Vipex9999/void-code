@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { UPSTREAM_TEAM } from './text-rules.mjs'
 import { VOID_GROUP, VOID_PAGES, VOID_SEARCH as VOID_SEARCH_ITEMS } from './settings-pages.mjs'
 import { applyFolders } from './folders-source.mjs'
-import { applyIdentity } from './identity-source.mjs'
+import { applyIdentity, checkIdentity } from './identity-source.mjs'
 import { applyNames } from './names-source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -50,6 +50,23 @@ function edit(file, ...pairs) {
     text = text.replace(from, () => to)
   }
   edits.push([p, text])
+}
+// A name that stands in many places of a file (T3 Code's own tests, the CLI's help): every match changes. Only a file
+// without a single match is a missing anchor, so T3 Code can add more mentions without breaking the build.
+function editAll(files, ...pairs) {
+  for (const file of [files].flat()) {
+    const p = path.join(ROOT, file)
+    touched.add(file)
+    const earlier = edits.findIndex(([q]) => q === p)
+    let text = earlier >= 0 ? edits.splice(earlier, 1)[0][1] : readT3(file)
+    if (gone.has(file)) continue
+    for (const [from, to] of pairs) {
+      const next = typeof from === 'string' ? text.replaceAll(from, () => to) : text.replace(from, to)
+      if (next === text) missing.push({ file, anchor: String(from), found: 0 })
+      text = next
+    }
+    edits.push([p, text])
+  }
 }
 
 edit('apps/desktop/package.json', ['"productName": "T3 Code (Beta)"', `"productName": ${JSON.stringify(brand.name)}`])
@@ -328,14 +345,11 @@ edit('apps/server/src/telemetry/AnalyticsService.ts',
   ['  const enabledByDefault = !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n',
     '  const enabledByDefault = (false as boolean) && !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup =\n    (false as boolean) && Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n'])
 
-// Void Code is its own app: its command is `void` (t3 keeps working), new worktree branches start with void/ (t3/ ones
+// Void Code is its own app: its command is `void` (void/identity-source.mjs), new worktree branches start with void/ (t3/ ones
 // are still recognised), a paired desktop shows as Void Code, and agents never send feedback to T3 Code's team.
 edit('apps/web/src/components/settings/CliCommandSettingsRow.tsx',
   ['import { SettingsRow } from "./settingsLayout";\n', 'import { SettingsRow } from "./settingsLayout";\nimport { VOID_CLI_SENTENCE } from "../void/VoidOwnTexts";\n'],
   ['      ? resolve(msg("Run T3 Code\'s CLI as `t3` from any terminal."))\n', '      ? resolve(VOID_CLI_SENTENCE)\n'])
-edit('apps/desktop/src/app/DesktopCliShim.ts',
-  ['    return Option.some(shimPath);\n',
-    '    // Void Code: the same launcher also answers to `void`.\n    const voidShim = path.join(path.dirname(shimPath), windows ? "void.cmd" : "void");\n    const voidExisting = yield* fs.readFileString(voidShim).pipe(Effect.option);\n    if (\n      Option.isNone(voidExisting) ||\n      (voidExisting.value.includes(MARKER) && voidExisting.value !== content)\n    ) {\n      yield* fs.writeFileString(voidShim, content, { mode: 0o755 });\n      yield* logInfo("installed void launcher", { shimPath: voidShim });\n    }\n    return Option.some(shimPath);\n'])
 edit('apps/web/src/components/settings/BranchNamingSettings.tsx',
   ['import { useSearchableSetting } from "./settingsSearch";\n', 'import { useSearchableSetting } from "./settingsSearch";\nimport { VoidBranchPrefixHint } from "../void/VoidOwnTexts";\n'],
   ['          description={gt`For example, t3 or t3/ produces t3/add-search. Leave empty for no prefix.`}\n', '          description={<VoidBranchPrefixHint />}\n'])
@@ -375,7 +389,7 @@ edit('apps/web/src/routes/__root.tsx',
 applyFolders(edit)
 
 // Void Code's own identity next to T3 Code (void/identity-source.mjs), and the T3 names still in sight (void/names-source.mjs).
-applyIdentity(edit)
+applyIdentity(edit, editAll)
 applyNames(edit)
 
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.
@@ -411,12 +425,15 @@ for (const name of fs.readdirSync(icons)) {
   edits.push([target, fs.readFileSync(path.join(icons, name))])
 }
 
+// Nothing may still read T3 Code's data folder or its variables: one reader left behind would open the T3 app's data.
+missing.push(...checkIdentity(ROOT, edits))
+
 if (PROBE) {
   // Only files that exist in this T3 Code version: a gone one shows up under "missing".
   const files = [...touched].filter(f => !gone.has(f)).sort()
   console.log(JSON.stringify({ files, missing }, null, 2))
 } else {
-  const lines = missing.map(m => `${m.file}: expected the anchor once, found it ${m.found} times:\n  ${m.anchor}`)
+  const lines = missing.map(m => m.note ? `${m.file}: ${m.note}:\n  ${m.anchor}` : `${m.file}: expected the anchor once, found it ${m.found} times:\n  ${m.anchor}`)
   if (missing.length) throw new Error(`${missing.length} anchor(s) not found, nothing written:\n${lines.join('\n')}`)
   for (const [p, content] of edits) fs.writeFileSync(p, content)
   console.log(`Void Code: ${edits.length} files written.`)

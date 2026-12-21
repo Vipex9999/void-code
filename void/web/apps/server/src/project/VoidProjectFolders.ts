@@ -1,10 +1,12 @@
 // Void Code: where new projects and threads without a project keep their folders.
 //
 // Settings → Worktrees → "Project folders" names two folders (server settings voidProjectsDirectory and
-// voidScratchDirectory). Empty means T3 Code's own places in the data folder (~/.t3/projects, ~/.t3/scratch).
+// voidScratchDirectory). Empty means T3 Code's own places in the data folder (~/.void/projects, ~/.void/scratch).
 // relocateVoidFolders moves what still lives in the data folder to the chosen folders: projects that were made
-// there (a No project thread turned into a project stays in ~/.t3/scratch otherwise) and the folders of No
-// project threads. It never moves a folder outside the data folder.
+// there (a No project thread turned into a project stays in ~/.void/scratch otherwise) and the folders of No
+// project threads. The same goes for folders that a running program held back in the former data folder (~/.t3)
+// when Void Code moved to its own (VoidMovedMark.ts): those move even without a chosen folder. It never moves a
+// folder outside these two data folders.
 import {
   CommandId,
   type OrchestrationV2ThreadShell,
@@ -26,6 +28,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import type * as ProjectService from "./ProjectService.ts";
+import { readVoidFormerHome, type VoidFormerHome } from "./VoidMovedMark.ts";
 
 export interface VoidFolderSettings {
   readonly voidProjectsDirectory?: string | undefined;
@@ -254,7 +257,60 @@ export interface VoidRelocateDeps extends VoidThreadMoveDeps {
   readonly projects: ProjectService.ProjectService["Service"];
   readonly managedFolders: ManagedProjectFolders.ManagedProjectFolders["Service"];
   readonly roots: VoidFolderRoots;
+  /** The data folder this install came from, when it moved. */
+  readonly former?: VoidFormerHome | null;
 }
+
+/** True for a folder that is not there or holds nothing; false when that cannot be told. */
+const isVacant = (fileSystem: FileSystem.FileSystem, folder: string) =>
+  fileSystem.readDirectory(folder).pipe(
+    Effect.map((names) => names.length === 0),
+    Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+  );
+
+/**
+ * Folders the mover had to leave behind although the database already names their new place: threads and projects
+ * look for them there. Each one is a single folder in the former No project or projects folder.
+ */
+const heldBackFolders = (
+  deps: VoidRelocateDeps,
+  former: VoidFormerHome,
+  stillUsed: (folder: string) => boolean,
+) =>
+  Effect.gen(function* () {
+    const { fileSystem, path, roots } = deps;
+    const containers = [former.scratchRoot, former.projectsRoot];
+    const targets = [roots.defaultScratchRoot, roots.defaultProjectsRoot];
+    const entries = (folder: string) =>
+      fileSystem.readDirectory(folder).pipe(Effect.orElseSucceed((): Array<string> => []));
+    const candidates: Array<{ readonly from: string; readonly to: string }> = [];
+    for (const leftover of former.leftovers) {
+      if (containers.some((container) => voidSameFolder(path, container, leftover.from))) {
+        for (const name of yield* entries(leftover.from)) {
+          candidates.push({
+            from: path.join(leftover.from, name),
+            to: path.join(leftover.to, name),
+          });
+        }
+      } else {
+        candidates.push(leftover);
+      }
+    }
+    const found: Array<{ readonly from: string; readonly to: string }> = [];
+    for (const { from, to } of candidates) {
+      const known =
+        containers.some((container) => voidSameFolder(path, container, path.dirname(from))) &&
+        targets.some((target) => voidSameFolder(path, target, path.dirname(to)));
+      if (!known || stillUsed(from)) continue;
+      const isFolder = yield* fileSystem.stat(from).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      );
+      // An empty folder in the new place was made while the real one was missing.
+      if (isFolder && (yield* isVacant(fileSystem, to))) found.push({ from, to });
+    }
+    return found;
+  });
 
 const threadsOf = (deps: VoidRelocateDeps, projectId: ProjectId) =>
   deps.threads
@@ -275,23 +331,47 @@ export const relocateVoidFolders = (
       (project) =>
         scratchRoot._tag === "Some" && voidSameFolder(path, project.workspaceRoot, scratchRoot.value),
     );
+    const former = deps.former ?? null;
+    const liesIn = (container: string | undefined, folder: string) =>
+      container !== undefined && voidSameFolder(path, path.dirname(folder), container);
     const inDataFolder = (folder: string) =>
-      voidSameFolder(path, path.dirname(folder), roots.defaultScratchRoot) ||
-      voidSameFolder(path, path.dirname(folder), roots.defaultProjectsRoot);
+      liesIn(roots.defaultScratchRoot, folder) || liesIn(roots.defaultProjectsRoot, folder);
+    // Only what the mover noted down: the T3 app may live in the former data folder by now, with folders of its own.
+    const leftBehind = (container: string | undefined, folder: string) =>
+      liesIn(container, folder) &&
+      former !== null &&
+      former.leftovers.some(
+        ({ from }) => voidSameFolder(path, from, folder) || voidIsInside(path, from, folder),
+      );
 
     // Projects made in the data folder.
-    if (roots.customProjects) {
+    if (roots.customProjects || former !== null) {
       for (const project of shells) {
-        if (project.id === scratchProject?.id || !inDataFolder(project.workspaceRoot)) continue;
+        if (project.id === scratchProject?.id) continue;
+        const moves =
+          leftBehind(former?.scratchRoot, project.workspaceRoot) ||
+          leftBehind(former?.projectsRoot, project.workspaceRoot) ||
+          (roots.customProjects && inDataFolder(project.workspaceRoot));
+        if (!moves) continue;
         const from = project.workspaceRoot;
         const item = { kind: "project" as const, title: project.title, from };
         const outcome = yield* Effect.gen(function* () {
-          const to = yield* voidFreeFolder(
-            fileSystem,
-            path,
-            roots.projectsRoot,
-            newProjectFolderName(project.title),
-          );
+          // Without a chosen folder it goes to the same place in the data folder of today.
+          const to = roots.customProjects
+            ? yield* voidFreeFolder(
+                fileSystem,
+                path,
+                roots.projectsRoot,
+                newProjectFolderName(project.title),
+              )
+            : yield* voidFreeFolder(
+                fileSystem,
+                path,
+                liesIn(former?.scratchRoot, from)
+                  ? roots.defaultScratchRoot
+                  : roots.defaultProjectsRoot,
+                path.basename(from),
+              );
           if (input.dryRun) return { ...item, to, status: "planned" as const };
           const threads = yield* threadsOf(deps, project.id);
           if (yield* anyBusy(deps, threads)) {
@@ -357,13 +437,16 @@ export const relocateVoidFolders = (
     }
 
     // Folders of No project threads in the data folder.
-    if (roots.customScratch && scratchProject !== undefined) {
+    if ((roots.customScratch || former !== null) && scratchProject !== undefined) {
       const threads = yield* threadsOf(deps, scratchProject.id);
       const byFolder = new Map<string, Array<OrchestrationV2ThreadShell>>();
       for (const thread of threads) {
         if (thread.worktreePath === null || !movable(thread)) continue;
         // Only T3 Code's own thread folders; a thread moved into some other folder stays there.
-        if (!voidSameFolder(path, path.dirname(thread.worktreePath), roots.defaultScratchRoot)) {
+        if (
+          !leftBehind(former?.scratchRoot, thread.worktreePath) &&
+          !(roots.customScratch && liesIn(roots.defaultScratchRoot, thread.worktreePath))
+        ) {
           continue;
         }
         // A folder that became a project moves with that project.
@@ -410,6 +493,60 @@ export const relocateVoidFolders = (
               reason: "failed" as const,
               detail: describe(cause),
             }),
+          ),
+        );
+        items.push(outcome);
+      }
+    }
+
+    // Folders the move left behind, while their threads and projects already look in the new place.
+    if (former !== null && former.leftovers.length > 0) {
+      const current = yield* deps.projects.listShells();
+      const snapshot = yield* deps.threads.getShellSnapshot();
+      const threads = [...snapshot.threads, ...snapshot.archivedThreads];
+      const inside = (folder: string, child: string | null) =>
+        child !== null && (voidSameFolder(path, folder, child) || voidIsInside(path, folder, child));
+      const heldBack = yield* heldBackFolders(
+        deps,
+        former,
+        (folder) =>
+          current.some((project) => inside(folder, project.workspaceRoot)) ||
+          threads.some((thread) => inside(folder, thread.worktreePath)),
+      );
+      for (const { from, to } of heldBack) {
+        const project = current.find((candidate) =>
+          voidSameFolder(path, candidate.workspaceRoot, to),
+        );
+        const users = threads.filter(
+          (thread) =>
+            inside(to, thread.worktreePath) ||
+            (thread.worktreePath === null && thread.projectId === project?.id),
+        );
+        const item = {
+          kind: project === undefined ? ("thread" as const) : ("project" as const),
+          title: project?.title ?? users[0]?.title ?? path.basename(from),
+          from,
+          to,
+        };
+        if (input.dryRun) {
+          items.push({ ...item, status: "planned" as const });
+          continue;
+        }
+        const outcome = yield* Effect.gen(function* () {
+          if (yield* anyBusy(deps, users)) {
+            return { ...item, status: "skipped" as const, reason: "busy" as const };
+          }
+          yield* voidDetachSessions(deps, users);
+          // Asked again right before: only an empty folder makes room. Windows does not rename onto one.
+          if (!(yield* isVacant(fileSystem, to))) {
+            return { ...item, status: "skipped" as const, reason: "in-use" as const };
+          }
+          yield* fileSystem.remove(to, { recursive: true, force: true });
+          yield* voidMoveFolder(fileSystem, path, from, to);
+          return { ...item, status: "moved" as const };
+        }).pipe(
+          Effect.catchCause(() =>
+            Effect.succeed({ ...item, status: "skipped" as const, reason: "in-use" as const }),
           ),
         );
         items.push(outcome);
@@ -500,6 +637,7 @@ export const voidRelocateFoldersRpc = (
         fileSystem,
         path,
         roots,
+        former: yield* readVoidFormerHome(fileSystem, path, config.baseDir),
         randomId: Effect.sync(() => globalThis.crypto.randomUUID()),
       },
       input,

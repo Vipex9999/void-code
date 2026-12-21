@@ -11,6 +11,9 @@ export const UPSTREAM_TEAM = { en: 'T3 Code team (upstream)', de: 'T3-Code-Team 
 
 /** [pattern, replacement] in order; `n` is the brand name ("Void Code"), `h` its hyphenated form ("Void-Code"). */
 export const phraseRules = (n, h = n.replace(/ /g, '-')) => [
+  // Our data folder's variable and our command, where the desktop app says who else uses the folder (every language).
+  [/\bT3CODE_HOME\b/g, 'VOIDCODE_HOME'],
+  [/`t3 (serve|service uninstall)(?=\\?`)/g, '`void $1'],
   // English
   [/\bT3 home folder\b/g, `${n} data folder`],
   [/\bT3 home\b/g, `${n} data folder`],
