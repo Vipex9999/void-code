@@ -1,21 +1,29 @@
 /* Void Code: the token bar above the composer (VoidTokenBar.tsx). The figure and the value pill stand on the top
-   edge of the composer stack; a bubble only for warnings; the details open above both. The band itself keeps the
-   chat text out from under the figure and lets every click through except on its own parts. */
+   edge of the composer stack; a bubble only for warnings; the details open above both. Nothing lies behind them: the
+   chat scrolls on underneath, and every click goes through except on the bar's own parts. */
 
+/* The bar stands above the composer's card, not in it: T3 Code draws the card's glass, outline and shadow around
+   everything in the flow, so a bar in there would get a frame of its own. The card's parent keeps the room free
+   instead, which counts as composer height: at its end the chat still stops above the figure. */
 [data-void-token-bar] {
-  position: relative;
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
   z-index: 20;
   height: 52px;
   pointer-events: none;
-  /* Only the band at the edge hides the chat; above it the bubble floats on its own. */
-  background: linear-gradient(to bottom, transparent, var(--background) 16px) bottom / 100% 52px
-    no-repeat;
   font-size: 12px;
   line-height: 1.3;
   color: var(--foreground);
 }
 [data-void-token-bar][data-bubble="true"] {
   height: 112px;
+}
+:has(> [data-slot="composer-shell"] [data-void-token-bar]) {
+  padding-top: 52px;
+}
+:has(> [data-slot="composer-shell"] [data-void-token-bar][data-bubble="true"]) {
+  padding-top: 112px;
 }
 
 [data-void-token-bar] [data-vtb="figure"] {
@@ -639,6 +647,10 @@
 /* V11, the start screen: the figure above the question, the limits below the composer, and no bar there. */
 [data-chat-composer-stack]:has([data-void-start]) [data-void-token-bar] {
   display: none;
+}
+[data-chat-composer-stack]:has([data-void-start])
+  :has(> [data-slot="composer-shell"] [data-void-token-bar]) {
+  padding-top: 0;
 }
 [data-void-start="figure"] [data-vtb="start-figure"] {
   width: 72px;

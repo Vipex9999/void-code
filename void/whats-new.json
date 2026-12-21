@@ -1,5 +1,17 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "token-optimizer",
+      "title": {
+        "en": "Token Optimizer: the bar without a frame",
+        "de": "Token Optimizer: Leiste ohne Rahmen"
+      },
+      "text": {
+        "en": "The figure and the values now sit freely on the message box or the task list. The line above them is gone, and the chat scrolls on behind them.",
+        "de": "Figur und Werte sitzen jetzt frei auf dem Eingabefeld oder der Aufgabenliste. Der Strich darüber ist weg, und der Chat läuft beim Scrollen dahinter weiter."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.8",

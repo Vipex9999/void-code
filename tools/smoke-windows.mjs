@@ -316,7 +316,7 @@ try {
       }
     })
     await cdp('Fetch.enable', { patterns: [{ urlPattern: `${BAR}/status*`, requestStage: 'Response' }] })
-    // Where the bar's parts sit: values whole inside the pill, nothing over the figure, the band hides the chat.
+    // Where the bar's parts sit: values whole inside the pill, nothing over the figure, no strip or frame around it.
     const geometry = `(() => {
       const bar = document.querySelector('[data-void-token-bar]')
       if (!bar) return null
@@ -339,9 +339,11 @@ try {
         bubbleClear: !bubble || !overlap(r(bubble), r(fig)),
         bubbleInView: !bubble || inside(r(bubble), { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, 2),
         scrollClear: !scroll || parts.every(p => !overlap(r(scroll), p)),
-        band: getComputedStyle(bar).backgroundImage.includes('gradient'),
-        // The band hides the chat at the edge only; above it the bubble floats with nothing behind it.
-        bandLow: getComputedStyle(bar).backgroundSize.endsWith(' 52px'),
+        // Nothing behind the bar, and the composer's card (its frame is drawn around the host) starts below it.
+        noStrip: getComputedStyle(bar).backgroundImage === 'none' && getComputedStyle(bar).backgroundColor === 'rgba(0, 0, 0, 0)',
+        noFrame: Math.abs(r(bar.closest('[data-slot="composer-host"]')).top - r(bar).bottom) <= 1,
+        // The bar's height still counts as composer height, so the chat's end stops above it.
+        roomKept: r(bar.closest('[data-chat-composer-overlay]')).top <= r(bar).top + 1,
       }
     })()`
     fs.mkdirSync(path.join(outDir, 'bar'), { recursive: true })
@@ -367,7 +369,7 @@ try {
         if (!g) { problems.push(`${where}: no bar`); continue }
         if (g.kind !== s.kind) problems.push(`${where}: figure ${g.kind}, expected ${s.kind}`)
         if (g.warning !== s.warning) problems.push(`${where}: warning ${g.warning}, expected ${s.warning}`)
-        for (const k of ['chipsInside', 'pillInLane', 'noOverflow', 'bubbleClear', 'bubbleInView', 'scrollClear', 'band', 'bandLow']) if (!g[k]) problems.push(`${where}: ${k}`)
+        for (const k of ['chipsInside', 'pillInLane', 'noOverflow', 'bubbleClear', 'bubbleInView', 'scrollClear', 'noStrip', 'noFrame', 'roomKept']) if (!g[k]) problems.push(`${where}: ${k}`)
         if (g.chips.length === 0) problems.push(`${where}: no value in the pill`)
         if (s.focus && !g.chips.includes(s.focus)) problems.push(`${where}: ${s.focus} not shown (${g.chips.join(',')})`)
       }
@@ -376,6 +378,19 @@ try {
         await until('closing the right panel', async () => !(await rightPanelOpen()), 5_000).catch(() => false)
         await js(`document.activeElement?.blur?.()`)
       }
+    }
+    {
+      // For the eye: the bar on the bare composer, with the task list out of the way.
+      state = STATES[0]
+      await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTHS[1], height: HEIGHT, deviceScaleFactor: 1, mobile: false })
+      const attached = (from, to) => js(`document.querySelectorAll('[data-chat-composer-stack] [data-composer-banner-surface="${from}"]').forEach(e => { e.dataset.composerBannerSurface = '${to}' })`)
+      await until('showing the plain bar', async () => { const g = await js(geometry); return g?.kind === 'clawd' && g.warning === null }, 12_000).catch(() => false)
+      await attached('attached', 'away')
+      await pause(700)
+      await shot(path.join('bar', 'bar-no-tasks.png'))
+      const g = await js(geometry)
+      for (const k of ['noStrip', 'noFrame', 'roomKept']) if (!g?.[k]) problems.push(`no tasks: ${k}`)
+      await attached('away', 'attached')
     }
     check('the bar fits every state in three widths and next to the right panel', problems.length === 0, problems.slice(0, 8).join(' | '))
     {
