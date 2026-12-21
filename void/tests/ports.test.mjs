@@ -46,11 +46,12 @@ test('the server parts listen on the block of VOID_PORT_BASE', () => {
 
 /** Loads void/desktop/ports.cjs fresh with a recording stand-in for 'electron'. */
 function loadDesktop(env) {
-  const calls = { ipc: [], whenReady: 0, blocked: null, preload: null, claimed: [] }
+  const calls = { ipc: [], whenReady: 0, blocked: null, preload: null, claimed: [], removed: [] }
   let ready = null
   const claim = protocol => (calls.claimed.push(protocol), true)
+  const remove = protocol => (calls.removed.push(protocol), true)
   const electron = {
-    app: { whenReady: () => (calls.whenReady++, { then: fn => (ready = fn) }), setAsDefaultProtocolClient: claim },
+    app: { whenReady: () => (calls.whenReady++, { then: fn => (ready = fn) }), setAsDefaultProtocolClient: claim, removeAsDefaultProtocolClient: remove },
     ipcMain: { on: (channel, fn) => calls.ipc.push([channel, fn]) },
     session: {
       defaultSession: {
@@ -78,7 +79,7 @@ function loadDesktop(env) {
   }
   ready?.()
   calls.app = electron.app
-  calls.original = { claim }
+  calls.original = { claim, remove }
   return calls
 }
 
@@ -88,19 +89,23 @@ test('desktop: a normal start changes nothing in the window', () => {
   assert.equal(calls.ipc.length, 0)
   assert.equal(calls.blocked, null)
   assert.equal(calls.preload, null)
-  assert.equal(calls.app.setAsDefaultProtocolClient, calls.original.claim, 't3code:// links still go to this app')
+  assert.equal(calls.app.setAsDefaultProtocolClient, calls.original.claim, 'links still go to this app')
+  assert.equal(calls.app.removeAsDefaultProtocolClient, calls.original.remove)
 })
 
-test("desktop: a test copy leaves the t3code:// link with the user's app", () => {
+test("desktop: a test copy leaves every link with the user's app", () => {
   const calls = loadDesktop('34860')
   const log = console.log
   console.log = () => {}
   try {
-    assert.equal(calls.app.setAsDefaultProtocolClient('t3code'), false)
+    for (const scheme of ['voidcode', 't3code']) {
+      assert.equal(calls.app.setAsDefaultProtocolClient(scheme), false)
+      assert.equal(calls.app.removeAsDefaultProtocolClient(scheme), false)
+    }
   } finally {
     console.log = log
   }
-  assert.deepEqual(calls.claimed, [])
+  assert.deepEqual([calls.claimed, calls.removed], [[], []])
 })
 
 test("desktop: a test copy hands its block to the window and blocks the user's app", () => {
@@ -159,9 +164,14 @@ test('desktop: the preload hands the block to the page only when there is one', 
   assert.deepEqual(run(null), [])
 })
 
-test("the build copies the desktop module and loads it before the app's own main, without a try", () => {
+test("the build copies the desktop modules and loads them before the app's own main, without a try", () => {
   const source = fs.readFileSync(path.join(HERE, '..', 'apply-dist.mjs'), 'utf8')
-  assert.match(source, /'desktop', 'ports\.cjs'\), path\.join\(electronDir, 'void-ports\.cjs'\)/)
-  assert.match(source, /'desktop', 'ports-preload\.cjs'\), path\.join\(electronDir, 'void-ports-preload\.cjs'\)/)
-  assert.ok(source.includes('`// ${MARK}\\n${ports}\\n${m}\\n${requires.join'), "before the app's own main")
+  const names = /for \(const name of \[([^\]]*)\]\) \{\n[^\n]*'desktop', `\$\{name\}\.cjs`\)/.exec(source)
+  for (const name of ['home', 'links', 'ports']) assert.ok(names?.[1].includes(`'${name}'`), `void-${name}.cjs is copied next to boot.cjs`)
+  assert.match(source, /'ports-preload\.cjs'\), path\.join\(electronDir, 'void-ports-preload\.cjs'\)/)
+  // The data folder, then the ports (which hold every link in a test copy), then the links, then the app's own main.
+  const boot = /const before = '([^']*)'/.exec(source)?.[1] ?? ''
+  assert.ok(boot.indexOf('./void-home.cjs') >= 0 && boot.indexOf('./void-home.cjs') < boot.indexOf('./void-ports.cjs'), boot)
+  assert.ok(source.includes('${before}\\nif (voidHome.moving)'), 'both come first')
+  assert.ok(source.includes('else {\\nrequire("./void-links.cjs");\\n${m}'), "the links before the app's own main")
 })
