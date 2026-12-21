@@ -60,12 +60,13 @@ const desktopFeatures = features.filter(f => f.desktop)
   const bootAnchor = /require\(["']\.\/main\.cjs["']\);?/
   if (bootText.includes(MARK)) throw new Error('boot.cjs already carries the feature host; build from a clean dist')
   if (!bootAnchor.test(bootText)) throw new Error('boot.cjs changed shape: no require("./main.cjs") to anchor on')
-  // home: the data folder, decided first. move: takes an earlier Void Code's data along, instead of the app, then relaunches.
-  // links: which Windows links are ours.
-  for (const name of ['home', 'move', 'move-steps', 'links', 'ports']) {
-    fs.copyFileSync(path.join(HERE, 'desktop', `${name}.cjs`), path.join(electronDir, `void-${name}.cjs`))
+  // home: the data folder, decided first. move, move-*: takes an earlier Void Code's data along, instead of the app,
+  // then relaunches. links: which Windows links are ours. Every file in void/desktop comes along as void-<name>.cjs
+  // and finds its neighbours by that prefix. The move also corrects what other programs have registered of ours.
+  for (const file of fs.readdirSync(path.join(HERE, 'desktop')).filter(name => name.endsWith('.cjs'))) {
+    fs.copyFileSync(path.join(HERE, 'desktop', file), path.join(electronDir, `void-${file}`))
   }
-  fs.copyFileSync(path.join(HERE, 'desktop', 'ports-preload.cjs'), path.join(electronDir, 'void-ports-preload.cjs'))
+  fs.copyFileSync(path.join(HERE, 'extensions', 'registrations.cjs'), path.join(electronDir, 'void-registrations.cjs'))
   const before = 'const voidHome = require("./void-home.cjs");\nrequire("./void-ports.cjs");'
   const requires = desktopFeatures.map(f => {
     const name = `void-${f.id}.cjs`
