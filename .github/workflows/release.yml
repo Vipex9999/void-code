@@ -75,10 +75,10 @@ jobs:
           [[ "$tag" =~ $stable ]] || { echo "Not a stable tag: $tag" >&2; exit 1; }
           latest="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"
           [[ "$latest" =~ $stable ]] || { echo "Not a stable tag: $latest" >&2; exit 1; }
-          # The stable release just before this one, for the update test. All pages: T3 Code publishes several
+          # The stable release just before this one, for the tests next to T3 Code. All pages: T3 Code publishes several
           # nightlies a day, so the newest 100 releases reach back only a few weeks.
           previous="$(gh api --paginate "repos/$UPSTREAM/releases?per_page=100" --jq '.[] | select((.prerelease or .draft) | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')"
-          # Without it the update test cannot run; stop here instead of after the whole build.
+          # Without it those tests cannot run; stop here instead of after the whole build.
           [[ -n "$previous" ]] || { echo "No stable T3 Code release before $tag found upstream." >&2; exit 1; }
           sha="$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)"
           # Highest void.N so far, from the releases and from the git tags. Tags survive even if releases are ever lost,
@@ -305,6 +305,14 @@ jobs:
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
           T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/telegram-botapi.test.mjs ../overlay/void/tests/telegram-store.test.mjs ../overlay/void/tests/telegram-render.test.mjs ../overlay/void/tests/telegram-router.test.mjs ../overlay/void/tests/telegram-pairing.test.mjs ../overlay/void/tests/telegram-t3client.test.mjs ../overlay/void/tests/telegram-poller.test.mjs ../overlay/void/tests/telegram-notifier.test.mjs ../overlay/void/tests/telegram-responder.test.mjs ../overlay/void/tests/telegram-service.test.mjs ../overlay/void/tests/telegram-watcher-runs.test.mjs ../overlay/void/tests/telegram-outbox-retry.test.mjs ../overlay/void/tests/telegram-flow.test.mjs ../overlay/void/tests/telegram-images.test.mjs ../overlay/void/tests/telegram-live.test.mjs ../overlay/void/tests/telegram-topics.test.mjs ../overlay/void/tests/telegram-voice.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/telegram-naming.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs
+          # Void Code's own identity: home folder, move, links, registrations, installer (also on Windows, job
+          # windows-tests). New test files of these parts are picked up by their names.
+          shopt -s nullglob
+          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/installer.test.mjs)
+          shopt -u nullglob
+          T3_CHECKOUT="$PWD" node --test "${own[@]}"
+          # >>> T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs)
+          # <<<
           # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules. Since T3 Code
           # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows.
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
@@ -525,15 +533,49 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
+  # The parts of Void Code that move files, links and registry entries, on the system they are written for. Only in
+  # temporary folders; the installed app has its own tests below.
+  windows-tests:
+    name: Tests on Windows
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: Move, home folder, registrations, installer
+        shell: bash
+        run: |
+          shopt -s nullglob
+          # The patterns are filled in here, so a part without tests yet does not stop the others.
+          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/installer.test.mjs)
+          printf '%s\n' "${tests[@]}"
+          node --test "${tests[@]}"
+
+  # The installed app on a machine of its own: updates from earlier versions (up to 0.1.16-void.8 Void Code had T3
+  # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, and what goes wrong on the way.
+  # The two pinned releases stay for good: "Take down the releases" below ends at v0.1.15-void.5, and
+  # void/tests/installer.test.mjs fails if that ever reaches them.
   update:
-    name: Update from ${{ matrix.from }}
+    name: ${{ matrix.name }}
     needs: [check, build]
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        from: [the official T3 Code, the previous Void Code]
+        include:
+          - { id: previous, name: Update from the previous Void Code, void: previous, t3: tag, run: update }
+          - { id: oldest, name: Update from v0.1.15-void.7, void: v0.1.15-void.7, t3: tag, run: update }
+          - { id: beside, name: Fresh next to the official T3 Code, t3: previous, run: beside }
+          - { id: beside-t3-home, name: Fresh next to a T3 Code with its own T3CODE_HOME, t3: previous, run: beside, args: --t3-home }
+          - { id: setup-faults, name: Faults of the setup, void: v0.1.16-void.8, run: faults, args: setup }
+          - { id: move-killed-1, name: Move killed at every step (1/2), void: v0.1.16-void.8, run: faults, args: 1/2 }
+          - { id: move-killed-2, name: Move killed at every step (2/2), void: v0.1.16-void.8, run: faults, args: 2/2 }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -544,39 +586,58 @@ jobs:
         with: { name: fixture, path: fixture }
       - uses: actions/setup-node@v6
         with: { node-version: 24 }
-      - name: Earlier release
+      - name: Other installers
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          FROM: ${{ matrix.from }}
+          VOID: ${{ matrix.void }}
+          T3: ${{ matrix.t3 }}
           PREVIOUS: ${{ needs.check.outputs.previous }}
           INSTALLED: ${{ needs.check.outputs.installed }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
-          if [[ "$FROM" == "the official T3 Code" ]]; then
-            gh release download "$PREVIOUS" -R "$UPSTREAM" -p "T3-Code-${PREVIOUS#v}-x64.exe" -D earlier
-          elif [[ -n "$INSTALLED" ]]; then
-            gh release download "$INSTALLED" -R "$GITHUB_REPOSITORY" -p "Void-Code-${INSTALLED#v}-x64.exe" -D earlier
-          else
-            echo "No earlier Void Code release to update from."
-            mkdir earlier
+          set -euo pipefail
+          mkdir -p earlier official
+          if [[ "$VOID" == "previous" ]]; then
+            VOID="$INSTALLED"
+            [[ -n "$VOID" ]] || echo "::warning::No earlier Void Code release to update from."
           fi
-      - name: Install it, switch the source, update from inside the app
+          if [[ -n "$VOID" ]]; then gh release download "$VOID" -R "$GITHUB_REPOSITORY" -p "Void-Code-${VOID#v}-x64.exe" -D earlier; fi
+          case "$T3" in
+            previous) T3="$PREVIOUS" ;;
+            tag) T3="$TAG" ;;
+          esac
+          if [[ -n "$T3" ]]; then gh release download "$T3" -R "$UPSTREAM" -p "T3-Code-${T3#v}-x64.exe" -D official; fi
+          ls -l earlier official
+      - name: ${{ matrix.name }}
         shell: bash
+        env:
+          RUN: ${{ matrix.run }}
+          ARGS: ${{ matrix.args }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          if compgen -G 'earlier/*.exe' > /dev/null; then
-            node tools/update-test-windows.mjs earlier/*.exe installer fixture/statev2.sqlite update-out "${{ needs.check.outputs.version }}"
-          fi
+          set -euo pipefail
+          ours="installer/Void-Code-$VERSION-x64.exe" seed=fixture/statev2.sqlite out=update-out
+          case "$RUN" in
+            update)
+              # The very first release of a repository has nothing before it.
+              if ! compgen -G 'earlier/*.exe' > /dev/null; then exit 0; fi
+              node tools/update-test-windows.mjs earlier/*.exe installer "$seed" "$out" "$VERSION" official/*.exe ;;
+            beside) node tools/beside-t3-windows.mjs official/*.exe "$ours" "$seed" "$out" $ARGS ;;
+            faults) node tools/move-faults-windows.mjs earlier/*.exe "$ours" "$seed" "$out" "$ARGS" ;;
+            *) echo "Unknown test: $RUN" >&2; exit 1 ;;
+          esac
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: update-${{ strategy.job-index }}
+          name: update-${{ matrix.id }}
           path: update-out
           retention-days: 7
           if-no-files-found: ignore
 
   publish:
     name: Publish
-    needs: [check, build, smoke, update]
+    needs: [check, build, windows-tests, smoke, update]
     if: needs.check.outputs.build == 'true' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -655,7 +716,8 @@ jobs:
         run: |
           set -euo pipefail
           # Up to 0.1.15-void.5 Void Code was open source; those releases go as soon as one newer release is out.
-          # Their git tags stay: the version check above numbers the next release from them.
+          # Their git tags stay: the version check above numbers the next release from them. Never raise this to
+          # v0.1.15-void.7 or v0.1.16-void.8: the update tests install those two.
           gh release list -R "$GITHUB_REPOSITORY" -L 200 --json tagName --jq '.[].tagName' \
             | node tools/retire-releases.mjs v0.1.15-void.5 1 \
             | while read -r tag; do
