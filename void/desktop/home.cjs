@@ -108,9 +108,7 @@ function decide(facts) {
   if (env.VOID_MOVE_SKIP) {
     if (isWhole(pointer, own, exists)) return stay('after-mover', { legacy: samePath(own, legacy) ? legacy : null, ...idle })
     // Another start was quicker and moved on in between.
-    const { VOID_MOVE_SKIP: _, ...rest } = env
-    dropFallback(rest, home)
-    return decide({ ...facts, env: rest })
+    return decide({ ...facts, env: withoutMover(env) })
   }
 
   if (pointer?.state === 'running') {
@@ -135,6 +133,9 @@ function decide(facts) {
   const shared = list(path.join(legacy, 'runtime', 'versions')).length > 0
   return { ...stay('move', idle), moving: true, legacy, ask: !ours || shared, shared, custom: !samePath(legacy, usual) }
 }
+
+/** Without the folders the mover named for one start: taken for the user's own choice they would open an empty app there. */
+const withoutMover = ({ VOID_MOVE_SKIP: _, VOIDCODE_HOME: _home, VOIDCODE_PROFILE: _profile, ...rest }) => rest
 
 /** Whether the data lies in this folder and fits together, so an app may use it there before the move is through. */
 const isWhole = (pointer, dir, there = exists) =>
@@ -173,8 +174,8 @@ function cleanEnvironment(env) {
  * update and its own restart; without this they would stay on the old folders for good.
  */
 function dropFallback(env, home = os.homedir()) {
-  if (env.VOID_MOVE_SKIP || env.VOIDCODE_PROFILE !== OLD_PROFILE) return
-  // Half-moved data can also be in the new folder; naming that one is as good as naming none.
+  // Half-moved data can also be in the new folder and even have the new profile; naming those is as good as naming none.
+  if (env.VOID_MOVE_SKIP || ![OLD_PROFILE, PROFILE].includes(env.VOIDCODE_PROFILE)) return
   if ([absolute(env.T3CODE_HOME) ?? path.join(home, '.t3'), path.join(home, '.void')].some(dir => samePath(env.VOIDCODE_HOME, dir))) delete env.VOIDCODE_HOME
   delete env.VOIDCODE_PROFILE
 }
@@ -292,8 +293,8 @@ function start() {
   const decision = decideAndHold(places)
   // Only for this start: an update or a thread started from here must not inherit it.
   if (process.env.VOID_MOVE_SKIP) {
-    delete process.env.VOID_MOVE_SKIP
-    if (decision.reason !== 'after-mover') dropFallback(process.env)
+    const names = decision.reason === 'after-mover' ? ['VOID_MOVE_SKIP'] : ['VOID_MOVE_SKIP', 'VOIDCODE_HOME', 'VOIDCODE_PROFILE']
+    for (const name of names) delete process.env[name]
   }
   Object.assign(process.env, decision.env)
   if (decision.reason === 'app-runs') followHolder(places)

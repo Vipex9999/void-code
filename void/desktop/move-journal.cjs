@@ -279,7 +279,8 @@ function takeLock(file, ms = 0) {
 class Journal {
   /**
    * hooks.at(step, moment): the test's place to fail or die. hooks.undoDatabase / undoText: see undoDatabase() and
-   * undoFile(). hooks.undoSince: after all is back, what an app made in between is turned back as well.
+   * undoFile(). hooks.putBack(folder): brings what an app made in a folder of the move along. hooks.undoSince: after all
+   * is back, what names those things is turned back as well.
    */
   constructor(dir, hooks = {}) {
     this.dir = dir
@@ -414,6 +415,21 @@ class Journal {
     this.save()
   }
 
+  /**
+   * Before the steps run again on a way back that stopped: what is undone goes from the list, also when the tick was
+   * missing (cut off right after it), so the steps do it anew. Files the way back did not get to may have been written
+   * by an app meanwhile, and seal() would take that for our own: they are marked for good.
+   */
+  forgetUndone() {
+    const undone = op => op.state === 'undone' || (op.kind === 'rename' && !this.happened(op)) || (op.kind === 'mkdir' && !exists(op.key))
+    this.data.ops = this.ops.filter(op => !undone(op))
+    for (const op of this.ops.filter(o => o.kind === 'file' && o.after)) {
+      const now = hashFile(op.key)
+      if (now !== null && now !== op.after && now !== hashFile(op.copy)) op.foreign = true
+    }
+    this.save()
+  }
+
   /** Everything back, newest first. Can be repeated until it went through. */
   undo(log = () => {}) {
     this.step = 'rollback'
@@ -460,6 +476,7 @@ class Journal {
   }
 
   undoMkdir(op) {
+    if (this.data.started) this.hooks.putBack?.(op.key)
     try {
       fs.rmdirSync(op.key)
     } catch {}
@@ -468,10 +485,12 @@ class Journal {
   undoFile(op, log) {
     const now = hashFile(op.key)
     if (!op.existed) return this.restore(op)
+    // The user removed it with the app since (a worktree with its links): a lone file of it would only be in the way.
+    if (now === null && this.data.started && !op.external) return log(`${op.key} was deleted since, it stays away`)
     const before = fs.readFileSync(op.copy)
     if (now === hash(before)) return
     // Another program (a Claude session writes its settings itself) or the app wrote since: take back only our part.
-    const foreign = op.after ? now !== op.after : op.external || this.data.started
+    const foreign = op.foreign || (op.after ? now !== op.after : op.external || this.data.started)
     if (foreign && now !== null) {
       log(`${op.key} was changed by another program, only the paths go back`)
       if (this.hooks.undoText?.(op, before)) return

@@ -28,7 +28,7 @@ const path = require('node:path')
 const near = name => require(`./${path.basename(__filename).startsWith('void-') ? 'void-' : ''}${name}.cjs`)
 const { createMapper, inverse, isInside, samePath, DATABASES } = near('move-paths')
 const {
-  Journal, MoveError, backupRoot, copyFile, copyTree, exists, forgetStarted, guard, isBusy, lstat, readJson, readPointer, removeTree, sleep, takeLock,
+  Journal, MoveError, backupRoot, copyFile, copyTree, exists, forgetStarted, guard, isBusy, lstat, patiently, readJson, readPointer, removeTree, sleep, takeLock,
   updatePointer, wasStarted, writeAtomic,
 } = near('move-journal')
 const { rewriteDatabase, checkDatabase, ownerLocked, TRANSCRIPTS } = near('move-db')
@@ -227,7 +227,8 @@ function home({ plan, journal, log }) {
   }
 
   const stays = (source, yes) => {
-    const others = journal.data.leftovers.filter(l => l.from !== source)
+    // A folder that moves whole takes along what stayed in it before (makeWhole() comes here a second time).
+    const others = journal.data.leftovers.filter(l => (yes ? l.from !== source : !isInside(source, l.from)))
     if (yes === (others.length < journal.data.leftovers.length)) return
     if (yes) log(`in use, stays for now: ${source}`)
     journal.data.leftovers = yes ? [...others, { from: source, to: path.join(to, path.relative(from, source)) }] : others
@@ -524,14 +525,41 @@ function open(planFile) {
   guard(dir, plan.from, plan.to, plan.profileFrom, plan.profileTo, plan.localAppData, plan.home)
   const log = logger(dir)
   const back = createMapper([{ from: plan.to, to: plan.from }])
-  // Working folders of the time an app ran on half-moved data; the ones from before are in the journal's own entries.
-  const since = []
   const journal = new Journal(dir, {
     at: testAt(dir),
-    undoDatabase: file => since.push(...rewriteDatabase(file, back, { check: false }).cwds),
-    /** Worktrees and conversations made in that time name the new folder and are not in the journal. */
+    undoDatabase(file) {
+      rewriteDatabase(file, back, {
+        check: false,
+        beforeCommit({ cwds }) {
+          // Kept before the commit, as in database(): the way back can be cut off before undoSince() needs them.
+          const known = new Set((journal.data.since ??= []).map(c => c.from))
+          journal.data.since.push(...cwds.filter(c => !known.has(c.from)))
+          journal.save()
+        },
+      })
+    },
+    /** Moved piece by piece: new worktrees and chats lie between the pieces, and the next move would put them aside. */
+    putBack(folder) {
+      const merge = (from, to) => {
+        if (samePath(from, to)) return
+        for (const name of fs.readdirSync(from)) {
+          const [source, target] = [path.join(from, name), path.join(to, name)]
+          guard(source, target)
+          if (!exists(target)) {
+            fs.mkdirSync(to, { recursive: true })
+            patiently(() => fs.renameSync(source, target), 10_000)
+          } else if (lstat(source).isDirectory() && lstat(target).isDirectory()) {
+            merge(source, target)
+            if (!fs.readdirSync(source).length) fs.rmdirSync(source)
+          } else log(`${source} stays, ${target} is there already`)
+        }
+      }
+      if (exists(folder)) merge(folder, back.path(folder))
+    },
+    /** Worktrees and conversations made while an app ran on half-moved data name the new folder and are not in the journal. */
     undoSince() {
       if (plan.mode === 'custom') return
+      const since = journal.data.since ?? []
       repairWorktrees({ search: gitSearch(plan.from, [], since), map: back.path, unmap: inverse(back).path, write: writeAtomic, log })
       try {
         const renamed = renameClaudeFolders({
@@ -614,7 +642,9 @@ function makeWhole({ plan, journal, log }) {
       journal.undoDatabase(op, log)
       op.state = 'undone'
     }
-    journal.data.ops = journal.ops.filter(op => op.state !== 'undone')
+    journal.forgetUndone()
+    // Folders that stayed behind may come along now; the database then has to name them as well. It changes only what is left.
+    for (const op of journal.ops.filter(o => o.kind === 'database')) op.state = 'begun'
     for (const step of REDO) {
       journal.step = step
       ACTS[step]({ plan, journal, log })

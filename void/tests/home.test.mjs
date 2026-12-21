@@ -134,6 +134,11 @@ describe('an unfinished or failed move', () => {
     // Another start was quicker: it is in the middle of the move, or through with it.
     assert.deepEqual(brief(decide(files, { pointer: running, env })), [true, 'resume', NEW])
     assert.deepEqual(brief(decide(data(NEW), { pointer: { ...running, state: 'done' }, env })), [false, 'has-data', NEW])
+    // Or took everything back: the folder the mover named is no choice of the user's, an empty app there would hide the data.
+    for (const profile of [{ VOIDCODE_PROFILE: 'void-code' }, {}]) {
+      const named = { VOID_MOVE_SKIP: '1', VOIDCODE_HOME: NEW, ...profile }
+      assert.deepEqual(brief(decide(files, { pointer: { ...running, state: 'rolledback' }, env: named })), [true, 'move', NEW])
+    }
   })
 
   test('while an app runs on the data every start joins it, whatever the pointer says', () => {
@@ -180,6 +185,9 @@ describe('an unfinished or failed move', () => {
     const half = { VOIDCODE_HOME: NEW, VOIDCODE_PROFILE: 't3code-v2' }
     home.dropFallback(half, USER)
     assert.deepEqual(half, {})
+    const nearly = { VOIDCODE_HOME: NEW, VOIDCODE_PROFILE: 'void-code' }
+    home.dropFallback(nearly, USER)
+    assert.deepEqual(nearly, {}, 'only the profile could not go back')
     const own = { VOIDCODE_HOME: OLD }
     home.dropFallback(own, USER)
     assert.equal(own.VOIDCODE_HOME, OLD, "a user's own choice stays")
