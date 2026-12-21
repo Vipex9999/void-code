@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
+import { isolatedEnv, assertPortsFree, realAppState, realAppChanges, saveLinks } from './lib/isolated-app.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const WIDTH = 1280
@@ -25,7 +25,7 @@ const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recur
 const TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN
 // Isolated like the smoke test (tools/lib/isolated-app.mjs): its own folders and, off GitHub, its own ports.
 const realBefore = realAppState()
-const { env, userdata, ports } = await isolatedEnv(root, TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: TOKEN } : {})
+const { env, userdata, ports, isolatedPorts, legacyT3 } = await isolatedEnv(root, TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: TOKEN } : {})
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 fs.writeFileSync(path.join(userdata, 'cli-command-first-launch'), '')
 fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'en', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
@@ -40,11 +40,7 @@ if (TOKEN) {
   db.close()
 }
 
-const reg = key => { try { return execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
-const PROTOCOL = 'HKCU\\Software\\Classes\\t3code'
-const protocolBefore = reg(PROTOCOL)
-const protocolBackup = path.join(root, 't3code-protocol.reg')
-if (protocolBefore) execFileSync('reg', ['export', PROTOCOL, protocolBackup, '/y'], { stdio: 'ignore' })
+const links = saveLinks(root, exe)
 
 await assertPortsFree(ports)
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -252,9 +248,13 @@ try {
   fs.writeFileSync(path.join(outDir, 'app.log'), clean(log))
   try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
   await sleep(2000)
-  if (protocolBefore && reg(PROTOCOL) !== protocolBefore) execFileSync('reg', ['import', protocolBackup], { stdio: 'ignore' })
+  // On GitHub the copy claims its link like a first install; next to the user's own app it must not have.
+  const claimed = links.restore()
+  if (isolatedPorts && claimed.length) failed ??= new Error(`the test copy claimed ${claimed.join(', ')}`)
+  if (fs.existsSync(legacyT3)) failed ??= new Error("the test copy made a folder of T3 Code's (.t3)")
   try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 1000 }) } catch {}
 }
 const changed = realAppChanges(realBefore)
 if (changed.length) console.error(`THE REAL VOID CODE ON THIS COMPUTER CHANGED: ${changed.join(' | ')}`)
+if (failed) console.error(clean(failed.message))
 process.exitCode = failed || changed.length ? 1 : 0

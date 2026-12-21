@@ -1,6 +1,7 @@
 // Image cards (C1, C2): the SVG templates, the font metrics, the worker that draws them, and /status and /threads
 // as pictures. The drawing tests need the system font (Segoe UI on Windows); without it they are skipped.
 
+import './lib/isolate.mjs'
 import { describe, test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'

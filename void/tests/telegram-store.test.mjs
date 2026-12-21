@@ -1,6 +1,7 @@
 // Telegram's local state (void/features/telegram/lib/store.mjs): schema and migrations, transactions,
 // "save, then acknowledge", handles, first-answer-wins, the outbox's never-resend rule and retention.
 //   node --test void/tests/telegram-store.test.mjs
+import './lib/isolate.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

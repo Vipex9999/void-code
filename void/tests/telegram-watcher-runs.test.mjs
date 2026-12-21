@@ -2,6 +2,7 @@
 // runs whose state cannot be read, background wakes a user steers into, user-authored vs. agent-written messages,
 // and which answer a done card shows. No network: a small in-memory T3 client stands in for t3client.mjs, the
 // store runs in memory, and a fake clock drives every timer.
+import './lib/isolate.mjs'
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

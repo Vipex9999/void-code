@@ -1,16 +1,20 @@
 // Starting a packaged Void Code for a test, safely, on a computer where the user's own Void Code may be running.
 //
 // Rule: a test copy never touches the user's real app. Not its folders, not its services, not its settings.
-//   - Folders: home, AppData and T3 home are throwaway folders; T3CODE_*, CLAUDE*, ANTHROPIC*, ELECTRON_* and
-//     NODE_OPTIONS of this shell are dropped.
+//   - Folders: home, AppData, Void Code's data folder and the agents' folders are throwaway ones; VOID*, T3CODE_*,
+//     CLAUDE*, ANTHROPIC*, CODEX_*, GEMINI_*, ELECTRON_* and NODE_OPTIONS of this shell are dropped. Off GitHub its
+//     window profile has another name too: Windows names the real AppData to a program that does not ask the
+//     environment.
 //   - Services: Void Code's local services listen on fixed ports (24860-24863, void/extensions/ports.mjs). Off GitHub
 //     the copy always gets its own free block (VOID_PORT_BASE), its window gets that block from its desktop app and
 //     cannot reach 24860-24863 at all (void/desktop/ports.cjs). On GitHub nothing else runs, and the copy keeps the
 //     standard block, so the release is tested exactly as users get it.
+//   - Links: a copy with its own ports claims neither voidcode:// nor t3code:// (void/desktop/links.cjs, ports.cjs).
 //   - Windows: its own taskbar identity (notifications and taskbar button stay apart), no updates of the app or of
 //     the Claude CLI.
 //   - Tripwire: realAppState() before and after; realAppChanges() names anything of the real app that changed, and
-//     the tools fail the run when it is not empty.
+//     the tools fail the run when it is not empty. The real app may be this Void Code (~/.void), one that did not
+//     move yet, or T3 Code itself (both ~/.t3): all of it is watched.
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -65,23 +69,30 @@ export async function isolatedEnv(root, extra = {}) {
     return d
   }
   const home = dir('home')
-  const t3 = dir('t3')
+  const voidHome = dir('void')
   const base = onGitHub ? STANDARD_BASE : await freePortBlock()
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS|VOID_)/i.test(k)))
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS|VOID_|VOIDCODE_|CODEX_|GEMINI_)/i.test(k)))
   Object.assign(env, {
     USERPROFILE: home,
     HOME: home,
     APPDATA: dir('home', 'AppData', 'Roaming'),
     LOCALAPPDATA: dir('home', 'AppData', 'Local'),
-    T3CODE_HOME: t3,
+    VOIDCODE_HOME: voidHome,
+    CLAUDE_CONFIG_DIR: dir('home', '.claude'),
+    CODEX_HOME: path.join(home, '.codex'),
+    GEMINI_CLI_HOME: home,
     T3CODE_TELEMETRY_ENABLED: 'false',
+    VOIDCODE_DISABLE_AUTO_UPDATE: 'true',
+    VOIDCODE_DESKTOP_APP_USER_MODEL_ID: 'VoidCode.TestCopy',
+    // The names an app from before Void Code's own identity reads.
     T3CODE_DISABLE_AUTO_UPDATE: 'true',
     T3CODE_DESKTOP_APP_USER_MODEL_ID: 'VoidCode.TestCopy',
     DISABLE_AUTOUPDATER: '1',
-    ...(onGitHub ? {} : { VOID_PORT_BASE: String(base) }),
+    ...(onGitHub ? {} : { VOID_PORT_BASE: String(base), VOIDCODE_PROFILE: 'void-code-test-copy' }),
     ...extra,
   })
-  return { env, home, t3, userdata: dir('t3', 'userdata'), ports: servicePorts(base), isolatedPorts: !onGitHub }
+  // legacyT3: nothing may ever appear there; Void Code no longer knows T3 Code's folder as its own.
+  return { env, home, voidHome, legacyT3: path.join(home, '.t3'), userdata: dir('void', 'userdata'), ports: servicePorts(base), isolatedPorts: !onGitHub }
 }
 
 /** A free block is checked once more right before the start: another program may have taken it meanwhile. */
@@ -93,20 +104,34 @@ export async function assertPortsFree(ports) {
 
 // ---- tripwire ----
 
+const absolute = name => (process.env[name] && path.isAbsolute(process.env[name]) ? process.env[name] : null)
 const realHome = os.homedir()
-const realT3 = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(realHome, '.t3')
-const realClaude = process.env.CLAUDE_CONFIG_DIR && path.isAbsolute(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : path.join(realHome, '.claude')
+const realHomes = { '~/.void': absolute('VOIDCODE_HOME') ?? path.join(realHome, '.void'), '~/.t3': absolute('T3CODE_HOME') ?? path.join(realHome, '.t3') }
+const realClaude = absolute('CLAUDE_CONFIG_DIR') ?? path.join(realHome, '.claude')
+const realCodex = absolute('CODEX_HOME') ?? path.join(realHome, '.codex')
+const realAppData = absolute('APPDATA') ?? path.join(realHome, 'AppData', 'Roaming')
+const realLocalAppData = absolute('LOCALAPPDATA') ?? path.join(realHome, 'AppData', 'Local')
+export const LINKS = ['voidcode', 't3code']
+const linkKey = scheme => `HKCU\\Software\\Classes\\${scheme}`
 
+const shortHash = text => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
 const hashFile = file => {
   try {
-    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16)
+    return shortHash(fs.readFileSync(file))
   } catch (error) {
-    return error.code === 'ENOENT' ? 'missing' : `unreadable (${error.code})`
+    return error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 'missing' : `unreadable (${error.code})`
   }
 }
 const readJson = file => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+const names = dir => {
+  try {
+    return fs.readdirSync(dir).sort()
   } catch {
     return null
   }
@@ -119,50 +144,104 @@ const query = args => {
   }
 }
 
+/** A window profile: whether it is there, and the key that protects its sign-ins (the rest changes all the time). */
+function profileState(name) {
+  const folder = path.join(realAppData, name)
+  if (!fs.existsSync(folder)) return 'missing'
+  return shortHash(String(readJson(path.join(folder, 'Local State'))?.os_crypt?.encrypted_key ?? 'no key'))
+}
+
 /**
  * What a test copy must never change in the user's real installation: Void Code's switches and settings, the
- * Token Optimizer in the Claude CLI, the dashboard task, the t3code:// link. Things the user's own work changes all
- * the time (threads, Claude's own files) are left out, so a change here means the test reached the real app.
+ * Token Optimizer and Computer Use in the agents' configurations with the folders they name, the window profiles, the
+ * dashboard task, the voidcode:// and t3code:// links, and that nothing moves or creates a data folder. Things the
+ * user's own work changes all the time (threads, Claude's own files) are left out, so a change here means the test
+ * reached the real app.
  */
 export function realAppState() {
   const settings = readJson(path.join(realClaude, 'settings.json'))
   const installed = readJson(path.join(realClaude, 'plugins', 'installed_plugins.json'))
   const ours = id => id.startsWith('token-optimizer@') || id.startsWith('void-computer@')
   const enabled = Object.fromEntries(Object.entries(settings?.enabledPlugins ?? {}).filter(([id]) => ours(id)))
-  const codexHome = process.env.CODEX_HOME && path.isAbsolute(process.env.CODEX_HOME) ? process.env.CODEX_HOME : path.join(realHome, '.codex')
+  const known = readJson(path.join(realClaude, 'plugins', 'known_marketplaces.json'))?.['void-code']
+  // Without lastUpdated: Claude renews that on its own.
+  const marketplace = { known: known ? { source: known.source, installLocation: known.installLocation } : null, settings: settings?.extraKnownMarketplaces?.['void-code'] ?? null }
+  const cached = path.join(realClaude, 'plugins', 'cache', 'void-code', 'void-computer')
   let codexBlock = ''
   try {
-    codexBlock = /# >>> Void Code computer use[\s\S]*?# <<< Void Code computer use/.exec(fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8'))?.[0] ?? ''
+    codexBlock = /# >>> Void Code computer use[\s\S]*?# <<< Void Code computer use/.exec(fs.readFileSync(path.join(realCodex, 'config.toml'), 'utf8'))?.[0] ?? ''
   } catch {}
   const gemini = file => JSON.stringify(readJson(path.join(realHome, '.gemini', ...file))?.mcpServers?.['void-computer'] ?? null)
-  const windows = process.platform === 'win32'
-  return {
-    'Void Code switches and settings (~/.t3/void/extensions.json)': hashFile(path.join(realT3, 'void', 'extensions.json')),
-    '"New in Void Code" seen (~/.t3/void/whats-new-seen.json)': hashFile(path.join(realT3, 'void', 'whats-new-seen.json')),
-    'Computer Use launcher (~/.t3/void/computer-use/service.json)': hashFile(path.join(realT3, 'void', 'computer-use', 'service.json')),
+  const state = {}
+  for (const [name, folder] of Object.entries(realHomes)) {
+    state[`Data folder ${name}`] = fs.existsSync(folder) ? 'there' : 'missing'
+    state[`Void Code switches and settings (${name}/void/extensions.json)`] = hashFile(path.join(folder, 'void', 'extensions.json'))
+    state[`"New in Void Code" seen (${name}/void/whats-new-seen.json)`] = hashFile(path.join(folder, 'void', 'whats-new-seen.json'))
+    state[`Computer Use launcher (${name}/void/computer-use/service.json)`] = hashFile(path.join(folder, 'void', 'computer-use', 'service.json'))
+    state[`Void Code's marketplace (${name}/void/marketplace)`] = [['.claude-plugin', 'marketplace.json'], ['plugins', 'void-computer', '.mcp.json']].map(file => hashFile(path.join(folder, 'void', 'marketplace', ...file))).join(' ')
+    state[`Moved from T3 Code (${name}/void/moved-from-t3.json)`] = fs.existsSync(path.join(folder, 'void', 'moved-from-t3.json')) ? 'yes' : 'no'
+  }
+  Object.assign(state, {
     'Void Code plugins on/off in the Claude CLI': JSON.stringify(enabled),
     'Void Code plugins installed in the Claude CLI': JSON.stringify(Object.keys(installed?.plugins ?? {}).filter(ours).sort()),
-    'Computer Use in Codex (~/.codex/config.toml)': crypto.createHash('sha256').update(codexBlock).digest('hex').slice(0, 16),
+    "Void Code's marketplace in the Claude CLI": JSON.stringify(marketplace),
+    'Computer Use plugin of the Claude CLI (.mcp.json)': (names(cached) ?? []).map(version => `${version}:${hashFile(path.join(cached, version, '.mcp.json'))}`).join(' '),
+    'Token Optimizer data in the Claude CLI': fs.existsSync(path.join(realClaude, 'plugins', 'data', 'token-optimizer-void-code')) ? 'there' : 'missing',
+    'Computer Use in Codex (~/.codex/config.toml)': shortHash(codexBlock),
     'Computer Use in the Gemini CLI (~/.gemini/settings.json)': gemini(['settings.json']),
     'Computer Use in Antigravity (~/.gemini/config/mcp_config.json)': gemini(['config', 'mcp_config.json']),
-    ...(windows
-      ? {
-          'Windows task TokenOptimizerDashboard': crypto.createHash('sha256').update(query(['schtasks', '/query', '/tn', 'TokenOptimizerDashboard', '/xml'])).digest('hex').slice(0, 16),
-          'Registry HKCU\\Software\\Classes\\t3code': crypto.createHash('sha256').update(query(['reg', 'query', 'HKCU\\Software\\Classes\\t3code', '/s'])).digest('hex').slice(0, 16),
-        }
-      : {}),
+  })
+  if (process.platform !== 'win32') return state
+  return {
+    ...state,
+    'Window profile %APPDATA%\\void-code': profileState('void-code'),
+    'Window profile %APPDATA%\\t3code-v2': profileState('t3code-v2'),
+    'Backups of a move (%LOCALAPPDATA%\\void-code-backup)': JSON.stringify(names(path.join(realLocalAppData, 'void-code-backup'))),
+    'Windows task TokenOptimizerDashboard': shortHash(query(['schtasks', '/query', '/tn', 'TokenOptimizerDashboard', '/xml'])),
+    'Registry HKCU\\Environment VOIDCODE_HOME': query(['reg', 'query', 'HKCU\\Environment', '/v', 'VOIDCODE_HOME']),
+    'Registry HKCU\\Software\\Void Code': shortHash(query(['reg', 'query', 'HKCU\\Software\\Void Code', '/s'])),
+    ...Object.fromEntries(LINKS.map(scheme => [`Registry ${linkKey(scheme)}`, shortHash(query(['reg', 'query', linkKey(scheme), '/s']))])),
   }
 }
 
-const PROTOCOL_KEY = 'Registry HKCU\\Software\\Classes\\t3code'
-const NOTHING = crypto.createHash('sha256').update('').digest('hex').slice(0, 16)
+const NOTHING = shortHash('')
 
 /** The entries of realAppState() that differ: empty when the real app was left alone. */
 export function realAppChanges(before, after = realAppState()) {
-  // On GitHub the test copy runs on the standard ports (isolatedEnv) and claims t3code:// like a first install;
-  // a build machine where nothing owned t3code:// before has no app of the user's to protect.
-  const unowned = key => onGitHub && key === PROTOCOL_KEY && before[key] === NOTHING
+  // On GitHub the test copy runs on the standard ports (isolatedEnv) and claims voidcode:// like a first install;
+  // a build machine where nothing owned it before has no app of the user's to protect. t3code:// is never claimed
+  // outside a sign-in, so that one counts everywhere.
+  const unowned = key => onGitHub && key === `Registry ${linkKey('voidcode')}` && before[key] === NOTHING
   return Object.keys({ ...before, ...after })
     .filter(key => before[key] !== after[key] && !unowned(key))
     .map(key => `${key}: ${before[key]} -> ${after[key]}`)
+}
+
+/**
+ * A second net under the links: keeps both keys as they are in `folder`. restore() puts one back only when it names
+ * `exe`, the tested copy; whatever the user's own apps write there meanwhile (a sign-in) is theirs.
+ */
+export function saveLinks(folder, exe) {
+  if (process.platform !== 'win32') return { restore: () => [] }
+  const read = key => query(['reg', 'query', key, '/s'])
+  const saved = LINKS.map(scheme => {
+    const file = path.join(folder, `${scheme}-protocol.reg`)
+    const before = read(linkKey(scheme))
+    if (before) execFileSync('reg', ['export', linkKey(scheme), file, '/y'], { stdio: 'ignore' })
+    return { key: linkKey(scheme), before, file }
+  })
+  return {
+    /** Returns the keys that had to be put back. */
+    restore() {
+      return saved
+        .filter(({ key, before }) => {
+          const now = read(key)
+          return now !== before && now.toLowerCase().includes(path.resolve(exe).toLowerCase())
+        })
+        .map(({ key, before, file }) => {
+          execFileSync('reg', before ? ['import', file] : ['delete', key, '/f'], { stdio: 'ignore' })
+          return key
+        })
+    },
+  }
 }

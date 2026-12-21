@@ -2,6 +2,7 @@
 // secret store. void/features/telegram/lib/{pairing,importfile,secrets}.mjs
 //   node --test void/tests/telegram-pairing.test.mjs
 // No network. The DPAPI round-trip runs the real Windows PowerShell with a dummy value and is skipped elsewhere.
+import './lib/isolate.mjs'
 import { test, describe, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

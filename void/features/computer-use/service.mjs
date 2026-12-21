@@ -182,13 +182,15 @@ export function parseAskCard(value) {
 // T3 Code's thread ids; the engine reads them from another process, so they are checked before use.
 const THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/
 
+const NOT_OURS = 'Computer use works only in Void Code threads.'
+
 // ---- the service ----
 
 // With "Show when sharing the screen" on, the screenshots show Void Code's own marks too; the model is told once per
 // thread what they are. (Windows can leave a window out of all captures or none, not out of ours only.)
 const OWN_MARKS = " The gold frame around the screen, the bar at its top, the gold cursor and a small Void Code window at the top right (when shown) are Void Code's own: ignore them and do not click them."
 
-export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine }) {
+export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500 }) {
   let compactNow = false
   let sharedNow = false
   const engine = new Engine(engineExe, event => {
@@ -249,18 +251,46 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return s
   }
 
-  // ---- T3's database: is the thread's turn still running? ----
+  // ---- Void Code's database: is it one of its threads, is the thread's turn still running? ----
 
   let db = null
   let dbFailed = false
+  const known = new Set()
+
+  async function database() {
+    if (!db) {
+      const { DatabaseSync } = await import('node:sqlite')
+      db = new DatabaseSync(t3Db, { readOnly: true })
+    }
+    return db
+  }
+
+  /**
+   * Whether the thread is one of Void Code's own. The agents' settings that start the MCP server are shared with a
+   * T3 Code on the same computer, and its threads must not drive the computer through Void Code: their approval card
+   * would wait in a window that does not have the thread. A brand-new thread's row may come a moment after its agent, so
+   * an unknown one is looked up again for a short while. Unreadable database: no.
+   */
+  async function knownThread(thread, waitMs = threadWaitMs) {
+    if (!t3Db || known.has(thread)) return true
+    for (const until = Date.now() + waitMs; ; await sleep(Math.min(150, Math.max(1, waitMs)))) {
+      try {
+        if ((await database()).prepare('select 1 from orchestration_v2_projection_threads where thread_id = ?').get(thread)) {
+          known.add(thread)
+          return true
+        }
+      } catch (error) {
+        // Not there yet, or being written: worth another look, like a missing row.
+        if (Date.now() >= until) console.error('[void] computer-use: threads could not be read:', error?.message ?? error)
+      }
+      if (Date.now() >= until) return false
+    }
+  }
+
   async function latestTurn(thread) {
     if (dbFailed || !t3Db || !fs.existsSync(t3Db)) return null
     try {
-      if (!db) {
-        const { DatabaseSync } = await import('node:sqlite')
-        db = new DatabaseSync(t3Db, { readOnly: true })
-      }
-      const row = db
+      const row = (await database())
         .prepare(`select status, started_at from orchestration_v2_projection_nodes where thread_id = ? and kind = 'root_turn' order by started_at desc limit 1`)
         .get(thread)
       return row ? { running: /^(running|pending|waiting)$/.test(String(row.status)), startedAt: Date.parse(row.started_at) || 0 } : null
@@ -966,12 +996,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
   }
 
-  /** The thread of an MCP server Antigravity started without the thread's variables: the one of its ancestors. */
+  /**
+   * The thread of an MCP server Antigravity started without the thread's variables: the one of its ancestors, when it is
+   * one of Void Code's. T3CODE_THREAD_ID first, as the app that started the agent sets it anew; VOID_THREAD_ID alone
+   * could come from further up (see mcp.mjs).
+   */
   async function threadOfProcess(pid) {
     if (!Number.isInteger(pid) || pid <= 4) return null
-    const found = await engine.call('ancestor-env', { pid, name: 'T3CODE_THREAD_ID', depth: 6 })
-    const value = typeof found?.value === 'string' ? found.value.trim() : ''
-    return THREAD_ID.test(value) ? value : null
+    for (const name of ['T3CODE_THREAD_ID', 'VOID_THREAD_ID']) {
+      const found = await engine.call('ancestor-env', { pid, name, depth: 6 })
+      const value = typeof found?.value === 'string' ? found.value.trim() : ''
+      if (value) return THREAD_ID.test(value) && (await knownThread(value)) ? value : null
+    }
+    return null
   }
 
   // ---- HTTP ----
@@ -1025,6 +1062,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
       }
     }
     if (!thread) return json(400, { ok: false, error: 'thread' })
+    if (url.pathname === '/v1/thread') return json(200, { ok: true, known: await knownThread(thread) })
+    if (!(await knownThread(thread))) {
+      return json(200, url.pathname === '/v1/tool' ? { isError: true, content: [{ type: 'text', text: NOT_OURS }] } : { ok: false, error: NOT_OURS })
+    }
     if (url.pathname === '/v1/ask') {
       if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
       const card = parseAskCard(body.card)

@@ -66,7 +66,7 @@ export default {
     if (process.platform !== 'win32') return
     service = createTelegramService({
       dataDir: ctx.paths.data,
-      t3Home: ctx.paths.t3,
+      t3Home: ctx.paths.base,
       enabled: ctx.enabled,
       option: id => ctx.option(id),
       // The bot's language: ctx.text only builds texts for the window to translate, so the server never learns the

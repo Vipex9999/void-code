@@ -1,6 +1,7 @@
 // Live cards (D1, D2): one silent card per running thread while the user is away, edited at most every 15 s,
 // deleted when the thread needs the user, finishes, or the user is back at the PC.
 
+import './lib/isolate.mjs'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openStore } from '../features/telegram/lib/store.mjs'

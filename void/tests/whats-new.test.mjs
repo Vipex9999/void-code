@@ -1,5 +1,6 @@
 // "New in Void Code": the host side (void/extensions/whats-new.mjs) and the release notes (tools/whats-new.mjs).
 //   node --test void/tests/whats-new.test.mjs
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

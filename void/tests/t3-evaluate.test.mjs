@@ -3,6 +3,7 @@
 //   node --test void/tests/t3-evaluate.test.mjs
 // With T3_PROBE_CLEAN=<clean T3 Code checkout of the base> and T3_PROBE_GAPS=<clean checkout with known gaps> the probe
 // also runs against real T3 Code (in WSL: /root/void-build/probe-v0116 and probe-0117).
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

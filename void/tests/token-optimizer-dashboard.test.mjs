@@ -2,6 +2,7 @@
 // Everything here is fake: temp folders, a fake ctx.run for schtasks and measure.py, and for the plugin's own command a
 // Python run in which every way to start a program is blocked (fixtures/fake-schtasks.py). Nothing touches the machine.
 //   node --test void/tests/token-optimizer-dashboard.test.mjs
+import './lib/isolate.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

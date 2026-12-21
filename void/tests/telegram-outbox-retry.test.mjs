@@ -2,6 +2,7 @@
 // (store.retryOutbox + outbox settleFailed). Without care the retry hits the one-queued-row-per-key index, the
 // error is swallowed and the row stays 'sending' until a restart marks it 'unclear'.
 //   node --test void/tests/telegram-outbox-retry.test.mjs
+import './lib/isolate.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

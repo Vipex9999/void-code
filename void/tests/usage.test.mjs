@@ -2,9 +2,10 @@
 //   node --test void/tests/usage.test.mjs
 //
 // The fixtures in fixtures/usage are made up, in the shapes the programs write; no real data:
-//   caches/       T3 Code's provider caches (~/.t3/caches/<instance>.json), cut down to what is read
+//   caches/       T3 Code's provider caches (~/.void/caches/<instance>.json), cut down to what is read
 //   codex/        a Codex home (~/.codex) with one session file
 //   gemini-home/  a home with a Gemini CLI folder (.gemini) holding an older .json and a newer .jsonl session
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -193,7 +194,7 @@ test("the bar's service describes threads of every provider from T3 Code's datab
 
   // The service reads its folders when it loads: point every one of them at the fixtures (and the home folder
   // at an empty one, so no real Claude transcripts or OpenCode keys are read).
-  Object.assign(process.env, { HOME: root, USERPROFILE: root, T3CODE_HOME: t3, CODEX_HOME: CODEX, GEMINI_CLI_HOME: path.join(FIX, 'gemini-home'), CLAUDE_CONFIG_DIR: path.join(root, 'claude') })
+  Object.assign(process.env, { HOME: root, USERPROFILE: root, VOIDCODE_HOME: t3, CODEX_HOME: CODEX, GEMINI_CLI_HOME: path.join(FIX, 'gemini-home'), CLAUDE_CONFIG_DIR: path.join(root, 'claude') })
   const service = await import(`${pathToFileURL(path.join(import.meta.dirname, '..', 'features', 'token-optimizer', 'service.mjs')).href}?test`)
   const s = await service.status()
   assert.equal(s.version, 3)

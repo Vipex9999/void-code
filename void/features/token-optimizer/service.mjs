@@ -17,12 +17,13 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { voidHome } from '../../extensions/runtime.mjs'
 import { codexHome, codexLastUsage, codexSessionFile, collectProviders, geminiHome, geminiLastUsage, geminiSessionFile, hitPct, missingLimitsNote, quotaResponse, windowsFor } from '../../extensions/usage/index.mjs'
 
 const HOME = os.homedir()
 const CLAUDE = process.env.CLAUDE_CONFIG_DIR && path.isAbsolute(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : path.join(HOME, '.claude')
 const PROJECTS = path.join(CLAUDE, 'projects')
-const T3 = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(HOME, '.t3')
+const T3 = voidHome()
 const T3_DB = path.join(T3, 'userdata', 'statev2.sqlite')
 const OPENCODE_AUTH = path.join(HOME, '.local', 'share', 'opencode', 'auth.json')
 const CODEX = codexHome()

@@ -2,6 +2,7 @@
 // stands in for t3client.mjs, the store runs in memory, and a fake clock drives every timer.
 // Plan acceptance covered here: 11 (at the PC nothing reaches the phone, even with the window minimised) and 12
 // (a run of ≥ 3 min that ends while the user is away rings).
+import './lib/isolate.mjs'
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

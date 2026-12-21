@@ -1,5 +1,6 @@
 // Telegram: the T3 client (lib/t3client.mjs) against an in-process fake of T3's server and CLI
 // (fixtures/telegram/fake-t3.mjs). No network beyond 127.0.0.1 with ephemeral ports, never 24860-24863.
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -130,7 +131,7 @@ test('CLI output: JSON is found between log lines; anything else fails without e
   assert.ok(Number.isNaN(parseIssuedSession('{"sessionId":"a","token":"b","expiresAt":"never"}').expiresAt))
 })
 
-test('the CLI runs as `<exe> <bin.mjs> auth session issue` with exactly our scopes, 1d, ELECTRON_RUN_AS_NODE and T3CODE_HOME', async () => {
+test('the CLI runs as `<exe> <bin.mjs> auth session issue` with exactly our scopes, 1d, ELECTRON_RUN_AS_NODE and VOIDCODE_HOME', async () => {
   const home = tempHome()
   try {
     const issued = await issueSession({ execPath: process.execPath, binPath: FAKE_CLI, t3Home: home })

@@ -3,6 +3,7 @@
 // lib/systemvoice.mjs (PowerShell, here with a fake spawn). Nothing here talks to a real T3 or a real bot.
 //   node --test void/tests/telegram-voice.test.mjs
 //   VOID_TEST_SYSTEM_VOICE=1 also speaks once with a real Windows voice (win32 only).
+import './lib/isolate.mjs'
 import { test, describe, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

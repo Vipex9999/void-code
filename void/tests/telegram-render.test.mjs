@@ -1,6 +1,7 @@
 // Telegram bot texts (lib/texts.mjs) and message rendering (lib/render.mjs): escaping, splitting, callback data and
 // every card the bot sends. Pure functions, no network.
 //   node --test void/tests/telegram-render.test.mjs
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as texts from '../features/telegram/lib/texts.mjs'

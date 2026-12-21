@@ -421,6 +421,8 @@ export async function startExtensionHost(rootUrl) {
   host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew, voidSettings })
   listen(host)
   await host.load()
+  // After the extensions put their current files in place, which the other programs are pointed at.
+  runtime.refreshRegistrations()
   setTimeout(() => void host.warmUp(), WARM_UP_MS).unref()
   return host
 }

@@ -33,11 +33,13 @@ function standardPatterns() {
 
 const block = testBlock()
 if (block !== undefined) {
-  // Windows sends t3code:// links to one program only, the user's app. The sign-in library would claim the link
-  // for this copy on start; it stays with the user's app.
-  app.setAsDefaultProtocolClient = protocol => {
-    console.log(`[void] test copy: left ${protocol}:// with the user's app`)
-    return false
+  // Windows sends a link (voidcode://, t3code://) to one program only, the user's app. The sign-in library would claim
+  // one for this copy on start; both stay as they are, whatever asks (links.cjs does nothing in a test copy).
+  for (const change of ['setAsDefaultProtocolClient', 'removeAsDefaultProtocolClient']) {
+    app[change] = protocol => {
+      console.log(`[void] test copy: left ${protocol}:// with the user's app`)
+      return false
+    }
   }
   ipcMain.on('void:ports', event => {
     event.returnValue = block

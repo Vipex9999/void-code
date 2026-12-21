@@ -10,7 +10,7 @@
 //
 // 2. Run as a program (`node fake-t3.mjs auth session issue ... --json`): a stand-in for T3's CLI
 //    (`apps/server/src/cli/auth.ts`). Like the real CLI it shares state with the server through files under
-//    T3CODE_HOME (the real one shares statev2.sqlite), so a session the CLI issues is valid on the fake server
+//    VOIDCODE_HOME (the real one shares statev2.sqlite), so a session the CLI issues is valid on the fake server
 //    at once and a session it revokes closes that session's sockets. Behaviour is scripted through
 //    `<home>/fake-cli/behavior.json`; every call is recorded in `<home>/fake-cli/calls.jsonl` (without tokens).
 import http from 'node:http'
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const ALLOWED_SCOPES = new Set(['orchestration:read', 'orchestration:operate', 'access:write', 'settings:write', 'source-control:write', 'providers:manage'])
 
-// ---- state shared between the fake server and the fake CLI (files under T3CODE_HOME) ----
+// ---- state shared between the fake server and the fake CLI (files under VOIDCODE_HOME) ----
 
 const cliDir = home => path.join(home, 'fake-cli')
 const sessionsFile = home => path.join(cliDir(home), 'sessions.json')
@@ -109,9 +109,9 @@ export function readCliSessions(home) {
 // ---- the fake CLI ----
 
 async function runCli(argv) {
-  const home = process.env.T3CODE_HOME
+  const home = process.env.VOIDCODE_HOME
   if (!home) {
-    process.stderr.write('T3CODE_HOME is not set\n')
+    process.stderr.write('VOIDCODE_HOME is not set\n')
     process.exit(2)
   }
   fs.mkdirSync(cliDir(home), { recursive: true })

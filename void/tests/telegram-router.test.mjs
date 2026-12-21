@@ -1,6 +1,7 @@
 // Telegram routing cascade (void/features/telegram/lib/router.mjs): the worked cases of plan 5.10,
 // the Phase-1 acceptance items 3-6, the fixed rules and the word lists.
 //   node --test void/tests/telegram-router.test.mjs
+import './lib/isolate.mjs'
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import {

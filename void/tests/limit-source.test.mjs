@@ -1,6 +1,7 @@
 // Token Optimizer's usage limit source in T3 Code's settings (void/features/token-optimizer/limit-source.mjs).
-// Every test works in its own temp folder; nothing here touches ~/.t3 or any port.
+// Every test works in its own temp folder; nothing here touches ~/.void, ~/.t3 or any port.
 //   node --test void/tests/limit-source.test.mjs
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -117,9 +118,9 @@ test('the same URL added by hand under another id: no second entry, and ours ste
   assert.ok(!sameQuotaUrl('not a url', 'not a url'))
 })
 
-test('a test copy never writes the real ~/.t3, and nothing is made where T3 Code has no data folder', async () => {
+for (const name of ['.void', '.t3']) test(`a test copy never writes the real ~/${name}, and nothing is made where there is no data folder`, async () => {
   const { home } = t3Home({ userdata: false })
-  const real = path.join(home, '.t3')
+  const real = path.join(home, name)
   fs.mkdirSync(path.join(real, 'userdata'), { recursive: true })
   assert.equal(blocked({ t3Home: real, env: COPY, home }), 'test-copy')
   assert.deepEqual(await syncLimitSource({ want: true, t3Home: real, env: COPY, home }), { result: 'skipped', reason: 'test-copy' })
@@ -132,12 +133,13 @@ test('a test copy never writes the real ~/.t3, and nothing is made where T3 Code
   assert.ok(!fs.existsSync(t3))
 })
 
-test('inside a test copy HOME points at a temp folder: the real ~/.t3 of the system account is still recognised', () => {
+test('inside a test copy HOME points at a temp folder: the real folders of the system account are still recognised', () => {
   // Only compares paths; nothing is read or written there.
   const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'void-limits-home-'))
-  const realT3 = path.join(os.userInfo().homedir, '.t3')
-  assert.equal(blocked({ t3Home: realT3, env: COPY, home: fakeHome }), 'test-copy')
-  assert.equal(blocked({ t3Home: path.join(fakeHome, '.t3'), env: COPY, home: fakeHome }), 'test-copy')
+  for (const name of ['.void', '.t3']) {
+    assert.equal(blocked({ t3Home: path.join(os.userInfo().homedir, name), env: COPY, home: fakeHome }), 'test-copy')
+    assert.equal(blocked({ t3Home: path.join(fakeHome, name), env: COPY, home: fakeHome }), 'test-copy')
+  }
   assert.equal(blocked({ t3Home: path.join(fakeHome, 'copy-t3'), env: COPY, home: fakeHome }), null)
 })
 
@@ -276,7 +278,7 @@ test('the extension: off by default, follows its option and its switch, and show
   const { t3 } = t3Home()
   const state = { enabled: true, option: false }
   const ctx = {
-    paths: { t3, claude: path.join(t3, 'no-claude') },
+    paths: { base: t3, claude: path.join(t3, 'no-claude') },
     enabled: () => state.enabled,
     option: id => (id === 'limitsInApp' ? state.option : false),
     text: (en, de) => ({ en, de: de ?? en }),
@@ -322,7 +324,7 @@ test('the extension: off by default, follows its option and its switch, and show
   assert.equal(entry()?.enabled, true)
 
   // T3 Code's data folder missing: its own text, not "this copy".
-  const gone = { ...ctx, paths: { ...ctx.paths, t3: path.join(t3, 'missing') } }
+  const gone = { ...ctx, paths: { ...ctx.paths, base: path.join(t3, 'missing') } }
   const none = (await extension.checks(gone)).find(c => c.id === 'limits-source')
   assert.equal(none.state, 'skipped')
   assert.match(none.detail.en, /data folder/)
@@ -337,7 +339,7 @@ test('the extension looks once more after a write: an older save of T3 Code\'s t
   const { t3 } = t3Home({ settings: { theme: 'dark' } })
   const state = { enabled: true, option: true }
   const ctx = {
-    paths: { t3, claude: path.join(t3, 'no-claude') },
+    paths: { base: t3, claude: path.join(t3, 'no-claude') },
     enabled: () => state.enabled,
     option: id => (id === 'limitsInApp' ? state.option : false),
     text: (en, de) => ({ en, de: de ?? en }),

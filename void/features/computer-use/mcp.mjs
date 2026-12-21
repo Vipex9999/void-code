@@ -5,13 +5,14 @@
 // (Claude, Codex), or, for providers that do not pass elicitations on (Antigravity, the Gemini CLI; their config
 // sets VOID_COMPUTER_APPROVAL=window), through the service, whose card Void Code's window shows in the thread.
 //
-// Outside a Void Code thread (no T3CODE_THREAD_ID, e.g. the Claude CLI in a terminal) it offers no tools.
-// Antigravity starts its MCP servers without that variable; with VOID_COMPUTER_FIND_THREAD=1 the service looks it
-// up in the agent's own process, which Void Code started with it.
+// Outside a Void Code thread (e.g. the Claude CLI in a terminal) it offers no tools. The agents' settings that name this
+// server are the user's own, so a T3 Code next to Void Code starts it in its threads too, and calls their id
+// T3CODE_THREAD_ID as Void Code does; only VOID_THREAD_ID is Void Code's alone. Where that is missing, the service says
+// whether the thread is one of Void Code's, and it checks every call (service.mjs, knownThread).
+// Antigravity starts its MCP servers without either variable; with VOID_COMPUTER_FIND_THREAD=1 the service looks them
+// up in the agent's own process, which Void Code started with them.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import readline from 'node:readline'
 
 // The service of the Void Code that copied this file here: its port stands in service.json next to it, so the MCP server
@@ -26,12 +27,17 @@ function servicePort() {
 }
 const PORT = Number(process.env.VOID_COMPUTER_PORT) || servicePort()
 const BASE = `http://127.0.0.1:${PORT}`
-let THREAD = process.env.T3CODE_THREAD_ID?.trim() || null
+const VOID_ID = process.env.VOID_THREAD_ID?.trim() || null
+const APP_ID = process.env.T3CODE_THREAD_ID?.trim() || null
+// The app that starts an agent sets its own id last: another one next to VOID_THREAD_ID means a T3 Code that was itself
+// started from a Void Code thread and passed the variable on.
+let THREAD = APP_ID ?? VOID_ID
+const SURE = VOID_ID !== null && VOID_ID === THREAD
 const FIND_THREAD = !THREAD && process.env.VOID_COMPUTER_FIND_THREAD === '1'
 const WINDOW_CARDS = process.env.VOID_COMPUTER_APPROVAL === 'window'
 const ASK_WAIT_MS = Number(process.env.VOID_COMPUTER_ASK_WAIT_MS) || 10 * 60_000 // shorter only for tests
-const T3_HOME = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(os.homedir(), '.t3')
-const TOKEN_FILE = path.join(T3_HOME, 'void', 'computer-use', 'token')
+// The service writes its token into the folder this file was copied to: agents are not told where the data folder is.
+const TOKEN_FILE = new URL('./token', import.meta.url)
 const GERMAN = /^de\b/i.test(Intl.DateTimeFormat().resolvedOptions().locale ?? '') || /^de/i.test(process.env.LANG ?? '')
 const t = (en, de) => (GERMAN ? de : en)
 
@@ -60,6 +66,15 @@ async function findThread() {
     const found = await service('/v1/whoami', { pid: process.ppid }, AbortSignal.timeout(5000))
     if (found?.ok && typeof found.thread === 'string' && found.thread) THREAD = found.thread
   } catch {}
+}
+
+/** Not sure from the variables alone: the thread counts only when Void Code's service knows it. */
+async function confirmThread() {
+  try {
+    const answer = await service('/v1/thread', {}, AbortSignal.timeout(8000))
+    if (answer?.ok === true && answer.known === true) return
+  } catch {}
+  THREAD = null
 }
 
 // ---- staying attached: the service gives the screen back when this process goes away ----
@@ -354,6 +369,7 @@ async function onMessage(m) {
       const wanted = m.params?.protocolVersion
       if (m.params?.capabilities && !m.params.capabilities.elicitation) clientCanAsk = false
       if (FIND_THREAD) await findThread()
+      else if (THREAD && !SURE) await confirmThread()
       attach()
       return reply({
         protocolVersion: VERSIONS.includes(wanted) ? wanted : VERSIONS[1],

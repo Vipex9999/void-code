@@ -17,9 +17,9 @@ const [id = 'token-optimizer', work = path.join(os.tmpdir(), 'void-try')] = proc
 const likeMe = process.argv.includes('--like-me')
 fs.rmSync(work, { recursive: true, force: true })
 const claude = path.join(work, 'claude')
-const t3 = path.join(work, 't3')
+const voidHome = path.join(work, 'void')
 fs.mkdirSync(claude, { recursive: true })
-fs.mkdirSync(t3, { recursive: true })
+fs.mkdirSync(voidHome, { recursive: true })
 
 if (likeMe) {
   const real = path.join(os.homedir(), '.claude')
@@ -41,15 +41,21 @@ if (likeMe) {
 const realBefore = realAppState()
 const home = path.join(work, 'home')
 fs.mkdirSync(home, { recursive: true })
+for (const name of Object.keys(process.env)) if (/^(T3CODE_|VOID_|VOIDCODE_|GEMINI_)/i.test(name)) delete process.env[name]
 process.env.USERPROFILE = home
 process.env.HOME = home
 process.env.CLAUDE_CONFIG_DIR = claude
-process.env.T3CODE_HOME = t3
+process.env.VOIDCODE_HOME = voidHome
 process.env.CODEX_HOME = path.join(home, '.codex')
+process.env.GEMINI_CLI_HOME = home
 process.env.VOID_PORT_BASE = String(await freePortBlock())
 const { createHost } = await import('../void/extensions/host.mjs')
 const featuresDir = path.join(ROOT, 'void', 'features')
 const meta = { id, ...JSON.parse(fs.readFileSync(path.join(featuresDir, id, 'feature.json'), 'utf8')) }
+// The extension host reads its folders as it loads; should it ever name another one, nothing runs.
+const { paths } = await import('../void/extensions/runtime.mjs')
+const outside = [paths.home, paths.void, paths.claude].filter(folder => !path.resolve(folder).startsWith(path.resolve(work) + path.sep))
+if (outside.length) throw new Error(`not isolated: ${outside.join(', ')}`)
 const host = createHost({ featuresDir, features: [meta] })
 await host.load()
 
