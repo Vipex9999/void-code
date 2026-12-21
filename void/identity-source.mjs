@@ -52,20 +52,28 @@ function home(edit, editAll) {
   // The WSL backend: ~/.void in the distro as well. Void Code up to 0.1.16-void.8 kept its data in the distro's ~/.t3,
   // and only the Windows side moves its folder. So a distro that already holds Void Code's own data goes on there: a
   // runtime of ours next to a database (its web page carries our name; T3 Code's does not), and nothing in ~/.void yet.
+  // T3 Code's updates delete that runtime when T3 Code uses the same distro, so the answer is written down once.
   edit('apps/desktop/src/wsl/DesktopWslEnvironment.ts',
     ['    ? \'runtime_parent="$HOME/.t3/wsl-runtime"\'\n', '    ? \'runtime_parent="$HOME/.void/wsl-runtime"\'\n'],
     ['has no absolute T3CODE_HOME, so ~/.t3 applies.', 'has no absolute VOIDCODE_HOME, so ~/.void applies.'],
     ['so the server only sees a profile-exported T3CODE_HOME if passed on.\nconst T3_HOME_LINE = `printf \'t3Home:%s\\\\n\' "\\${T3CODE_HOME:-}"`;\n',
       `so the server only sees a profile-exported VOIDCODE_HOME if passed on.
-// Void Code's data from before it had its own folder stays where it is: in the distro's former home.
+// Void Code's data from before it had its own folder stays where it is: in the distro's former home. The note in
+// ~/.void/former-home still says so after T3 Code has cleaned up the runtime that shows it.
 /** @public */
 export const T3_HOME_LINE = [
   'void_home="\${VOIDCODE_HOME:-}"',
   'void_former="\${T3CODE_HOME:-$HOME/.t3}"',
-  'if [ -z "$void_home" ] && [ ! -e "$HOME/.void/userdata/statev2.sqlite" ] && [ ! -e "$HOME/.void/userdata/state.sqlite" ] &&',
-  '  { [ -e "$void_former/userdata/statev2.sqlite" ] || [ -e "$void_former/userdata/state.sqlite" ]; } &&',
-  '  grep -qs "Void Code" "$void_former"/wsl-runtime/*/client/index.html; then',
-  '  void_home="$void_former"',
+  'void_note="$HOME/.void/former-home"',
+  'void_has_data() { [ -e "$1/userdata/statev2.sqlite" ] || [ -e "$1/userdata/state.sqlite" ]; }',
+  'if [ -z "$void_home" ] && ! void_has_data "$HOME/.void"; then',
+  '  void_noted="$(cat "$void_note" 2>/dev/null || :)"',
+  '  if [ -n "$void_noted" ] && void_has_data "$void_noted"; then',
+  '    void_home="$void_noted"',
+  '  elif void_has_data "$void_former" && grep -qs "Void Code" "$void_former"/wsl-runtime/*/client/index.html; then',
+  '    void_home="$void_former"',
+  '    { mkdir -p "$HOME/.void" && echo "$void_former" > "$void_note"; } 2>/dev/null || :',
+  "  fi",
   "fi",
   "printf 't3Home:%s\\\\n' \\"$void_home\\"",
 ].join("\\n");
@@ -168,6 +176,12 @@ export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(
       '  const backendPortSelection = yield* resolveDesktopBackendPort(\n    environment.configuredBackendPort,\n    environment.baseDir,\n  );\n'],
     ['      ...(backendPortSelection.selectedByScan ? { startPort: DEFAULT_DESKTOP_BACKEND_PORT } : {}),\n', ''])
 
+  // Tailscale's HTTPS port: both apps suggest 443. Another suggestion here would also reach whoever only switches it off
+  // and on again, and their paired devices would lose the address. So the dialog says it instead.
+  edit('apps/web/src/components/settings/ConnectionsSettings.tsx',
+    ['import { ITEM_ROW_CLASSNAME } from "./itemRows";\n', 'import { ITEM_ROW_CLASSNAME } from "./itemRows";\nimport { VoidTailscalePortHint } from "../void/VoidOwnTexts";\n'],
+    ['                    <T>Enter a port from 1 to 65535.</T>\n                  </p>\n                ) : null}\n', '                    <T>Enter a port from 1 to 65535.</T>\n                  </p>\n                ) : (\n                  <VoidTailscalePortHint />\n                )}\n'])
+
   // An SSH host runs T3 Code's official server, and there is no release of it called 0.1.16-void.9.
   edit('apps/desktop/src/ssh/DesktopSshEnvironment.ts',
     ['    archiveVersion: environment.appVersion,\n', '    archiveVersion: environment.appVersion.replace(/-void\\.\\d+$/, ""),\n'])
@@ -181,20 +195,38 @@ export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(
       '                    "Another server is using Void Code\'s data folder in this distro. Stop that server, or pair with it.",\n'])
 }
 
+// T3 Code's settings for the whole computer (T3CODE_LAN=true, T3CODE_PORT, …) are not meant for Void Code. The app drops
+// them at its start (void/desktop/home.cjs, the same lists; void/tests/names.test.mjs compares them), the launcher of
+// `void` before it starts the CLI. The second list also exists as VOIDCODE_…, and that value counts. An agent's thread
+// id is not a setting: `void workflow` reads it, so the launcher takes it from VOID_THREAD_ID, which T3 Code never sets.
+export const T3_ONLY = ['BOOTSTRAP_FD', 'MODE', 'NO_BROWSER', 'DESKTOP_WS_URL', 'CLI_PATH', 'THREAD_ID', 'DESKTOP_HOST_SCOPE', 'DESKTOP_CLI_LAUNCHER']
+export const OURS_TOO = ['PORT', 'HOST', 'LAN', 'DESKTOP_LAN_HOST', 'DESKTOP_HTTPS_ENDPOINTS', 'TAILSCALE_SERVE', 'TAILSCALE_SERVE_PORT', 'TRACE_FILE', 'WORKFLOWS', 'DISABLE_AUTO_UPDATE', 'DESKTOP_APP_USER_MODEL_ID']
+const tsList = names => `[\n${names.map(name => `  "${name}",\n`).join('')}]`
+
 /** The command is `void`; `t3` belongs to T3 Code's own CLI. */
 function command(edit, editAll) {
   edit('apps/desktop/src/app/DesktopCliShim.ts',
+    ['const SERVER_ENTRY = "apps/server/dist/bin.mjs";\n', `const SERVER_ENTRY = "apps/server/dist/bin.mjs";
+
+// Void Code: T3 Code's variables for the whole computer stop at the launcher; the second list has VOIDCODE_ names too.
+const T3_ONLY = ${tsList(T3_ONLY)};
+const OURS_TOO = ${tsList(OURS_TOO)};
+`],
     ['"Written by T3 Code: runs the desktop app\'s bundled t3 CLI."', '"Written by Void Code: runs the desktop app\'s bundled void CLI."'],
     ['"T3 Code has moved or been removed. Open the app once to update this command."', '"Void Code has moved or been removed. Open the app once to update this command."'],
     ['      `set "T3CODE_CLI_PATH=${cmdText(input.shimPath)}"`,\n      `if not defined T3CODE_HOME set "T3CODE_HOME=${cmdText(input.t3Home)}"`,\n',
-      '      `set "VOIDCODE_CLI_PATH=${cmdText(input.shimPath)}"`,\n      `if not defined VOIDCODE_HOME set "VOIDCODE_HOME=${cmdText(input.t3Home)}"`,\n'],
+      '      `set "VOIDCODE_CLI_PATH=${cmdText(input.shimPath)}"`,\n      `if not defined VOIDCODE_HOME set "VOIDCODE_HOME=${cmdText(input.t3Home)}"`,\n      // An unset name expands to nothing, and that clears the other one.\n      ...T3_ONLY.map((name) => `set "T3CODE_${name}="`),\n      ...OURS_TOO.map((name) => `set "T3CODE_${name}=%VOIDCODE_${name}%"`),\n      \'set "T3CODE_THREAD_ID=%VOID_THREAD_ID%"\',\n'],
     ['    `export T3CODE_CLI_PATH=${shellWord(input.shimPath)}`,\n', '    `export VOIDCODE_CLI_PATH=${shellWord(input.shimPath)}`,\n'],
-    ['    \'export T3CODE_HOME="${T3CODE_HOME:-$home}"\',\n', '    \'export VOIDCODE_HOME="${VOIDCODE_HOME:-$home}"\',\n'],
+    ['    \'export T3CODE_HOME="${T3CODE_HOME:-$home}"\',\n', '    \'export VOIDCODE_HOME="${VOIDCODE_HOME:-$home}"\',\n    `unset ${[...T3_ONLY, ...OURS_TOO].map((name) => `T3CODE_${name}`).join(" ")}`,\n    ...OURS_TOO.map(\n      (name) => `[ -z "\\${VOIDCODE_${name}:-}" ] || export T3CODE_${name}="$VOIDCODE_${name}"`,\n    ),\n    \'[ -z "${VOID_THREAD_ID:-}" ] || export T3CODE_THREAD_ID="$VOID_THREAD_ID"\',\n'],
     ['    environment.platform === "win32" ? "t3.cmd" : "t3",\n', '    environment.platform === "win32" ? "void.cmd" : "void",\n'])
   editAll('apps/desktop/src/app/DesktopCliShim.ts', [/\bt3 launcher\b/g, 'void launcher'])
   // The launcher's variables only matter inside our own processes; a terminal's shell must not see them (Manager.ts).
   editAll('apps/desktop/src/backend/DesktopBackendConfiguration.ts', ['T3CODE_CLI_PATH', 'VOIDCODE_CLI_PATH'])
   editAll('apps/server/src/cli/invocation.ts', ['T3CODE_CLI_PATH', 'VOIDCODE_CLI_PATH'])
+  // What the user can set or has to unset is the name the launcher lets through.
+  edit('apps/server/src/cli/config.ts', ['(equivalent to T3CODE_LAN)', '(equivalent to VOIDCODE_LAN)'])
+  edit('apps/server/src/cli/up.ts', ['`T3CODE_HOST=${shellHost} in this shell', '`VOIDCODE_HOST=${shellHost} in this shell'])
+  edit('apps/server/src/cli/automaticPort.ts', ['set T3CODE_PORT to a port', 'set VOIDCODE_PORT to a port'])
   edit('apps/server/src/terminal/Manager.ts',
     ['  if (normalizedKey.startsWith("T3CODE_")) {\n', '  if (normalizedKey.startsWith("T3CODE_") || normalizedKey.startsWith("VOIDCODE_")) {\n'])
 
@@ -387,6 +419,19 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
 
 /** The first server start after the move tells clients where the folders are now. */
 function afterMove(edit) {
+  // It repeats every thread's folder, also one that was cleaned up long ago: nothing moves there, so it need not exist.
+  edit('apps/server/src/orchestration-v2/Orchestrator.ts',
+    ['      const cwd = command.worktreePath ?? target.value.workspaceRoot;\n      if (\n        !(yield* fileSystem.stat(cwd).pipe(\n',
+      `      const cwd = command.worktreePath ?? target.value.workspaceRoot;
+      // Void Code: after its data folder moved, every thread repeats its path so that clients learn it.
+      const staysPut =
+        command.worktreePath !== null &&
+        command.worktreePath === thread.worktreePath &&
+        command.projectId === thread.projectId;
+      if (
+        !staysPut &&
+        !(yield* fileSystem.stat(cwd).pipe(
+`])
   edit('apps/server/src/serverRuntimeStartup.ts',
     ['import * as ProjectService from "./project/ProjectService.ts";\n',
       'import * as ProjectService from "./project/ProjectService.ts";\nimport { voidAnnounceMove } from "./project/VoidMoveAnnounce.ts";\n'],
@@ -414,6 +459,51 @@ function tests(edit, editAll) {
   editAll('apps/desktop/src/app/DesktopCliShim.test.ts', ['T3CODE_CLI_PATH', 'VOIDCODE_CLI_PATH'],
     ['NodePath.join(root, "bin", "t3")', 'NodePath.join(root, "bin", "void")'], ['"./bin/t3"', '"./bin/void"'],
     ['\\.t3\\', '\\.void\\'], ['\\.t3"', '\\.void"'], ['\\t3.cmd', '\\void.cmd'])
+  // With the names T3 Code sets for the whole computer: none reaches our CLI, a VOIDCODE_ one does, and so does the
+  // thread an agent runs in.
+  edit('apps/desktop/src/app/DesktopCliShim.test.ts',
+    ['  it("runs an installed app\'s server directly", () => {\n', `  it("keeps T3 Code's settings for the whole computer out", () => {
+    const root = tempRoot();
+    const app = NodePath.join(root, "app");
+    writeExecutable(app, "#!/bin/sh\\nenv | grep '^T3CODE_' | sort\\n");
+    const shim = writeShim(root, { kind: "direct", executable: app, entry: "/entry" });
+    const theirs = {
+      T3CODE_LAN: "true",
+      T3CODE_HOST: "0.0.0.0",
+      T3CODE_PORT: "3773",
+      T3CODE_MODE: "desktop",
+      T3CODE_BOOTSTRAP_FD: "3",
+      T3CODE_THREAD_ID: "their-thread",
+      T3CODE_LOG_LEVEL: "Debug",
+    };
+    expect(run(shim, [], theirs).stdout).toBe("T3CODE_LOG_LEVEL=Debug\\n");
+    const ours = {
+      VOIDCODE_LAN: "false",
+      VOIDCODE_TRACE_FILE: "/a b/\$x",
+      VOID_THREAD_ID: "our-thread",
+    };
+    expect(run(shim, [], { ...theirs, ...ours }).stdout).toBe(
+      "T3CODE_LAN=false\\nT3CODE_LOG_LEVEL=Debug\\nT3CODE_THREAD_ID=our-thread\\nT3CODE_TRACE_FILE=/a b/\$x\\n",
+    );
+  });
+
+  it("writes the same into the Windows launcher", () => {
+    const lines = renderCliShim({
+      target: { kind: "windows", executable: "C:\\\\Void Code.exe", entry: "C:\\\\bin.mjs" },
+      shimPath: "C:\\\\void.cmd",
+      t3Home: "C:\\\\.void",
+    }).split("\\r\\n");
+    expect(lines).toContain('set "T3CODE_MODE="');
+    expect(lines).toContain('set "T3CODE_LAN=%VOIDCODE_LAN%"');
+    expect(lines).toContain('set "T3CODE_THREAD_ID=%VOID_THREAD_ID%"');
+    // Cleared with the others, then set for our own CLI.
+    expect(lines.indexOf('set "T3CODE_DESKTOP_CLI_LAUNCHER="')).toBeLessThan(
+      lines.indexOf('set "T3CODE_DESKTOP_CLI_LAUNCHER=1"'),
+    );
+  });
+
+  it("runs an installed app's server directly", () => {
+`])
   editAll('apps/desktop/src/app/DesktopCliCommand.test.ts', ['".t3"', '".void"'], ['/.t3`', '/.void`'], ['"t3")', '"void")'], ['bin/t3"', 'bin/void"'],
     ['Another t3 command', 'Another void command'], ['# Added by T3 Code', '# Added by Void Code'], ['t3\\.cmd', 'void\\.cmd'])
   editAll('apps/desktop/src/app/DesktopEnvironment.test.ts', ['/.t3/', '/.void/'])

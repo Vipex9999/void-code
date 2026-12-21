@@ -8,7 +8,8 @@
 //
 // What was there is written down before the link is taken (<data folder>/void/links), so a start after a crash gives it
 // back. Only the running app does that: the browser's answer starts a second Void Code for a moment, which must not.
-// Should T3 Code start meanwhile, it takes its link back, and then it stays there.
+// Should T3 Code start meanwhile, it takes its link back, and then it stays there. And when it cannot be read what was
+// there, the link stays untouched, because nobody could give it back: the user signs in with the code by email then.
 //
 // A copy started for a test (VOID_PORT_BASE) touches no link at all, see ports.cjs.
 'use strict'
@@ -38,19 +39,31 @@ function commandIn(text) {
   return { command, exe: exe ? exe[1] ?? exe[2] : null }
 }
 
+const CLASSES = 'HKCU\\Software\\Classes'
+const reg = (...args) => execFileSync('reg.exe', args, { stdio: 'ignore', windowsHide: true, timeout: 10_000 })
+
 /** The user's part of the registry through reg.exe: exported files keep every value, type and character. */
 const windowsRegistry = {
-  /** Saves the scheme's key to `file` and returns its text; null when there is none (or reg.exe may not run here). */
+  /** Saves the scheme's key to `file` and returns its text; null when there is none. Throws when that cannot be told. */
   export(scheme, file) {
+    const key = `${CLASSES}\\${scheme}`
     try {
-      execFileSync('reg.exe', ['export', `HKCU\\Software\\Classes\\${scheme}`, file, '/y'], { stdio: 'ignore', windowsHide: true, timeout: 10_000 })
-      return fs.readFileSync(file, 'utf16le').replace(/^\ufeff/, '')
-    } catch {
+      reg('query', key)
+    } catch (error) {
+      if (typeof error.status !== 'number') throw error // it did not run, or not to its end
+      // reg.exe ends the same way for a key that is not there and when it may not read at all (a company's policy). The
+      // key above is always there: if that cannot be read either, nothing is known about this one.
+      reg('query', CLASSES)
       return null
     }
+    reg('export', key, file, '/y')
+    const text = fs.readFileSync(file, 'utf16le').replace(/^\ufeff/, '')
+    // The key is there. A file that does not show it would read as "nobody has it".
+    if (!text.toLowerCase().includes(`\\${scheme}]`.toLowerCase())) throw new Error('the exported key is empty')
+    return text
   },
   import(file) {
-    execFileSync('reg.exe', ['import', file], { stdio: 'ignore', windowsHide: true, timeout: 10_000 })
+    reg('import', file)
   },
 }
 
@@ -89,24 +102,32 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, at: new Date().toISOString(), exe, previous }, null, 2) + '\n')
     fs.renameSync(tmp, journalFile)
   }
-  const clearJournal = () => {
-    for (const file of [journalFile, savedKey]) {
-      try {
-        // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut (a user name can).
-        fs.unlinkSync(file)
-      } catch {}
-    }
+  const discard = file => {
+    try {
+      // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut (a user name can).
+      fs.unlinkSync(file)
+    } catch {}
   }
+  const clearJournal = () => [journalFile, savedKey].forEach(discard)
 
   // ---- taking the link and giving it back ----
 
   // The sign-in that has the link: { previous: { exe } | null, timer }. A newer one takes over what was there before.
   let current = null
 
-  /** Saves what t3code:// opens now; null when nobody has it, or a Void Code (an earlier version kept it for good). */
+  /**
+   * Saves what t3code:// opens now; null when nobody has it, or a Void Code (an earlier version kept it for good).
+   * Throws when it cannot be read.
+   */
   function remember() {
     fs.mkdirSync(folder, { recursive: true })
-    const text = registry.export(T3, savedKey)
+    let text
+    try {
+      text = registry.export(T3, savedKey)
+    } catch (error) {
+      discard(savedKey) // may be half a file
+      throw error
+    }
     const owner = text ? commandIn(text) : null
     if (!owner || isVoidExe(owner.exe)) return null
     return { exe: owner.exe }
@@ -141,12 +162,13 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
     giveBackTo(claim.previous)
   }
 
+  /** Throws when what is there cannot be saved: then nothing was taken, because nothing could be given back. */
   function take() {
     recover()
     const previous = current && isDefault(T3) ? current.previous : remember()
-    if (current) clearTimeout(current.timer)
     const claim = { previous, timer: null }
-    writeJournal(previous)
+    writeJournal(previous) // when this fails, the attempt before keeps its time limit
+    if (current) clearTimeout(current.timer)
     current = claim
     claim.timer = setTimeout(() => giveBack(claim), claimMs)
     claim.timer.unref?.()
@@ -155,21 +177,37 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
     return claim
   }
 
+  /** The program Windows opens t3code:// with: { path, name }, or null when it names none. */
+  const opener = () => Promise.resolve(app.getApplicationInfoForProtocol?.(CALLBACK)).catch(() => null)
+  const isThis = info => info?.path?.toLowerCase() === exe.toLowerCase()
+
   /** The user can have picked a program for the link in Windows itself; that choice wins over ours. */
   async function checkTaken() {
-    const info = await Promise.resolve(app.getApplicationInfoForProtocol?.(CALLBACK)).catch(() => null)
-    if (!info?.path || info.path.toLowerCase() === exe.toLowerCase() || !current) return
+    const info = await opener()
+    if (!info?.path || isThis(info) || !current) return
     log(`Windows opens t3code:// with ${info.path}, not with this app`)
+    await sayElsewhere(info)
+  }
+
+  /** The link was left alone. If it leads here anyway, the sign-in works and there is nothing to say. */
+  async function sayNotTaken() {
+    const info = await opener()
+    if (!isThis(info)) await sayElsewhere(info)
+  }
+
+  async function sayElsewhere(info) {
     const german = /^de/i.test(app.getLocale?.() ?? '')
-    const name = info.name || path.win32.basename(info.path)
+    // A Void Code that is not this one is an earlier version's entry; its name would only confuse.
+    const name = info?.path && !isVoidExe(info.path) ? info.name || path.win32.basename(info.path) : null
+    const why = name
+      ? german ? `Windows öffnet den Link aus dem Browser mit „${name}“.` : `Windows opens the link from the browser with "${name}".`
+      : german ? 'Void Code darf den Link aus dem Browser auf diesem PC nicht einrichten.' : 'Void Code may not set up the link from the browser on this PC.'
     await dialog
       ?.showMessageBox?.({
         type: 'info',
         title: 'Void Code',
         message: german ? 'Diese Anmeldung kommt nicht bei Void Code an.' : 'This sign-in will not reach Void Code.',
-        detail: german
-          ? `Windows öffnet den Link aus dem Browser mit „${name}“. Melde dich stattdessen mit dem Code per E-Mail an.`
-          : `Windows opens the link from the browser with "${name}". Sign in with the code by email instead.`,
+        detail: `${why} ${german ? 'Melde dich stattdessen mit dem Code per E-Mail an.' : 'Sign in with the code by email instead.'}`,
       })
       .catch?.(() => {})
   }
@@ -222,8 +260,9 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
             try {
               claim = take()
             } catch (error) {
-              // Without the link the browser's answer goes elsewhere; the sign-in itself still says so after a while.
+              // Without the link the browser's answer goes elsewhere, and the sign-in would only wait for its time limit.
               log(`t3code:// could not be taken: ${error?.message ?? error}`)
+              void sayNotTaken()
             }
             try {
               return await listener(...args)

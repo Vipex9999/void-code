@@ -11,7 +11,7 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const LINKS = path.join(import.meta.dirname, '..', 'desktop', 'links.cjs')
-const { installLinks, commandIn } = require(LINKS)
+const { installLinks, commandIn, windowsRegistry } = require(LINKS)
 
 const OPEN = 'clerk:oauth-transport:open'
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -204,6 +204,100 @@ test("when the saved copy cannot be read back, at least T3 Code's program gets i
   clean(pc)
 })
 
+test("when it cannot be read who has the link, T3 Code keeps it and the user hears that this sign-in goes there", async () => {
+  const pc = computer()
+  pc.own('t3code', pc.t3, 'as it was')
+  pc.registry.export = (scheme, file) => {
+    fs.writeFileSync(file, 'half a fi')
+    throw new Error('reg.exe is blocked')
+  }
+  const app = start(pc, { open: async () => (await wait(5), pc.owner('t3code')) })
+  assert.equal(await app.signIn('x'), pc.t3, 'also during the sign-in')
+  assert.deepEqual(pc.links.get('t3code'), { exe: pc.t3, extra: 'as it was' })
+  assert.deepEqual(pc.history.filter(([scheme]) => scheme === 't3code'), [['t3code', pc.t3]], 'never touched')
+  assert.equal(app.boxes.length, 1)
+  assert.match(app.boxes[0].detail, /„App“.*E-Mail/)
+  clean(pc)
+  // Without a note the next start has nothing to give back.
+  start(pc)
+  await wait(5)
+  assert.deepEqual(pc.links.get('t3code'), { exe: pc.t3, extra: 'as it was' })
+})
+
+test('the same when Windows names nobody either; a link that leads here anyway needs no words', async () => {
+  const pc = computer()
+  pc.registry.export = () => {
+    throw new Error('timed out')
+  }
+  const app = start(pc)
+  await app.signIn('x')
+  await wait(5)
+  assert.equal(pc.owner('t3code'), null)
+  assert.match(app.boxes[0].detail, /nicht einrichten.*E-Mail/)
+  const own = start(pc, { info: async () => ({ path: pc.void, name: 'Void Code' }) })
+  await own.signIn('x')
+  await wait(5)
+  assert.deepEqual(own.boxes, [])
+})
+
+test('a second attempt that cannot read the new owner leaves it alone, and so does the end of the first', async () => {
+  const pc = computer()
+  const ends = []
+  const app = start(pc, { open: () => new Promise(resolve => ends.push(resolve)) })
+  const first = app.signIn('1')
+  pc.own('t3code', pc.t3) // T3 Code started meanwhile
+  pc.registry.export = () => {
+    throw new Error('reg.exe is blocked')
+  }
+  const second = app.signIn('2')
+  ends.forEach(end => end())
+  await Promise.all([first, second])
+  assert.equal(pc.owner('t3code'), pc.t3)
+  clean(pc)
+})
+
+test('a second attempt that cannot write its note leaves the first one its time limit', async () => {
+  const pc = computer()
+  pc.own('t3code', pc.t3)
+  const app = start(pc, { claimMs: 80, open: () => new Promise(() => {}) })
+  void app.signIn('1')
+  fs.rmSync(pc.folder, { recursive: true, force: true })
+  if (fs.existsSync(pc.folder)) fs.renameSync(pc.folder, `${pc.folder}-away`)
+  fs.writeFileSync(pc.folder, 'a file in the way')
+  void app.signIn('2')
+  assert.equal(pc.owner('t3code'), pc.void)
+  await wait(160)
+  assert.equal(pc.owner('t3code'), pc.t3)
+})
+
+/** windowsRegistry with a reg.exe that behaves as the script says ($1 the command, $2 the key). */
+function withReg(script, run) {
+  const bin = fs.mkdtempSync(path.join(home, 'reg-'))
+  fs.writeFileSync(path.join(bin, 'reg.exe'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  const before = process.env.PATH
+  process.env.PATH = `${bin}${path.delimiter}${before}`
+  try {
+    return run(path.join(bin, 'saved.reg'))
+  } finally {
+    process.env.PATH = before
+  }
+}
+
+test('reg.exe: no such key is an answer, not being allowed to look is none', { skip: process.platform === 'win32' && 'needs a stand-in for reg.exe' }, () => {
+  const read = file => windowsRegistry.export('t3code', file)
+  assert.equal(withReg('case "$2" in *t3code) exit 1;; esac; exit 0', read), null)
+  assert.throws(() => withReg('exit 1', read), 'blocked by a policy')
+  assert.throws(() => withReg('case "$2" in *t3code) kill -9 $$;; esac', read), 'ended from outside')
+  assert.throws(() => withReg('[ "$1" = query ]', read), 'there, but not to be saved')
+  assert.throws(() => withReg('[ "$1" = query ] || : > "$3"', read), 'there, but the file is empty')
+  const key = '[HKEY_CURRENT_USER\\Software\\Classes\\T3Code]'
+  assert.equal(withReg(`[ "$1" = query ] || { printf '\\377\\376'; printf '%s' '${key}' | sed 's/./&\\x00/g'; } > "$3"`, read), key)
+})
+
+test('the real reg.exe says that a key is not there', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  assert.equal(windowsRegistry.export('void-code-no-such-link', path.join(home, 'none.reg')), null)
+})
+
 test('the entry an earlier Void Code kept for good is removed, one of T3 Code is not', async () => {
   const pc = computer()
   const old = path.join(pc.dir, 'Programs', 't3code', 'Void Code.exe') // gone since the update
@@ -243,6 +337,8 @@ test('a sign-in still opens when the link cannot be taken, and other channels st
   assert.equal(await app.signIn('x'), 'done')
   assert.equal(pc.owner('t3code'), null)
   assert.ok(app.log.some(line => /could not be taken/.test(line)))
+  await wait(5)
+  assert.equal(app.boxes.length, 1, 'and the user hears it')
   const other = () => {}
   const seen = new Map()
   const ipcMain = { handle: (channel, fn) => seen.set(channel, fn) }

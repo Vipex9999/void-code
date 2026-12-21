@@ -101,8 +101,8 @@ T3 Code. The first time you use it, Windows may ask once whether Void Code may u
 
 ### If you already use Void Code
 
-Up to 0.1.16-void.8, Void Code took the place of T3 Code and shared its folder `~/.t3`. The next version moves out by
-itself: update as always, and at the first start your projects, threads, settings, sign-ins and phone links move to
+Up to 0.1.16-void.8, Void Code took the place of T3 Code and shared its folder `~/.t3`. Newer versions move out by
+themselves: update as always, and at the first start your projects, threads, settings, sign-ins and phone links move to
 `~/.void`. That can take a few minutes if you have many threads. Before it changes anything, Void Code saves a copy of
 your database and settings in `%LOCALAPPDATA%\void-code-backup`; if something goes wrong, it puts everything back and
 tells you. The backup holds sign-ins and keys, so treat it like your data folder.
@@ -163,6 +163,9 @@ phone apps work as before.
 Yes. Each has its own program folder, data folder, command and links, and both can run at the same time. They do not
 share threads: what you start in one app does not show up in the other. Both use the same coding agents, so you stay
 signed in to Claude Code or Codex in both.
+
+One exception: if Void Code up to 0.1.16-void.8 already ran inside a WSL distro, its threads there stay in that distro's
+`~/.t3`, and a T3 Code that uses the same distro shares them.
 </details>
 
 <details>

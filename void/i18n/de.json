@@ -479,5 +479,6 @@
   "no project scratch folder location directory path": "kein Projekt Ordner Ort Verzeichnis Pfad no project scratch",
   "move relocate project folders data folder": "umziehen verschieben Projektordner Datenordner move relocate",
   "Another Void Code server is using this data folder. Stop that server, then reopen Void Code. You can also set a separate VOIDCODE_HOME and pair with the running server.": "Ein anderer Void-Code-Server benutzt diesen Datenordner. Beende ihn und öffne Void Code dann erneut. Du kannst auch ein separates VOIDCODE_HOME setzen und dich mit dem laufenden Server koppeln.",
-  "Use at your own risk.": "Nutzung auf eigene Gefahr."
+  "Use at your own risk.": "Nutzung auf eigene Gefahr.",
+  "If another app on this computer already uses this port with Tailscale, choose a different one, such as 8443.": "Benutzt eine andere App auf diesem Computer den Port schon mit Tailscale, wähle einen anderen, zum Beispiel 8443."
 }

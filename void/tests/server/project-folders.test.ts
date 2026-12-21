@@ -327,6 +327,9 @@ it.layer(layerVoidFoldersTest)("Void Code project folders", (it) => {
       const insideThread = yield* createThread("inside", "Inside", VOID_SCRATCH_PROJECT_ID, inside);
       const outsideThread = yield* createThread("outside", "Outside", VOID_SCRATCH_PROJECT_ID, outside);
       const archivedThread = yield* createThread("inside-old", "Old", VOID_SCRATCH_PROJECT_ID, inside);
+      // Its worktree was cleaned up long ago; a phone still has to learn the path.
+      const gone = `${baseDir}/worktrees/app/gone`;
+      const goneThread = yield* createThread("inside-gone", "Gone", VOID_SCRATCH_PROJECT_ID, gone);
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("void-moved-archive"),
@@ -341,6 +344,7 @@ it.layer(layerVoidFoldersTest)("Void Code project folders", (it) => {
         workspaceRoot: `${baseDir}/projects/Made`,
       });
       const before = yield* shellOf(insideThread);
+      const goneBefore = yield* shellOf(goneThread);
       const told: Array<readonly [string, string | null]> = [];
       const announce = Effect.sync(() => told.splice(0)).pipe(
         Effect.andThen(voidAnnounceMove),
@@ -387,6 +391,7 @@ it.layer(layerVoidFoldersTest)("Void Code project folders", (it) => {
       assert.equal(heard.get(madeId), `${baseDir}/projects/Made`);
       assert.equal(heard.get(VOID_SCRATCH_PROJECT_ID), VOID_SCRATCH);
       assert.equal(heard.get(insideThread), inside);
+      assert.equal(heard.get(goneThread), gone);
       assert.isFalse(heard.has(outsideThread));
       assert.isFalse(heard.has(archivedThread));
       const mark = yield* fileSystem.readFileString(VOID_MARK);
@@ -398,7 +403,22 @@ it.layer(layerVoidFoldersTest)("Void Code project folders", (it) => {
       // The threads look exactly as before: same folder, same place in the list, nothing reopened.
       assert.deepEqual((yield* shellOf(insideThread))?.updatedAt, before?.updatedAt);
       assert.equal((yield* shellOf(insideThread))?.worktreePath, inside);
+      assert.deepEqual(yield* shellOf(goneThread), goneBefore);
+      assert.isFalse(yield* fileSystem.exists(gone));
       assert.isNotNull((yield* shellOf(archivedThread))?.archivedAt);
+      // Another folder than the thread's own still has to be there.
+      const elsewhere = yield* orchestrator
+        .dispatch({
+          type: "thread.workspace.move",
+          commandId: CommandId.make("void-moved-elsewhere"),
+          threadId: insideThread,
+          projectId: VOID_SCRATCH_PROJECT_ID,
+          worktreePath: gone,
+          expectedProjectId: VOID_SCRATCH_PROJECT_ID,
+          expectedWorktreePath: inside,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(elsewhere.cause), "The destination directory is unavailable");
     }),
   );
 });

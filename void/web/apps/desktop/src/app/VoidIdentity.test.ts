@@ -108,7 +108,8 @@ describe.skipIf(process.platform === "win32")("Void Code's data folder in a WSL 
     );
     assert.equal(result.status, 0, result.stderr);
     const home = /^home:(.*)$/m.exec(result.stdout)?.[1] ?? "";
-    return /^t3Home:(.*)$/m.exec(result.stdout)?.[1]?.replace(home, "~");
+    // The last answer: a setup may ask once before.
+    return [...result.stdout.matchAll(/^t3Home:(.*)$/gm)].at(-1)?.[1]?.replace(home, "~");
   };
   const FORMER = 'client "$HOME/.t3" "Void Code"; : > "$HOME/.t3/userdata/statev2.sqlite"';
 
@@ -124,6 +125,25 @@ describe.skipIf(process.platform === "win32")("Void Code's data folder in a WSL 
       ),
       "~/custom",
     );
+  });
+  it("is still known after T3 Code cleaned up the runtime in the shared folder", () => {
+    // The first start writes the note; then T3 Code's update removes Void Code's runtime and keeps its own.
+    const later = `${FORMER}; ${T3_HOME_LINE}; rm -rf "$HOME/.t3/wsl-runtime"; client "$HOME/.t3" "T3 Code"`;
+    assert.equal(homeAfter(later), "~/.t3");
+    assert.equal(homeAfter(later, 'export VOIDCODE_HOME="$HOME/mine"'), "~/mine");
+    const own = 'mkdir -p "$HOME/.void/userdata"; : > "$HOME/.void/userdata/state.sqlite"';
+    assert.equal(homeAfter(`${later}; ${own}`), "");
+    // A folder that is gone, or an empty note, is no folder.
+    assert.equal(homeAfter(`${later}; rm -rf "$HOME/.t3/userdata"`), "");
+    assert.equal(homeAfter(`${later}; : > "$HOME/.void/former-home"`), "");
+    // A custom former home is remembered without its variable.
+    const custom = `client "$HOME/custom" "Void Code"; : > "$HOME/custom/userdata/state.sqlite"; T3CODE_HOME="$HOME/custom"; ${T3_HOME_LINE}; unset T3CODE_HOME; rm -rf "$HOME/custom/wsl-runtime"`;
+    assert.equal(homeAfter(custom), "~/custom");
+  });
+  it("writes no note where there is nothing to remember, and does not fail where it cannot write", () => {
+    const noted = '[ ! -e "$HOME/.void" ] || echo "t3Home:noted"';
+    assert.equal(homeAfter(`${T3_HOME_LINE} >/dev/null; ${noted}`), "");
+    assert.equal(homeAfter(`${FORMER}; : > "$HOME/.void"`), "~/.t3");
   });
   it("never is T3 Code's", () => {
     assert.equal(
