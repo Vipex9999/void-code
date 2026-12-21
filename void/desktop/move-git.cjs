@@ -139,4 +139,30 @@ function repairWorktrees({ search, map, unmap, write, log = () => {} }) {
   return { worktrees: changed.length, checked, warnings }
 }
 
-module.exports = { repairWorktrees, gitFolders }
+/**
+ * Installed packages whose links still name the old place: pnpm links them by full path on Windows. Only the first
+ * level of each node_modules of a project and of the packages inside it; that tells whether there is something to do.
+ */
+function brokenPackages(search, map) {
+  const found = []
+  const count = (dir, below = true) => fs.readdirSync(dir, { withFileTypes: true }).reduce((sum, entry) => {
+    const file = path.join(dir, entry.name)
+    if (entry.isSymbolicLink()) {
+      const target = fs.readlinkSync(file)
+      return sum + (path.isAbsolute(target) && map(target) !== target ? 1 : 0)
+    }
+    return sum + (below && entry.isDirectory() && entry.name.startsWith('@') ? count(file, false) : 0)
+  }, 0)
+  const look = (dir, depth) => {
+    const modules = path.join(dir, 'node_modules')
+    if (kind(modules) === 'folder') {
+      const links = count(modules)
+      if (links) found.push({ dir: modules, links })
+    }
+    if (depth > 0) for (const next of folders(dir)) if (!['node_modules', '.git'].includes(path.basename(next))) look(next, depth - 1)
+  }
+  for (const { dir, depth } of search) for (const repository of gitFolders(dir, depth)) look(repository, 2)
+  return found
+}
+
+module.exports = { brokenPackages, repairWorktrees, gitFolders }

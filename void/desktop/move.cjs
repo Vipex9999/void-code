@@ -12,7 +12,7 @@ const path = require('node:path')
 
 const near = name => require(`./${path.basename(__filename).startsWith('void-') ? 'void-' : ''}${name}.cjs`)
 const home = near('home')
-const { backupRoot, createMove, readJson, readPointer, updatePointer } = near('move-journal')
+const { backupRoot, createMove, markStarted, readJson, readPointer, updatePointer } = near('move-journal')
 const { TEXTS, pickLanguage, reasonText } = near('move-texts')
 const { finishShortcuts, APP_ID } = near('move-shortcuts')
 
@@ -43,6 +43,9 @@ function restart(env = {}) {
   app.exit(0)
 }
 
+/** Whether an app may be started now: everything is moved or back, or what is half moved fits together. */
+const startable = pointer => pointer?.state !== 'running' || Boolean(pointer.usable)
+
 /** For one start on the folders that hold the data now, without coming back here. */
 function restartWhereDataIs(pointer) {
   if (settled(pointer)) return restart()
@@ -50,8 +53,7 @@ function restartWhereDataIs(pointer) {
   let env = { VOIDCODE_HOME: home.decision.legacy ?? pointer?.from, VOIDCODE_PROFILE: home.OLD_PROFILE }
   if (pointer?.state === 'running') {
     env = home.whereDataIs(pointer)
-    // The app writes into data that is still in the middle of the move: a later way back must keep that.
-    updatePointer(localAppData, { started: true })
+    markStarted(pointer)
   }
   restart({ ...env, VOID_MOVE_SKIP: '1' })
 }
@@ -114,7 +116,7 @@ async function ask({ buttons, ...options }) {
   const names = Object.keys(buttons)
   const given = process.env.VOID_MOVE_TEST_ANSWER
   if (given) {
-    const answer = given.split(',').find(name => names.includes(name)) ?? names[0]
+    const answer = given.split(',').find(name => names.includes(name)) ?? (names.includes('quit') ? 'quit' : names[0])
     log(`${options.message} -> ${answer}`)
     return answer
   }
@@ -217,27 +219,43 @@ async function main() {
     again = false
     await openWindow()
     pointer = readPointer(localAppData)
+    // Another one's steps, whose window is gone, may have finished it since.
+    if (settled(pointer)) break
     if (pointer?.state !== 'running') {
       createMove(home.planFor(decision, { newExe: process.execPath, appVersion: app.getVersion() }))
       pointer = readPointer(localAppData)
     }
     // Counted before the work: a start that is cut off again and again ends by taking everything back.
     for (let entries = (pointer.entries ?? 0) + 1; ; entries++) {
+      const { entries: before, enteredAt } = pointer
       pointer = updatePointer(localAppData, { entries, enteredAt: Date.now() })
       result = await runSteps(entries < home.MAX_ENTRIES ? 'run' : 'rollback', pointer.dir)
-      // A test ends this process as well, like a power cut.
-      if (result.code === null && process.env.VOID_MOVE_TEST_KILL) return process.kill(process.pid, 'SIGKILL')
+      // A test ends this process as well, like a power cut. Windows says 1 for a process killed that way, others nothing.
+      if (process.env.VOID_MOVE_TEST_KILL && ![0, 3, 4, 5].includes(result.code)) return process.kill(process.pid, 'SIGKILL')
+      if (result.code === 5) {
+        // Nothing was tried, so it does not count.
+        updatePointer(localAppData, { entries: before, enteredAt })
+        // Another start was quicker and the app runs on the data: the next one hands this click over to it.
+        if (!result.error) return restart()
+        break
+      }
       if ([0, 3, 4].includes(result.code) || entries >= home.MAX_ENTRIES) break
       log('the steps ended in the middle, going on with them')
     }
     pointer = readPointer(localAppData)
     if (settled(pointer)) break
     const reason = reasonText(texts, result.error)
-    const detail = `${(pointer.state === 'rolledback' ? texts.failedDetail : texts.stuckDetail)(reason)}\n\n${texts.log(path.join(pointer.dir, 'move.log'))}`
+    const rolledBack = pointer.state === 'rolledback'
+    const detail = `${(rolledBack ? texts.failedDetail : startable(pointer) ? texts.stuckDetail : texts.halfDetail)(reason)}\n\n${texts.log(path.join(pointer.dir, 'move.log'))}`
     log(`not moved: ${JSON.stringify(result.error)}`)
     const answer = await ask({
-      type: 'warning', message: texts.failed, detail, buttons: { start: texts.start, ...(pointer.state === 'rolledback' ? { again: texts.again } : {}) },
+      type: 'warning', message: texts.failed, detail,
+      buttons: startable(pointer) ? { start: texts.start, ...(rolledBack ? { again: texts.again } : {}) } : { again: texts.again, quit: texts.quit },
     })
+    if (!startable(pointer) && answer !== 'again') {
+      ended = true
+      return app.exit(0)
+    }
     again = answer === 'again'
   }
 
@@ -255,19 +273,28 @@ async function main() {
   restart()
 }
 
-/** Whatever goes wrong here, the user gets an app with their data. */
+/** Whatever goes wrong here, the user gets an app with their data, but never on data that does not fit together. */
 let crashes = 0
 async function crashed(error) {
   log(`window crashed: ${error?.stack ?? error}`)
   if (ended || ++crashes > 1) return
   // Never beside the steps: the app would open folders that are just being moved.
   await working?.catch(() => {})
+  let pointer = null
   try {
-    restartWhereDataIs(readPointer(localAppData))
+    pointer = readPointer(localAppData)
+    if (!startable(pointer)) {
+      const { code, error: reason } = await runSteps('rollback', pointer.dir)
+      if (code === 5 && !reason) return restart()
+      pointer = readPointer(localAppData)
+    }
+    if (startable(pointer)) return restartWhereDataIs(pointer)
   } catch (second) {
     log(`restart: ${second?.stack ?? second}`)
-    restart({ ...home.whereDataIs({ from: home.decision.legacy ?? '', to: home.voidHome() }), VOID_MOVE_SKIP: '1' })
   }
+  if (!process.env.VOID_MOVE_TEST_ANSWER) dialog.showErrorBox(texts.failed, `${texts.halfDetail(reasonText(texts, null))}\n\n${texts.log(path.join(root, 'window.log'))}`)
+  ended = true
+  app.exit(1)
 }
 
 process.on('uncaughtException', crashed)

@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const near = name => require(`./${path.basename(__filename).startsWith('void-') ? 'void-' : ''}${name}.cjs`)
-const { isInside, samePath } = near('move-paths')
+const { isInside, samePath, DATABASES } = near('move-paths')
 const { exists, guard, isBusy, removeFile, removeTree, writeAtomic } = near('move-journal')
 
 const read = file => {
@@ -100,8 +100,10 @@ function removeOldProgram({ plan, system, log }) {
   }
   if (!exists(exe) && !exists(uninstaller)) {
     // The installer did it, or the user. An entry without a program behind it would stay in Windows' list for good.
-    if (!exists(path.join(dir, 'resources', 'app.asar'))) forget()
-    return true
+    const gone = !exists(path.join(dir, 'resources', 'app.asar'))
+    if (gone) forget()
+    // Only retired by an earlier try (see below): a gigabyte is still there, so go on with it.
+    if (gone || !exists(`${exe}.replaced`)) return true
   }
   guard(dir)
   // Without PowerShell the uninstaller closes every "Void Code.exe" by name, this one included: only make sure
@@ -191,7 +193,8 @@ const JOBS = {
 
   /** What a folder-by-folder move left empty in the old place. */
   'old-home'({ plan }) {
-    if (plan.mode === 'custom' || !exists(plan.from)) return true
+    // With a database in it the folder is a T3 Code's by now; its empty folders are its own.
+    if (plan.mode === 'custom' || !exists(plan.from) || DATABASES.some(name => exists(path.join(plan.from, 'userdata', name)))) return true
     for (const name of ['worktrees', 'scratch', 'projects', 'bin']) removeEmpty(path.join(plan.from, name), 1)
     removeEmpty(plan.from, 0)
     return true

@@ -2,6 +2,7 @@
 // or thread lives, what a checkpoint restores); messages, tool output and titles are history and stay as written.
 // Offline, in one transaction, and only the named keys: a blanket replace would rewrite history and the search index.
 const fs = require('node:fs')
+const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 
 // [table, column, kind]. kind: 'path' the value is a path; 'text' paths inside a command; 'json' every string of a
@@ -144,9 +145,8 @@ function checkDatabase(file) {
   }
 }
 
-/** 'locked' while a server owns the data folder; the same test the app itself makes (T3's DesktopHomeOwner.ts). */
-function ownerLocked(home) {
-  const file = require('node:path').join(home, 'userdata', 'server-owner.sqlite')
+/** Whether another program holds this lock file; the same test the app itself makes (T3's DesktopHomeOwner.ts). */
+function isLocked(file) {
   if (!fs.existsSync(file)) return false
   try {
     const db = new DatabaseSync(file, { readOnly: true })
@@ -162,4 +162,7 @@ function ownerLocked(home) {
   }
 }
 
-module.exports = { rewriteDatabase, checkDatabase, ownerLocked, COLUMNS, TRANSCRIPTS }
+/** Whether a server owns the data folder. */
+const ownerLocked = home => isLocked(path.join(home, 'userdata', 'server-owner.sqlite'))
+
+module.exports = { rewriteDatabase, checkDatabase, isLocked, ownerLocked, COLUMNS, TRANSCRIPTS }

@@ -49,6 +49,19 @@ const lstat = p => {
 }
 const exists = p => lstat(p) !== null
 
+// A program folder of Electron's holds app.asar, which the fs of Electron shows as a folder: without this switch
+// deleting it ends in the middle. Only here: the move's own files are loaded out of such an archive.
+/** Deletes a folder with all in it, a link only as a link. Waits up to `ms` for files in use. */
+function removeTree(target, ms = 0) {
+  const before = process.noAsar
+  process.noAsar = true
+  try {
+    removeAll(target, ms)
+  } finally {
+    process.noAsar = before
+  }
+}
+
 // Not fs.rmSync: in the Node of this Electron it leaves files alone, without an error, when an umlaut is in their path.
 /** Deletes a file; that it is not there is fine. */
 function removeFile(file) {
@@ -60,8 +73,7 @@ function removeFile(file) {
   }
 }
 
-/** Deletes a folder with all in it, a link only as a link. Waits up to `ms` for files in use. */
-function removeTree(target, ms = 0) {
+function removeAll(target, ms) {
   const stat = lstat(target)
   if (!stat) return
   if (!stat.isDirectory()) {
@@ -75,7 +87,7 @@ function removeTree(target, ms = 0) {
     }
   }
   guard(target)
-  for (const name of fs.readdirSync(target)) removeTree(path.join(target, name), ms)
+  for (const name of fs.readdirSync(target)) removeAll(path.join(target, name), ms)
   patiently(() => fs.rmdirSync(target), ms)
 }
 
@@ -206,6 +218,17 @@ function updatePointer(localAppData, patch) {
   return next
 }
 
+/**
+ * An app starts on data of an unfinished move: from now on there is newer work in it, which a later way back must not
+ * cover with the old copy. A file of its own, so no other writer of the pointer can lose it.
+ */
+function markStarted(pointer) {
+  if (pointer?.dir && exists(pointer.dir)) writeAtomic(startedFile(pointer.dir), '')
+}
+const startedFile = dir => path.join(dir, 'started')
+const wasStarted = dir => exists(startedFile(dir))
+const forgetStarted = dir => removeFile(startedFile(dir))
+
 const stamp = (now = new Date()) => {
   const two = n => String(n).padStart(2, '0')
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`
@@ -221,7 +244,7 @@ function createMove(plan) {
   fs.mkdirSync(dir)
   writeJson(path.join(dir, 'plan.json'), { ...plan, dir })
   writeJson(path.join(dir, 'journal.json'), { version: 1, state: 'running', steps: {}, ops: [] })
-  updatePointer(plan.localAppData, { ...pointerOf(plan), state: 'running', dir, entries: 0, pending: [], leftovers: [], started: false, error: null })
+  updatePointer(plan.localAppData, { ...pointerOf(plan), state: 'running', dir, entries: 0, pending: [], leftovers: [], usable: true, error: null })
   return dir
 }
 
@@ -254,7 +277,10 @@ function takeLock(file, ms = 0) {
 // ---- the journal of one move ----
 
 class Journal {
-  /** hooks.at(step, moment): the test's place to fail or die. hooks.undoDatabase / undoExternal: see undo(). */
+  /**
+   * hooks.at(step, moment): the test's place to fail or die. hooks.undoDatabase / undoText: see undoDatabase() and
+   * undoFile(). hooks.undoSince: after all is back, what an app made in between is turned back as well.
+   */
   constructor(dir, hooks = {}) {
     this.dir = dir
     this.file = path.join(dir, 'journal.json')
@@ -361,7 +387,10 @@ class Journal {
     const stat = lstat(file)
     const op = { kind: 'file', key: file, external, existed: stat !== null }
     if (stat) {
-      op.copy = path.join(this.dir, 'files', `${this.ops.length}-${path.basename(file)}`)
+      // Numbers come again once entries were dropped, and Windows does not copy over a hidden file (every .git is one).
+      let n = this.ops.length
+      do op.copy = path.join(this.dir, 'files', `${n++}-${path.basename(file)}`)
+      while (exists(op.copy))
       copyFile(file, op.copy)
       op.mode = Number(stat.mode) & 0o777
       op.mtimeMs = Number(stat.mtimeMs)
@@ -393,14 +422,20 @@ class Journal {
     for (const op of [...this.ops].reverse()) {
       if (op.state === 'undone') continue
       this.hooks.at?.('rollback', 'begun')
+      if (op.step === 'home') this.hooks.at?.('rollback', 'home')
       if (op.kind === 'rename') this.undoRename(op, log)
       else if (op.kind === 'mkdir') this.undoMkdir(op)
       else if (op.kind === 'file') this.undoFile(op, log)
-      else if (op.kind === 'database') this.undoDatabase(op, log)
+      else if (op.kind === 'database') {
+        op.state = 'undoing'
+        this.save()
+        this.undoDatabase(op, log)
+      }
       this.hooks.at?.('rollback', 'mid')
       op.state = 'undone'
       this.save()
     }
+    if (this.data.started) this.hooks.undoSince?.()
     this.data.state = 'rolledback'
     this.save()
   }
@@ -470,6 +505,6 @@ class Journal {
 }
 
 module.exports = {
-  Journal, MoveError, backupRoot, copyFile, copyTree, createMove, exists, guard, hashFile, identity, isBusy, lstat,
-  patiently, pointerFile, readJson, readPointer, removeFile, removeTree, samePath, sleep, stamp, takeLock, updatePointer, writeAtomic, writeJson,
+  Journal, MoveError, backupRoot, copyFile, copyTree, createMove, exists, forgetStarted, guard, hashFile, identity, isBusy, lstat, markStarted,
+  patiently, pointerFile, readJson, readPointer, removeFile, removeTree, samePath, sleep, stamp, takeLock, updatePointer, wasStarted, writeAtomic, writeJson,
 }

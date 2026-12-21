@@ -114,7 +114,8 @@ describe('an unfinished or failed move', () => {
   })
 
   test('is not entered more than three times in a row: the app starts where the data is', () => {
-    const pointer = { ...running, entries: 3 }
+    const pointer = { ...running, entries: 3, usable: true }
+    assert.equal(decide(data(NEW), { pointer: { ...pointer, usable: false } }).reason, 'resume', 'not on data that does not fit together')
     const local = name => ({ [path.join(APPDATA, name, 'Local State')]: '' })
     const half = decide({ ...data(NEW), ...local('t3code-v2') }, { pointer })
     assert.deepEqual([half.moving, half.reason, half.env], [false, 'gave-up', { VOIDCODE_HOME: NEW, VOIDCODE_PROFILE: 't3code-v2' }])
@@ -124,8 +125,40 @@ describe('an unfinished or failed move', () => {
   })
 
   test('the start right after the mover does not lead back into it', () => {
-    const d = decide(data(OLD, '0.1.16-void.8'), { pointer: running, env: { VOID_MOVE_SKIP: '1', VOIDCODE_HOME: OLD } })
-    assert.deepEqual([d.moving, d.reason, d.home, d.legacy], [false, 'after-mover', OLD, OLD])
+    const env = { VOID_MOVE_SKIP: '1', VOIDCODE_HOME: OLD, VOIDCODE_PROFILE: 't3code-v2' }
+    const files = data(OLD, '0.1.16-void.8')
+    for (const pointer of [{ ...running, state: 'rolledback' }, { ...running, usable: true }, null]) {
+      const d = decide(files, { pointer, env })
+      assert.deepEqual([d.moving, d.reason, d.home, d.legacy], [false, 'after-mover', OLD, OLD])
+    }
+    // Another start was quicker: it is in the middle of the move, or through with it.
+    assert.deepEqual(brief(decide(files, { pointer: running, env })), [true, 'resume', NEW])
+    assert.deepEqual(brief(decide(data(NEW), { pointer: { ...running, state: 'done' }, env })), [false, 'has-data', NEW])
+  })
+
+  test('while an app runs on the data every start joins it, whatever the pointer says', () => {
+    const files = { ...data(NEW), ...data(OLD, '0.1.16-void.8') }
+    const holder = () => ({ kind: 'app', pid: 5, VOIDCODE_HOME: OLD, VOIDCODE_PROFILE: 't3code-v2' })
+    const states = [{ failures: 1 }, { failures: 3, failedAt: NOW }, { failures: 9, failedAt: 0 }].map(more => ({ ...running, state: 'rolledback', ...more }))
+    for (const pointer of [...states, running, { ...running, usable: true }, { ...running, usable: true, entries: 3, enteredAt: 0 }]) {
+      for (const env of [{}, { VOID_MOVE_SKIP: '1', VOIDCODE_HOME: NEW }]) {
+        const d = decide(files, { pointer, env, holder, argv: ['app', 't3code://app/?x'] })
+        assert.deepEqual([d.moving, d.reason, d.env], [false, 'app-runs', { VOIDCODE_HOME: OLD, VOIDCODE_PROFILE: 't3code-v2' }])
+      }
+    }
+    assert.equal(decide(files, { pointer: running, env: { VOIDCODE_HOME: path.resolve('/x') }, holder }).reason, 'own-home', 'asked for another folder')
+    // It could not say where: then where the data is.
+    const quiet = decide({ ...data(NEW), [path.join(APPDATA, 't3code-v2', 'Local State')]: '' }, { pointer: { ...running, usable: true }, holder: () => ({ kind: 'app' }) })
+    assert.deepEqual(quiet.env, { VOIDCODE_HOME: NEW, VOIDCODE_PROFILE: 't3code-v2' })
+    // Once the move is through nobody is asked.
+    assert.equal(decide(files, { pointer: { ...running, state: 'done' }, holder: () => assert.fail('asked') }).reason, 'has-data')
+  })
+
+  test('while the steps work no app is started beside them', () => {
+    const holder = () => ({ kind: 'steps', pid: 5 })
+    for (const pointer of [{ ...running, usable: true, entries: 3, enteredAt: NOW }, { ...running, state: 'rolledback', failures: 3, failedAt: NOW }]) {
+      assert.deepEqual([decide(data(OLD, '0.1.16-void.8'), { pointer, holder }).moving], [true])
+    }
   })
 
   test('taken back: tried again at the next start, after three failures only every twelve hours', () => {
@@ -144,6 +177,9 @@ describe('an unfinished or failed move', () => {
     const kept = { VOIDCODE_HOME: OLD, VOIDCODE_PROFILE: 't3code-v2', VOID_MOVE_SKIP: '1' }
     home.dropFallback(kept, USER)
     assert.equal(kept.VOIDCODE_HOME, OLD)
+    const half = { VOIDCODE_HOME: NEW, VOIDCODE_PROFILE: 't3code-v2' }
+    home.dropFallback(half, USER)
+    assert.deepEqual(half, {})
     const own = { VOIDCODE_HOME: OLD }
     home.dropFallback(own, USER)
     assert.equal(own.VOIDCODE_HOME, OLD, "a user's own choice stays")
