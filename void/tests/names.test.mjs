@@ -1,12 +1,15 @@
 // The name agents see for our MCP server, the command, and links (void/names-source.mjs). The parts that run inside T3
 // Code are tested there: void/web/**/void*.test.ts.
 //   node --test void/tests/names.test.mjs        with T3_CHECKOUT=<patched checkout> it also reads the real files
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { applyNames, leftoverServerNames, MCP_SERVER } from '../names-source.mjs'
+import { createRequire } from 'node:module'
+import { OURS_TOO, T3_ONLY } from '../identity-source.mjs'
+import { applyNames, leftoverServerNames, MCP_SERVER, renameTests } from '../names-source.mjs'
 
 const collect = () => {
   const files = new Map()
@@ -59,6 +62,30 @@ test('what keeps the old name on purpose is not reported', () => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
+test("T3 Code's tests get our wording, and the test of a command we do not have goes", () => {
+  const triage = 'apps/server/src/cli/triage.test.ts'
+  const login = 'apps/server/src/cloud/CliTokenManager.test.ts'
+  const root = checkoutWith({ [triage]: 'x', [login]: 'includes("t3 connect login")' })
+  const missing = renameTests(root)
+  assert.ok(!fs.existsSync(path.join(root, triage)))
+  assert.equal(fs.readFileSync(path.join(root, login), 'utf8'), 'includes("void connect login")')
+  assert.ok(!missing.includes(triage) && !missing.some(m => m.startsWith(login)))
+  // Gone from T3 Code as well: said, not a failure.
+  assert.ok(renameTests(root).includes(triage))
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test('the launcher of `void` drops the same variables of T3 Code as the app', () => {
+  const { cleanEnvironment } = createRequire(import.meta.url)('../desktop/home.cjs')
+  const dropped = [], taken = []
+  cleanEnvironment(new Proxy({}, {
+    deleteProperty: (_, name) => (dropped.push(name), true),
+    get: (_, name) => (taken.push(name), undefined),
+  }))
+  assert.deepEqual(dropped.sort(), [...T3_ONLY, ...OURS_TOO].map(name => `T3CODE_${name}`).sort())
+  assert.deepEqual(taken.sort(), OURS_TOO.map(name => `VOIDCODE_${name}`).sort())
+})
+
 const T3 = process.env.T3_CHECKOUT
 test('the patched checkout', { skip: !T3 && 'T3_CHECKOUT is not set' }, () => {
   const read = file => fs.readFileSync(path.join(T3, file), 'utf8')
@@ -84,5 +111,10 @@ test('the patched checkout', { skip: !T3 && 'T3_CHECKOUT is not set' }, () => {
     assert.doesNotMatch(read(file), /pingdotgg\/t3code|t3\.codes\/download/, file)
   }
   assert.match(read('apps/server/src/environment/ServerEnvironment.ts'), /\btriage: false,/)
+  // "Use in another app" tells our servers from T3 Code's by that field: the version they report never has -void.N.
+  assert.match(read('apps/web/src/components/mcp/UseInAnotherAppDialog.tsx'), /command=\{voidConnectCommand\(environment\.serverConfig\?\.environment\.capabilities\)\}/)
+  // Only our launcher turns VOIDCODE_LAN into what the server reads, so the help names that one.
+  assert.match(read('apps/server/src/cli/config.ts'), /equivalent to VOIDCODE_LAN\b/)
+  assert.ok(!fs.existsSync(path.join(T3, 'apps/server/src/cli/triage.test.ts')))
   assert.doesNotMatch(read('apps/server/src/binCli.ts'), /triageCommand|"t3"/)
 })

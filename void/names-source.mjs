@@ -174,8 +174,9 @@ export function applyNames(edit) {
     ['hermes mcp add t3code --url', 'hermes mcp add voidcode --url'])
   // The command for the computer that server runs on, which may have either app.
   edit('apps/web/src/components/mcp/UseInAnotherAppDialog.tsx',
+    ['import { RadioGroup } from "../ui/radio-group";\nimport { Spinner } from "../ui/spinner";\n', 'import { RadioGroup } from "../ui/radio-group";\nimport { Spinner } from "../ui/spinner";\nimport { voidConnectCommand } from "../void/voidConnectCommand";\n'],
     ['<CommandBlock command="t3 connect link" />',
-      '<CommandBlock\n                command={\n                  /-void\\.\\d/.test(environment.serverConfig?.environment.serverVersion ?? "")\n                    ? "void connect link"\n                    : "t3 connect link"\n                }\n              />'])
+      '<CommandBlock\n                command={voidConnectCommand(environment.serverConfig?.environment.capabilities)}\n              />'])
   // T3 Tools' terms do not speak for Void Code.
   edit('apps/desktop/src/window/DesktopFrontendPages.ts',
     ['<p>${escapeHtml(m(msg("Use at your own risk. T3 Tools’ liability is limited.")))} <a href="${TERMS}">${escapeHtml(m(msg("Terms of Service")))}</a></p>',
@@ -210,15 +211,31 @@ const TESTS = {
   'apps/server/src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts': [[/Note: the T3 server/g, 'Note: the Void Code server']],
   // Waits for this line of the log; without it the test runs into its time limit.
   'apps/server/src/serviceLauncher.test.ts': [[/owns this T3 home/g, 'owns this Void Code data folder']],
+  // What the command and the notices say. The names of the tests and of T3 Code's package stay.
+  'apps/server/src/cli/browser.test.ts': [[/ready for T3's browser/g, "ready for Void Code's browser"]],
+  'apps/server/src/cli/install.test.ts': [[/Another t3 is already at/g, 'Another void is already at']],
+  'apps/server/src/cli/update.test.ts': [[/, so t3 did not switch to it/g, ', so void did not switch to it'], [/Example Corp manages T3 Code updates/g, 'Example Corp manages Void Code updates']],
+  'apps/server/src/cli/config.test.ts': [[/A T3 Code server is already running/g, 'A Void Code server is already running']],
+  'apps/server/src/cloud/CliTokenManager.test.ts': [[/"t3 connect login"/g, '"void connect login"']],
+  'apps/server/src/cloud/HostEnrollment.test.ts': [[/"t3 connect --for"/g, '"void connect --for"']],
+  'apps/server/src/preview/PreviewBrowser.test.ts': [[/\^T3 could not install/g, '^Void Code could not install']],
+  'apps/desktop/src/snapShot/DesktopSnapShot.test.ts': [[/System Settings, then restart T3 Code\./g, 'System Settings, then restart Void Code.']],
   'packages/provider-acp/src/server/mcpOverAcpBridge.test.ts': [[/serverId: "t3-code"/g, `serverId: "${MCP_SERVER}"`]],
   'packages/provider-cursor/src/server/adapter.test.ts': [[/"t3-code"/g, `"${MCP_SERVER}"`]],
   'packages/provider-muse/src/server/adapter.test.ts': [[/"t3-code"/g, `"${MCP_SERVER}"`]],
   'packages/provider-opencode/src/server/adapter.test.ts': [[/\["t3-code", "reports"\]/g, `["${MCP_SERVER}", "reports"]`]],
 }
 
-/** Lets T3 Code's tests expect our server name. Returns the patterns that no longer match. */
+// Tests of commands Void Code does not have.
+const GONE_TESTS = ['apps/server/src/cli/triage.test.ts']
+
+/** Lets T3 Code's tests expect our names and texts. Returns the patterns and files that are no longer there. */
 export function renameTests(root) {
   const missing = []
+  for (const file of GONE_TESTS) {
+    if (fs.existsSync(path.join(root, file))) fs.unlinkSync(path.join(root, file))
+    else missing.push(file)
+  }
   for (const [file, pairs] of Object.entries(TESTS)) {
     const p = path.join(root, file)
     if (!fs.existsSync(p)) { missing.push(file); continue }
