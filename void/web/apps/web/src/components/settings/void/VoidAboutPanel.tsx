@@ -118,7 +118,7 @@ export function VoidAboutPanel() {
         <SettingsRow
           id="void-license-token-optimizer"
           title={gt`Token Optimizer and Clawd`}
-          description={gt`By Alex Greenshpun, modified for Void Code, under the PolyForm Noncommercial License 1.0.0.`}
+          description={gt`Void Code ships its own copy of this Claude Code plugin by Alex Greenshpun, modified for Void Code, under the PolyForm Noncommercial License 1.0.0. Clawd's pictures in the bar come from it.`}
         />
       </VoidSection>
     </SettingsPageContainer>

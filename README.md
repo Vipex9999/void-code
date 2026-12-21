@@ -138,10 +138,11 @@ programs that Microsoft does not know yet, so Void Code cannot be installed on t
 </details>
 
 <details>
-<summary><strong>Why can only Claude and Codex threads use Computer Use?</strong></summary>
+<summary><strong>Which agents can use Computer Use?</strong></summary>
 
-Computer Use asks for each app with an approval card in the chat. T3 Code shows those cards for Claude and Codex;
-its connections to the other agents do not pass them on yet.
+Claude, Codex, Antigravity and the Gemini CLI. Computer Use asks for each app with an approval card in the chat. T3 Code
+shows those cards for Claude and Codex; Antigravity and the Gemini CLI do not pass them on, so Void Code shows the same
+card in their threads itself. The other agents cannot use it yet.
 </details>
 
 <details>
@@ -194,6 +195,7 @@ shipping something half-done.
 | `void/brand.json`, `void/apply-source.mjs`, `void/rename-texts.mjs` | name, update source and branding, every translation kept |
 | `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Void Code's own screens, built from T3 Code's UI parts, with their German |
 | `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | the extension host, added after the build |
+| `void/identity-source.mjs`, `void/names-source.mjs`, `void/desktop/`, `void/assets/installer/` | Void Code's own data folder, app identity, links and command, and the one-time move from `~/.t3` |
 | `void/features/` | the extensions, one folder each; their `feature.json` also feeds the README's feature list |
 | `void/whats-new.json`, `tools/whats-new.mjs` | what each version brings, for the app and the release notes |
 | `void/tests/`, `tools/` | tests, local builds, icons, the README tour and the checks of the release workflow |
@@ -258,5 +260,6 @@ T3 Tools, Inc. and are used here only to say what this project is based on.
 ## Credits
 
 - [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools, Inc. is the app Void Code is built on.
-- [Token Optimizer](https://github.com/alexgreensh/token-optimizer) by Alex Greenshpun powers the token bar and the
-  savings in Claude threads.
+- [Token Optimizer](https://github.com/alexgreensh/token-optimizer) by Alex Greenshpun: Void Code ships its own frozen,
+  modified copy of this Claude Code plugin. It saves the tokens in Claude threads and gives the bar its
+  quality score and Clawd's pictures; the bar itself and its figures for the other models are Void Code's.
