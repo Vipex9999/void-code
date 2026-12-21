@@ -8,15 +8,19 @@
 //
 // It prints one JSON object per line: { type: 'step', step, index, count }, { type: 'log', text }, and at the end
 // { type: 'committed' }, { type: 'done' } or { type: 'failed', code, message } + { type: 'rolledback' | 'stuck' }.
-// Exit code 0: moved. 3: failed and taken back. 4: failed, and taking back did not go through either.
+// Exit code 0: moved. 3: failed and taken back. 4: failed, and taking back did not go through either. 5: nothing was
+// touched, because an app runs on the data ({ type: 'in-use' }) or its server still does (failed, 'busy').
 //
 // Order and safety: nothing is copied and deleted, folders are renamed. Up to the commit every change is in the
 // journal (move-journal.cjs) and can be taken back; each step can run again after it was cut off anywhere. The commit
 // is one write of the journal. After it nothing goes back any more: the new version has the data and writes into it.
+// Nothing here runs beside an app on the same data (move-running.cjs). When the way back stops in the middle, the place
+// where the data lies is made whole again first. `usable` in the pointer says whether an app may be started on it.
 //
 // For tests: VOID_MOVE_TEST_KILL=<step>:<moment> ends this process right there, VOID_MOVE_TEST_FAIL=<step>:<moment>
-// throws there; both once per move. Moments: before and after the step, begun (a change is in the journal, not made),
-// mid (made, not ticked off; for the database: inside the open transaction). Steps: STEPS below, rollback, leftovers.
+// throws there; both once per move, several with commas between. Moments: before and after the step, begun (a change is
+// in the journal, not made), mid (made, not ticked off; for the database: inside the open transaction). Steps: STEPS
+// below, leftovers, and rollback (begun, mid, home: before the data folder goes back, after: all is back, not yet noted).
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -24,11 +28,12 @@ const path = require('node:path')
 const near = name => require(`./${path.basename(__filename).startsWith('void-') ? 'void-' : ''}${name}.cjs`)
 const { createMapper, inverse, isInside, samePath, DATABASES } = near('move-paths')
 const {
-  Journal, MoveError, backupRoot, copyFile, copyTree, exists, guard, isBusy, lstat, readJson, readPointer, removeTree, sleep, takeLock,
-  updatePointer, writeAtomic,
+  Journal, MoveError, backupRoot, copyFile, copyTree, exists, forgetStarted, guard, isBusy, lstat, patiently, readJson, readPointer, removeTree, sleep, takeLock,
+  updatePointer, wasStarted, writeAtomic,
 } = near('move-journal')
 const { rewriteDatabase, checkDatabase, ownerLocked, TRANSCRIPTS } = near('move-db')
-const { repairWorktrees } = near('move-git')
+const { repairWorktrees, brokenPackages } = near('move-git')
+const { releaseData, signData, takeData } = near('move-running')
 const after = near('move-after')
 const system = near('move-system')
 
@@ -77,7 +82,7 @@ function testAt(dir) {
   }
   return (step, moment) => {
     for (const [name, act] of Object.entries(acts)) {
-      if (process.env[`VOID_MOVE_TEST_${name}`] !== `${step}:${moment}`) continue
+      if (!process.env[`VOID_MOVE_TEST_${name}`]?.split(',').includes(`${step}:${moment}`)) continue
       const used = path.join(dir, `test-${name}-${step}-${moment}`)
       if (exists(used)) continue
       fs.writeFileSync(used, '')
@@ -124,7 +129,10 @@ function wait(ctx) {
     const waited = Date.now() - started
     if (!stopped && waited >= patience(8000)) {
       stopped = true
-      if (running?.length) {
+      // The database's owner is none of these when the old program is not among them (a server started by hand, another
+      // T3 Code): ending the others would not help and only cost somebody their work.
+      const pointless = locked && !running?.some(p => plan.oldDir && isInside(plan.oldDir, p.exe))
+      if (running?.length && !pointless) {
         log(`stopping ${running.map(p => `${path.basename(p.exe)} (${p.pid})`).join(', ')}`)
         system.stop(running)
       }
@@ -219,7 +227,8 @@ function home({ plan, journal, log }) {
   }
 
   const stays = (source, yes) => {
-    const others = journal.data.leftovers.filter(l => l.from !== source)
+    // A folder that moves whole takes along what stayed in it before (makeWhole() comes here a second time).
+    const others = journal.data.leftovers.filter(l => (yes ? l.from !== source : !isInside(source, l.from)))
     if (yes === (others.length < journal.data.leftovers.length)) return
     if (yes) log(`in use, stays for now: ${source}`)
     journal.data.leftovers = yes ? [...others, { from: source, to: path.join(to, path.relative(from, source)) }] : others
@@ -314,6 +323,15 @@ function withFormerWorktrees(settings, home, leftovers) {
   return { ...settings, previousWorktreesDirectories: next }
 }
 
+/** The window's settings name projects by '<computer>:<folder>' as keys, and deep() changes only values. */
+function withProjectKeys(value, mapper) {
+  const name = 'sidebarProjectGroupingOverrides'
+  const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!isObject(value)) return value
+  const next = isObject(value.settings) ? { ...value, settings: withProjectKeys(value.settings, mapper) } : value
+  return isObject(next[name]) ? { ...next, [name]: Object.fromEntries(Object.entries(next[name]).map(([k, v]) => [mapper.text(k), v])) } : next
+}
+
 /** JSON files with paths of the data folder, and what the app makes anew at its next start. */
 function files(ctx) {
   const { plan, journal, log } = ctx
@@ -340,7 +358,8 @@ function files(ctx) {
     journal.write(file, JSON.stringify(next, null, /^[[{]\r?\n([ \t]+)/.exec(text)?.[1]) + (/\n$/.test(text) ? '\n' : ''))
   }
   rewrite(inHome('userdata', 'settings.json'), value => withFormerWorktrees(value, plan.from, journal.data.leftovers ?? []))
-  for (const name of ['desktop-settings.json', 'client-settings.json']) rewrite(inHome('userdata', name))
+  rewrite(inHome('userdata', 'desktop-settings.json'))
+  rewrite(inHome('userdata', 'client-settings.json'), value => withProjectKeys(value, mapper))
   for (const name of list(inHome('caches', 'acp-registry', 'package-installs'))) {
     if (name.endsWith('.json')) rewrite(inHome('caches', 'acp-registry', 'package-installs', name))
   }
@@ -377,6 +396,12 @@ function git(ctx) {
     log,
   })
   log(`git: ${result.worktrees} worktrees, ${result.checked} accepted`)
+  // Not mended: thousands of links, and installing again makes them anew. But the log has to say why a build fails there.
+  try {
+    for (const { dir, links } of brokenPackages(gitSearch(plan.to, [], []), mapper.path)) log(`git: ${links} links in ${dir} still lead to the old folder, install the packages there again`)
+  } catch (error) {
+    log(`git: ${error.message}`)
+  }
 }
 
 /** Written by the extensions' side (it also runs at every server start); next to this file in the app. */
@@ -502,7 +527,53 @@ function open(planFile) {
   const back = createMapper([{ from: plan.to, to: plan.from }])
   const journal = new Journal(dir, {
     at: testAt(dir),
-    undoDatabase: file => rewriteDatabase(file, back, { check: false }),
+    undoDatabase(file) {
+      rewriteDatabase(file, back, {
+        check: false,
+        beforeCommit({ cwds }) {
+          // Kept before the commit, as in database(): the way back can be cut off before undoSince() needs them.
+          const known = new Set((journal.data.since ??= []).map(c => c.from))
+          journal.data.since.push(...cwds.filter(c => !known.has(c.from)))
+          journal.save()
+        },
+      })
+    },
+    /** Moved piece by piece: new worktrees and chats lie between the pieces, and the next move would put them aside. */
+    putBack(folder) {
+      const merge = (from, to) => {
+        if (samePath(from, to)) return
+        for (const name of fs.readdirSync(from)) {
+          const [source, target] = [path.join(from, name), path.join(to, name)]
+          guard(source, target)
+          if (!exists(target)) {
+            fs.mkdirSync(to, { recursive: true })
+            patiently(() => fs.renameSync(source, target), 10_000)
+          } else if (lstat(source).isDirectory() && lstat(target).isDirectory()) {
+            merge(source, target)
+            if (!fs.readdirSync(source).length) fs.rmdirSync(source)
+          } else log(`${source} stays, ${target} is there already`)
+        }
+      }
+      if (exists(folder)) merge(folder, back.path(folder))
+    },
+    /** Worktrees and conversations made while an app ran on half-moved data name the new folder and are not in the journal. */
+    undoSince() {
+      if (plan.mode === 'custom') return
+      const since = journal.data.since ?? []
+      repairWorktrees({ search: gitSearch(plan.from, [], since), map: back.path, unmap: inverse(back).path, write: writeAtomic, log })
+      try {
+        const renamed = renameClaudeFolders({
+          userHome: plan.home, dataHome: plan.from, cwds: since, log,
+          rename(a, b) {
+            guard(a, b)
+            fs.renameSync(a, b)
+          },
+        })
+        if (renamed.length) rewriteDatabase(path.join(plan.from, 'userdata', 'statev2.sqlite'), createMapper(renamed), { columns: TRANSCRIPTS, check: false })
+      } catch (error) {
+        log(`claude: ${error.message}`)
+      }
+    },
     /** Takes our change out of a file somebody else wrote since. False: it says what it did before, put the copy back. */
     undoText(op, before) {
       if (op.external) {
@@ -510,12 +581,13 @@ function open(planFile) {
         return !sameContent(fs.readFileSync(op.key), before)
       }
       const value = readJson(op.key)
-      writeAtomic(op.key, value === null ? back.text(fs.readFileSync(op.key, 'utf8')) : JSON.stringify(back.deep(value), null, 2), { mode: op.mode })
+      const old = value === null ? back.text(fs.readFileSync(op.key, 'utf8')) : JSON.stringify(withProjectKeys(back.deep(value), back), null, 2)
+      writeAtomic(op.key, old, { mode: op.mode })
       return true
     },
   })
-  // home.cjs started the app in between (the move gave up for a while): there is newer work in the data now.
-  if (readPointer(plan.localAppData)?.started) journal.data.started = true
+  // An app was started on the half-moved data: there is newer work in it now.
+  if (wasStarted(dir)) journal.data.started = true
   const ctx = { plan, journal, log }
   adoptProgram(ctx)
   return ctx
@@ -524,12 +596,66 @@ function open(planFile) {
 const setPointer = (plan, patch) => updatePointer(plan.localAppData, patch)
 
 /** Every change back. Throws when something could not be put back; the next start goes on with it. */
-function rollback({ plan, journal, log }) {
-  journal.undo(log)
-  // Everything is as it was; a gigabyte of copies is not kept for that.
-  for (const name of ['database', 'check', 'data', 'profile']) removeTree(path.join(plan.dir, name), 2000)
-  setPointer(plan, { state: 'rolledback', failures: (readPointer(plan.localAppData)?.failures ?? 0) + 1, failedAt: Date.now(), entries: 0, started: false })
-  log('everything is back in its old place')
+function rollback(ctx) {
+  ctx.journal.undo(ctx.log)
+  ctx.journal.hooks.at('rollback', 'after')
+  settleRolledBack(ctx)
+}
+
+/** All is back. Also for a run that was cut off right after it: else each start would go into this closed journal again. */
+function settleRolledBack({ plan, log }) {
+  const pointer = readPointer(plan.localAppData)
+  if (pointer?.state === 'running' && samePath(pointer.dir, plan.dir)) {
+    setPointer(plan, { state: 'rolledback', failures: (pointer.failures ?? 0) + 1, failedAt: Date.now(), entries: 0, usable: false })
+    log('everything is back in its old place')
+  }
+  // A gigabyte of copies is not kept for that. A virus scanner may still read one; that changes nothing for the data.
+  for (const name of ['database', 'check', 'data', 'profile']) {
+    try {
+      removeTree(path.join(plan.dir, name), 2000)
+    } catch (error) {
+      log(`the copy ${name} stays: ${error.message}`)
+    }
+  }
+}
+
+const REDO = ['home', 'database', 'files', 'git', 'registrations', 'claude']
+
+/**
+ * The way back stopped in the middle: database, settings and git links name the old folder again, while the folder
+ * itself could not go back. An app on that finds no thread's folder, so everything is turned to where the data really
+ * is once more. New entries in the journal, so the next way back takes these changes back too. Returns whether the
+ * data fits together now.
+ */
+function makeWhole({ plan, journal, log }) {
+  const has = home => DATABASES.some(name => exists(path.join(home, 'userdata', name)))
+  try {
+    if (plan.mode === 'custom') return true
+    if (!has(plan.to)) {
+      if (!has(plan.from)) return false
+      // Only what lies before the data folder in the journal is missing, and what an app made since.
+      if (journal.data.started) journal.hooks.undoSince()
+      return true
+    }
+    for (const op of journal.ops.filter(o => o.kind === 'database' && o.state === 'undoing')) {
+      // Cut off between its files, it would be a mixture of two times.
+      journal.undoDatabase(op, log)
+      op.state = 'undone'
+    }
+    journal.forgetUndone()
+    // Folders that stayed behind may come along now; the database then has to name them as well. It changes only what is left.
+    for (const op of journal.ops.filter(o => o.kind === 'database')) op.state = 'begun'
+    for (const step of REDO) {
+      journal.step = step
+      ACTS[step]({ plan, journal, log })
+      journal.seal()
+    }
+    log(`the data stays in ${plan.to} for now`)
+    return true
+  } catch (error) {
+    log(`the data does not fit together: ${error.stack}`)
+    return false
+  }
 }
 
 function takeBack(ctx, error) {
@@ -544,27 +670,60 @@ function takeBack(ctx, error) {
     return 3
   } catch (second) {
     log(`taking it back failed: ${second.stack}`)
+    setPointer(plan, { usable: makeWhole(ctx) })
     emit({ type: 'stuck', message: second.message })
     return 4
   }
+}
+
+/**
+ * The step `wait` looks for programs that use the data, but only once, before the first change. A run that goes on
+ * later or goes back has to look again: a server can outlive its app, and turning the paths of its open database
+ * leaves it with folders that are not there. True: it does not let go, nothing was touched.
+ */
+function serverRuns({ plan, journal, log }) {
+  if (['committed', 'done'].includes(journal.data.state) || !journal.ops.length) return false
+  const homes = [plan.from, plan.to]
+  for (const end = Date.now() + patience(20_000); homes.some(ownerLocked); sleep(250)) {
+    if (Date.now() < end) continue
+    const home = homes.find(ownerLocked) ?? plan.to
+    const owner = readJson(path.join(home, 'userdata', 'server-runtime.json'))
+    log(`a server still uses ${home}, nothing was changed`)
+    emit({ type: 'failed', code: 'busy', message: `another program uses ${home}`, details: { pid: owner?.pid ?? null } })
+    return true
+  }
+  notUsable(plan)
+  return false
+}
+
+/** From here on it changes: an app may be started on it again only once it is said to fit together. */
+function notUsable(plan) {
+  if (readPointer(plan.localAppData)?.usable) setPointer(plan, { usable: false })
 }
 
 function run(planFile) {
   const ctx = open(planFile)
   const { plan, journal, log } = ctx
   if (journal.data.state === 'rolledback') {
+    settleRolledBack(ctx)
     emit({ type: 'rolledback' })
     return 3
   }
+  if (serverRuns(ctx)) return 5
   if (journal.data.state === 'rollingback') return takeBack(ctx, new MoveError('interrupted', 'the last attempt was being taken back'))
   if (journal.data.state === 'running') {
     // Nothing was changed yet: the old program may have been used since, so wait and copy again.
-    if (!journal.ops.length) journal.data.steps = {}
+    if (!journal.ops.length) {
+      journal.data.steps = {}
+      journal.data.started = false
+      forgetStarted(plan.dir)
+    }
     const steps = plan.mode === 'custom' ? CUSTOM_STEPS : STEPS
     try {
       steps.forEach((step, index) => {
         if (journal.data.steps[step]) return
         emit({ type: 'step', step, index, count: steps.length })
+        if (!['wait', 'backup'].includes(step)) notUsable(plan)
         journal.step = step
         journal.at('before')
         const started = Date.now()
@@ -584,7 +743,7 @@ function run(planFile) {
   }
   if (!['committed', 'done'].includes(readPointer(plan.localAppData)?.state)) {
     setPointer(plan, {
-      state: 'committed', dir: plan.dir, entries: 0, failures: 0, error: null, started: false, committedAt: Date.now(),
+      state: 'committed', dir: plan.dir, entries: 0, failures: 0, error: null, usable: false, committedAt: Date.now(),
       leftovers: journal.data.leftovers ?? [], leftoversAt: Date.now() + RETRY_MS, purgeAfter: Date.now() + KEEP_COPIES_MS,
       pending: [...JOBS.filter(job => job !== 'shortcuts' || process.platform === 'win32'), ...(journal.data.registrationsLater ? ['registrations'] : [])],
       // Should this process end before the jobs do, the next start takes them over.
@@ -640,6 +799,8 @@ function leftovers(localAppData) {
   const at = testAt(dir)
   const owner = takeLock(path.join(to, 'userdata', 'server-owner.sqlite'))
   if (!owner) return 0
+  // A T3 Code lives in the old folder by now: only what our own threads name still comes along.
+  const foreign = DATABASES.some(name => exists(path.join(from, 'userdata', name)))
   try {
     updatePointer(localAppData, { leftoversAt: Date.now() + RETRY_MS })
     const moved = []
@@ -651,6 +812,10 @@ function leftovers(localAppData) {
       }
       // Removed by the user meanwhile.
       if (!exists(item.from)) continue
+      if (foreign && !(path.relative(from, item.from).split(path.sep)[0] in DEEP)) {
+        log(`stays in the old place for good, a T3 Code uses it: ${item.from}`)
+        continue
+      }
       if (exists(item.to)) {
         // The app made it anew in the new place (a tool it downloaded again), nothing names the old one. A thread's
         // folder is named by its thread and stays.
@@ -697,7 +862,17 @@ function leftovers(localAppData) {
       at('leftovers', 'after')
     }
     updatePointer(localAppData, { leftovers: stay, leftoversAt: Date.now() + RETRY_MS })
-    after.JOBS['old-home']({ plan: { from, mode: pointer.mode } })
+    // Only the folders these came out of, as far as they are empty now; everything else there can be a T3 Code's.
+    for (const { from: source } of moved) {
+      for (let dir = path.dirname(source); isInside(from, dir) && (!samePath(dir, from) || !exists(path.join(from, 'userdata'))); dir = path.dirname(dir)) {
+        guard(dir)
+        try {
+          fs.rmdirSync(dir)
+        } catch (error) {
+          if (error.code !== 'ENOENT') break
+        }
+      }
+    }
   } finally {
     owner.release()
   }
@@ -717,17 +892,28 @@ function main([command, target]) {
   const lock = takeLock(path.join(backupRoot(localAppData), 'lock.sqlite'), move ? 10 * 60_000 : 0)
   if (!lock) return move ? 4 : 0
   try {
+    if (move) {
+      // Never beside an app on the data; it gets this click from the window (move.cjs).
+      if (!takeData(localAppData, 2000)) {
+        emit({ type: 'in-use' })
+        return 5
+      }
+      signData(localAppData, { kind: 'steps' })
+    }
     if (command === 'run') return run(target)
     if (command === 'later') return later(target)
     if (command === 'leftovers') return leftovers(target)
     const ctx = open(target)
     if (ctx.journal.data.state === 'committed') return run(target)
     if (ctx.journal.data.state === 'rolledback') {
+      settleRolledBack(ctx)
       emit({ type: 'rolledback' })
       return 3
     }
+    if (serverRuns(ctx)) return 5
     return takeBack(ctx, new MoveError('interrupted', 'the move was interrupted too often'))
   } finally {
+    releaseData()
     lock.release()
   }
 }

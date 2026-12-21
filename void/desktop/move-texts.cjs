@@ -15,11 +15,12 @@ const TEXTS = {
     move: 'Move to Void Code',
     empty: 'Start empty, leave it to T3 Code',
     customTitle: 'Your data folder stays',
-    custom: from => `Void Code goes on with your own data folder ${from}. The setting for it is now named VOIDCODE_HOME; T3CODE_HOME no longer applies to Void Code and was left as it is.`,
+    custom: from => `Void Code goes on with your own data folder ${from}. The setting for it is now named VOIDCODE_HOME; T3CODE_HOME no longer applies to Void Code and was left as it is. If you also use T3 Code, change or remove T3CODE_HOME first, otherwise it opens this same folder.`,
     ok: 'OK',
     failed: 'Your data could not be moved yet',
     failedDetail: reason => `${reason}\n\nNothing is lost: everything is back in its old place. Void Code starts with the earlier folder now and tries again at its next start.`,
     stuckDetail: reason => `${reason}\n\nNothing is lost, but not everything could be put back. Void Code starts with the folder your data is in now and goes on with it at its next start.`,
+    halfDetail: reason => `${reason}\n\nNothing is lost, but the move stopped halfway. Void Code does not open the data like this, so that no thread or worktree gets mixed up. Close programs that use the folder, then try again.`,
     reasons: {
       busy: pid => `Another program is still using the data${pid ? ` (process ${pid})` : ''}. Please close T3 Code, open terminals and editors that work in the folder.`,
       space: size => `There is too little free space on the drive. About ${size} more is needed for the safety copy.`,
@@ -29,6 +30,7 @@ const TEXTS = {
     log: file => `Log: ${file}`,
     again: 'Try again',
     start: 'Start Void Code',
+    quit: 'Close',
   },
   de: {
     title: 'Void Code',
@@ -45,11 +47,12 @@ const TEXTS = {
     move: 'Zu Void Code umziehen',
     empty: 'Leer beginnen, T3 Code überlassen',
     customTitle: 'Dein Datenordner bleibt',
-    custom: from => `Void Code arbeitet mit deinem eigenen Datenordner ${from} weiter. Die Einstellung dafür heißt jetzt VOIDCODE_HOME; T3CODE_HOME gilt für Void Code nicht mehr und bleibt unverändert.`,
+    custom: from => `Void Code arbeitet mit deinem eigenen Datenordner ${from} weiter. Die Einstellung dafür heißt jetzt VOIDCODE_HOME; T3CODE_HOME gilt für Void Code nicht mehr und bleibt unverändert. Wenn du auch T3 Code benutzt, ändere oder entferne vorher T3CODE_HOME, sonst öffnet es denselben Ordner.`,
     ok: 'OK',
     failed: 'Deine Daten konnten noch nicht umziehen',
     failedDetail: reason => `${reason}\n\nEs ist nichts verloren: Alles liegt wieder an seinem alten Platz. Void Code startet jetzt mit dem bisherigen Ordner und versucht es beim nächsten Start erneut.`,
     stuckDetail: reason => `${reason}\n\nEs ist nichts verloren, aber nicht alles ließ sich zurücklegen. Void Code startet mit dem Ordner, in dem deine Daten jetzt liegen, und macht beim nächsten Start weiter.`,
+    halfDetail: reason => `${reason}\n\nEs ist nichts verloren, aber der Umzug ist auf halbem Weg stehen geblieben. So öffnet Void Code die Daten nicht, damit keine Threads und Worktrees durcheinandergeraten. Schließe Programme, die den Ordner benutzen, und versuche es dann erneut.`,
     reasons: {
       busy: pid => `Ein anderes Programm benutzt die Daten noch${pid ? ` (Prozess ${pid})` : ''}. Bitte schließe T3 Code sowie Terminals und Editoren, die in dem Ordner arbeiten.`,
       space: size => `Auf dem Laufwerk ist zu wenig Platz frei. Für die Sicherheitskopie fehlen noch etwa ${size}.`,
@@ -59,6 +62,7 @@ const TEXTS = {
     log: file => `Protokoll: ${file}`,
     again: 'Erneut versuchen',
     start: 'Void Code starten',
+    quit: 'Schließen',
   },
 }
 

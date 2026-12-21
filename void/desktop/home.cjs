@@ -10,7 +10,8 @@ const path = require('node:path')
 
 const near = name => require(`./${path.basename(__filename).startsWith('void-') ? 'void-' : ''}${name}.cjs`)
 const { samePath, isInside, DATABASES } = near('move-paths')
-const { readPointer, updatePointer } = near('move-journal')
+const { markStarted, readPointer } = near('move-journal')
+const { holdsData, releaseData, signData, takeData, whoHasData } = near('move-running')
 
 const PROFILE = 'void-code'
 const OLD_PROFILE = 't3code-v2'
@@ -64,12 +65,17 @@ function testAllows(env, places) {
 }
 
 /**
+ * While the move is unfinished an app may run on the old or half-moved folders. Then nothing may move, and a second
+ * start (a click, a link, the browser after a sign-in) has to end up with the same folder and profile: that is how
+ * Electron finds the running app and hands the click over. holder() tells who has the data, see move-running.cjs.
+ *
  * The decision. Returns { moving, reason, home, legacy, env, ask, custom, shared, retry }: `env` is what this run
  * needs besides, `ask` that the user has to say whose data it is, `retry` what a finished move left to do.
  * replaced() tells whether an installer of ours replaced an earlier Void Code; it asks the registry, so only when
  * that matters.
  */
-function decide({ env, home, appData, localAppData, read, exists, argv = [], list = () => [], pointer = null, replaced = () => false, now = Date.now() }) {
+function decide(facts) {
+  const { env, home, appData, localAppData, read, exists, argv = [], list = () => [], pointer = null, replaced = () => false, holder = () => null, now = Date.now() } = facts
   const own = voidHome(env, home)
   const usual = path.join(home, '.t3')
   const legacy = absolute(env.T3CODE_HOME) ?? usual
@@ -86,12 +92,28 @@ function decide({ env, home, appData, localAppData, read, exists, argv = [], lis
   const idle = { retry: { leftovers: false, jobs: false } }
 
   if (argv.includes('--version')) return stay('version', idle)
-  // Set by the mover for the start right after it (its `env` already says where the data is).
-  if (env.VOID_MOVE_SKIP) return stay('after-mover', { legacy: samePath(own, legacy) ? legacy : null, ...idle })
   if (!testAllows(env, [home, appData, localAppData, legacy, own])) return stay('test-copy', idle)
 
+  const who = finished ? null : holder()
+  // The window of the move comes forward, or this start becomes it when that one is gone.
+  if (who?.kind === 'steps') return { ...stay('resume', idle), moving: true, legacy: pointer?.from ?? legacy, custom: pointer?.mode === 'custom' }
+  if (who) {
+    const where = who.VOIDCODE_HOME ? { VOIDCODE_HOME: who.VOIDCODE_HOME, VOIDCODE_PROFILE: who.VOIDCODE_PROFILE }
+      : pointer?.state === 'running' ? whereDataIs(pointer, { appData, exists }) : { VOIDCODE_HOME: legacy, VOIDCODE_PROFILE: OLD_PROFILE }
+    // Somebody who names another folder wants that one.
+    const other = !env.VOID_MOVE_SKIP && absolute(env.VOIDCODE_HOME) && !samePath(env.VOIDCODE_HOME, where.VOIDCODE_HOME)
+    return other ? stay('own-home', idle) : stay('app-runs', { env: where, legacy: samePath(where.VOIDCODE_HOME, legacy) ? legacy : null, ...idle })
+  }
+  // Set by the mover for the start right after it (its `env` already says where the data is).
+  if (env.VOID_MOVE_SKIP) {
+    if (isWhole(pointer, own, exists)) return stay('after-mover', { legacy: samePath(own, legacy) ? legacy : null, ...idle })
+    // Another start was quicker and moved on in between.
+    return decide({ ...facts, env: withoutMover(env) })
+  }
+
   if (pointer?.state === 'running') {
-    const lately = (pointer.entries ?? 0) >= MAX_ENTRIES && now - (pointer.enteredAt ?? 0) < RETRY_MS
+    // Only on data that fits together: a way back that was cut off has the paths of one folder and the files of the other.
+    const lately = pointer.usable && (pointer.entries ?? 0) >= MAX_ENTRIES && now - (pointer.enteredAt ?? 0) < RETRY_MS
     if (lately) return stay('gave-up', { env: whereDataIs(pointer, { appData, exists }), legacy: pointer.from, ...idle })
     return { ...stay('resume', idle), moving: true, legacy: pointer.from, custom: pointer.mode === 'custom' }
   }
@@ -111,6 +133,13 @@ function decide({ env, home, appData, localAppData, read, exists, argv = [], lis
   const shared = list(path.join(legacy, 'runtime', 'versions')).length > 0
   return { ...stay('move', idle), moving: true, legacy, ask: !ours || shared, shared, custom: !samePath(legacy, usual) }
 }
+
+/** Without the folders the mover named for one start: taken for the user's own choice they would open an empty app there. */
+const withoutMover = ({ VOID_MOVE_SKIP: _, VOIDCODE_HOME: _home, VOIDCODE_PROFILE: _profile, ...rest }) => rest
+
+/** Whether the data lies in this folder and fits together, so an app may use it there before the move is through. */
+const isWhole = (pointer, dir, there = exists) =>
+  !['committed', 'done'].includes(pointer?.state) && (pointer?.state !== 'running' || Boolean(pointer.usable)) && DATABASES.some(name => there(path.join(dir, 'userdata', name)))
 
 /** What move-steps.cjs needs to know for a decision to move. */
 function planFor({ legacy, custom, shared, home: to }, { home = os.homedir(), places = folders(), newExe, appVersion }) {
@@ -145,8 +174,9 @@ function cleanEnvironment(env) {
  * update and its own restart; without this they would stay on the old folders for good.
  */
 function dropFallback(env, home = os.homedir()) {
-  if (env.VOID_MOVE_SKIP || env.VOIDCODE_PROFILE !== OLD_PROFILE) return
-  if (samePath(env.VOIDCODE_HOME, absolute(env.T3CODE_HOME) ?? path.join(home, '.t3'))) delete env.VOIDCODE_HOME
+  // Half-moved data can also be in the new folder and even have the new profile; naming those is as good as naming none.
+  if (env.VOID_MOVE_SKIP || ![OLD_PROFILE, PROFILE].includes(env.VOIDCODE_PROFILE)) return
+  if ([absolute(env.T3CODE_HOME) ?? path.join(home, '.t3'), path.join(home, '.void')].some(dir => samePath(env.VOIDCODE_HOME, dir))) delete env.VOIDCODE_HOME
   delete env.VOIDCODE_PROFILE
 }
 
@@ -155,6 +185,7 @@ function decideNow(env = process.env, home = os.homedir()) {
   const places = folders(env, home)
   return decide({
     env, home, ...places, read, exists, list, argv: process.argv, pointer: readPointer(places.localAppData),
+    holder: () => whoHasData(places.localAppData),
     replaced: () => env.VOID_MOVE_TEST || process.platform !== 'win32'
       ? Boolean(near('move-system').replacedInstall())
       : require('node:child_process').spawnSync(path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), ['query', 'HKCU\\Software\\Void Code', '/v', 'ReplacedInstall'], { windowsHide: true, stdio: 'ignore', timeout: 5000 }).status === 0,
@@ -186,28 +217,90 @@ function retry({ retry: due }, { localAppData }) {
   })
 }
 
-function start() {
-  const places = folders()
-  cleanEnvironment(process.env)
-  dropFallback(process.env)
-  let decision
+/** decideNow() that never throws. */
+function decideSafely() {
   try {
-    decision = decideNow()
+    return decideNow()
   } catch (error) {
     // Never an empty app beside full folders: when this cannot be decided, an earlier Void Code's data is used in place.
     console.error('[void] data folder:', error)
     const legacy = absolute(process.env.T3CODE_HOME) ?? path.join(os.homedir(), '.t3')
     const ours = isVoidVersion(read(path.join(legacy, 'userdata', 'desktop-last-started-version')))
     const empty = !DATABASES.some(name => exists(path.join(voidHome(), 'userdata', name)))
-    decision = { moving: false, reason: 'error', legacy: null, env: ours && empty ? { VOIDCODE_HOME: legacy, VOIDCODE_PROFILE: OLD_PROFILE } : {}, retry: {} }
+    return { moving: false, reason: 'error', legacy: null, env: ours && empty ? { VOIDCODE_HOME: legacy, VOIDCODE_PROFILE: OLD_PROFILE } : {}, retry: {} }
   }
+}
+
+/** Decisions to run on folders the move has not finished with; for that the app has to hold the data (move-running.cjs). */
+const onOldPlaces = ({ reason, env }) => ['after-mover', 'gave-up', 'failed-lately'].includes(reason) || (reason === 'error' && Boolean(env.VOIDCODE_HOME))
+
+const noteOf = env => ({ kind: 'app', VOIDCODE_HOME: voidHome(env), VOIDCODE_PROFILE: env.VOIDCODE_PROFILE || PROFILE })
+
+/** Decides, and when that means the old folders takes the data first and then looks again: somebody may have been quicker. */
+function decideAndHold({ localAppData }) {
+  let decision = decideSafely()
+  for (let n = 0; n < 5 && onOldPlaces(decision) && !holdsData(); n++) {
+    try {
+      if (takeData(localAppData, 500)) signData(localAppData, noteOf({ ...process.env, ...decision.env }))
+    } catch (error) {
+      // The steps cannot take it either then and do not start.
+      console.error('[void] move, lock:', error)
+      break
+    }
+    decision = decideSafely()
+  }
+  if (!onOldPlaces(decision)) releaseData()
+  else if (holdsData()) {
+    try {
+      signData(localAppData, noteOf({ ...process.env, ...decision.env }))
+    } catch (error) {
+      console.error('[void] move, lock:', error)
+    }
+  }
+  return decision
+}
+
+/**
+ * This start wants to hand over to the app that has the data. Normally it ends a moment later. If that app was just
+ * ending, this one is the app now and takes the data over. Should the steps get it first, it starts again behind them.
+ */
+function followHolder({ localAppData }) {
+  const timer = setInterval(() => {
+    try {
+      if (takeData(localAppData)) {
+        if (isWhole(readPointer(localAppData), voidHome())) {
+          clearInterval(timer)
+          return signData(localAppData, noteOf(process.env))
+        }
+      } else if (whoHasData(localAppData)?.kind !== 'steps') return
+      clearInterval(timer)
+      releaseData()
+      for (const name of ['VOIDCODE_HOME', 'VOIDCODE_PROFILE']) delete process.env[name]
+      const { app } = require('electron')
+      app.relaunch()
+      app.exit(0)
+    } catch (error) {
+      console.error('[void] move, lock:', error)
+    }
+  }, 250)
+  timer.unref()
+}
+
+function start() {
+  const places = folders()
+  cleanEnvironment(process.env)
+  dropFallback(process.env)
+  const decision = decideAndHold(places)
   // Only for this start: an update or a thread started from here must not inherit it.
-  delete process.env.VOID_MOVE_SKIP
+  if (process.env.VOID_MOVE_SKIP) {
+    const names = decision.reason === 'after-mover' ? ['VOID_MOVE_SKIP'] : ['VOID_MOVE_SKIP', 'VOIDCODE_HOME', 'VOIDCODE_PROFILE']
+    for (const name of names) delete process.env[name]
+  }
   Object.assign(process.env, decision.env)
+  if (decision.reason === 'app-runs') followHolder(places)
   if (decision.reason === 'gave-up') {
     try {
-      // From now on there is newer work in the data: a later way back must not put the old copy over it.
-      updatePointer(places.localAppData, { started: true })
+      markStarted(readPointer(places.localAppData))
     } catch (error) {
       console.error('[void] move:', error)
     }

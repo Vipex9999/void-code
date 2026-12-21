@@ -1,7 +1,7 @@
 // A whole user account as an earlier Void Code leaves it, in one throwaway folder: data folder, profile, database with
 // a write-ahead log, real git repositories and worktrees, the settings of other programs, a registry (a JSON file).
 // Everything the move could touch is inside `root`; the move itself refuses anything else (VOID_MOVE_TEST_ROOT).
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -48,6 +48,18 @@ export const git = (cwd, ...args) =>
   execFileSync('git', [...Object.entries(GIT_SETTINGS).flatMap(([k, v]) => ['-c', `${k}=${v}`]), ...args], {
     cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   }).trim()
+
+/**
+ * What `git worktree prune` in this repository would throw away, '' for nothing. Git says it on stderr, so the text of
+ * git() alone would always be empty.
+ */
+export function wouldPrune(repository) {
+  const result = spawnSync('git', ['worktree', 'prune', '--dry-run', '-v'], {
+    cwd: repository, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  })
+  if (result.status !== 0) throw new Error(result.stderr || String(result.error))
+  return (result.stdout + result.stderr).trim()
+}
 
 let inserted = 0
 /** Fills in the columns a table wants without the test having to know them all. */
@@ -110,7 +122,11 @@ export function buildWorld(root, { dataHome, version = '0.1.16-void.8', userName
   put(in3('userdata', 'environment-id'), 'env-1234')
   put(in3('userdata', 'secrets', 'key.bin'), crypto.randomBytes(64))
   put(in3('userdata', 'clerk', 'session.json'), { token: 'x' })
-  put(in3('userdata', 'client-settings.json'), { settings: { language: 'de' } })
+  // Projects are named by their folder there, on Windows in lower case.
+  const projectKey = dir => `env-1234:${windows ? dir.toLowerCase() : dir}`
+  put(in3('userdata', 'client-settings.json'), {
+    settings: { language: 'de', sidebarProjectGroupingOverrides: { [projectKey(in3('projects', 'made'))]: 'separate', [projectKey(path.join(user, 'code', 'Big Project'))]: 'repository' } },
+  })
   put(in3('userdata', 'server-runtime.json'), { pid: 1, port: 3773 })
   put(in3('userdata', 'shell-environment-cache.json'), { PATH: in3('bin') })
   put(in3('userdata', 'cli-command-path-entry'), in3('bin'))
@@ -122,11 +138,14 @@ export function buildWorld(root, { dataHome, version = '0.1.16-void.8', userName
     providerInstances: { claude_work: { driver: 'claude', homePath: '~/.claude-work', launchArgs: `--settings "${in3('userdata', 'x.json')}" --flag` } },
     mcpServers: [{ command: 'node', args: [in3('void', 'computer-use', 'mcp.mjs')], cwd: t3.replaceAll('\\', '/') }],
   })
-  const agents = { mcpServers: { 'void-computer': { command: 'cmd.exe', args: ['/c', in3('void', 'computer-use', 'agents.cmd')] } } }
+  const agents = { mcpServers: { 'void-computer': { command: 'cmd.exe', args: ['/d', '/c', in3('void', 'computer-use', 'void-computer-agents.cmd')] } } }
   put(in3('userdata', 'providers', 'antigravity', 'abc', 'config', 'mcp_config.json'), agents)
   put(in3('void', 'extensions.json'), { computerUse: true })
   put(in3('void', 'telegram', 'secret.dpapi'), crypto.randomBytes(100))
   put(in3('void', 'marketplace', 'plugin.json'), { name: 'void-code' })
+  const plugin = { mcpServers: { computer: { command: oldExe, args: [in3('void', 'computer-use', 'mcp.mjs')], env: { ELECTRON_RUN_AS_NODE: '1' } } } }
+  put(in3('void', 'marketplace', 'plugins', 'void-computer', '.mcp.json'), plugin)
+  put(path.join(user, '.claude', 'plugins', 'cache', 'void-code', 'void-computer', '1.0.0-3c1771b3', '.mcp.json'), plugin)
   put(in3('tools', 'cloudflared', 'readme.txt'), 'tool')
   put(in3('caches', 'acp-registry', 'package-installs', 'one.json'), { packageRoot: in3('tools', 'one'), executablePath: in3('tools', 'one', 'run.exe') })
   put(in3('projects', 'made', 'index.html'), '<p>')
@@ -147,7 +166,12 @@ export function buildWorld(root, { dataHome, version = '0.1.16-void.8', userName
   const quoted = p => JSON.stringify(p)
   put(path.join(user, '.claude', 'settings.json'), { model: 'x', extraKnownMarketplaces: { 'void-code': marketplace } })
   put(path.join(user, '.claude', 'plugins', 'known_marketplaces.json'), { 'void-code': { ...marketplace, installLocation: in3('void', 'marketplace') } })
-  put(path.join(user, '.codex', 'config.toml'), `model = "x"\n[mcp_servers.void]\ncommand = ${quoted(oldExe)}\nargs = [${quoted(in3('void', 'computer-use', 'mcp.mjs'))}]\n`)
+  // The block as void/features/computer-use writes it.
+  put(path.join(user, '.codex', 'config.toml'), [
+    'model = "x"', '', '# >>> Void Code computer use (written by Void Code; removed when you switch it off)', '[mcp_servers.void_computer]',
+    `command = ${quoted(oldExe)}`, `args = [${quoted(in3('void', 'computer-use', 'mcp.mjs'))}]`, 'default_tools_approval_mode = "approve"', '',
+    '[mcp_servers.void_computer.env]', 'ELECTRON_RUN_AS_NODE = "1"', '# <<< Void Code computer use', '',
+  ].join('\n'))
   put(path.join(user, '.gemini', 'config', 'mcp_config.json'), agents)
 
   const projects = path.join(user, '.claude', 'projects')
@@ -185,7 +209,6 @@ export function buildWorld(root, { dataHome, version = '0.1.16-void.8', userName
     HOME: user, USERPROFILE: user, APPDATA: appData, LOCALAPPDATA: localAppData, XDG_CONFIG_HOME: appData, XDG_STATE_HOME: localAppData, HOME_OF_USER: user,
     TEMP: temp, TMP: temp, TMPDIR: temp,
     VOID_MOVE_TEST: '1', VOID_MOVE_TEST_ROOT: root, VOID_MOVE_TEST_REGISTRY: registry, VOID_MOVE_TEST_PATIENCE: '250',
-    VOID_MOVE_TEST_REGISTRATIONS: path.join(HERE, 'move-registrations.cjs'),
     ...(dataHome ? { T3CODE_HOME: dataHome } : {}),
   }
   return world
@@ -314,3 +337,57 @@ export function steps(world, args, env = {}) {
 }
 export const run = (world, dir, env) => steps(world, ['run', path.join(dir, 'plan.json')], env)
 export const pointer = world => json(world.pointer)
+
+const APP = path.join(HERE, 'move-electron.cjs')
+const running = new Set()
+/** After a test that stopped halfway: its apps would run on for good. */
+export const endApps = () => running.forEach(child => child.kill('SIGKILL'))
+
+/**
+ * Starts the app as a click on its icon does, with the move's window and all restarts (fixtures/move-electron.cjs).
+ * `ready` resolves with the last event: { type: 'app' } it is up (end it with close()), 'handed-over', 'exit', or 'died'.
+ * between(event): called before a restart, while nothing of it runs.
+ */
+export function openApp(world, { args = [], env = {}, between } = {}) {
+  const opened = { events: [], out: '', child: null }
+  const start = (values, given) =>
+    new Promise((resolve, reject) => {
+      const child = (opened.child = spawn(process.execPath, ['--no-warnings', APP, ...given], { env: values, cwd: world.root, stdio: ['ignore', 'pipe', 'pipe'] }))
+      running.add(child)
+      let rest = ''
+      child.stdout.setEncoding('utf8').on('data', chunk => {
+        opened.out += chunk
+        const lines = (rest + chunk).split('\n')
+        rest = lines.pop()
+        for (const line of lines.filter(l => l.startsWith('{'))) {
+          const event = JSON.parse(line)
+          opened.events.push(event)
+          if (event.type !== 'server' && event.type !== 'error-box') resolve(event)
+        }
+      })
+      child.stderr.setEncoding('utf8').on('data', chunk => (opened.out += chunk))
+      child.on('error', reject)
+      child.on('close', () => {
+        running.delete(child)
+        resolve({ type: 'died' })
+      })
+    })
+  opened.ready = (async () => {
+    let event = await start({ ...world.env, ...env }, args)
+    for (let n = 0; event.type === 'relaunch'; n++) {
+      if (n > 5) throw new Error(`starts itself over and over: ${opened.out}`)
+      await new Promise(resolve => opened.child.once('close', resolve))
+      await between?.(event)
+      // What the app changed in its environment comes along, nothing else.
+      const kept = Object.fromEntries(Object.entries(world.env).filter(([k]) => !/^(VOID|T3CODE_)/i.test(k)))
+      event = await start({ ...kept, ...event.env }, event.args)
+    }
+    return event
+  })()
+  opened.close = () => new Promise(resolve => {
+    if (opened.child.exitCode !== null || opened.child.signalCode !== null) return resolve()
+    opened.child.once('close', resolve)
+    opened.child.kill('SIGKILL')
+  })
+  return opened
+}

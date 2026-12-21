@@ -169,6 +169,47 @@ describe('after the move', () => {
     assert.ok(fs.existsSync(path.join(shared.oldDir, 'T3 Code (Beta).exe')) && fs.existsSync(path.join(shared.oldDir, 'resources')))
   })
 
+  test('no uninstaller, and the folder could not be deleted at first: the next try still finishes it', () => {
+    const w = world()
+    fs.rmSync(path.join(w.oldDir, 'Uninstall Void Code.exe'))
+    const failing = context(w, { stop() { throw new Error('in use') } })
+    assert.throws(() => withEnv(w, () => JOBS['old-program'](failing)))
+    // As retire() leaves it.
+    fs.renameSync(w.oldExe, `${w.oldExe}.replaced`)
+    assert.equal(withEnv(w, () => JOBS['old-program'](context(w))), true)
+    assert.ok(!fs.existsSync(w.oldDir))
+    assert.deepEqual(listed(w), [])
+  })
+
+  test("Electron's fs shows app.asar as a folder: deleting looks at the file itself, and only while it deletes", () => {
+    const w = world()
+    const { lstatSync } = fs
+    const seen = []
+    try {
+      fs.lstatSync = (file, ...rest) => {
+        if (String(file).endsWith('app.asar')) seen.push(process.noAsar)
+        return lstatSync(file, ...rest)
+      }
+      withEnv(w, () => journal.removeTree(w.oldDir))
+    } finally {
+      fs.lstatSync = lstatSync
+    }
+    assert.deepEqual(seen, [true])
+    assert.equal(process.noAsar, undefined)
+    assert.ok(!fs.existsSync(w.oldDir))
+  })
+
+  test("empty folders of a T3 Code that lives in the old place by now stay", () => {
+    const w = world()
+    const thread = path.join(w.t3, 'scratch', '2026-12-30-t3-thread')
+    fs.mkdirSync(thread)
+    withEnv(w, () => JOBS['old-home'](context(w)))
+    assert.ok(fs.existsSync(thread))
+    fs.rmSync(path.join(w.t3, 'userdata'), { recursive: true })
+    withEnv(w, () => JOBS['old-home'](context(w)))
+    assert.ok(!fs.existsSync(thread))
+  })
+
   test('the installer did it already; and never the folder this program is in', () => {
     const w = world()
     fs.rmSync(w.oldDir, { recursive: true })
@@ -281,6 +322,10 @@ describe('what the window says', () => {
     assert.equal(pickLanguage(null, 'de'), 'de')
     assert.equal(pickLanguage({ settings: {} }, 'fr-FR'), 'en')
     assert.equal(pickLanguage(null, undefined), 'en')
+  })
+
+  test('with a folder of the own the notice says what T3 Code would do with it', () => {
+    for (const texts of Object.values(TEXTS)) assert.match(texts.custom('X'), /T3 Code.*T3CODE_HOME/)
   })
 
   test('both languages say everything', () => {
