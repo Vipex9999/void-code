@@ -1,6 +1,7 @@
 // Telegram conversation flow: reactions instead of receipts (with the receipt as fallback), the pinned
 // "Du schreibst an …" line, image cards with their text fallback, and answers that quote the user's message.
 //   node --test void/tests/telegram-flow.test.mjs
+import './lib/isolate.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

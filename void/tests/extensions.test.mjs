@@ -1,5 +1,6 @@
 // The extension host (void/extensions/host.mjs): switch, checks, setup steps, local service.
 //   node --test void/tests/extensions.test.mjs
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

@@ -1,4 +1,5 @@
 // Z6: the version shown on "About Void Code". Void Code sends no usage data, so it keeps no setting for it.
+import './lib/isolate.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'

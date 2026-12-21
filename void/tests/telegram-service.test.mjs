@@ -1,6 +1,7 @@
 // The Telegram service end to end: the real service (HTTP, poller, outbox, pairing, watcher, notifier, responder,
 // commands) against a fake Bot API and a fake T3, plus presence.cjs against a fake Electron. Nothing here starts
 // Void Code, T3 or Electron, uses ports 24860-24863 or talks to api.telegram.org.
+import './lib/isolate.mjs'
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

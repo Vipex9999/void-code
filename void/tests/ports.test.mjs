@@ -1,6 +1,7 @@
 // A test copy of Void Code next to the user's own: its services get their own ports (VOID_PORT_BASE), its window
 // learns them and cannot reach the standard ones. void/extensions/ports.mjs, void/desktop/ports.cjs.
 //   node --test void/tests/ports.test.mjs
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

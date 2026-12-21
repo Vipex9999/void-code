@@ -5,6 +5,7 @@
 //   caches/       T3 Code's provider caches (~/.t3/caches/<instance>.json), cut down to what is read
 //   codex/        a Codex home (~/.codex) with one session file
 //   gemini-home/  a home with a Gemini CLI folder (.gemini) holding an older .json and a newer .jsonl session
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

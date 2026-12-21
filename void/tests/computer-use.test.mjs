@@ -1,5 +1,6 @@
 // Computer Use: the rules (policy.mjs), the MCP server's protocol (mcp.mjs) and the shared marketplace.
 // Runs on any OS; the native engine itself is checked by the extension's self-test on Windows.
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

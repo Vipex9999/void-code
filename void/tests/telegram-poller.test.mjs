@@ -2,6 +2,7 @@
 // in-process fake Bot API and a real store file. Includes plan acceptance 7 (a second poller ends in a conflict
 // without a 409 loop) and 8 (a crash between saving and acknowledging loses nothing and duplicates nothing).
 //   node --test void/tests/telegram-poller.test.mjs
+import './lib/isolate.mjs'
 import { test, describe, before, after, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

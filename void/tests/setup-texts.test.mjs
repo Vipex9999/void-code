@@ -1,5 +1,6 @@
 // V8: the setup window speaks everyday language. A step's title, its sentence and its state name no programs,
 // paths or services; those belong in "tech", which the window shows only under "Show technical details".
+import './lib/isolate.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'

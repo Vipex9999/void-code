@@ -68,7 +68,7 @@ fs.mkdirSync(outDir, { recursive: true })
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-demo-'))
 const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recursive: true }); return d }
-const t3 = dir('t3'), userdata = dir('t3', 'userdata'), workspace = dir('Notes')
+const voidHome = dir('void'), userdata = dir('void', 'userdata'), workspace = dir('Notes')
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 for (const [file, lines] of Object.entries(FILES)) {
   fs.mkdirSync(path.dirname(path.join(DOCUMENTS, file)), { recursive: true })
@@ -82,11 +82,11 @@ db.prepare('UPDATE projection_projects SET workspace_root = ?, default_model_sel
   .run(workspace, JSON.stringify({ instanceId: 'claudeAgent', model: MODEL }))
 db.close()
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS|VOID_|VOIDCODE_)/i.test(k)))
 Object.assign(env, {
   // The build machine's own profile, unlike the tour: Windows lists the Start menu apps (Notepad) only for it, and
   // nothing of a person is on that machine.
-  T3CODE_HOME: t3, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_DISABLE_AUTO_UPDATE: 'true',
+  VOIDCODE_HOME: voidHome, T3CODE_TELEMETRY_ENABLED: 'false', VOIDCODE_DISABLE_AUTO_UPDATE: 'true',
   CLAUDE_CODE_OAUTH_TOKEN: TOKEN, DISABLE_AUTOUPDATER: '1',
 })
 const child = spawn(exe, ['--remote-debugging-port=0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })

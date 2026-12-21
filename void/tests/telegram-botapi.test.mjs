@@ -1,6 +1,7 @@
 // Telegram extension: the Bot API client (lib/botapi.mjs) against the in-process fake Bot API, and the fake's
 // own Telegram behaviour that the other modules' tests rely on (offsets, long poll, 409, ids, edits, files).
 //   node --test void/tests/telegram-botapi.test.mjs
+import './lib/isolate.mjs'
 import { test, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

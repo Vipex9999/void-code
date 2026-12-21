@@ -1,6 +1,7 @@
 // Token Optimizer's usage limit source in T3 Code's settings (void/features/token-optimizer/limit-source.mjs).
 // Every test works in its own temp folder; nothing here touches ~/.t3 or any port.
 //   node --test void/tests/limit-source.test.mjs
+import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

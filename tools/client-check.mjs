@@ -1,6 +1,6 @@
 // Connects the unmodified official client to a running Void Code (see host-windows.mjs), as a phone would: same
 // pairing, same protocol, same client runtime. Needs the official standalone CLI and Microsoft Edge.
-//   node tools/client-check.mjs <official t3.exe> <Void Code.exe> <void T3 home> <void port> <out dir>
+//   node tools/client-check.mjs <official t3.exe> <Void Code.exe> <Void Code's data folder> <void port> <out dir>
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,11 +9,14 @@ import { spawn, execFileSync } from 'node:child_process'
 const [t3exe, voidExe, voidHome, voidPort, out] = process.argv.slice(2)
 fs.mkdirSync(out, { recursive: true })
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-client-'))
-const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS)/i.test(k)))
+const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS|VOID_|VOIDCODE_|CODEX_|GEMINI_)/i.test(k)))
 const home = path.join(root, 'home')
 fs.mkdirSync(path.join(root, 't3', 'userdata'), { recursive: true })
 fs.mkdirSync(home, { recursive: true })
-const env = { ...clean, USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'r'), LOCALAPPDATA: path.join(home, 'l'), T3CODE_HOME: path.join(root, 't3'), T3CODE_TELEMETRY_ENABLED: 'false' }
+// Both programs run in a throwaway home. The official one is T3 Code and gets its folder as T3CODE_HOME; Void Code's
+// command only the folder of the running copy, never the user's own.
+const sandbox = { ...clean, USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'r'), LOCALAPPDATA: path.join(home, 'l'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex'), T3CODE_TELEMETRY_ENABLED: 'false' }
+const env = { ...sandbox, T3CODE_HOME: path.join(root, 't3') }
 const port = 3791, dbg = 9377
 const kids = []
 const run = (exe, args, e = env) => { const c = spawn(exe, args, { env: e, stdio: ['ignore', 'pipe', 'pipe'] }); c.log = ''; for (const s of [c.stdout, c.stderr]) s.on('data', b => { c.log += b }); kids.push(c); return c }
@@ -25,7 +28,7 @@ try {
   const server = run(t3exe, ['serve', '--base-dir', path.join(root, 't3'), '--port', String(port), '--host', '127.0.0.1'])
   await until('official server', async () => (await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`)).ok).catch(e => { throw new Error(`${e.message}\n${server.log.slice(-800)}`) })
   const own = pairing(t3exe, [], path.join(root, 't3'), env)
-  const voidCode = pairing(voidExe, [path.join(path.dirname(voidExe), 'resources/server.asar/apps/server/dist/bin.mjs')], voidHome, { ...clean, ELECTRON_RUN_AS_NODE: '1' })
+  const voidCode = pairing(voidExe, [path.join(path.dirname(voidExe), 'resources/server.asar/apps/server/dist/bin.mjs')], voidHome, { ...sandbox, VOIDCODE_HOME: path.resolve(voidHome), ELECTRON_RUN_AS_NODE: '1' })
   const ownToken = own.credential ?? own.token, voidToken = voidCode.credential ?? voidCode.token
   const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(p => fs.existsSync(p))
   run(edge, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${path.join(root, 'edge')}`, '--window-size=1300,900', '--no-first-run', `http://127.0.0.1:${port}/pair#token=${ownToken}`], clean)

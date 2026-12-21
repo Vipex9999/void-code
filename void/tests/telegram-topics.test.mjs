@@ -2,6 +2,7 @@
 // outbox asks for a thread's tab just before it sends, and the tab module creates, renames, retires and cleans up
 // tabs, falling back to the flat chat when Telegram's tabs fail (plan 6.7).
 
+import './lib/isolate.mjs'
 import { describe, test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

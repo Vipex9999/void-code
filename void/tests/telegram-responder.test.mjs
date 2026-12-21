@@ -3,6 +3,7 @@
 // goes update → route() → responder.handle() and then looks at what T3 received and what the outbox would send.
 // The last tests run the same path against the fake T3 server (real t3client) and the fake Bot API (real botapi).
 //   node --test void/tests/telegram-responder.test.mjs
+import './lib/isolate.mjs'
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
