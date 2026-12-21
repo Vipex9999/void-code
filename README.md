@@ -91,12 +91,24 @@ Windows 10 or 11, x64.
 2. Run it. The installer is not signed yet, so Windows shows *Windows protected your PC* once. Click
    *More info → Run anyway* (on German Windows: *Weitere Informationen → Trotzdem ausführen*). The checksums are in
    `SHA256SUMS` next to it.
-3. If T3 Code is installed, Void Code replaces it and keeps using its data (`~/.t3`): projects, threads, settings and
-   phone links stay, and the T3 Code phone app keeps working.
+3. That's it. Void Code is an app of its own: it runs next to T3 Code, keeps its data in its own folder (`~/.void`,
+   that is `C:\Users\<you>\.void`) and brings the command `void` for the terminal. If you have T3 Code, it stays as it
+   is, with its data, and Void Code starts empty.
 
 You need at least one coding agent that is installed and signed in, for example
 [Claude Code](https://claude.com/product/claude-code) or [Codex](https://developers.openai.com/codex/), as with
-T3 Code. To go back to the original, install [T3 Code](https://t3.codes) over Void Code.
+T3 Code. The first time you use it, Windows may ask once whether Void Code may use the network.
+
+### If you already use Void Code
+
+Up to 0.1.16-void.8, Void Code took the place of T3 Code and shared its folder `~/.t3`. The next version moves out by
+itself: update as always, and at the first start your projects, threads, settings, sign-ins and phone links move to
+`~/.void`. That can take a few minutes if you have many threads. Before it changes anything, Void Code saves a copy of
+your database and settings in `%LOCALAPPDATA%\void-code-backup`; if something goes wrong, it puts everything back and
+tells you. The backup holds sign-ins and keys, so treat it like your data folder.
+
+Your thread list stays where it was, and nothing has to be signed in or paired again. In the terminal, `void` takes the
+place of `t3`.
 
 ## Updates
 
@@ -106,9 +118,9 @@ T3 Code, T3 Code's own notes follow word for word.
 Void Code takes a new T3 Code release only after a review. A workflow checks once a day for a new stable T3 Code
 release and writes down what it changes and what it would mean for Void Code; the move follows when it is worth it.
 Every Void Code release is built in public: it runs T3 Code's own tests for the parts Void Code touches, starts the app
-in English and German, and updates both the previous official T3 Code and the previous Void Code to the new build on a
-clean Windows. Only when all of that is green is the release published; otherwise you simply stay on the version you
-have.
+in English and German, updates the previous Void Code to the new build on a clean Windows, data included, and installs
+it next to the official T3 Code. Only when all of that is green is the release published; otherwise you simply stay on
+the version you have.
 
 ## FAQ
 
@@ -146,9 +158,26 @@ phone apps work as before.
 </details>
 
 <details>
-<summary><strong>What happens to my data if I switch back to T3 Code?</strong></summary>
+<summary><strong>Can I use T3 Code and Void Code side by side?</strong></summary>
 
-Nothing. Both use the same data folder, `~/.t3`. Install T3 Code over Void Code and carry on.
+Yes. Each has its own program folder, data folder, command and links, and both can run at the same time. They do not
+share threads: what you start in one app does not show up in the other. Both use the same coding agents, so you stay
+signed in to Claude Code or Codex in both.
+</details>
+
+<details>
+<summary><strong>I use T3 Code. Can I take my threads along?</strong></summary>
+
+Void Code leaves T3 Code's data alone and starts empty. Your projects are ordinary folders, so you can open them in both
+apps; the threads stay in T3 Code.
+</details>
+
+<details>
+<summary><strong>How do I go back to T3 Code?</strong></summary>
+
+Install [T3 Code](https://t3.codes); it runs next to Void Code or instead of it. It starts with its own data in
+`~/.t3`. Your Void Code threads stay in `~/.void` and are not moved back. Uninstalling Void Code does not delete that
+folder.
 </details>
 
 ## Development

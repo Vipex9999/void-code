@@ -328,11 +328,8 @@ edit('apps/server/src/telemetry/AnalyticsService.ts',
   ['  const enabledByDefault = !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n',
     '  const enabledByDefault = (false as boolean) && !isCiEnvironment(hostEnvironment);\n  const enabledAtStartup =\n    (false as boolean) && Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);\n'])
 
-// Void Code is its own app: its command is `void` (t3 keeps working), new worktree branches start with void/ (t3/ ones
+// Void Code is its own app: its command is `void`, new worktree branches start with void/ (t3/ ones
 // are still recognised), a paired desktop shows as Void Code, and agents never send feedback to T3 Code's team.
-edit('apps/web/src/components/settings/CliCommandSettingsRow.tsx',
-  ['import { SettingsRow } from "./settingsLayout";\n', 'import { SettingsRow } from "./settingsLayout";\nimport { VOID_CLI_SENTENCE } from "../void/VoidOwnTexts";\n'],
-  ['      ? resolve(msg("Run T3 Code\'s CLI as `t3` from any terminal."))\n', '      ? resolve(VOID_CLI_SENTENCE)\n'])
 edit('apps/desktop/src/app/DesktopCliShim.ts',
   ['    return Option.some(shimPath);\n',
     '    // Void Code: the same launcher also answers to `void`.\n    const voidShim = path.join(path.dirname(shimPath), windows ? "void.cmd" : "void");\n    const voidExisting = yield* fs.readFileString(voidShim).pipe(Effect.option);\n    if (\n      Option.isNone(voidExisting) ||\n      (voidExisting.value.includes(MARKER) && voidExisting.value !== content)\n    ) {\n      yield* fs.writeFileString(voidShim, content, { mode: 0o755 });\n      yield* logInfo("installed void launcher", { shimPath: voidShim });\n    }\n    return Option.some(shimPath);\n'])

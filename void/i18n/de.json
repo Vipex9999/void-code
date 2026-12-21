@@ -448,7 +448,6 @@
   "Void Code builds on {product} by T3 Tools Inc., under the MIT License.": "Void Code baut auf {product} von T3 Tools Inc. auf, unter der MIT-Lizenz.",
   "What Void Code sends where. It sends no product usage data.": "Was Void Code wohin sendet. Nutzungsdaten sendet es keine.",
   "Void Code sends no product usage data.": "Void Code sendet keine Nutzungsdaten.",
-  "Run Void Code's CLI as `void` from any terminal.": "Die CLI von Void Code als `void` in jedem Terminal ausführen.",
   "For example, void or void/ produces void/add-search. Leave empty for no prefix.": "Zum Beispiel ergibt void oder void/ den Namen void/add-search. Leer lassen für kein Präfix.",
   "Enter a full path": "Gib einen vollständigen Pfad ein",
   "Such as D:\\Projects or ~/Projects.": "Zum Beispiel D:\\Projekte oder ~/Projekte.",
@@ -478,5 +477,7 @@
   "Move existing folders": "Vorhandene Ordner umziehen",
   "project folders location directory path new projects": "Projektordner Ort Verzeichnis Pfad neue Projekte project folders",
   "no project scratch folder location directory path": "kein Projekt Ordner Ort Verzeichnis Pfad no project scratch",
-  "move relocate project folders data folder": "umziehen verschieben Projektordner Datenordner move relocate"
+  "move relocate project folders data folder": "umziehen verschieben Projektordner Datenordner move relocate",
+  "Use at your own risk.": "Nutzung auf eigene Gefahr.",
+  "Another Void Code server is using this data folder. Stop that server, then open Void Code again. You can also set a separate VOIDCODE_HOME and pair with the running server.": "Ein anderer Void-Code-Server verwendet diesen Datenordner. Beende diesen Server und öffne Void Code dann erneut. Du kannst auch ein separates VOIDCODE_HOME setzen und mit dem laufenden Server koppeln."
 }

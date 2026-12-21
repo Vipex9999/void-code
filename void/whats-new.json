@@ -1,6 +1,36 @@
 {
   "next": [
     {
+      "title": {
+        "en": "Void Code is an app of its own",
+        "de": "Void Code ist eine eigenständige App"
+      },
+      "text": {
+        "en": "It no longer takes the place of T3 Code: both can be installed and run side by side, each with its own data. Windows may ask once whether Void Code may use the network.",
+        "de": "Sie nimmt nicht mehr den Platz von T3 Code ein: Beide lassen sich nebeneinander installieren und nutzen, jede mit eigenen Daten. Windows fragt eventuell einmal, ob Void Code ins Netzwerk darf."
+      }
+    },
+    {
+      "title": {
+        "en": "Your data has its own folder",
+        "de": "Deine Daten haben einen eigenen Ordner"
+      },
+      "text": {
+        "en": "Projects, threads and settings move by themselves from .t3 to .void in your user folder, with a backup first. You stay signed in, and paired phones stay paired.",
+        "de": "Projekte, Threads und Einstellungen ziehen von selbst von .t3 nach .void in deinem Benutzerordner um, vorher wird eine Sicherung angelegt. Du bleibst angemeldet, und gekoppelte Handys bleiben gekoppelt."
+      }
+    },
+    {
+      "title": {
+        "en": "The command is void",
+        "de": "Der Befehl heißt void"
+      },
+      "text": {
+        "en": "In a terminal, type void instead of t3. The command t3 now belongs to T3 Code alone.",
+        "de": "Im Terminal heißt es jetzt void statt t3. Der Befehl t3 gehört damit nur noch T3 Code."
+      }
+    },
+    {
       "extension": "token-optimizer",
       "title": {
         "en": "Token Optimizer: the bar without a frame",

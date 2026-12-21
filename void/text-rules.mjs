@@ -1,13 +1,17 @@
 // Which words of T3 Code's texts Void Code renames, used by rename-texts.mjs (and its test).
 // "T3 Code" becomes the brand name everywhere. Beyond that only a fixed list of phrases (a thread, the server,
 // the data folder, …) changes, in English and in the German translation with its hyphenated forms
-// ("T3-Thread", "T3-Home-Ordner"). Anything else that says T3 stays: T3 Connect, T3 Chat (a real subscription),
-// t3.codes, the `t3` command, ~/.t3 and the licence notices.
+// ("T3-Thread", "T3-Home-Ordner"). The command `t3` is `void` here, T3CODE_HOME is VOIDCODE_HOME. Anything else that
+// says T3 stays: T3 Connect, T3 Chat (a real subscription), t3.codes, t3.json and the licence notices.
 
 const T3_CODE = /T3([  -])Code/g
 
 // Agent feedback goes to T3's own servers (ingest.t3.codes), so that text stays honest about who reads it.
 export const UPSTREAM_TEAM = { en: 'T3 Code team (upstream)', de: 'T3-Code-Team (upstream)' }
+
+// The data folder's variable in an English sentence ("a separate T3CODE_HOME"). In code it stays: void/identity-source.mjs
+// renames who reads it, and some places clear T3 Code's on purpose.
+const HOME_VARIABLE = /(?<=\b(?:separate|equivalent to|point|set) )T3CODE_HOME\b/g
 
 /** [pattern, replacement] in order; `n` is the brand name ("Void Code"), `h` its hyphenated form ("Void-Code"). */
 export const phraseRules = (n, h = n.replace(/ /g, '-')) => [
@@ -39,7 +43,74 @@ export const phraseRules = (n, h = n.replace(/ /g, '-')) => [
   [/\bT3-(Threads?)\b/g, '$1'],
   [/\bT3-Team\b/g, UPSTREAM_TEAM.de],
   [/\bT3 fordert keine Datenspeicherung\b/g, `${n} fordert keine Datenspeicherung`],
+  // Every language: names nobody translates.
+  [HOME_VARIABLE, 'VOIDCODE_HOME'],
+  // What other apps list our server under. The original T3 Code may already be there as "t3" or "t3code".
+  [/(--transport http) t3(?= )/g, '$1 voidcode'],
+  [/\bhermes mcp login t3code\b/g, 'hermes mcp login voidcode'],
+  [/\bt3code\b(?=.*\bmcp_servers\b)|(?<=\bmcp_servers\b.*)\bt3code\b/g, 'voidcode'],
 ]
+
+// The command as a word of its own, not part of t3.json, t3@1.2.3, ~/.t3, t3-code or npx's package. Only German writes
+// "t3-Befehl".
+const COMMAND = /(?<![\w@./:~-]|\bnpx |-g )t3(?![\w@/:]|\.\w|-(?!Befehl))/g
+// A computer that is set up with T3 Connect may run either app, so these name both commands.
+const EITHER_COMMAND = /(?<!\/ )(\\*`)t3 (connect link|connect status|auth pairing create)\1/g
+const EITHER_PAIR = /(?<!\/ )(?<![\w@./:`-])t3 pair(?!\w)/g
+
+/**
+ * Whether a text's `t3` is our command, judged by its English for every language. Not ours: the search words "t3 connect",
+ * "t3 chat" and "t3 team", and texts about a server that runs T3 Code's own package (installing or restarting it).
+ */
+export const namesOurCommand = english =>
+  !/(?<!`)\bt3 (?:connect|chat|team)\b/.test(english) && !/\brestart t3 with\b|\bStop t3 on\b|\bSkip the install\b/.test(english)
+
+export const renameCommand = text => text
+  .replace(EITHER_COMMAND, '$1void $2$1 / $1t3 $2$1')
+  .replace(EITHER_PAIR, 'void pair / t3 pair')
+  // The second half of such a pair stays; everything else is ours.
+  .replace(COMMAND, (word, at, all) => /(?:void [\w ]+)\\*`? \/ \\*`?$/.test(all.slice(0, at)) ? word : 'void')
+
+// A text handed to gt()/msg(): msg("…") and, since T3 Code 0.1.14, also the tagged form msg`… ${{ host }} …`, with or
+// without a translator's context before it.
+const TRANSLATED = /\b(?:msg|gt|m)(?:\(\s*\{\s*context:\s*"(?:[^"\\]|\\.)*"\s*,?\s*\}\s*\))?(?:\(\s*(?:"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*')|`(?:[^`\\]|\\.)*`)/g
+export const mapTranslated = (source, fn) => source.replace(TRANSLATED, fn)
+
+/** `t3` in the texts of a source file: inside gt()/msg(), and as <code>t3 …</code> in translated markup. */
+export const renameCommandsInSource = source => {
+  const texts = mapTranslated(source, text => namesOurCommand(text) ? renameCommand(text) : text)
+  // The one page that installs T3 Code's package on another computer keeps its command.
+  return /\bSkip the install\b/.test(source) ? texts : texts.replace(/(<code\b[^>]*>)t3(?=<| [a-z])/g, '$1void')
+}
+
+/** A catalog's text in any language. `english` is T3 Code's English for it, which decides what `t3` means there. */
+export function renameTranslation(text, english, name, used = new Set()) {
+  const s = renameText(text, name, used).replace(/\bT3CODE_HOME\b/g, 'VOIDCODE_HOME')
+  return namesOurCommand(english) ? renameCommand(s) : s
+}
+
+// Languages other than English and German say "T3" where the phrases above name a thread, a server or a tool.
+const REST_OF_T3 = /(?<![\w.])T3(?!\w|\.\w|[  -]?(?:Connect|Chat|Code|Tools)\b)/g
+export const renameRestOfT3 = (text, english, name) =>
+  text.replace(REST_OF_T3, english.includes('(upstream)') ? 'T3 Code' : name)
+
+// The server's, the desktop app's and the packages' own texts, where nothing marks a text: notices, errors, the CLI's
+// help and what agents are told. Beside the phrases, "T3" as the app's name ("T3 wakes you", "T3's headless browser")
+// is Void Code; T3 Connect, T3 Chat, an account there and headers such as T3-Mode-Limit keep theirs.
+const T3_AS_APP = /(?<![\w.$@/-]|\bNamespace )T3(?![\w:$({-]|\.\w| ?[:=]| (?:Connect|Chat|Code|Tools|account|accounts|relay|team|preview)\b)/g
+export const renameOwnText = (line, name, used = new Set()) =>
+  renameText(line, name, used)
+    // The sign-in page writes the app's name in two parts.
+    .replace(/<strong>T3<\/strong> Code\b/g, `<strong>${name.split(' ')[0]}</strong> Code`)
+    .replace(T3_AS_APP, name)
+    .replace(/~\/\.t3(?=[ )])/g, '~/.void')
+    // Not the second half of "`void connect link` / `t3 connect link`".
+    .replace(/(?<!\/ \\?)(\\?`)t3(?=[ `\\])/g, '$1void')
+    .replace(/"t3 (?=[a-z.-])/g, '"void ')
+
+/** The command in a sentence without backticks ("Could not install t3"), for files whose texts are about the command. */
+export const renameCommandInProse = line =>
+  line.replace(/(?<=[A-Za-z,;:(] )(?<!(?:npx|-g|const|let|of|=>) )t3(?= (?!releases?\b|v)[a-zA-Z]|[.,;"`] ?|\.$)/g, 'void')
 
 /** The text with "T3 Code" and (unless phrases is false) the listed phrases renamed; `used` collects the rules that applied. */
 export function renameText(text, name, used = new Set(), { phrases = true } = {}) {
@@ -66,5 +137,8 @@ export function renameSourceLine(line, name, used = new Set()) {
 /** A T3 word that should be gone after renaming ("T3 Code" outside the upstream team, "T3 thread", "T3-Server", …). */
 export function leftoverT3(text) {
   const rest = text.replaceAll(UPSTREAM_TEAM.en, '').replaceAll(UPSTREAM_TEAM.de, '')
-  return /T3[  -]Code|\bT3[ -](?:[Tt]hreads?|[Hh]ome|[Ss]erver|[Tt]eam|[Pp]rocess|[Pp]rozess|[Tt]ool)\b/.test(rest)
+  return /T3[  -]Code|\bT3[ -](?:[Tt]hreads?|[Hh]ome|[Ss]erver|[Tt]eam|[Pp]rocess|[Pp]rozess|[Tt]ool)\b|\bT3CODE_/.test(rest)
 }
+
+/** A `t3 …` command that should read `void …` after renaming (a plain text or the JSON of a catalog entry). */
+export const leftoverCommand = (text, english = text) => namesOurCommand(english) && renameCommand(text) !== text

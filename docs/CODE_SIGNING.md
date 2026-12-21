@@ -46,7 +46,9 @@ requested by the user or the person installing or operating it.
 ## Uninstalling
 
 Open **Settings → Apps → Installed apps** in Windows, choose **Void Code** and **Uninstall**. Your projects and
-threads stay in `~/.t3` until you delete that folder.
+threads stay in `~/.void` (`C:\Users\<you>\.void`) until you delete that folder. If you came from a version before Void
+Code had its own folder, a backup from the move may also be left in `%LOCALAPPDATA%\void-code-backup`; you can delete it
+as well. T3 Code and its folder `~/.t3` are not touched.
 
 ## Reporting misuse
 
