@@ -256,6 +256,20 @@ test('a second attempt that cannot read the new owner leaves it alone, and so do
   clean(pc)
 })
 
+test('a second attempt that cannot write its note leaves the first one its time limit', async () => {
+  const pc = computer()
+  pc.own('t3code', pc.t3)
+  const app = start(pc, { claimMs: 80, open: () => new Promise(() => {}) })
+  void app.signIn('1')
+  fs.rmSync(pc.folder, { recursive: true, force: true })
+  if (fs.existsSync(pc.folder)) fs.renameSync(pc.folder, `${pc.folder}-away`)
+  fs.writeFileSync(pc.folder, 'a file in the way')
+  void app.signIn('2')
+  assert.equal(pc.owner('t3code'), pc.void)
+  await wait(160)
+  assert.equal(pc.owner('t3code'), pc.t3)
+})
+
 /** windowsRegistry with a reg.exe that behaves as the script says ($1 the command, $2 the key). */
 function withReg(script, run) {
   const bin = fs.mkdtempSync(path.join(home, 'reg-'))
@@ -275,7 +289,9 @@ test('reg.exe: no such key is an answer, not being allowed to look is none', { s
   assert.throws(() => withReg('exit 1', read), 'blocked by a policy')
   assert.throws(() => withReg('case "$2" in *t3code) kill -9 $$;; esac', read), 'ended from outside')
   assert.throws(() => withReg('[ "$1" = query ]', read), 'there, but not to be saved')
-  assert.equal(withReg('[ "$1" = query ] || printf "\\377\\376k\\000" > "$3"', read), 'k')
+  assert.throws(() => withReg('[ "$1" = query ] || : > "$3"', read), 'there, but the file is empty')
+  const key = '[HKEY_CURRENT_USER\\Software\\Classes\\T3Code]'
+  assert.equal(withReg(`[ "$1" = query ] || { printf '\\377\\376'; printf '%s' '${key}' | sed 's/./&\\x00/g'; } > "$3"`, read), key)
 })
 
 test('the real reg.exe says that a key is not there', { skip: process.platform !== 'win32' && 'Windows only' }, () => {

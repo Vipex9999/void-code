@@ -57,7 +57,10 @@ const windowsRegistry = {
       return null
     }
     reg('export', key, file, '/y')
-    return fs.readFileSync(file, 'utf16le').replace(/^\ufeff/, '')
+    const text = fs.readFileSync(file, 'utf16le').replace(/^\ufeff/, '')
+    // The key is there. A file that does not show it would read as "nobody has it".
+    if (!text.toLowerCase().includes(`\\${scheme}]`.toLowerCase())) throw new Error('the exported key is empty')
+    return text
   },
   import(file) {
     reg('import', file)
@@ -163,9 +166,9 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
   function take() {
     recover()
     const previous = current && isDefault(T3) ? current.previous : remember()
-    if (current) clearTimeout(current.timer)
     const claim = { previous, timer: null }
-    writeJournal(previous)
+    writeJournal(previous) // when this fails, the attempt before keeps its time limit
+    if (current) clearTimeout(current.timer)
     current = claim
     claim.timer = setTimeout(() => giveBack(claim), claimMs)
     claim.timer.unref?.()

@@ -223,7 +223,10 @@ const OURS_TOO = ${tsList(OURS_TOO)};
   // The launcher's variables only matter inside our own processes; a terminal's shell must not see them (Manager.ts).
   editAll('apps/desktop/src/backend/DesktopBackendConfiguration.ts', ['T3CODE_CLI_PATH', 'VOIDCODE_CLI_PATH'])
   editAll('apps/server/src/cli/invocation.ts', ['T3CODE_CLI_PATH', 'VOIDCODE_CLI_PATH'])
+  // What the user can set or has to unset is the name the launcher lets through.
   edit('apps/server/src/cli/config.ts', ['(equivalent to T3CODE_LAN)', '(equivalent to VOIDCODE_LAN)'])
+  edit('apps/server/src/cli/up.ts', ['`T3CODE_HOST=${shellHost} in this shell', '`VOIDCODE_HOST=${shellHost} in this shell'])
+  edit('apps/server/src/cli/automaticPort.ts', ['set T3CODE_PORT to a port', 'set VOIDCODE_PORT to a port'])
   edit('apps/server/src/terminal/Manager.ts',
     ['  if (normalizedKey.startsWith("T3CODE_")) {\n', '  if (normalizedKey.startsWith("T3CODE_") || normalizedKey.startsWith("VOIDCODE_")) {\n'])
 

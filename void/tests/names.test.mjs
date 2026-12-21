@@ -115,6 +115,8 @@ test('the patched checkout', { skip: !T3 && 'T3_CHECKOUT is not set' }, () => {
   assert.match(read('apps/web/src/components/mcp/UseInAnotherAppDialog.tsx'), /command=\{voidConnectCommand\(environment\.serverConfig\?\.environment\.capabilities\)\}/)
   // Only our launcher turns VOIDCODE_LAN into what the server reads, so the help names that one.
   assert.match(read('apps/server/src/cli/config.ts'), /equivalent to VOIDCODE_LAN\b/)
+  assert.match(read('apps/server/src/cli/up.ts'), /`VOIDCODE_HOST=\$\{shellHost\} in this shell/)
+  assert.match(read('apps/server/src/cli/automaticPort.ts'), /set VOIDCODE_PORT to a port/)
   assert.ok(!fs.existsSync(path.join(T3, 'apps/server/src/cli/triage.test.ts')))
   assert.doesNotMatch(read('apps/server/src/binCli.ts'), /triageCommand|"t3"/)
 })
