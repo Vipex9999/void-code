@@ -59,12 +59,12 @@ function reportLimits(outcome) {
 async function syncLimits(ctx, mode = 'add') {
   const effective = wantsLimitSource(ctx) ? mode : 'remove'
   const generation = ++limitGeneration
-  const outcome = reportLimits(await syncLimitSource({ mode: effective, t3Home: ctx.paths.t3 }))
+  const outcome = reportLimits(await syncLimitSource({ mode: effective, t3Home: ctx.paths.base }))
   if (outcome.result === 'written' && limitTimings.confirmMs) {
     setTimeout(() => {
       // A newer change looks after itself.
       if (generation !== limitGeneration) return
-      void syncLimitSource({ mode: effective, t3Home: ctx.paths.t3 }).then(reportLimits)
+      void syncLimitSource({ mode: effective, t3Home: ctx.paths.base }).then(reportLimits)
     }, limitTimings.confirmMs).unref()
   }
   return outcome
@@ -76,7 +76,7 @@ function watchFirstRead(ctx, bar) {
   const look = () =>
     setTimeout(() => {
       if (bar.quotaAsked || !bar.listening || !wantsLimitSource(ctx)) return
-      void nudgeLimitSource({ t3Home: ctx.paths.t3, gapMs: limitTimings.gapMs, stillWanted: () => wantsLimitSource(ctx) }).then(reportLimits)
+      void nudgeLimitSource({ t3Home: ctx.paths.base, gapMs: limitTimings.gapMs, stillWanted: () => wantsLimitSource(ctx) }).then(reportLimits)
     }, limitTimings.firstReadMs).unref()
   if (bar.listening) look()
   else bar.once('listening', look)
@@ -117,7 +117,7 @@ async function claudeJson(ctx, op, claude, args) {
   return out
 }
 
-/** ~/.t3/void/marketplace: Void Code's Claude Code marketplace with our copy, refreshed when Void Code brings a new one. */
+/** ~/.void/void/marketplace: Void Code's Claude Code marketplace with our copy, refreshed when Void Code brings a new one. */
 function prepareMarketplace(ctx) {
   const root = ctx.marketplace.root()
   const target = path.join(root, 'plugins', 'token-optimizer')
@@ -429,7 +429,7 @@ function limitSourceCheck(ctx) {
     ),
     tech: t('Void Code as an HTTP usage source in userdata/settings.json (id "void-code").', 'Void Code als HTTP-Nutzungsquelle in userdata/settings.json (Kennung „void-code“).'),
   }
-  const state = blocked({ t3Home: ctx.paths.t3 }) ?? inspect({ t3Home: ctx.paths.t3 })
+  const state = blocked({ t3Home: ctx.paths.base }) ?? inspect({ t3Home: ctx.paths.base })
   switch (state) {
     case 'present':
       return { ...base, state: 'ok', detail: t('Listed under Settings → Providers → Usage providers.', 'Unter Einstellungen → Anbieter → Nutzungsanbieter eingetragen.') }

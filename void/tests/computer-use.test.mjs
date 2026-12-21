@@ -27,6 +27,9 @@ test('tiers: Void Code itself, password managers and streaming are blocked; remo
   assert.equal(policy.tierOf({ exe: 'explorer.exe' }), 'click')
   assert.equal(policy.tierOf({ exe: 'Notepad.exe', description: 'Notepad' }), 'full')
   assert.equal(policy.tierOf({ exe: 'EXCEL.EXE', description: 'Microsoft Excel' }), 'full')
+  // T3 Code next to Void Code, in all its editions.
+  for (const exe of ['T3 Code.exe', 'T3 Code (Alpha).exe', 'T3 Code (Beta).exe', 'T3 Code (Nightly).exe', 't3code.exe']) assert.equal(policy.tierOf({ exe }), 'deny', exe)
+  assert.equal(policy.tierOf({ exe: 'whatever.exe', name: 'T3 Code (Beta)' }), 'deny')
   // A window title shows content, not the app: a browser tab named Netflix stays a browser.
   assert.equal(policy.tierOf({ exe: 'brave.exe', description: 'Brave Browser', title: 'Netflix - Brave' }), 'full')
 })
@@ -77,7 +80,7 @@ test('desktop and taskbar count as Windows itself', () => {
 // ---- the MCP server ----
 
 function startMcp(env, script = MCP) {
-  const child = spawn(process.execPath, [script], { env: { ...process.env, T3CODE_THREAD_ID: '', ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, [script], { env: { ...process.env, T3CODE_THREAD_ID: '', VOID_THREAD_ID: '', ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
   let buffer = ''
   const waiting = new Map()
   const requests = []
@@ -118,7 +121,8 @@ test('MCP: outside a Void Code thread it offers no tools', async () => {
 })
 
 test('MCP: in a thread it offers the full tool set with valid schemas, and unknown methods get an error', async () => {
-  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-test', T3CODE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-')) })
+  // A port nobody listens on: the tools are there without asking, as VOID_THREAD_ID is Void Code's alone.
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-test', VOID_THREAD_ID: 'thread-test', VOID_COMPUTER_PORT: '9' })
   try {
     const init = await mcp.call('initialize', { protocolVersion: '2099-01-01', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
     assert.match(init.result.instructions, /request_access/)
@@ -145,8 +149,8 @@ test('MCP: in a thread it offers the full tool set with valid schemas, and unkno
 
 test('extensions share the marketplace: each one replaces only its own entry', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'void-mp-'))
-  const previous = process.env.T3CODE_HOME
-  process.env.T3CODE_HOME = home
+  const previous = process.env.VOIDCODE_HOME
+  process.env.VOIDCODE_HOME = home
   try {
     const runtime = await import(`../extensions/runtime.mjs?home=${encodeURIComponent(home)}`)
     runtime.putMarketplacePlugin({ name: 'token-optimizer', source: './plugins/token-optimizer', version: '1' })
@@ -157,8 +161,8 @@ test('extensions share the marketplace: each one replaces only its own entry', a
     assert.equal(m.name, 'void-code')
     assert.deepEqual(m.plugins.map(p => `${p.name}@${p.version}`), ['token-optimizer@2', 'void-computer@1.0.0-a'])
   } finally {
-    if (previous === undefined) delete process.env.T3CODE_HOME
-    else process.env.T3CODE_HOME = previous
+    if (previous === undefined) delete process.env.VOIDCODE_HOME
+    else process.env.VOIDCODE_HOME = previous
   }
 })
 
@@ -193,6 +197,8 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-ask-'))
   fs.mkdirSync(path.join(home, 'void', 'computer-use'), { recursive: true })
   fs.writeFileSync(path.join(home, 'void', 'computer-use', 'token'), 'test-token')
+  const script = path.join(home, 'void', 'computer-use', 'mcp.mjs')
+  fs.copyFileSync(MCP, script)
   const grants = []
   const selections = new Map()
   const server = http.createServer((req, res) => {
@@ -228,7 +234,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     })
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-ask', T3CODE_HOME: home, VOID_COMPUTER_PORT: String(server.address().port) })
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-ask', VOID_THREAD_ID: 'thread-ask', VOID_COMPUTER_PORT: String(server.address().port) }, script)
   try {
     await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'test', version: '1' } })
     const answer = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer', 'Brave', 'Editor', 'Netflix'], reason: 'Ordner und Seiten ansehen', clipboardWrite: true } })
@@ -597,6 +603,9 @@ async function fakeService(handlers) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-win-'))
   fs.mkdirSync(path.join(home, 'void', 'computer-use'), { recursive: true })
   fs.writeFileSync(path.join(home, 'void', 'computer-use', 'token'), 'test-token')
+  // As in the app: the MCP server is a copy next to the token.
+  const mcp = path.join(home, 'void', 'computer-use', 'mcp.mjs')
+  fs.copyFileSync(MCP, mcp)
   const calls = []
   const server = http.createServer((req, res) => {
     let raw = ''
@@ -606,12 +615,12 @@ async function fakeService(handlers) {
       if (req.url.startsWith('/v1/attach')) return res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       const body = raw ? JSON.parse(raw) : {}
       calls.push({ url: req.url, body })
-      const answer = (await handlers[req.url]?.(body)) ?? { ok: true }
+      const answer = (await handlers[req.url]?.(body)) ?? (req.url === '/v1/thread' ? { ok: true, known: true } : { ok: true })
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer))
     })
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  return { home, calls, port: String(server.address().port), close: () => (server.close(), fs.rmSync(home, { recursive: true, force: true })) }
+  return { home, mcp, calls, port: String(server.address().port), close: () => (server.close(), fs.rmSync(home, { recursive: true, force: true })) }
 }
 
 const resolvedApps = () => ({ ok: true, granted: [], apps: [{ query: 'Notepad', found: true, name: 'Notepad', tier: 'full' }, { query: 'Brave', found: true, name: 'Brave', tier: 'full', warning: 'web' }] })
@@ -622,7 +631,7 @@ test('MCP: for Antigravity the card goes to Void Code\'s window through the serv
     '/v1/resolve': resolvedApps,
     '/v1/ask/wait': () => (++waits < 2 ? { ok: true, state: 'pending' } : { ok: true, state: 'answered', accept: true, selection: { apps: ['Notepad'], extras: [] } }),
   })
-  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-agy', T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port, VOID_COMPUTER_APPROVAL: 'window' })
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-agy', VOID_COMPUTER_PORT: svc.port, VOID_COMPUTER_APPROVAL: 'window' }, svc.mcp)
   try {
     await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'agy', version: '1' } })
     const answer = await mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Notepad', 'Brave'], reason: 'Notiz schreiben' }, _meta: { progressToken: 'p1' } })
@@ -645,7 +654,7 @@ test('MCP: for Antigravity the card goes to Void Code\'s window through the serv
 
 test('MCP: a client that cannot ask gets the card in Void Code\'s window; a closed card grants nothing', async () => {
   const svc = await fakeService({ '/v1/resolve': resolvedApps, '/v1/ask/wait': () => ({ ok: true, state: 'cancelled' }) })
-  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-x', T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port })
+  const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-x', VOID_COMPUTER_PORT: svc.port }, svc.mcp)
   try {
     await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'other', version: '1' } })
     const text = (await mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Notepad'], reason: 'x' } })).result.content[0].text
@@ -661,7 +670,7 @@ test('MCP: a client that cannot ask gets the card in Void Code\'s window; a clos
 
 test('MCP: started by Antigravity without the thread variable, it asks the service which thread its agent belongs to', async () => {
   const svc = await fakeService({ '/v1/whoami': body => ({ ok: true, thread: body.pid === process.pid ? 'thread-found' : null }) })
-  const mcp = startMcp({ T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port, VOID_COMPUTER_FIND_THREAD: '1' })
+  const mcp = startMcp({ VOID_COMPUTER_PORT: svc.port, VOID_COMPUTER_FIND_THREAD: '1' }, svc.mcp)
   try {
     const init = await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agy', version: '1' } })
     assert.match(init.result.instructions, /request_access/)
@@ -674,7 +683,7 @@ test('MCP: started by Antigravity without the thread variable, it asks the servi
   }
   // Without the setting (the Claude CLI in a terminal) nothing is looked up and no tools are offered.
   const plain = await fakeService({ '/v1/whoami': () => ({ ok: true, thread: 'thread-found' }) })
-  const cli = startMcp({ T3CODE_HOME: plain.home, VOID_COMPUTER_PORT: plain.port })
+  const cli = startMcp({ VOID_COMPUTER_PORT: plain.port }, plain.mcp)
   try {
     await cli.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude', version: '1' } })
     assert.deepEqual((await cli.call('tools/list', {})).result.tools, [])
@@ -792,12 +801,14 @@ test('the launcher starts the MCP server through cmd as Antigravity and the Gemi
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void cu launcher '))
   try {
     fs.copyFileSync(MCP, path.join(dir, 'mcp.mjs'))
+    fs.writeFileSync(path.join(dir, 'token'), 'test-token')
     const launcher = path.join(dir, 'void-computer-agents.cmd')
     // Plain Node stands in for Void Code's executable here.
     fs.writeFileSync(launcher, launcherText(process.execPath))
     const entry = jsonAgentEntry(launcher)
-    const env = { ...process.env, T3CODE_HOME: svc.home, VOID_COMPUTER_PORT: svc.port }
+    const env = { ...process.env, VOID_COMPUTER_PORT: svc.port }
     delete env.T3CODE_THREAD_ID
+    delete env.VOID_THREAD_ID
     const child = spawn(entry.command, entry.args, { env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
     let buffer = ''
     const lines = []
@@ -835,8 +846,9 @@ test("MCP: finds the service of the Void Code that copied it (service.json next 
   const svc = await fakeService({ '/v1/resolve': resolvedApps, '/v1/ask/wait': () => ({ ok: true, state: 'cancelled' }) })
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-copy-'))
   fs.copyFileSync(MCP, path.join(dir, 'mcp.mjs'))
+  fs.writeFileSync(path.join(dir, 'token'), 'test-token')
   fs.writeFileSync(path.join(dir, 'service.json'), JSON.stringify({ port: Number(svc.port) }))
-  const env = { T3CODE_THREAD_ID: 'thread-copy', T3CODE_HOME: svc.home }
+  const env = { T3CODE_THREAD_ID: 'thread-copy' }
   delete process.env.VOID_COMPUTER_PORT
   const mcp = startMcp(env, path.join(dir, 'mcp.mjs'))
   try {
@@ -874,5 +886,84 @@ test('service: a request target that URL cannot parse gets a 400 and does not en
   } finally {
     server.close()
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---- only Void Code's own threads: a T3 Code on the same computer shares the agents' settings ----
+
+const initialize = mcp => mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'claude', version: '1' } })
+const toolCount = async mcp => (await mcp.call('tools/list', {})).result.tools.length
+
+test('MCP: a thread of T3 Code gets no tools; one of Void Code gets them with either variable', async () => {
+  const svc = await fakeService({ '/v1/thread': body => ({ ok: true, known: body.thread === 'void-thread' }) })
+  const count = async env => {
+    const mcp = startMcp({ VOID_COMPUTER_PORT: svc.port, ...env }, svc.mcp)
+    try {
+      const init = await initialize(mcp)
+      const tools = await toolCount(mcp)
+      if (tools === 0) {
+        const refused = await mcp.call('tools/call', { name: 'screenshot', arguments: {} })
+        assert.equal(refused.result.isError, true)
+      }
+      assert.equal(/request_access/.test(init.result.instructions ?? ''), tools > 0)
+      return tools
+    } finally {
+      mcp.stop()
+    }
+  }
+  try {
+    assert.equal(await count({ T3CODE_THREAD_ID: 't3-thread' }), 0)
+    // A T3 Code started from a Void Code thread hands the variable on, and sets its own id next to it.
+    assert.equal(await count({ T3CODE_THREAD_ID: 't3-thread', VOID_THREAD_ID: 'void-thread' }), 0)
+    assert.ok(!svc.calls.some(c => c.url === '/v1/tool'), 'nothing reached the computer')
+    assert.ok((await count({ T3CODE_THREAD_ID: 'void-thread' })) > 10)
+    const asked = svc.calls.filter(c => c.url === '/v1/thread').length
+    assert.ok((await count({ T3CODE_THREAD_ID: 'void-thread', VOID_THREAD_ID: 'void-thread' })) > 10)
+    assert.ok((await count({ VOID_THREAD_ID: 'void-thread' })) > 10)
+    assert.equal(svc.calls.filter(c => c.url === '/v1/thread').length, asked, 'VOID_THREAD_ID needs no question')
+  } finally {
+    svc.close()
+  }
+})
+
+test('service: only threads in Void Code\'s own database are served, a brand-new one as soon as its row is there', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-threads-'))
+  const file = path.join(dir, 'statev2.sqlite')
+  const svc = createService({ engineExe: () => path.join(dir, 'none.exe'), enabled: () => true, dataDir: path.join(dir, 'data'), t3Db: file, threadWaitMs: 1200 })
+  const server = svc.listen(0)
+  await new Promise(resolve => server.once('listening', resolve))
+  const token = fs.readFileSync(path.join(dir, 'data', 'token'), 'utf8').trim()
+  const post = (pathname, body) => fetch(`http://127.0.0.1:${server.address().port}${pathname}`, { method: 'POST', headers: { 'x-void-token': token }, body: JSON.stringify(body) }).then(r => r.json())
+  const error = console.error
+  console.error = () => {}
+  let db = null
+  try {
+    assert.equal((await post('/v1/thread', { thread: 'mine' })).known, false, 'no database, no thread')
+    db = new DatabaseSync(file)
+    db.exec('create table orchestration_v2_projection_threads (thread_id text primary key)')
+    db.exec("insert into orchestration_v2_projection_threads values ('mine')")
+    assert.equal((await post('/v1/thread', { thread: 'mine' })).known, true)
+    assert.equal((await post('/v1/thread', { thread: 'foreign' })).known, false)
+    // Every call is checked, not only the one that shows the tools.
+    const tool = await post('/v1/tool', { thread: 'foreign', name: 'screenshot', args: {} })
+    assert.equal(tool.isError, true)
+    assert.match(tool.content[0].text, /only in Void Code threads/)
+    for (const pathname of ['/v1/ask', '/v1/grant', '/v1/resolve']) assert.equal((await post(pathname, { thread: 'foreign', apps: [] })).ok, false, pathname)
+    assert.equal((await post('/v1/resolve', { thread: 'mine', apps: [] })).error?.includes?.('only in Void Code threads') ?? false, false)
+    // The agent of a new thread can be quicker than the thread's row.
+    const early = post('/v1/thread', { thread: 'new' })
+    await new Promise(resolve => setTimeout(resolve, 400))
+    db.exec("insert into orchestration_v2_projection_threads values ('new')")
+    assert.equal((await early).known, true)
+  } finally {
+    console.error = error
+    db?.close()
+    server.close()
+    svc.stopEngine()
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {} // the service keeps its read-only connection; the temp root goes at the end
   }
 })

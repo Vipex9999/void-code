@@ -4,7 +4,7 @@
 //   engine/VoidComputer.cs  the native engine (screenshots, mouse, keyboard, windows), built on this PC with
 //                           the C# compiler that ships with Windows; nothing is downloaded
 //   service.mjs             the service inside Void Code's server that decides and acts (127.0.0.1:24862)
-//   mcp.mjs                 the MCP server each Claude or Codex thread starts; copied to ~/.t3/void/computer-use
+//   mcp.mjs                 the MCP server each Claude or Codex thread starts; copied to ~/.void/void/computer-use
 //   overlay.cjs             the gold frame, pill and cursor in the desktop app's main process
 // Claude threads get it as the plugin "void-computer" from Void Code's marketplace, Codex threads as the
 // server "void_computer" in Codex's config.toml, Antigravity and Gemini CLI threads as the server "void-computer"
@@ -110,6 +110,20 @@ function preparePlugin(ctx) {
   ctx.writeJson(path.join(dir, '.claude-plugin', 'plugin.json'), manifest)
   ctx.writeJson(path.join(dir, '.mcp.json'), { mcpServers: { [SERVER]: mcpServerConfig(ctx) } })
   ctx.marketplace.put({ name: PLUGIN, source: `./plugins/${PLUGIN}`, version: manifest.version, description: manifest.description, author: manifest.author })
+}
+
+/**
+ * Whether the installed plugin starts this very Void Code. By what its files say, not by its version: after a move or an
+ * update to another folder the paths in them are corrected in place (extensions/registrations.cjs) and the version stays.
+ */
+function pluginCurrent(ctx, installed) {
+  const wanted = JSON.stringify(mcpServerConfig(ctx))
+  // Some versions of the CLI start the marketplace's copy, some their own.
+  const copies = [path.join(ctx.marketplace.root(), 'plugins', PLUGIN), installed.installPath]
+    .filter(Boolean)
+    .map(dir => path.join(dir, '.mcp.json'))
+    .filter(file => fs.existsSync(file))
+  return copies.length > 0 && copies.every(file => JSON.stringify(ctx.readJson(file, null)?.mcpServers?.[SERVER]) === wanted)
 }
 
 const claudeSettingsFile = ctx => path.join(ctx.paths.claude, 'settings.json')
@@ -300,9 +314,9 @@ export function writeJsonAgent(file, entry, on) {
   return true
 }
 
-/** Whether T3 Code has the provider installed, from its provider status caches (~/.t3/caches/*.json). */
-function t3HasProvider(ctx, matches) {
-  const dir = path.join(ctx.paths.t3, 'caches')
+/** Whether Void Code has the provider installed, from the app's provider status caches (~/.void/caches/*.json). */
+function hasProvider(ctx, matches) {
+  const dir = path.join(ctx.paths.base, 'caches')
   let names = []
   try {
     names = fs.readdirSync(dir).filter(name => name.endsWith('.json'))
@@ -316,8 +330,8 @@ function t3HasProvider(ctx, matches) {
 }
 
 const AGENT_INSTALLED = {
-  antigravity: ctx => t3HasProvider(ctx, s => s.driver === 'antigravity'),
-  gemini: ctx => t3HasProvider(ctx, s => /gemini/i.test(String(s.instanceId ?? '')) && s.driver !== 'antigravity'),
+  antigravity: ctx => hasProvider(ctx, s => s.driver === 'antigravity'),
+  gemini: ctx => hasProvider(ctx, s => /gemini/i.test(String(s.instanceId ?? '')) && s.driver !== 'antigravity'),
 }
 
 const agentEntry = (ctx, agent) => jsonAgentEntry(launcherFile(ctx), JSON_AGENTS[agent].extra)
@@ -386,7 +400,7 @@ export default {
       compact: () => ctx.option('compactWindow'),
       shared: () => ctx.option('showWhenSharing'),
       dataDir: dataDir(ctx),
-      t3Db: path.join(ctx.paths.t3, 'userdata', 'statev2.sqlite'),
+      t3Db: path.join(ctx.paths.base, 'userdata', 'statev2.sqlite'),
     })
     service.listen()
     // After an update that brings a new engine, rebuild it right away instead of waiting for the user to open the
@@ -483,7 +497,7 @@ export default {
     } else {
       const ours = await ctx.claudePlugin(claude, `${PLUGIN}@${ctx.marketplace.name}`)
       const resting = ours?.enabled === false && !ctx.enabled()
-      const ok = Boolean(ours && ours.version === pluginVersion(ctx) && (ours.enabled !== false || resting) && hasAllowRule(ctx))
+      const ok = Boolean(ours && pluginCurrent(ctx, ours) && (ours.enabled !== false || resting) && hasAllowRule(ctx))
       checks.push({
         ...claudeCheck,
         required: true,

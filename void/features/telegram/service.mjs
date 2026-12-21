@@ -328,7 +328,7 @@ function makeLogger({ sink, tokens }) {
 /**
  * @param {object} deps
  * @param {string} deps.dataDir                    <paths.void>/telegram (ctx.paths.data)
- * @param {string} deps.t3Home                     ctx.paths.t3
+ * @param {string} deps.t3Home                     ctx.paths.base (Void Code's data folder)
  * @param {() => boolean} [deps.enabled]           the extension's switch
  * @param {(id: string) => boolean|undefined} [deps.option]  the host's on/off options (keepAwake, quietHours)
  * @param {NodeJS.ProcessEnv} [deps.env]

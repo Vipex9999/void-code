@@ -13,7 +13,6 @@
 // screen may turn off, the PC does not sleep) – only while a thread runs, the user is away and the option is on.
 'use strict'
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 const http = require('node:http')
 
@@ -25,8 +24,17 @@ const PORT = (() => {
   const base = Number(raw)
   return Number.isInteger(base) && base >= 1024 && base <= 65500 && base !== 24860 ? base + 3 : null
 })()
-const T3_HOME = process.env.T3CODE_HOME && path.isAbsolute(process.env.T3CODE_HOME) ? process.env.T3CODE_HOME : path.join(os.homedir(), '.t3')
-const TOKEN_FILE = path.join(T3_HOME, 'void', 'telegram', 'token')
+// Void Code's data folder: void/desktop/home.cjs, which apply-dist.mjs puts next to this file in the app; in the source
+// it is two folders up.
+const { voidHome } = (() => {
+  try {
+    return require('./void-home.cjs')
+  } catch (error) {
+    if (error?.code !== 'MODULE_NOT_FOUND') throw error
+    return require('../../desktop/home.cjs')
+  }
+})()
+const TOKEN_FILE = path.join(voidHome(), 'void', 'telegram', 'token')
 /** Seconds without input after which Windows reports "idle" (the service decides "away" from the number). */
 const IDLE_THRESHOLD_S = 180
 

@@ -3,7 +3,7 @@
 //
 // T3 Code 0.1.15 (read from source):
 //   - The entry is usageLimitSources[<id>] = { kind: "http", label?, url, managementKey?, enabled } in
-//     <T3CODE_HOME>/userdata/settings.json (packages/contracts/src/settings.ts, apps/server/src/config.ts).
+//     <data folder>/userdata/settings.json (packages/contracts/src/settings.ts, apps/server/src/config.ts).
 //   - The server watches that file (100 ms debounce) and reloads it; its own saves re-read the file first under a
 //     lock (apps/server/src/serverSettings.ts), so an entry written here is picked up and kept. A file it cannot
 //     parse stays as it is "for the user to repair", and so it stays here too.
@@ -18,7 +18,8 @@
 //     That is why this is an option, off until the user turns it on, and why the entry goes away with the switch.
 //
 // Only the entry with SOURCE_ID that points at a bar service on 127.0.0.1 is ours. Anything else, other entries and
-// other settings, stays exactly as it is. A test copy (VOID_PORT_BASE) that would write the real ~/.t3 writes nothing.
+// other settings, stays exactly as it is. A test copy (VOID_PORT_BASE) that would write the real
+// ~/.void or ~/.t3 (T3 Code's, or a Void Code's that did not move) writes nothing.
 //
 // Modes: add (put it in, switched on: the option, the switch or the check's button), repair (only move an entry of
 // ours to the current port, at start: an entry the user removed or switched off in T3 Code stays that way) and remove.
@@ -66,7 +67,7 @@ export function blocked({ t3Home, env = process.env, home = os.homedir() }) {
   } catch {
     return 'ports'
   }
-  if (base !== DEFAULT_BASE && homes(home).some(h => samePath(t3Home, path.join(h, '.t3')))) return 'test-copy'
+  if (base !== DEFAULT_BASE && homes(home).some(h => ['.void', '.t3'].some(name => samePath(t3Home, path.join(h, name))))) return 'test-copy'
   return null
 }
 

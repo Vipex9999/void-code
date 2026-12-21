@@ -14,14 +14,17 @@
 const set = list => new Set(list.map(s => s.toLowerCase()))
 
 const DENY_EXE = set([
-  'void code.exe', 't3code.exe', 't3 code.exe', 'voidcomputer.exe',
+  'void code.exe', 't3code.exe', 'voidcomputer.exe',
   'osk.exe', 'tabtip.exe', 'textinputhost.exe', 'consent.exe', 'logonui.exe', 'credentialuibroker.exe', 'lockapp.exe',
   'spotify.exe', 'applemusic.exe', 'appletv.exe', 'itunes.exe', 'amazon music.exe', 'deezer.exe', 'tidal.exe',
   'netflix.exe', 'disneyplus.exe', 'primevideo.exe', 'kindle.exe', 'audible.exe',
   'qbittorrent.exe', 'utorrent.exe', 'bittorrent.exe', 'deluge.exe', 'transmission-qt.exe', 'tixati.exe', 'vuze.exe', 'frostwire.exe',
   '1password.exe', 'keepass.exe', 'keepassxc.exe', 'bitwarden.exe', 'dashlane.exe', 'lastpass.exe', 'enpass.exe', 'proton pass.exe', 'nordpass.exe',
 ])
-const DENY_NAME = /\b(netflix|disney\+|prime video|apple (music|tv)|spotify|deezer|tidal|kindle|audible|crunchyroll|torrent|1password|bitwarden|keepass|lastpass|dashlane|password manager|on-screen keyboard|bildschirmtastatur)\b/i
+// T3 Code next to Void Code, in any of its editions ("T3 Code (Beta).exe", "T3 Code (Nightly).exe"): its window can
+// approve what its own agents want to do.
+const T3_EXE = /^t3 code\b.*\.exe$/
+const DENY_NAME = /\b(t3 code|netflix|disney\+|prime video|apple (music|tv)|spotify|deezer|tidal|kindle|audible|crunchyroll|torrent|1password|bitwarden|keepass|lastpass|dashlane|password manager|on-screen keyboard|bildschirmtastatur)\b/i
 
 const BROWSER_EXE = set([
   'chrome.exe', 'msedge.exe', 'brave.exe', 'firefox.exe', 'opera.exe', 'vivaldi.exe', 'arc.exe', 'iexplore.exe',
@@ -63,7 +66,7 @@ export function tierOf(app) {
   const exe = String(app?.exe ?? '').toLowerCase()
   // Window titles are left out on purpose: they show content ("Netflix – Brave"), not the app.
   const names = [app?.name, app?.description].filter(Boolean).join(' ')
-  if (DENY_EXE.has(exe) || (names && DENY_NAME.test(names))) return 'deny'
+  if (DENY_EXE.has(exe) || T3_EXE.test(exe) || (names && DENY_NAME.test(names))) return 'deny'
   if (app?.cls && CLICK_CLASS.has(String(app.cls).toLowerCase())) return 'click'
   if (READ_EXE.has(exe)) return 'read'
   if (CLICK_EXE.has(exe)) return 'click'

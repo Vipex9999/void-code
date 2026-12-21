@@ -4,15 +4,25 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import registrations from './registrations.cjs'
 
 const absoluteEnv = name => (process.env[name] && path.isAbsolute(process.env[name]) ? process.env[name] : null)
 
+/**
+ * Void Code's data folder: VOIDCODE_HOME, else ~/.void. The one place the server's modules get it from; the desktop's
+ * main process has the same rule in void/desktop/home.cjs (void/tests/void-home.test.mjs holds the two together).
+ * T3CODE_HOME is T3 Code's and never read: a T3 Code next to Void Code keeps its own folder.
+ */
+export const voidHome = (env = process.env, home = os.homedir()) =>
+  env.VOIDCODE_HOME && path.isAbsolute(env.VOIDCODE_HOME) ? env.VOIDCODE_HOME : path.join(home, '.void')
+
+// base: the data folder as the app itself lays it out (userdata, caches, ...); void: the extensions' part of it.
 export const paths = {
   home: os.homedir(),
-  t3: absoluteEnv('T3CODE_HOME') ?? path.join(os.homedir(), '.t3'),
+  base: voidHome(),
   claude: absoluteEnv('CLAUDE_CONFIG_DIR') ?? path.join(os.homedir(), '.claude'),
 }
-paths.void = path.join(paths.t3, 'void')
+paths.void = path.join(paths.base, 'void')
 
 /** Texts the window shows come in English and German; other languages fall back to English. */
 export const text = (en, de) => ({ en, de: de ?? en })
@@ -159,7 +169,7 @@ export function compareVersions(a, b) {
 
 /** The Claude Code program Void Code's Claude threads use: the binary path set in Void Code, else PATH. */
 export function findClaude() {
-  const settings = readJson(path.join(paths.t3, 'userdata', 'settings.json'), {})
+  const settings = readJson(path.join(paths.base, 'userdata', 'settings.json'), {})
   for (const instance of Object.values(settings?.providerInstances ?? {})) {
     const driver = instance?.driver ?? instance?.kind ?? ''
     const binary = instance?.config?.binaryPath
@@ -181,7 +191,7 @@ export function copyFolder(from, to) {
 }
 
 // ---- Void Code's own Claude Code marketplace ----
-// ~/.t3/void/marketplace holds the Claude Code plugins that ship with Void Code. Several extensions add to
+// ~/.void/void/marketplace holds the Claude Code plugins that ship with Void Code. Several extensions add to
 // it, so each one replaces only its own entry in marketplace.json.
 
 export const MARKETPLACE = 'void-code'
@@ -221,24 +231,67 @@ export async function claudeJson(claude, args, onLine) {
   return out
 }
 
-/** Makes sure the Claude CLI knows the marketplace at its current folder and has read its newest list. */
+async function knownMarketplace(claude) {
+  const listed = await run(claude, ['plugin', 'marketplace', 'list', '--json'], { timeoutMs: 60_000 })
+  try {
+    const known = JSON.parse(listed.stdout)
+    return Array.isArray(known) ? known.find(m => m?.name === MARKETPLACE) ?? null : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Makes sure the Claude CLI knows the marketplace at its current folder and has read its newest list. When it knows it
+ * at another folder (Void Code's data moved), the path is changed in the CLI's own files: `marketplace remove` would
+ * uninstall every plugin from it and delete their data, Token Optimizer's whole history included.
+ */
 export async function ensureClaudeMarketplace(claude, onLine) {
   const root = marketplaceRoot()
-  const listed = await run(claude, ['plugin', 'marketplace', 'list', '--json'], { timeoutMs: 60_000 })
-  let known = []
-  try {
-    known = JSON.parse(listed.stdout)
-  } catch {}
-  const ours = Array.isArray(known) ? known.find(m => m?.name === MARKETPLACE) : null
-  if (ours && path.resolve(ours.path ?? ours.installLocation ?? '') !== path.resolve(root)) {
-    await claudeJson(claude, ['plugin', 'marketplace', 'remove', MARKETPLACE], onLine)
-    await claudeJson(claude, ['plugin', 'marketplace', 'add', root], onLine)
-  } else if (ours) {
-    await claudeJson(claude, ['plugin', 'marketplace', 'update', MARKETPLACE], onLine)
-  } else {
-    await claudeJson(claude, ['plugin', 'marketplace', 'add', root], onLine)
+  const here = entry => {
+    const folder = entry.path ?? entry.source?.path ?? entry.installLocation
+    return typeof folder === 'string' && sameFolder(folder, root)
   }
+  let ours = await knownMarketplace(claude)
+  if (ours && !here(ours)) {
+    registrations.rewriteRegistrations({ home: paths.home, to: paths.base, env: { ...process.env, CLAUDE_CONFIG_DIR: paths.claude }, log: line => onLine?.(line), only: ['marketplace'] })
+    ours = await knownMarketplace(claude)
+    if (ours && !here(ours)) {
+      const folder = ours.path ?? ours.source?.path ?? ours.installLocation ?? '?'
+      throw userError(
+        `The Claude CLI already has a marketplace "${MARKETPLACE}" from somewhere else (${folder}), so Void Code leaves it alone.`,
+        `Die Claude-CLI hat schon einen Marktplatz „${MARKETPLACE}“ von anderswo (${folder}), darum lässt Void Code ihn in Ruhe.`,
+      )
+    }
+  }
+  await claudeJson(claude, ['plugin', 'marketplace', ...(ours ? ['update', MARKETPLACE] : ['add', root])], onLine)
   return root
+}
+
+function sameFolder(a, b) {
+  const norm = folder => (process.platform === 'win32' ? path.resolve(folder).toLowerCase() : path.resolve(folder))
+  return norm(a) === norm(b)
+}
+
+/** This program, when it is the installed app: a server started with plain Node from the source is nothing to register. */
+const ownExe = () => (process.platform === 'win32' && path.basename(process.execPath).toLowerCase() === 'void code.exe' ? process.execPath : null)
+
+/**
+ * At every start: the registrations of Void Code in other programs (Claude CLI, Codex, Gemini CLI, Antigravity) name
+ * this program and this data folder, also after an update to another folder or when the move could not finish them.
+ * Only what is registered already changes, and only when it names something else. Never in a test copy
+ * (VOID_PORT_BASE): its folders and its executable are not the user's.
+ */
+export function refreshRegistrations({ env = process.env, exe = ownExe(), log = line => console.log(`[void] registrations: ${line}`) } = {}) {
+  if (env.VOID_PORT_BASE) return { changed: [] }
+  try {
+    const result = registrations.rewriteRegistrations({ home: paths.home, to: paths.base, newExe: exe, env, log })
+    for (const file of result.changed) log(`${file}: up to date`)
+    return result
+  } catch (error) {
+    log(`not refreshed: ${error?.message ?? error}`)
+    return { changed: [] }
+  }
 }
 
 /** One plugin from `claude plugin list --json`, or from the registry files if that fails. */

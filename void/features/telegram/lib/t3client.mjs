@@ -8,10 +8,10 @@
 //
 // Contract (T3 0.1.15, read from source; see phase0/verify_t3-runtime-events.md):
 //   discovery  <paths.t3>/userdata/server-runtime.json {pid, origin, ...}; only pid === our own pid counts,
-//              so a test copy (own T3CODE_HOME) can never reach the user's server.
+//              so a test copy (own VOIDCODE_HOME) can never reach the user's server.
 //   session    `<execPath> <dist>/bin.mjs auth session issue --scope orchestration:read
 //              --scope orchestration:operate --ttl 1d --label ... --json` with ELECTRON_RUN_AS_NODE=1 and
-//              T3CODE_HOME (apps/server/src/cli/auth.ts:293-326, output cliAuthFormat.ts:113-137);
+//              VOIDCODE_HOME (apps/server/src/cli/auth.ts:293-326, output cliAuthFormat.ts:113-137);
 //              `auth session revoke <id>` on stop and after a renewal (cli/auth.ts:348-376).
 //   ticket     POST <origin>/api/auth/websocket-ticket/rpc, Authorization: Bearer → {ticket, expiresAt}.
 //   socket     ws://<host>/ws?orchestrationProtocol=2&wsTicket=<ticket>; no Origin header (Node sends none).
@@ -264,14 +264,14 @@ export function defaultBinPath() {
 /**
  * Runs `<execPath> <binPath> <args>` as T3's CLI. Never throws; output is capped so a runaway child cannot
  * fill memory. ELECTRON_RUN_AS_NODE makes the app exe behave as Node (the server process itself runs that
- * way); T3CODE_HOME makes the CLI open the same data folder as our server.
+ * way); VOIDCODE_HOME makes the CLI open the same data folder as our server.
  */
 export function runCli({ execPath, binPath, t3Home, args, env = process.env, spawn = nodeSpawn, timeoutMs = DEFAULT_TIMING.cliTimeoutMs }) {
   return new Promise(resolve => {
     let child
     try {
       child = spawn(execPath, [binPath, ...args], {
-        env: { ...env, ELECTRON_RUN_AS_NODE: '1', T3CODE_HOME: t3Home },
+        env: { ...env, ELECTRON_RUN_AS_NODE: '1', VOIDCODE_HOME: t3Home },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })

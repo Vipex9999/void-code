@@ -1,4 +1,4 @@
-// T3 Code's provider status caches (~/.t3/caches/<instance id>.json), one per provider instance.
+// T3 Code's provider status caches (~/.void/caches/<instance id>.json), one per provider instance.
 // T3 Code writes them itself; each holds the provider's name, its models and, when T3 Code can read them, its
 // usage limits (usageLimits.windows: id, kind session|weekly|monthly|other, label, usedPercent, resetsAt,
 // optionally modelIds/providerIds). Reading them covers every provider T3 Code knows, also ones added later.
