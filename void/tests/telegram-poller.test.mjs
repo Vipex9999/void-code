@@ -423,7 +423,8 @@ describe('poller', () => {
     const m = push('nach dem Hänger')
     await until(() => p.delivered.length === 1, 'delivery')
     assert.deepEqual(ids(p.delivered), [m])
-    assert.ok(s.listEvents({ limit: 1000 }).some(e => e.action === 'poller.watchdog'), 'the restart is logged (newer events may follow it on a slow machine)')
+    // The event is written by the loop that restarts, which a slow machine may run only after the delivery.
+    await until(() => s.listEvents({ limit: 1000 }).some(e => e.action === 'poller.watchdog'), 'the restart is logged')
   })
 
   test('429 on getUpdates waits retry_after', async () => {
