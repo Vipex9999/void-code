@@ -214,20 +214,26 @@ try {
   // 3 · Settings → Extensions: every extension with its switch.
   await click(button('Settings'), 1400)
   await click(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === 'Extensions')`, 2200)
-  await click(`[...document.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim() === 'Computer Use')`, 2400)
+  // Each extension has its own page; its row in the overview opens it.
+  await click(`document.querySelector('[data-void-extension="computer-use"]')`, 1200)
+  await until('the page of Computer Use', () => js(`!!document.querySelector('[data-void-extension-page="computer-use"]')`), 15_000)
+  await sleep(1400)
 
   // 4 · The guided setup of Computer Use; the engine build itself is cut.
-  // The "Set up" button in Computer Use's row: the nearest container naming Computer Use and no other extension.
-  await click(`[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Set up').find(b => { let e = b; for (let i = 0; i < 8 && e; i++) { e = e.parentElement; if (e?.innerText?.includes('Computer Use')) return !e.innerText.includes('Token Optimizer') } return false })`, 2200)
-  // Settings is a dialog too; the setup is the topmost one about Computer Use.
-  const wizard = `[...document.querySelectorAll('[role=dialog]')].filter(d => d.innerText.includes('Computer Use')).at(-1)`
+  // "Set up" while something is missing, else "Details": both open the same setup.
+  await click(`document.querySelector('[data-void-open-setup="computer-use"]') ?? document.querySelector('[data-void-open-setup-details="computer-use"]')`, 2200)
+  // Settings is a dialog too; the setup is the one with the marker.
+  const wizard = `document.querySelector('[data-void-setup="computer-use"]')?.closest('[role=dialog]')`
   await click(`${wizard} && [...${wizard}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Set up everything')`, 1500)
   await pause()
-  const ready = await until('setting up Computer Use', () => js(`${wizard}?.innerText.includes('Everything is in place')`), 240_000).catch(() => false)
+  const ready = await until('setting up Computer Use', () => js(`!!document.querySelector('[data-void-setup="computer-use"][data-void-setup-ready]')`), 240_000).catch(() => false)
   await record()
   await sleep(2200)
   if (ready) {
-    await click(`${wizard} && [...${wizard}.querySelectorAll('button')].find(b => ['Turn on', 'Activate'].includes(b.textContent.trim()))`, 2600)
+    // "Everything is in place" shows while the last check still runs and the buttons are still disabled.
+    const turnOn = `${wizard} && [...${wizard}.querySelectorAll('button')].find(b => ['Turn on', 'Activate'].includes(b.textContent.trim()))`
+    await until('the buttons to come back', () => js(`${turnOn}?.disabled === false`), 60_000).catch(() => false)
+    await click(turnOn, 2600)
   }
   await sleep(2500)
   await pause()
