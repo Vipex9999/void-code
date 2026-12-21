@@ -35,7 +35,8 @@ const t3State = () => ({
     't3code://': regTree('HKCU\\Software\\Classes\\t3code'),
     'autostart': regTree('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'),
   },
-  links: Object.fromEntries([t3Links, path.join(places.home, 'Desktop')].flatMap(dir => fs.readdirSync(dir).filter(n => /^T3 Code.*\.lnk$/.test(n)).map(n => [path.join(dir, n), fs.readFileSync(path.join(dir, n)).toString('base64')]))),
+  // A runner may have no Desktop folder at all.
+  links: Object.fromEntries([t3Links, path.join(places.home, 'Desktop')].filter(dir => fs.existsSync(dir)).flatMap(dir => fs.readdirSync(dir).filter(n => /^T3 Code.*\.lnk$/.test(n)).map(n => [path.join(dir, n), fs.readFileSync(path.join(dir, n)).toString('base64')]))),
 })
 function untouched(when, before) {
   const after = t3State()
