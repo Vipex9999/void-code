@@ -478,5 +478,6 @@
   "Move existing folders": "Vorhandene Ordner umziehen",
   "project folders location directory path new projects": "Projektordner Ort Verzeichnis Pfad neue Projekte project folders",
   "no project scratch folder location directory path": "kein Projekt Ordner Ort Verzeichnis Pfad no project scratch",
-  "move relocate project folders data folder": "umziehen verschieben Projektordner Datenordner move relocate"
+  "move relocate project folders data folder": "umziehen verschieben Projektordner Datenordner move relocate",
+  "Another Void Code server is using this data folder. Stop that server, then reopen Void Code. You can also set a separate VOIDCODE_HOME and pair with the running server.": "Ein anderer Void-Code-Server benutzt diesen Datenordner. Beende ihn und öffne Void Code dann erneut. Du kannst auch ein separates VOIDCODE_HOME setzen und dich mit dem laufenden Server koppeln."
 }

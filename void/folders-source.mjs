@@ -84,13 +84,56 @@ export function applyFolders(edit) {
     [`              const expectedFolder = path.resolve(baseDir, "projects", "pinball-stats");`,
       `              const expectedFolder = path.resolve(baseDir, "projects", "Pinball Stats");`],
     [`            const expectedFolder = path.resolve(baseDir, "projects", "pinball-stats");`,
-      `            const expectedFolder = path.resolve(baseDir, "projects", "Pinball Stats");`])
+      `            const expectedFolder = path.resolve(baseDir, "projects", "Pinball Stats");`],
+    // After the data folder moved from ~/.t3, a No project that still points there comes along instead of a second one.
+    [`it.effect("offers a Scratch folder when Git is not installed", () =>
+`, `it.effect("brings the No project along from the former data folder", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "void-former-scratch-" });
+    const baseDir = path.join(root, ".void");
+    const former = path.join(root, ".t3", "scratch");
+    yield* fileSystem.makeDirectory(path.join(baseDir, "void"), { recursive: true });
+    yield* fileSystem.makeDirectory(former, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(baseDir, "void", "moved-from-t3.json"),
+      JSON.stringify({ version: 1, from: path.join(root, ".t3"), to: baseDir, announced: true }),
+    );
+    const projectId = ProjectId.make("former-scratch");
+    // The service looks for the No project as soon as it starts, so the project is there before its first look.
+    const withFormerProject = (
+      real: ProjectService.ProjectService["Service"],
+    ): ProjectService.ProjectService["Service"] => ({
+      ...real,
+      listShells: (options) =>
+        real
+          .create({
+            commandId: CommandId.make("former-scratch-create"),
+            projectId,
+            title: "No project",
+            workspaceRoot: former,
+          })
+          .pipe(Effect.ignore, Effect.andThen(real.listShells(options))),
+    });
+    yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const scratch = yield* requireRoot;
+      assert.equal(scratch, path.join(baseDir, "scratch"));
+      const project = Option.getOrThrow(yield* projects.getById(projectId));
+      assert.equal(project.workspaceRoot, scratch);
+    }).pipe(Effect.provide(layer(baseDir, { projects: withFormerProject })));
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("offers a Scratch folder when Git is not installed", () =>
+`])
 
   // The folders themselves, read from the settings each time.
   const folders = 'apps/server/src/project/ManagedProjectFolders.ts'
   edit(folders,
     ['import * as ProjectService from "./ProjectService.ts";\n',
-      'import * as ProjectService from "./ProjectService.ts";\nimport * as HostProcess from "@t3tools/shared/HostProcess";\nimport * as ServerSettings from "../serverSettings.ts";\nimport {\n  voidExistingAncestor,\n  voidFolderRoots,\n  voidPathKey,\n  voidRememberRoots,\n  voidSameFolder,\n} from "./VoidProjectFolders.ts";\n'],
+      'import * as ProjectService from "./ProjectService.ts";\nimport * as HostProcess from "@t3tools/shared/HostProcess";\nimport * as ServerSettings from "../serverSettings.ts";\nimport { readVoidFormerHome } from "./VoidMovedMark.ts";\nimport {\n  voidExistingAncestor,\n  voidFolderRoots,\n  voidPathKey,\n  voidRememberRoots,\n  voidSameFolder,\n} from "./VoidProjectFolders.ts";\n'],
     [`  // Scratch inside a checkout would inherit its git status and checkpoints; require a data dir outside work trees.
   const [probe, invalidate] = yield* Effect.cachedInvalidateWithTTL(
     gitWorkflow.repositoryRoot(config.baseDir).pipe(
@@ -158,6 +201,9 @@ export function applyFolders(edit) {
   // start in the new place. Looked up once per folder.
   const voidAdopted = new Set<string>();
   const voidFormerRoots = new Set<string>([voidLatestRoots.defaultScratchRoot]);
+  // The No project folder of the data folder this install moved from (~/.t3), if the No project still points there.
+  const voidFormerHome = yield* readVoidFormerHome(fileSystem, path, config.baseDir);
+  if (voidFormerHome !== null) voidFormerRoots.add(voidFormerHome.scratchRoot);
   const voidAdoptScratchProject = (root: string) =>
     Effect.gen(function* () {
       const key = voidPathKey(path, root);
@@ -167,15 +213,20 @@ export function applyFolders(edit) {
         (candidate) => !voidSameFolder(path, candidate, root),
       );
       voidFormerRoots.add(root);
-      if (Option.isSome(yield* projects.getByWorkspaceRoot(root))) return;
+      // Compared as text: asking for a folder's project fails while the new folder is not there yet, or the former
+      // one is gone.
+      const shells = yield* projects.listShells();
+      const projectAt = (folder: string) =>
+        shells.find((shell) => voidSameFolder(path, shell.workspaceRoot, folder));
+      if (projectAt(root) !== undefined) return;
       for (const candidate of former) {
-        const project = yield* projects.getByWorkspaceRoot(candidate);
-        if (Option.isNone(project)) continue;
+        const project = projectAt(candidate);
+        if (project === undefined) continue;
         yield* fileSystem.makeDirectory(root, { recursive: true });
         const id = yield* random.uuidV4();
         yield* projects.update({
           commandId: CommandId.make("void-scratch-root:" + id),
-          projectId: project.value.id,
+          projectId: project.id,
           workspaceRoot: root,
         });
         return;
@@ -202,7 +253,7 @@ export function applyFolders(edit) {
   const workspace = 'apps/server/src/project/ThreadWorkspaceService.ts'
   edit(workspace,
     ['import * as ProjectService from "./ProjectService.ts";\n',
-      'import * as ProjectService from "./ProjectService.ts";\nimport { newProjectFolderName } from "@t3tools/shared/path";\nimport * as ServerConfig from "../config.ts";\nimport * as ServerSettings from "../serverSettings.ts";\nimport {\n  voidDetachSessions,\n  voidFolderRoots,\n  voidFreeFolder,\n  voidMoveFolder,\n  voidRepointThread,\n} from "./VoidProjectFolders.ts";\n'],
+      'import * as ProjectService from "./ProjectService.ts";\nimport { newProjectFolderName } from "@t3tools/shared/path";\nimport * as ServerConfig from "../config.ts";\nimport * as ServerSettings from "../serverSettings.ts";\nimport { readVoidFormerHome } from "./VoidMovedMark.ts";\nimport {\n  voidDetachSessions,\n  voidFolderRoots,\n  voidFreeFolder,\n  voidMoveFolder,\n  voidRepointThread,\n} from "./VoidProjectFolders.ts";\n'],
     ['  const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });\n',
       `  const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
   // Void Code: Settings → Worktrees → Project folders (VoidProjectFolders.ts).
@@ -214,14 +265,16 @@ export function applyFolders(edit) {
       : undefined;
     return voidFolderRoots(settings, voidConfig.baseDir, yield* HostProcess.HomeDirectory, path);
   });
-  // A No project thread's folder lies in today's No project folder or in the data folder's.
+  // A No project thread's folder lies in today's No project folder, in the data folder's or in the former one's.
   const voidIsScratchFolder = (folder: string, scratchRoot: string) =>
     Effect.gen(function* () {
       const parent = yield* realPath(path.dirname(folder));
       const roots = yield* voidRoots;
+      const former = yield* readVoidFormerHome(fileSystem, path, voidConfig.baseDir);
       return (
         parent === (yield* realPath(scratchRoot)) ||
-        parent === (yield* realPath(roots.defaultScratchRoot))
+        parent === (yield* realPath(roots.defaultScratchRoot)) ||
+        (former !== null && parent === (yield* realPath(former.scratchRoot)))
       );
     });
 `],
@@ -313,7 +366,7 @@ export function applyFolders(edit) {
   const runtimeTest = 'apps/server/src/orchestration-v2/runtimeLayer.test.ts'
   edit(runtimeTest,
     ['import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";\n',
-      'import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";\nimport { relocateVoidFolders, voidFolderRoots } from "../project/VoidProjectFolders.ts";\n'],
+      'import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";\nimport { voidAnnounceMove } from "../project/VoidMoveAnnounce.ts";\nimport { readVoidFormerHome } from "../project/VoidMovedMark.ts";\nimport { relocateVoidFolders, voidFolderRoots } from "../project/VoidProjectFolders.ts";\n'],
     ['const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";\n',
       `${fs.readFileSync(path.join(HERE, 'tests/server/project-folders.test.ts'), 'utf8').replace(/^(\/\/.*\n)+/, '')}const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";\n`])
 }

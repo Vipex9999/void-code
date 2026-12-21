@@ -64,8 +64,13 @@ test('T3 Connect, T3 Chat, the t3 command and ~/.t3 keep their names', () => {
     'Das T3-Chat-Konto konnte nicht getrennt werden.',
     'Run `t3 connect link` on that machine.',
     'in userdata/settings.json in its folder (~/.t3 by default)',
-    'Set T3CODE_HOME to a separate folder.',
   ]) assert.equal(rename(text), text)
+})
+
+test('the variable of the data folder and the command to stop a server are our own', () => {
+  assert.equal(rename('Set T3CODE_HOME to a separate folder.'), 'Set VOIDCODE_HOME to a separate folder.')
+  assert.equal(rename('Stop `t3 serve`, or remove it with `t3 service uninstall`.'), 'Stop `void serve`, or remove it with `void service uninstall`.')
+  assert.equal(rename('Run `t3 serve --host` there.'), 'Run `t3 serve --host` there.')
 })
 
 test('renamed text has no T3 left; what slipped through is caught', () => {

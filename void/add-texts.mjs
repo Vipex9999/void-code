@@ -63,9 +63,20 @@ for (const [key, entry] of Object.entries(en)) {
   }
 }
 for (const text of ours) if (!found.has(text)) problems.push(`not in the English catalog (did gt generate see our files?): ${JSON.stringify(text)}`)
+// The desktop app has a catalog of its own. A text apply-source writes there anew has lost T3 Code's translation; its
+// German is in void/i18n/de.json as well.
+const desktop = path.join(ROOT, 'apps/desktop/src/i18n/translations')
+const desktopEn = json(path.join(desktop, 'en.json')), desktopDe = json(path.join(desktop, 'de.json'))
+for (const [key, entry] of Object.entries(desktopEn)) {
+  const text = flat(entry)
+  if (text === null || desktopDe[key] !== undefined || german[text] === undefined) continue
+  desktopDe[key] = typeof entry === 'string' ? german[text] : parts(german[text])
+  added++
+}
 if (problems.length) {
   console.error(problems.join('\n'))
   throw new Error(`${problems.length} problems adding German texts`)
 }
+fs.writeFileSync(path.join(desktop, 'de.json'), JSON.stringify(desktopDe, null, 2) + '\n')
 fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify(de, null, 2) + '\n')
 console.log(`Void Code: ${added} German texts added for our pages (${ours.size} texts of ours, the rest T3 Code already has).`)

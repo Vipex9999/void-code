@@ -1,7 +1,7 @@
 // Void Code: texts of T3 Code's own settings that name Void Code's command and branch prefix (apply-source.mjs).
 import { msg, useGT } from "gt-react";
 
-/** Settings → About, the command row: the CLI answers to `void` too (void.cmd beside t3.cmd). */
+/** Settings → About, the command row: the CLI is `void` (~/.void/bin/void.cmd). */
 export const VOID_CLI_SENTENCE = msg("Run Void Code's CLI as `void` from any terminal.");
 
 /** Settings → Worktrees, the branch prefix: Void Code's default is void/. */
