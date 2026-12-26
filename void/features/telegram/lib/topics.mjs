@@ -12,7 +12,7 @@
 // is an hour ago; two gone tabs within 5 min, or creating being refused, mean an outage at Telegram: the whole view
 // goes flat for 30 min, nothing is created meanwhile.
 
-import { agentInfo } from './render.mjs'
+import { agentInfo, projectName } from './render.mjs'
 
 export const TOPIC_TIMING = Object.freeze({
   retryCreateMs: 10 * 60_000,
@@ -37,7 +37,7 @@ export function topicColor(provider) {
 export function topicName(ref, { deleted = false } = {}) {
   const clean = s => String(s ?? '').replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim()
   const agent = agentInfo(ref?.provider, ref?.agent).name
-  const project = clean(ref?.project).slice(0, 30)
+  const project = clean(projectName(ref?.project)).slice(0, 30)
   const tail = [project, agent].filter(Boolean).join(' · ')
   const prefix = deleted ? '🗑 ' : ''
   let title = clean(ref?.title) || (ref?.handle ? `#${ref.handle}` : 'Thread')

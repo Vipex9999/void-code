@@ -28,6 +28,7 @@ describe('tab names and colours', () => {
     assert.ok(long.endsWith('… · Projekt · Gemini'))
     assert.equal(topicName({ provider: 'codex', title: 'Alt' }, { deleted: true }), '🗑 Alt · Codex')
     assert.equal(topicName({ title: 'a‮b\nc' }), 'a b c · Agent')
+    for (const project of ['No project', 'Void Code']) assert.equal(topicName({ provider: 'codex', title: 'Alt', project }), 'Alt · Codex', project)
   })
 
   test('the agent\'s colour from the six Telegram allows; gold is never used', () => {

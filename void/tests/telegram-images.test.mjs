@@ -30,6 +30,19 @@ describe('image templates', () => {
     assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'))
   })
 
+  test('no wordmark on a done card, and no project that says nothing', () => {
+    const { svg } = doneImage({ lang: 'de', thread: THREAD, durationMs: 65 * MIN })
+    assert.doesNotMatch(svg, />oid<|>V<\/tspan>/, 'the chat is named Void Code already')
+    assert.ok(svg.includes('>nach 1 h 5 min<'))
+    for (const project of ['No project', 'Void Code']) {
+      const done = doneImage({ thread: { ...THREAD, project } }).svg
+      assert.ok(done.includes('>Claude<') && !done.includes(project), project)
+      const overview = overviewImage({ now: NOW, workingThreads: [{ ...THREAD, project }] }).svg
+      assert.ok(overview.includes('Login-Refactor') && !overview.includes('No project') && !overview.includes(`>${project}<`), project)
+    }
+    assert.ok(overviewImage({ now: NOW, workingThreads: [THREAD] }).svg.includes('>Webshop<'))
+  })
+
   test('done: one file is singular, English works, no stats means a shorter picture', () => {
     assert.ok(doneImage({ lang: 'de', thread: THREAD, files: 1 }).svg.includes('>Datei<'))
     const en = doneImage({ lang: 'en', thread: { ...THREAD, model: null }, durationMs: 75 * MIN })

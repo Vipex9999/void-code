@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as texts from '../features/telegram/lib/texts.mjs'
 import * as r from '../features/telegram/lib/render.mjs'
+import { LINE_EM, fitEm, fitLine, textEm } from '../features/telegram/lib/width.mjs'
 import { RESPONDER_TEXTS } from '../features/telegram/lib/responder.mjs'
 
 const K7 = { provider: 'claudeAgent', project: 'Webshop', title: 'Login-Refactor', handle: 'K7' }
@@ -745,6 +746,94 @@ test('welcome, help, takeover, offline, online, away, morning summary, notices',
   assert.equal(r.notice({ lang: 'en', key: 'm.sticker' }).text, 'I can’t pass on stickers – write briefly what you mean.')
   assert.equal(r.notice({ key: 'c.stopSent', params: { who: '#K7 <x>' } }).text, 'Stopp an #K7 &lt;x&gt; geschickt.')
   assert.deepEqual(choicesOf(r.editedNotice({ cardId: 'n1' })), ['send'])
+})
+
+// ---- the project rule and line widths ---------------------------------------------------------------------------
+
+test('projectName: T3\'s "No project" and the app\'s own name say nothing, a real project stays', () => {
+  for (const name of ['No project', 'no PROJECT', '  No   project ', 'Void Code', 'VOID CODE', 'No\u202E project', '', null, undefined]) {
+    assert.equal(r.projectName(name), '', JSON.stringify(name))
+  }
+  for (const name of ['Webshop', 'Void Code Website', 'No project at all', 'Voidcode']) assert.equal(r.projectName(name), name)
+})
+
+test('no card names "No project" or "Void Code" as a project; a real one stays', () => {
+  const now = Date.UTC(2026, 11, 8, 12)
+  // Every builder that writes about a thread, as one string: its text and its button labels.
+  const all = project => {
+    const th = { ...K7, project }
+    const cards = [
+      r.questionCard({ thread: th, cardId: 'c', questions: [TOKENS_QUESTION] }),
+      r.approvalCard({ thread: th, cardId: 'c', command: 'ls' }),
+      r.planCard({ thread: th, cardId: 'c', markdown: '1. a' }),
+      r.doneCard({ thread: th, markdown: 'ok' }),
+      r.messageCard({ thread: th, markdown: 'ok' }),
+      r.errorCard({ thread: th, message: 'x' }),
+      r.limitCard({ thread: th, resetAt: now, now, timeZone: TZ }),
+      r.liveCard({ thread: th, startedAt: now, now }),
+      r.closedCard({ thread: th, state: 'answered' }),
+      r.pinBar({ thread: th }),
+      r.switchList({ threads: [th] }),
+      r.secretNotice({ thread: th }),
+      r.reminderCard({ thread: th }),
+      r.receiptPending({ thread: th, cardId: 'c' }),
+      r.picker({ cardId: 'c', candidates: [{ thread: th }] }),
+      r.overviewCard({ now, timeZone: TZ, waiting: [{ thread: th, kind: 'question' }], workingThreads: [th], working: 1 }),
+      r.doneBatch({ items: [{ thread: th }] }),
+      r.awayLine({ running: [th] }),
+      r.morningSummary({ open: [{ thread: th, kind: 'plan' }], done: [{ thread: th }] }),
+    ].map(m => [m.text, ...buttonsOf(m).map(b => b.text)].join('\n'))
+    const long = [...r.fullAnswer({ thread: th, markdown: 'ok' }), ...r.approvalDetails({ thread: th, command: 'ls' })].map(s => s.params.text)
+    return [r.identityLine(th), r.metaLine(th), r.threadLabel(th, { project: true }), ...cards, ...long].join('\n---\n')
+  }
+  const none = all(null)
+  for (const project of ['No project', 'Void Code', 'void code']) assert.equal(all(project), none, project)
+  assert.notEqual(all('Webshop'), none)
+  assert.equal(r.metaLine({ ...K7, project: 'No project' }), '🟠 Claude · #K7')
+  assert.equal(r.metaLine(K7), '🟠 Claude · Webshop · #K7')
+})
+
+test('textEm and fitEm: emoji and wide scripts count more, a cut never splits a character', () => {
+  assert.equal(textEm(''), 0)
+  assert.equal(textEm('🟠'), 1.35)
+  assert.equal(textEm('👨‍👩‍👧'), 1.35, 'a family is one picture')
+  assert.equal(textEm('🇩🇪'), 1.35)
+  assert.equal(textEm('修复'), 2)
+  assert.ok(textEm('Mmm', { bold: true }) > textEm('Mmm') && textEm('iii') < textEm('mmm'))
+  assert.equal(fitEm('kurz', 10), 'kurz')
+  for (const text of ['Überarbeite die Anmeldung für alle Mandanten', '😀'.repeat(30), 'W'.repeat(80), '修复登录'.repeat(20)]) {
+    const cut = fitEm(text, 9)
+    assert.ok(cut.endsWith('…') && textEm(cut) <= 9, cut)
+    assert.equal(cut, cut.toWellFormed())
+  }
+})
+
+test('fitLine keeps a line within LINE_EM, also with a title of 80 characters and emoji', () => {
+  const whole = line => textEm(`${line.icon} `) + textEm(line.fitted.title, { bold: line.bold })
+    + [...line.fitted.extras, line.tail].filter(Boolean).reduce((w, x) => w + textEm(` · ${x}`), 0)
+  const fit = line => {
+    const fitted = fitLine(line)
+    assert.ok(whole({ ...line, fitted }) <= LINE_EM + 1e-9, JSON.stringify(fitted))
+    return fitted
+  }
+  // A heading: what comes after the title stays, the title gives way.
+  for (const title of ['a'.repeat(80), 'W'.repeat(80), '😀'.repeat(80), 'Die 🚀 Anmeldung umbauen und alle Altlasten aufräumen '.repeat(2)]) {
+    const head = fit({ icon: '✅', title, bold: true, extras: [{ text: 'fragt nach' }] })
+    assert.deepEqual(head.extras, ['fragt nach'])
+    assert.ok(head.title.endsWith('…') && head.title.length > 3, head.title)
+  }
+  // A footer: files go first, then the duration, then the project (shortened first, not below 8 characters).
+  const foot = project => fit({ icon: '🟠', title: 'Claude', tail: '#K7', extras: [{ text: project, drop: 1, min: 8 }, { text: '12 min', drop: 2 }, { text: '4 Dateien', drop: 3 }] })
+  assert.deepEqual(fit({ icon: '🟠', title: 'Claude', tail: '#K7', extras: [{ text: 'Web', drop: 1, min: 8 }, { text: '3 min', drop: 2 }] }).extras, ['Web', '3 min'])
+  assert.deepEqual(foot('Webshop').extras, ['Webshop', '12 min'])
+  assert.deepEqual(foot('Webshop Backend').extras, ['Webshop Backend'])
+  const long = foot('Internationalisierung der Verwaltungsoberfläche')
+  assert.equal(long.title, 'Claude', 'the agent stays')
+  assert.equal(long.extras.length, 1)
+  assert.match(long.extras[0], /^Internationali.*…$/)
+  const tight = fit({ icon: '⚪', title: 'Ein langer Agentname', tail: '#K7', extras: [{ text: 'Internationalisierung', drop: 1, min: 8 }] })
+  assert.deepEqual(tight.extras, [], 'under 8 characters it goes')
+  assert.deepEqual(fitLine({ title: 'x', extras: [{ text: '' }, undefined] }), { title: 'x', extras: [] })
 })
 
 // ---- every builder, both languages, hostile input ---------------------------------------------------------------

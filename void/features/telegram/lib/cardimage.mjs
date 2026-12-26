@@ -5,8 +5,9 @@
 // A text that the font cannot draw (a title in Chinese, say) makes the builder return null: the card then goes out
 // as the text card it always was. Emoji are dropped, the text card keeps them.
 
-import { agentInfo, formatDuration, formatTime, validHandle } from './render.mjs'
+import { agentInfo, formatDuration, formatTime, projectName, validHandle } from './render.mjs'
 import { resolveLang, t, tn } from './texts.mjs'
+import { textEm } from './width.mjs'
 
 export const IMAGE_WIDTH = 600 // logical width of every template; drawn at 2x
 export const IMAGE_SCALE = 2
@@ -38,18 +39,7 @@ const WORK_ROWS = 4
 export const approxFonts = Object.freeze({
   family: 'Segoe UI',
   measure(text, size, weight = 400, spacing = 0) {
-    let w = 0
-    let n = 0
-    for (const ch of String(text)) {
-      n++
-      if (/[ilj.,:;'|!·]/.test(ch)) w += 0.27
-      else if (ch === ' ') w += 0.28
-      else if (/[mwMW]/.test(ch)) w += 0.86
-      else if (/[A-ZÄÖÜ]/.test(ch)) w += 0.64
-      else if (/[0-9]/.test(ch)) w += 0.56
-      else w += 0.54
-    }
-    return w * size * (weight >= 600 ? 1.05 : 1) + spacing * n
+    return textEm(text, { bold: weight >= 600 }) * size + spacing * [...String(text)].length
   },
   has(cp) {
     return cp < 0x0530 || (cp >= 0x1e00 && cp < 0x1f00) || (cp >= 0x2000 && cp < 0x2200)
@@ -230,8 +220,8 @@ function agentColor(thread) {
   return AGENT_COLORS[agentInfo(thread?.provider, thread?.agent).dot] ?? C.mut
 }
 
-function logo(x, y, size, anchor = 'start') {
-  return `<text x="${x}" y="${y}" font-size="${size}" font-weight="700" letter-spacing="-.5"${anchor === 'end' ? ' text-anchor="end"' : ''}><tspan fill="${C.gold}">V</tspan><tspan fill="${C.soft}">oid</tspan></text>`
+function logo(x, y, size) {
+  return `<text x="${x}" y="${y}" font-size="${size}" font-weight="700" letter-spacing="-.5"><tspan fill="${C.gold}">V</tspan><tspan fill="${C.soft}">oid</tspan></text>`
 }
 
 function svgDoc(height, family, parts) {
@@ -255,7 +245,7 @@ export function doneImage(o, fonts = approxFonts) {
   const handle = validHandle(thread.handle)
   const rawTitle = imageText(thread.title, fonts)
   const agent = imageText(agentInfo(thread.provider, thread.agent).name, fonts)
-  const project = imageText(thread.project, fonts)
+  const project = imageText(projectName(thread.project), fonts)
   const model = imageText(modelName(thread.model), fonts)
   if ([rawTitle, agent, project, model].includes(null)) return null
   const title = rawTitle || (handle ? `#${handle}` : agent)
@@ -265,13 +255,11 @@ export function doneImage(o, fonts = approxFonts) {
   parts.push(`<rect x="${LEFT}" y="26" width="${pillW.toFixed(1)}" height="36" rx="18" fill="${C.greenBg}" fill-opacity=".16"/>`)
   parts.push(`<path d="M50 44.5l6 6 11-12" stroke="${C.green}" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`)
   parts.push(textEl(75, 51.5, 20, C.green, pill, { weight: 600 }))
-  const logoW = fonts.measure('Void', 25, 700, -0.5)
   if (Number.isFinite(o?.durationMs)) {
     const after = t(lang, 'img.after', { time: formatDuration(o.durationMs, lang) })
     const x = LEFT + pillW + 14
-    parts.push(textEl(round(x), 51.5, 21, C.dim, fitText(after, RIGHT - logoW - 16 - x, 21, 400, fonts)))
+    parts.push(textEl(round(x), 51.5, 21, C.dim, fitText(after, RIGHT - x, 21, 400, fonts)))
   }
-  parts.push(logo(RIGHT, 52, 25, 'end'))
   const titleSize = fonts.measure(title, 46, 600, -0.8) <= RIGHT - LEFT ? 46 : 38
   parts.push(textEl(LEFT, 122, titleSize, C.ink, fitText(title, RIGHT - LEFT, titleSize, 600, fonts, -0.8), { weight: 600, spacing: -0.8 }))
   parts.push(`<circle cx="39" cy="153" r="7" fill="${agentColor(thread)}"/>`)
@@ -312,7 +300,7 @@ export function overviewImage(o, fonts = approxFonts) {
     return title || (h ? `#${h}` : agentInfo(thread?.provider, thread?.agent).name)
   }
   const waiting = (o?.waiting ?? []).filter(w => w?.thread).map(w => ({ ...w, name: name(w.thread) }))
-  const working = (o?.workingThreads ?? []).filter(Boolean).map(th => ({ thread: th, name: name(th), project: imageText(th.project, fonts) }))
+  const working = (o?.workingThreads ?? []).filter(Boolean).map(th => ({ thread: th, name: name(th), project: imageText(projectName(th.project), fonts) }))
   if ([...waiting, ...working].some(x => x.name === null || x.project === null)) return null
 
   const parts = []

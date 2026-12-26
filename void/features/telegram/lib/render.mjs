@@ -535,6 +535,15 @@ export function agentInfo(provider, name) {
  * @property {number|null} [topicId] forum topic, null in the flat view (render does not use it; outbox does)
  */
 
+// What T3 calls the project of threads without one, and the app's own name: neither tells the reader anything.
+const NO_PROJECT = /^(no project|void code)$/i
+
+/** A project's title as the chat shows it: '' when there is none worth naming. */
+export function projectName(name) {
+  const s = cleanLabel(name)
+  return NO_PROJECT.test(s) ? '' : s
+}
+
 /** The handle if it looks like one, else ''. Handles come from the store alphabet; anything else is not shown. */
 export function validHandle(handle) {
   const h = String(handle ?? '').trim().replace(/^#/, '').toUpperCase()
@@ -554,7 +563,7 @@ export function identityLine(thread = {}, view = 'flat') {
     const model = truncate(thread.model, 32)
     return model ? `${head} · ${escapeHtml(model)}` : head
   }
-  const where = [truncate(thread.project, 28), truncate(thread.title, 48)].filter(Boolean)
+  const where = [truncate(projectName(thread.project), 28), truncate(thread.title, 48)].filter(Boolean)
   return where.length ? `${head} · ${where.map(escapeHtml).join(' › ')}` : head
 }
 
@@ -579,7 +588,7 @@ export function footerLine(thread, { view = 'flat', isCard = false } = {}) {
 export function metaLine(thread = {}, { view = 'flat', isCard = false } = {}) {
   const { name, dot } = agentInfo(thread?.provider, thread?.agent)
   const parts = [`${dot} ${escapeHtml(name)}`]
-  const where = view === 'topic' ? truncate(thread?.model, 32) : truncate(thread?.project, 28)
+  const where = view === 'topic' ? truncate(thread?.model, 32) : truncate(projectName(thread?.project), 28)
   if (where) parts.push(escapeHtml(where))
   const tag = footerLine(thread, { view, isCard })
   if (tag) parts.push(tag)
@@ -665,7 +674,7 @@ export function pinBar({ lang: l, thread = null } = {}) {
   const lang = resolveLang(l)
   const head = [`✍️ ${ht(lang, 'pb.none')}`]
   if (thread) {
-    const proj = truncate(thread.project, 28)
+    const proj = truncate(projectName(thread.project), 28)
     head[0] = `✍️ ${agentInfo(thread.provider, thread.agent).dot} <b>${escapeHtml(threadName(thread))}</b>${proj ? ` · ${escapeHtml(proj)}` : ''}`
     head.push(ht(lang, 'pb.to'))
   }
@@ -699,7 +708,7 @@ export function threadLabel(thread = {}, { dot = false, project = false, titleMa
   if (title) parts.push(title)
   if (!h && !title) parts.push(agentInfo(thread.provider, thread.agent).name)
   let label = parts.join(' ')
-  const proj = project ? truncate(thread.project, 24) : ''
+  const proj = project ? truncate(projectName(thread.project), 24) : ''
   if (proj) label += ` · ${proj}`
   return label
 }
@@ -1576,7 +1585,7 @@ export function overviewCard(o) {
       const { dot } = agentInfo(w.thread?.provider, w.thread?.agent)
       const what = t(lang, `what.${['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question'}`)
       const since = ago(w.since, o.now, lang)
-      const name = [truncate(w.thread?.title, 36), truncate(w.thread?.project, 20)].filter(Boolean).join(' · ')
+      const name = [truncate(w.thread?.title, 36), truncate(projectName(w.thread?.project), 20)].filter(Boolean).join(' · ')
       body.push(`  ${escapeHtml([h ? `#${h}` : '', dot, name].filter(Boolean).join(' '))} – ${escapeHtml(what)}${since ? ` (${escapeHtml(since)})` : ''}`)
     }
     if (waiting.length > 8) body.push(`  ${htn(lang, 'o.more', waiting.length - 8)}`)
@@ -1588,7 +1597,7 @@ export function overviewCard(o) {
     body.push(`▶ ${ht(lang, 'o.working', { n: Math.max(workingThreads.length, Math.trunc(Number(o.working) || 0)) })}`)
     for (const w of workingThreads.slice(0, 8)) {
       const h = validHandle(w.handle)
-      const name = [truncate(w.title, 36), truncate(w.project, 20)].filter(Boolean).join(' · ')
+      const name = [truncate(w.title, 36), truncate(projectName(w.project), 20)].filter(Boolean).join(' · ')
       body.push(`  ${escapeHtml([h ? `#${h}` : '', agentInfo(w.provider, w.agent).dot, name].filter(Boolean).join(' '))}`)
     }
     if (workingThreads.length > 8) body.push(`  ${htn(lang, 'o.more', workingThreads.length - 8)}`)
