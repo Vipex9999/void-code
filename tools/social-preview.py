@@ -35,7 +35,7 @@ d.line([(0, top), (W, top)], fill=(40, 40, 40), width=2)
 
 title, f_title = "Void Code", font(64, bold=True)
 tag, f_tag = "T3 Code with extras.", font(26)
-line, f_line = "Extensions  ·  Token Optimizer for Claude Code  ·  synced with every T3 release  ·  Windows", font(20)
+line, f_line = "Extensions  ·  Token Optimizer for Claude Code  ·  based on T3 Code 0.1.16  ·  Windows", font(20)
 
 y = top + 34
 d.text((64, y), title, font=f_title, fill=GOLD)

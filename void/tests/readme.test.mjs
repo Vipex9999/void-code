@@ -32,3 +32,10 @@ test('the README shows the tour of the app', () => {
   assert.match(readme, /<img src="assets\/tour\.webp"/)
   assert.ok(fs.statSync(path.join(ROOT, 'assets/tour.webp')).size > 100_000, 'assets/tour.webp: record it with the README tour workflow, cut it in tools/video')
 })
+
+test('README, banner and preview picture no longer say that Void Code follows T3 Code', () => {
+  // It stays on one version; only single fixes are taken over.
+  for (const file of ['README.md', 'tools/banner.py', 'tools/social-preview.py']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, file), 'utf8'), /synced|daily( |%20)sync/i, file)
+  }
+})
