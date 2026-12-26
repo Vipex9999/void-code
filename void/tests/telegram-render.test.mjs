@@ -858,6 +858,8 @@ test('fitLine keeps a line within LINE_EM, also with a title of 80 characters an
   assert.equal(long.title, 'Claude', 'the agent stays')
   assert.equal(long.extras.length, 1)
   assert.match(long.extras[0], /^Internationali.*…$/)
+  // Cut to exactly the width that is left: a rounding error must not cut the agent's name as well.
+  assert.deepEqual(foot('30rabWn01w Mu20nlcAecatb'), { title: 'Claude', extras: ['30rabWn01w Mu2…'] })
   const tight = fit({ icon: '⚪', title: 'Ein langer Agentname', tail: '#K7', extras: [{ text: 'Internationalisierung', drop: 1, min: 8 }] })
   assert.deepEqual(tight.extras, [], 'under 8 characters it goes')
   assert.deepEqual(fitLine({ title: 'x', extras: [{ text: '' }, undefined] }), { title: 'x', extras: [] })

@@ -71,8 +71,9 @@ export function fitLine({ icon = '', title = '', bold = false, extras = [], tail
     if (next.min) {
       const cut = fitEm(next.text, em - width(title) + textEm(next.text))
       if (length(cut) > next.min) {
+        // It fits now. Measuring the line again could miss by a rounding error and cut the title as well.
         next.text = cut
-        break
+        return { title, extras: parts.map(p => p.text) }
       }
     }
     parts = parts.filter(p => p !== next)
