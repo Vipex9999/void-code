@@ -19,7 +19,7 @@ const write = (file, value) => {
 test('the copy gets folders of its own, and none of the variables that name the user\'s', async () => {
   const theirs = {
     T3CODE_HOME: path.join(home, '.t3'), T3CODE_THREAD_ID: 'thread', VOID_THREAD_ID: 'thread', VOIDCODE_HOME: voidHome, VOIDCODE_CLI_PATH: 'x', VOIDCODE_PROFILE: 'void-code',
-    CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CLAUDE_CODE_ENTRYPOINT: 'x', GEMINI_CLI_HOME: home, ELECTRON_RUN_AS_NODE: '1',
+    CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CLAUDE_CODE_ENTRYPOINT: 'x', GEMINI_CLI_HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), OPENCODE_CONFIG_DIR: 'x', ELECTRON_RUN_AS_NODE: '1',
   }
   const saved = { ...process.env }
   Object.assign(process.env, theirs)
@@ -31,8 +31,8 @@ test('the copy gets folders of its own, and none of the variables that name the 
     Object.assign(process.env, saved)
   }
   const { env } = copy
-  for (const name of ['T3CODE_HOME', 'T3CODE_THREAD_ID', 'VOID_THREAD_ID', 'VOIDCODE_CLI_PATH', 'CLAUDE_CODE_ENTRYPOINT', 'ELECTRON_RUN_AS_NODE']) assert.equal(env[name], undefined, name)
-  for (const name of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'VOIDCODE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME']) {
+  for (const name of ['T3CODE_HOME', 'T3CODE_THREAD_ID', 'VOID_THREAD_ID', 'VOIDCODE_CLI_PATH', 'CLAUDE_CODE_ENTRYPOINT', 'OPENCODE_CONFIG_DIR', 'ELECTRON_RUN_AS_NODE']) assert.equal(env[name], undefined, name)
+  for (const name of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'VOIDCODE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'XDG_CONFIG_HOME']) {
     assert.ok(env[name].startsWith(path.join(root, 'copy') + path.sep), `${name}=${env[name]}`)
   }
   assert.equal(copy.userdata, path.join(env.VOIDCODE_HOME, 'userdata'))
@@ -69,6 +69,21 @@ test('the tripwire names every change in the real apps: both data folders, the a
   hits(() => write(path.join(claude, 'plugins', 'known_marketplaces.json'), { 'void-code': { source: { source: 'directory', path: place('.void') }, installLocation: place('.void') } }), /marketplace in the Claude CLI/)
   hits(() => write(path.join(claude, 'plugins', 'cache', 'void-code', 'void-computer', '1.0.0-a', '.mcp.json'), { mcpServers: { computer: {} } }), /\.mcp\.json/)
   hits(() => write(path.join(home, '.codex', 'config.toml'), '# >>> Void Code computer use\nx\n# <<< Void Code computer use'), /Codex/)
+  // Skills: a new, changed or missing one, one behind a link, and the switches of any skill or plugin.
+  const agents = path.join(home, '.agents', 'skills')
+  const settings = change => () => write(path.join(claude, 'settings.json'), { ...JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8')), ...change })
+  hits(() => write(path.join(agents, 'invoice', 'SKILL.md'), 'one'), /Skill ~\/\.agents\/skills\/invoice/)
+  hits(() => write(path.join(agents, 'invoice', 'SKILL.md'), 'two'), /Skill ~\/\.agents\/skills\/invoice/)
+  fs.mkdirSync(path.join(claude, 'skills'))
+  hits(() => fs.symlinkSync(path.join(agents, 'invoice'), path.join(claude, 'skills', 'invoice'), 'junction'), /Skill ~\/\.claude\/skills\/invoice/)
+  hits(() => fs.unlinkSync(path.join(claude, 'skills', 'invoice')), /Skill ~\/\.claude\/skills\/invoice/)
+  hits(() => fs.renameSync(path.join(agents, 'invoice'), path.join(root, 'moved')), /Skill ~\/\.agents\/skills\/invoice/)
+  hits(settings({ skillOverrides: { 'anthropic-skills:docx': 'off', slides: 'on' } }), /skillOverrides/)
+  hits(settings({ enabledPlugins: { 'legal@synced': false, 'notes@market': true } }), /enabledPlugins/)
+  hits(() => write(path.join(home, '.gemini', 'config', 'skills.json'), []), /Antigravity .*skills\.json/)
+  // What Claude does on its own: the same switches in another order, the copies from claude.ai and its trash.
+  assert.deepEqual(changedBy(settings({ skillOverrides: { slides: 'on', 'anthropic-skills:docx': 'off' }, enabledPlugins: { 'notes@market': true, 'legal@synced': false } })), [])
+  assert.deepEqual(changedBy(() => ['synced', '.trash'].forEach(name => write(path.join(claude, 'skills', name, 'docx', 'SKILL.md'), 'x'))), [])
   if (process.platform === 'win32') {
     hits(() => fs.mkdirSync(path.join(process.env.APPDATA, 'void-code')), /void-code/)
     for (const scheme of LINKS) assert.ok(Object.keys(realAppState()).some(name => name.endsWith(`\\${scheme}`)), scheme)

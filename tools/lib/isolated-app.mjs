@@ -2,7 +2,7 @@
 //
 // Rule: a test copy never touches the user's real app. Not its folders, not its services, not its settings.
 //   - Folders: home, AppData, Void Code's data folder and the agents' folders are throwaway ones; VOID*, T3CODE_*,
-//     CLAUDE*, ANTHROPIC*, CODEX_*, GEMINI_*, ELECTRON_* and NODE_OPTIONS of this shell are dropped. Off GitHub its
+//     CLAUDE*, ANTHROPIC*, CODEX_*, GEMINI_*, OPENCODE_*, ELECTRON_* and NODE_OPTIONS of this shell are dropped. Off GitHub its
 //     window profile has another name too: Windows names the real AppData to a program that does not ask the
 //     environment.
 //   - Services: Void Code's local services listen on fixed ports (24860-24863, void/extensions/ports.mjs). Off GitHub
@@ -71,12 +71,13 @@ export async function isolatedEnv(root, extra = {}) {
   const home = dir('home')
   const voidHome = dir('void')
   const base = onGitHub ? STANDARD_BASE : await freePortBlock()
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS|VOID_|VOIDCODE_|CODEX_|GEMINI_)/i.test(k)))
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS|VOID_|VOIDCODE_|CODEX_|GEMINI_|OPENCODE_)/i.test(k)))
   Object.assign(env, {
     USERPROFILE: home,
     HOME: home,
     APPDATA: dir('home', 'AppData', 'Roaming'),
     LOCALAPPDATA: dir('home', 'AppData', 'Local'),
+    XDG_CONFIG_HOME: path.join(home, '.config'),
     VOIDCODE_HOME: voidHome,
     CLAUDE_CONFIG_DIR: dir('home', '.claude'),
     CODEX_HOME: path.join(home, '.codex'),
@@ -152,17 +153,39 @@ function profileState(name) {
 }
 
 /**
+ * Every skill in the user's own skill folders, one entry each: whether it is a folder or a link (and where that leads)
+ * and its SKILL.md. Not the copies of claude.ai's skills ("synced") and ".trash": Claude renews those itself.
+ */
+function skillsState() {
+  const state = {}
+  for (const [name, folder] of [['~/.agents/skills', path.join(realHome, '.agents', 'skills')], ['~/.claude/skills', path.join(realClaude, 'skills')]]) {
+    state[`Skill folder ${name}`] = fs.existsSync(folder) ? 'there' : 'missing'
+    for (const skill of names(folder) ?? []) {
+      if (name === '~/.claude/skills' && (skill === 'synced' || skill === '.trash')) continue
+      const place = path.join(folder, skill)
+      let link = ''
+      try {
+        link = fs.readlinkSync(place)
+      } catch {}
+      state[`Skill ${name}/${skill}`] = `${link ? `link to ${link}` : 'folder'}, SKILL.md ${hashFile(path.join(place, 'SKILL.md'))}`
+    }
+  }
+  return state
+}
+
+/**
  * What a test copy must never change in the user's real installation: Void Code's switches and settings, the
- * Token Optimizer and Computer Use in the agents' configurations with the folders they name, the window profiles, the
- * dashboard task, the voidcode:// and t3code:// links, and that nothing moves or creates a data folder. Things the
- * user's own work changes all the time (threads, Claude's own files) are left out, so a change here means the test
- * reached the real app.
+ * Token Optimizer and Computer Use in the agents' configurations with the folders they name, the user's skills and
+ * which skills and plugins are on, the window profiles, the dashboard task, the voidcode:// and t3code:// links, and
+ * that nothing moves or creates a data folder. Things the user's own work changes all the time (threads, Claude's own
+ * files) are left out, so a change here means the test reached the real app.
  */
 export function realAppState() {
   const settings = readJson(path.join(realClaude, 'settings.json'))
   const installed = readJson(path.join(realClaude, 'plugins', 'installed_plugins.json'))
   const ours = id => id.startsWith('token-optimizer@') || id.startsWith('void-computer@')
-  const enabled = Object.fromEntries(Object.entries(settings?.enabledPlugins ?? {}).filter(([id]) => ours(id)))
+  // Sorted: Claude may write the same switches in another order.
+  const sorted = value => JSON.stringify(Object.entries(value ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))
   const known = readJson(path.join(realClaude, 'plugins', 'known_marketplaces.json'))?.['void-code']
   // Without lastUpdated: Claude renews that on its own.
   const marketplace = { known: known ? { source: known.source, installLocation: known.installLocation } : null, settings: settings?.extraKnownMarketplaces?.['void-code'] ?? null }
@@ -182,7 +205,10 @@ export function realAppState() {
     state[`Moved from T3 Code (${name}/void/moved-from-t3.json)`] = fs.existsSync(path.join(folder, 'void', 'moved-from-t3.json')) ? 'yes' : 'no'
   }
   Object.assign(state, {
-    'Void Code plugins on/off in the Claude CLI': JSON.stringify(enabled),
+    ...skillsState(),
+    'Plugins on/off in the Claude CLI (enabledPlugins)': sorted(settings?.enabledPlugins),
+    'Skills on/off in the Claude CLI (skillOverrides)': sorted(settings?.skillOverrides),
+    'Skills of Antigravity (~/.gemini/config/skills.json)': hashFile(path.join(realHome, '.gemini', 'config', 'skills.json')),
     'Void Code plugins installed in the Claude CLI': JSON.stringify(Object.keys(installed?.plugins ?? {}).filter(ours).sort()),
     "Void Code's marketplace in the Claude CLI": JSON.stringify(marketplace),
     'Computer Use plugin of the Claude CLI (.mcp.json)': (names(cached) ?? []).map(version => `${version}:${hashFile(path.join(cached, version, '.mcp.json'))}`).join(' '),

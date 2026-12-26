@@ -3,7 +3,9 @@
 //
 // The user's real folders must never be reached, not even by a test that is wrong. Three layers:
 //   1. HOME, AppData, VOIDCODE_HOME and the agents' folders are folders of this run; programs a test starts get them too.
-//   2. A write below a real folder throws where it happens, whatever the environment says by then.
+//   2. A write below a real folder throws where it happens, whatever the environment says by then, also through a link.
+//      That covers this process only. Codex reads the account's own ~/.agents/skills on Windows whatever HOME says, so
+//      no test may let Codex change a skill.
 //   3. At the end the real ~/.void must be there, or not be there, as before; otherwise the test file fails.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -16,8 +18,9 @@ const real = {
   home: realHome,
   void: path.join(realHome, '.void'),
   guarded: [
-    ...['.void', '.t3', '.claude', '.codex', '.gemini'].map(name => path.join(realHome, name)),
-    ...['VOIDCODE_HOME', 'T3CODE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'].map(name => process.env[name]).filter(dir => dir && path.isAbsolute(dir)),
+    ...['.void', '.t3', '.claude', '.claude.json', '.codex', '.gemini', '.agents', path.join('.config', 'opencode')].map(name => path.join(realHome, name)),
+    ...['VOIDCODE_HOME', 'T3CODE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'OPENCODE_CONFIG_DIR'].map(name => process.env[name]).filter(dir => dir && path.isAbsolute(dir)),
+    ...[process.env.XDG_CONFIG_HOME].filter(dir => dir && path.isAbsolute(dir)).map(dir => path.join(dir, 'opencode')),
     ...['t3code-v2', 'void-code'].map(name => path.join(realHome, 'AppData', 'Roaming', name)),
     ...['t3code', 'void-code', 'void-code-backup', path.join('Programs', 't3code'), path.join('Programs', 'void-code')].map(name => path.join(realHome, 'AppData', 'Local', name)),
   ],
@@ -34,7 +37,7 @@ export const home = dir('home')
 export const voidHome = path.join(home, '.void')
 
 for (const name of Object.keys(process.env)) {
-  if (/^(T3CODE_|VOIDCODE_|VOID_(?!TEST_)|T3_ACP_|CLAUDE|ANTHROPIC|CODEX_|GEMINI_)/i.test(name)) delete process.env[name]
+  if (/^(T3CODE_|VOIDCODE_|VOID_(?!TEST_)|T3_ACP_|CLAUDE|ANTHROPIC|CODEX_|GEMINI_|OPENCODE_)/i.test(name)) delete process.env[name]
 }
 Object.assign(process.env, {
   HOME: home,
@@ -53,30 +56,64 @@ const key = file => {
   const full = path.resolve(file)
   return process.platform === 'win32' ? full.toLowerCase() : full
 }
-const guarded = real.guarded.map(key).filter(folder => !key(root).startsWith(folder + path.sep))
+// Also where a real folder leads when it is a link itself.
+const guarded = [...new Set(real.guarded.flatMap(folder => (fs.existsSync(folder) ? [folder, fs.realpathSync.native(folder)] : [folder])).map(key))].filter(folder => !key(root).startsWith(folder + path.sep))
 
-/** Throws when a path lies in one of the user's real folders. */
-export function assertOutsideRealFolders(file) {
-  if (file instanceof URL) file = file.protocol === 'file:' ? new URL(file) : ''
-  if (typeof file !== 'string' && !(file instanceof URL) && !Buffer.isBuffer(file)) return
-  const target = key(file instanceof URL ? decodeURIComponent(file.pathname.replace(/^\/([a-z]:)/i, '$1')) : String(file))
-  const hit = guarded.find(folder => target === folder || target.startsWith(folder + path.sep))
-  if (hit) throw new Error(`a test tried to write in the user's own folder: ${target}`)
+const pathOf = file => {
+  if (file instanceof URL) return file.protocol === 'file:' ? decodeURIComponent(file.pathname.replace(/^\/([a-z]:)/i, '$1')) : null
+  return typeof file === 'string' || Buffer.isBuffer(file) ? String(file) : null
+}
+const realpath = fs.realpathSync.native
+/** Where a path really leads: links in the folders above it are followed, the last part only with `last`. */
+function resolved(file, last) {
+  const full = path.resolve(file)
+  if (last) {
+    try {
+      return realpath(full)
+    } catch {}
+  }
+  const missing = [path.basename(full)]
+  for (let folder = path.dirname(full); ; folder = path.dirname(folder)) {
+    try {
+      return path.join(realpath(folder), ...missing)
+    } catch {}
+    if (path.dirname(folder) === folder) return full
+    missing.unshift(path.basename(folder))
+  }
+}
+
+/**
+ * Throws when a path lies in one of the user's real folders, or leads there through a link. `last: false` for what is
+ * done to a link itself (removing or moving it leaves its target alone).
+ */
+export function assertOutsideRealFolders(file, { last = true } = {}) {
+  const target = pathOf(file)
+  if (target === null) return
+  for (const place of [key(target), key(resolved(target, last))]) {
+    if (guarded.some(folder => place === folder || place.startsWith(folder + path.sep))) throw new Error(`a test tried to write in the user's own folder: ${place}`)
+  }
 }
 
 // Every way the modules here write: the position of the written path in the arguments.
 const WRITERS = {
-  writeFile: [0], writeFileSync: [0], appendFile: [0], appendFileSync: [0], mkdir: [0], mkdirSync: [0], rm: [0], rmSync: [0], rmdirSync: [0],
-  unlink: [0], unlinkSync: [0], rename: [0, 1], renameSync: [0, 1], copyFile: [1], copyFileSync: [1], cp: [1], cpSync: [1],
-  createWriteStream: [0], truncateSync: [0], utimesSync: [0], symlinkSync: [1], chmodSync: [0],
+  writeFile: [0], appendFile: [0], mkdir: [0], mkdtemp: [0], rm: [0], rmdir: [0], unlink: [0], rename: [0, 1], copyFile: [1], cp: [1],
+  createWriteStream: [0], truncate: [0], utimes: [0], lutimes: [0], symlink: [1], link: [0, 1], chmod: [0], open: [0],
 }
+const ON_THE_LINK = new Set(['rm', 'rmdir', 'unlink', 'rename', 'lutimes', 'symlink'])
+const { O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND } = fs.constants
+const writes = flags => (typeof flags === 'number' ? (flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) !== 0 : typeof flags === 'string' && /[wax+]/.test(flags))
 for (const target of [fs, fs.promises]) {
-  for (const [name, positions] of Object.entries(WRITERS)) {
-    const original = target[name]
-    if (typeof original !== 'function') continue
-    target[name] = function (...args) {
-      for (const at of positions) assertOutsideRealFolders(args[at])
-      return original.apply(this, args)
+  for (const [base, positions] of Object.entries(WRITERS)) {
+    for (const name of [base, `${base}Sync`]) {
+      const original = target[name]
+      if (typeof original !== 'function') continue
+      target[name] = function (...args) {
+        if (base !== 'open' || writes(args[1])) for (const at of positions) assertOutsideRealFolders(args[at], { last: !ON_THE_LINK.has(base) })
+        // A link to a real folder would let a program the test starts write through it.
+        const to = base === 'symlink' ? pathOf(args[0]) : null
+        if (to !== null) assertOutsideRealFolders(path.resolve(path.dirname(path.resolve(pathOf(args[1]) ?? '.')), to))
+        return original.apply(this, args)
+      }
     }
   }
 }
