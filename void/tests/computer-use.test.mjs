@@ -1101,3 +1101,33 @@ test('metrics: the evaluation reads a sample file and compares two periods', asy
   assert.match(output, /Rounds +4 +2\n/)
   assert.match(output, /Looking-only rounds +2 \(50 %\)/)
 })
+
+// ---- other plugins' hooks ----
+
+test("Token Optimizer's hooks leave Computer Use alone and still see other MCP tools; its copy has a new version", () => {
+  const plugin = path.join(HERE, '..', 'features', 'token-optimizer', 'plugin')
+  const read = file => JSON.parse(fs.readFileSync(path.join(plugin, file), 'utf8'))
+  const { hooks } = read('hooks/hooks.json')
+  // As Claude names them: the plugin "void-computer" with its server "computer".
+  const extension = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'extension.mjs'), 'utf8')
+  assert.match(extension, /^const PLUGIN = 'void-computer'$/m)
+  assert.match(extension, /^const SERVER = 'computer'$/m)
+  const own = [...fs.readFileSync(MCP, 'utf8').matchAll(/\bname: '([a-z_]+)',\s+(?:\/\/.*\s+)?description:/g)].map(m => `mcp__plugin_void-computer_computer__${m[1]}`)
+  for (const name of ['screenshot', 'computer_batch', 'request_access', 'type']) assert.ok(own.includes(`mcp__plugin_void-computer_computer__${name}`), name)
+  // Claude Code reads a matcher with such characters as a regular expression.
+  const matching = (event, tool) => hooks[event].filter(h => h.matcher && new RegExp(h.matcher).test(tool))
+  for (const event of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) {
+    for (const tool of own) assert.equal(matching(event, tool).length, 0, `${event} ${tool}`)
+  }
+  for (const event of ['PreToolUse', 'PostToolUse']) {
+    for (const tool of ['mcp__void-code__preview_open', 'mcp__plugin_other_server__screenshot', 'mcp__github__get_issue']) assert.equal(matching(event, tool).length, 1, `${event} ${tool}`)
+  }
+  assert.equal(matching('PostToolUse', 'Bash').length, 1)
+
+  // Without a new version neither Void Code copies the folder again nor the Claude CLI updates the plugin. Numbers
+  // only: the hooks find their version folder by Number.Number.Number.
+  const version = read('.claude-plugin/plugin.json').version
+  assert.equal(read('VENDOR.json').version, version)
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  assert.ok(version.localeCompare('5.13.78', 'en', { numeric: true }) > 0, version)
+})
