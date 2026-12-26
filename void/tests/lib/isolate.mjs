@@ -84,13 +84,15 @@ function resolved(file, last) {
 
 /**
  * Throws when a path lies in one of the user's real folders, or leads there through a link. `last: false` for what is
- * done to a link itself (removing or moving it leaves its target alone).
+ * done to a link itself (removing or moving it leaves its target alone). `whole` for what reaches everything below the
+ * path: then a folder above a real one counts too (removing ~/.config would take ~/.config/opencode along).
  */
-export function assertOutsideRealFolders(file, { last = true } = {}) {
+export function assertOutsideRealFolders(file, { last = true, whole = false } = {}) {
   const target = pathOf(file)
   if (target === null) return
+  const within = (place, folder) => place === folder || place.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep)
   for (const place of [key(target), key(resolved(target, last))]) {
-    if (guarded.some(folder => place === folder || place.startsWith(folder + path.sep))) throw new Error(`a test tried to write in the user's own folder: ${place}`)
+    if (guarded.some(folder => within(place, folder) || (whole && within(folder, place)))) throw new Error(`a test tried to write in the user's own folder: ${place}`)
   }
 }
 
@@ -100,6 +102,7 @@ const WRITERS = {
   createWriteStream: [0], truncate: [0], utimes: [0], lutimes: [0], symlink: [1], link: [0, 1], chmod: [0], open: [0],
 }
 const ON_THE_LINK = new Set(['rm', 'rmdir', 'unlink', 'rename', 'lutimes', 'symlink'])
+const WHOLE = new Set(['rm', 'rmdir', 'rename', 'cp'])
 const { O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND } = fs.constants
 const writes = flags => (typeof flags === 'number' ? (flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) !== 0 : typeof flags === 'string' && /[wax+]/.test(flags))
 for (const target of [fs, fs.promises]) {
@@ -108,10 +111,10 @@ for (const target of [fs, fs.promises]) {
       const original = target[name]
       if (typeof original !== 'function') continue
       target[name] = function (...args) {
-        if (base !== 'open' || writes(args[1])) for (const at of positions) assertOutsideRealFolders(args[at], { last: !ON_THE_LINK.has(base) })
-        // A link to a real folder would let a program the test starts write through it.
+        if (base !== 'open' || writes(args[1])) for (const at of positions) assertOutsideRealFolders(args[at], { last: !ON_THE_LINK.has(base), whole: WHOLE.has(base) })
+        // A link to a real folder, or to one above it, would let a program the test starts write through it.
         const to = base === 'symlink' ? pathOf(args[0]) : null
-        if (to !== null) assertOutsideRealFolders(path.resolve(path.dirname(path.resolve(pathOf(args[1]) ?? '.')), to))
+        if (to !== null) assertOutsideRealFolders(path.resolve(path.dirname(path.resolve(pathOf(args[1]) ?? '.')), to), { whole: true })
         return original.apply(this, args)
       }
     }

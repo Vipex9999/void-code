@@ -7,6 +7,8 @@ import assert from 'node:assert/strict'
 import fs, { writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 
 const account = os.userInfo().homedir
 
@@ -56,6 +58,38 @@ test("a link never leads a write into the user's folders, and removing a link is
   fs.writeFileSync(path.join(root, 'link', 'new'), 'x')
   fs.unlinkSync(path.join(root, 'link'))
   assert.deepEqual(fs.readdirSync(target).sort(), ['keep', 'new'])
+})
+
+test("removing, moving or linking a folder above the user's folders is stopped too, making one is not", () => {
+  for (const folder of [account, path.join(account, '.config'), path.join(account, 'AppData', 'Roaming'), path.parse(account).root]) {
+    assert.throws(() => assertOutsideRealFolders(folder, { whole: true }), /user's own folder/, folder)
+    assert.doesNotThrow(() => assertOutsideRealFolders(folder), folder)
+  }
+  // Calls that could not do anything to a folder with something in it, should the check ever fail.
+  assert.throws(() => fs.rmSync(account), /user's own folder/)
+  assert.throws(() => fs.rmdirSync(account), /user's own folder/)
+  assert.throws(() => fs.promises.rm(account), /user's own folder/)
+  assert.throws(() => fs.renameSync(account, path.join(account, 'x')), /user's own folder/)
+  assert.throws(() => fs.symlinkSync(account, path.join(root, 'to-home'), 'junction'), /user's own folder/)
+  assert.equal(fs.existsSync(path.join(root, 'to-home')), false)
+})
+
+test("a write through a link that is there already throws, with a throwaway folder in the place of the user's", () => {
+  const real = path.join(root, 'pretend-real')
+  fs.mkdirSync(real)
+  const link = path.join(root, 'leads-there')
+  fs.symlinkSync(real, link, 'junction')
+  const script = path.join(root, 'through-a-link.mjs')
+  fs.writeFileSync(script, `
+    import ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, 'lib', 'isolate.mjs')).href)}
+    import fs from 'node:fs'
+    const attempt = write => { try { write(); return 'written' } catch (error) { return /user's own folder/.test(error.message) ? 'stopped' : error.message } }
+    const link = ${JSON.stringify(link)}
+    console.log(attempt(() => fs.writeFileSync(link + '/file', 'x')), attempt(() => fs.mkdirSync(link + '/a/b', { recursive: true })), attempt(() => fs.unlinkSync(link)))
+  `)
+  const run = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, VOIDCODE_HOME: real } })
+  assert.equal(run.stdout.trim(), 'stopped stopped written', run.stderr)
+  assert.deepEqual(fs.readdirSync(real), [])
 })
 
 test('reading is allowed and changes nothing', () => {
