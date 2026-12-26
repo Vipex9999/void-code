@@ -4,6 +4,8 @@
 // widths (<out dir>/bar), and the start screen shows the picked model's figure and limits (<out dir>/start). At the
 // end it photographs the main views in three widths into <out dir>/screens (Z2, compared by tools/compare-screens.mjs)
 // and reads their text for English left in German and German in English (Z3, tools/lib/screens.mjs).
+// On its way through all pages of Settings it notes every row (<out dir>/settings-rows.json), so that
+// tools/compare-settings.mjs can tell whether a change to the menu lost a setting.
 // VOID_UNTRANSLATED names the build's list of texts without German.
 //   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir> [de|en]
 // Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and data folder are temporary,
@@ -15,6 +17,7 @@ import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 import { HEIGHT, VIEWS, WIDTHS, germanTexts, languageFindings, serverTexts, shotName, textMatcher } from './lib/screens.mjs'
+import { OPEN_FOLDS, settledRows } from './lib/settings-rows.mjs'
 import { addTaskList } from './lib/fixture-tasks.mjs'
 import { START_PROJECTS, addStartProjects } from './lib/fixture-projects.mjs'
 
@@ -618,12 +621,29 @@ try {
       return [...new Set([...lines, ...attrs, ...links])]
     })()`
     const found = {}
+    // The inventory of Settings, read on the same way: every row of every page, the "Advanced" folds opened first.
+    const inventory = { lang: LANG, pages: {} }
+    let folds = 0
+    const takeInventory = async route => {
+      folds += await js(OPEN_FOLDS) ?? 0
+      inventory.pages[route] = await settledRows(js)
+    }
     for (const route of [...routes, '/welcome']) {
       await js(`location.hash = ${JSON.stringify('#' + route)}`)
       await new Promise(r => setTimeout(r, 2500))
       const hits = await js(read) ?? []
       if (hits.length) found[route] = hits
+      if (route !== '/welcome') await takeInventory(route)
     }
+    // Diagnostics has no entry of its own in the menu; Maintenance leads there.
+    if (!routes.includes('/settings/diagnostics')) {
+      await js(`location.hash = '#/settings/diagnostics'`)
+      await new Promise(r => setTimeout(r, 2500))
+      await takeInventory('/settings/diagnostics')
+    }
+    fs.writeFileSync(path.join(outDir, 'settings-rows.json'), JSON.stringify(inventory, null, 2))
+    const rowCount = Object.values(inventory.pages).reduce((n, page) => n + page.rows.length, 0)
+    check('the inventory of Settings holds the rows of its pages', rowCount >= 60 && folds > 0, `${rowCount} rows on ${Object.keys(inventory.pages).length} pages, ${folds} folds opened`)
     fs.writeFileSync(path.join(outDir, 'brand.json'), JSON.stringify({ routes: [...routes, '/welcome'], found }, null, 2))
     for (const [route, hits] of Object.entries(found)) console.log(`INFO brand ${route}: ${hits.join(' | ').slice(0, 400)}`)
     check('the brand sweep read every page of Settings', routes.length >= 10, String(routes.length))
