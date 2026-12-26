@@ -135,10 +135,10 @@ const snapshot = (threads, archived = [], projects = [sampleProject()]) => ({
 })
 const updated = (thread, location = 'active') => ({ kind: 'thread.updated', sequence: 2, location, thread })
 
-function approvalProjection(id = 'req-1', { prompt = 'npm run db:migrate -- --env=staging', options, runId = 'run-1', supportsFeedback = true } = {}) {
+function approvalProjection(id = 'req-1', { prompt = 'npm run db:migrate -- --env=staging', options, runId = 'run-1', supportsFeedback = true, reason } = {}) {
   return {
     runtimeRequests: [{ id, kind: 'command', status: 'pending', responseCapability: { type: 'live', providerSessionId: 's', supportsFeedback }, createdAt: iso(T0) }],
-    turnItems: [{ id: `item-${id}`, type: 'approval_request', requestId: id, requestKind: 'command', prompt, runId, status: 'waiting', ...(options ? { options } : {}) }],
+    turnItems: [{ id: `item-${id}`, type: 'approval_request', requestId: id, requestKind: 'command', prompt, runId, status: 'waiting', ...(reason ? { reason } : {}), ...(options ? { options } : {}) }],
   }
 }
 
@@ -1286,6 +1286,15 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     const choices = buttons(card).map(b => b.choice)
     assert.ok(!choices.includes('accept'))
     assert.ok(choices.includes('decline'))
+    assert.equal(h.store.getRequest(card.request_id).redacted, true)
+  })
+
+  it('an approval whose reason does not fit offers no "Erlauben", and a typed "ja" is blocked as well', async () => {
+    h.away()
+    const reason = `Zugriff auf ${'example.com '.repeat(120)}`
+    await startWith(sampleThread({ status: 'waiting', latestRunId: 'run-1', pendingRuntimeRequest: { id: 'req-1', kind: 'command', createdAt: iso(T0) } }), approvalProjection('req-1', { reason }))
+    const [card] = h.queued().filter(r => r.kind === 'card')
+    assert.deepEqual(buttons(card).map(b => b.choice).filter(c => c !== 'stop'), ['decline', 'more'])
     assert.equal(h.store.getRequest(card.request_id).redacted, true)
   })
 

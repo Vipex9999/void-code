@@ -518,6 +518,66 @@ test('approval card: content that is not fully visible leaves only Ablehnen', ()
   assert.match(empty.text, /Details gibt es nur am PC/)
 })
 
+// Each part of an approval in its own character, so a missing one can be counted.
+const PARTS = { command: '¢', files: '£', prompt: '¤', cwd: '¥', reason: '¦', appName: '§' }
+const approvalOf = (n, extra) => ({
+  thread: Q4, cardId: 'r', supportsFeedback: true,
+  command: PARTS.command.repeat(n.command), files: [...Array.from({ length: 4 }, () => ({ path: 'a.ts' })), { path: PARTS.files.repeat(n.files), added: 3 }],
+  prompt: PARTS.prompt.repeat(n.prompt), cwd: PARTS.cwd.repeat(n.cwd), reason: PARTS.reason.repeat(n.reason), appName: PARTS.appName.repeat(n.appName),
+  ...extra,
+})
+
+test('approval card: exactly one full message may be allowed, one character more in any part may not', () => {
+  for (const lang of ['de', 'en']) for (const view of ['flat', 'topic']) for (const part of Object.keys(PARTS)) {
+    const label = `${lang} ${view} ${part}`
+    const n = { command: 1300, files: 185, prompt: 1050, cwd: 285, reason: 985, appName: 12 }
+    // Another part fills the message up to 10 characters below the limit, then this one goes over it.
+    const filler = part === 'command' ? 'prompt' : 'command'
+    n[filler] += r.TEXT_LIMIT - 10 - r.approvalCard(approvalOf(n, { lang, view })).text.length
+    n[part] += 10
+    const full = r.approvalCard(approvalOf(n, { lang, view }))
+    assertMessage(full, label)
+    assert.equal(full.text.length, r.TEXT_LIMIT, label)
+    assert.deepEqual(choicesOf(full), ['accept', 'decline', 'note', 'stop'], label)
+    for (const [key, ch] of Object.entries(PARTS)) assert.equal(full.text.split(ch).length - 1, n[key], `${label}: all of ${key} is there`)
+
+    n[part] += 1
+    const over = r.approvalCard(approvalOf(n, { lang, view }))
+    assertMessage(over, `${label} over`)
+    assert.deepEqual(choicesOf(over), ['decline', 'more', 'stop'], `${label}: something is missing`)
+    assert.ok(over.text.includes(texts.t(lang, 'a.tooLong')), `${label}: the card says so`)
+    assert.ok(over.text.endsWith('#Q4'), label)
+    // "Mehr zeigen" has all of it; then the decision is possible, unless something else forbids it.
+    const details = r.approvalDetails(approvalOf(n, { lang, view })).map(s => s.params.text).join('')
+    for (const [key, ch] of Object.entries(PARTS)) assert.equal(details.split(ch).length - 1, n[key], `${label}: details have all of ${key}`)
+    assert.deepEqual(choicesOf(r.approvalCard(approvalOf(n, { lang, view, shownInFull: true }))), ['accept', 'decline', 'note', 'stop'], label)
+    assert.deepEqual(choicesOf(r.approvalCard(approvalOf(n, { lang, view, shownInFull: true, redacted: true }))), ['decline', 'stop'], label)
+  }
+})
+
+test('approval card: a part over its own limit leaves only Ablehnen, with room to spare', () => {
+  const one = { command: 'ls', supportsFeedback: true, thread: Q4, cardId: 'r' }
+  for (const extra of [
+    { command: 'x'.repeat(1801) }, { files: [{ path: 'x'.repeat(201) }] }, { files: Array.from({ length: 9 }, () => ({ path: 'a' })) },
+    { prompt: 'x'.repeat(1201) }, { cwd: 'x'.repeat(301) }, { reason: 'x'.repeat(1001) }, { appName: 'x'.repeat(33) },
+  ]) {
+    const msg = r.approvalCard({ ...one, ...extra })
+    assert.ok(msg.text.length < 3000)
+    assert.deepEqual(choicesOf(msg), ['decline', 'more', 'stop'], Object.keys(extra)[0])
+  }
+  assert.ok(choicesOf(r.approvalCard({ ...one, reason: 'x'.repeat(1000) })).includes('accept'), 'a long reason is shown whole')
+})
+
+test('approval card: warnings and what is said about the content survive when the content is cut', () => {
+  const n = { command: 1700, files: 190, prompt: 1100, cwd: 290, reason: 990, appName: 30 }
+  const msg = r.approvalCard(approvalOf(n, { fullAccess: true }))
+  assert.match(msg.text, /\n⚠ Dieser Thread hat Vollzugriff\.\nZu lang – am PC entscheiden oder 🔎 Mehr zeigen\.\n\n🔵 Codex · Backend · #Q4$/)
+  assert.match(r.approvalCard(approvalOf(n, { redacted: true })).text, /\nEnthält Geheimnisse – am PC entscheiden\.\n\n/)
+  const hidden = r.approvalCard(approvalOf(n, { cwd: 'a\u202Eb' }))
+  assert.match(hidden.text, /\nEnthält unsichtbare Zeichen – am PC entscheiden\.\n\n/)
+  assert.ok(!choicesOf(hidden).includes('accept'))
+})
+
 test('approval card: hint detail, repeat after a typed "ja", full-access warning, prompt as quote, English', () => {
   const hint = r.approvalCard({ thread: Q4, cardId: 'r', command: 'secret stuff', detail: 'hint' })
   assert.equal(hint.text, '🔐 Freigabe nötig in #Q4 – am PC entscheiden')

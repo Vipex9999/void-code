@@ -1098,7 +1098,7 @@ export function createResponder(deps) {
     const cls = requestClass(toRouterRequest(req))
     const sends = cls === 'plan'
       ? fullAnswer({ lang: lang(), thread, markdown: String(d.markdown ?? ''), view, kind: 'plan' })
-      : approvalDetails({ lang: lang(), thread, view, command: d.command, prompt: d.prompt, files: d.files, cwd: d.cwd })
+      : approvalDetails({ lang: lang(), thread, view, command: d.command, prompt: d.prompt, files: d.files, cwd: d.cwd, reason: d.reason, appName: d.appName })
     for (const s of sends) {
       enqueue({ chatId: ctx.chatId, kind: 'info', priority: PRIORITY.info, method: s.method, params: s.params, file: s.file, threadId: req.thread_id, record: { kind: 'info', thread_id: req.thread_id, loud: false } })
     }

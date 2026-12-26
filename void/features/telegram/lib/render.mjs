@@ -39,6 +39,7 @@ const OPTION_DESC_MAX = 160
 const OPTIONS_BLOCK_MAX = 1800
 const OPTIONS_SHOWN = 12
 const FILES_SHOWN = 8
+const REASON_MAX = 1000 // why the agent asks
 const LEAD_MAX = 220 // the visible lead of an answer: one or two whole sentences
 const LEAD_SHORT = 60 // a lead shorter than this takes one more sentence (a heading alone says little)
 const LEAD_SLACK = 60 // a rest this short is shown instead of folded away
@@ -785,16 +786,21 @@ function chunk(list, size) {
 }
 
 /**
- * Puts a message together: head lines, body lines (cut to fit if needed, never the head or footer) and the footer.
- * null/false lines are left out; '' is a blank line; blank lines never pile up. A footer under content gets one
- * blank line before it.
+ * Puts a message together: head lines, body lines (cut to fit if needed, never the rest), notes about the body and
+ * the footer. null/false lines are left out; '' is a blank line; blank lines never pile up. A footer under content
+ * gets one blank line before it.
  */
-function assemble({ head = [], body = [], foot = [], rows = [], loud = false, limit = TEXT_LIMIT }) {
+function assemble(parts) {
+  return compose(parts).msg
+}
+
+/** assemble() plus whether the body had to be cut, for the card where that decides what may be offered. */
+function compose({ head = [], body = [], notes = [], foot = [], rows = [], loud = false, limit = TEXT_LIMIT }) {
   // '' entries are blank lines we add; they are dropped at the start, at the end and after another blank line.
   // Content lines are never touched (a command in <pre> keeps its own blank lines).
   const kept = []
-  const footer = body.some(Boolean) ? ['', ...foot] : foot
-  for (const [part, list] of [['h', head], ['b', body], ['f', footer]]) {
+  const footer = body.some(Boolean) || notes.some(Boolean) ? ['', ...foot] : foot
+  for (const [part, list] of [['h', head], ['b', body], ['n', notes], ['f', footer]]) {
     for (const line of list) {
       if (line === null || line === undefined || line === false) continue
       const s = String(line)
@@ -807,15 +813,20 @@ function assemble({ head = [], body = [], foot = [], rows = [], loud = false, li
   const bodyItems = kept.filter(x => x.part === 'b')
   const bodyText = textOf(bodyItems)
   const budget = limit - (textOf(kept).length - bodyText.length)
+  let cut = false
   if (bodyText.length > budget && bodyItems.length) {
+    cut = true
     kept.splice(kept.indexOf(bodyItems[0]), bodyItems.length, { part: 'b', s: fitHtml(bodyText, Math.max(32, budget)) })
   }
   let text = textOf(kept).trim() || '…'
-  if (text.length > limit) text = fitHtml(text, limit)
+  if (text.length > limit) {
+    cut = true
+    text = fitHtml(text, limit)
+  }
   const msg = { text, parse_mode: 'HTML', disable_notification: !loud }
   const keyboard = rows.filter(r => Array.isArray(r) && r.length)
   if (keyboard.length) msg.reply_markup = { inline_keyboard: keyboard }
-  return msg
+  return { msg, cut }
 }
 
 /**
@@ -993,8 +1004,9 @@ const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession'
  * "Ablehnen" (decline, or cancel when the request has no decline) and "Ablehnen + Notiz" (decline with feedback,
  * only when the provider supports feedback). acceptForSession and acceptAlways are never offered.
  *
- * Allow appears only when everything that would run is visible on the card: a cut, redacted or hidden-character
- * command, a cut file list or prompt, or a request without any details leave only Ablehnen (plan 4.3, 8.4).
+ * Allow appears only when everything that is asked for is visible on the card: a redacted or hidden-character
+ * command, anything cut (command, file list, prompt, folder, reason, the asking tool's name, or all of them together
+ * because the message would be too long), or a request without any details leave only Ablehnen (plan 4.3, 8.4).
  * "🔎 Mehr zeigen" (choice 'more') sends the whole content (approvalDetails); after that the caller may render the
  * card again with shownInFull to offer Allow. Redacted or hidden-character content never gets Allow.
  * @param {object} o
@@ -1046,7 +1058,7 @@ export function approvalCard(o) {
   const body = [ht(lang, `a.ask.${kind}`)]
   if (app) body.push(escapeHtml(app))
   if (o.repeat) body.push(ht(lang, 'a.buttonsOnly'))
-  let truncated = false
+  let truncated = app !== cleanLabel(o.appName)
   let hidden = false
   let hasContent = false
   const command = cleanText(o.command).trim()
@@ -1091,42 +1103,52 @@ export function approvalCard(o) {
     body.push(`${ht(lang, 'a.in')} <code>${p.html}</code>`)
   }
   const reason = cleanText(o.reason).trim()
-  if (reason) body.push(`${ht(lang, 'a.reason')}: ${escapeHtml(quote(lang, clip(reason, 300)))}`)
-  if (o.fullAccess) body.push(`⚠ ${ht(lang, 'a.fullAccess')}`)
+  if (reason) {
+    const p = escapeClip(reason, REASON_MAX)
+    truncated ||= p.clipped
+    body.push(`${ht(lang, 'a.reason')}: ${quote(lang, p.html)}`)
+  }
 
   const redacted = o.redacted === true
-  const needsFull = truncated && !o.shownInFull
-  const denyOnly = redacted || hidden || needsFull || !hasContent
-  if (redacted) body.push(ht(lang, 'a.secret'))
-  else if (hidden) body.push(ht(lang, 'a.hidden'))
-  else if (needsFull) body.push(ht(lang, 'a.tooLong'))
-  else if (!hasContent) body.push(ht(lang, 'a.noDetails'))
+  const card = cut => {
+    const needsFull = cut && !o.shownInFull
+    const denyOnly = redacted || hidden || needsFull || !hasContent
+    // Notes, not body: what is said about the content must survive when the content is cut.
+    const notes = []
+    if (o.fullAccess) notes.push(`⚠ ${ht(lang, 'a.fullAccess')}`)
+    if (redacted) notes.push(ht(lang, 'a.secret'))
+    else if (hidden) notes.push(ht(lang, 'a.hidden'))
+    else if (needsFull) notes.push(ht(lang, 'a.tooLong'))
+    else if (!hasContent) notes.push(ht(lang, 'a.noDetails'))
 
-  const row1 = []
-  if (canAccept && !denyOnly) row1.push(button(t(lang, 'b.allowOnce'), cb('accept'), 'success'))
-  if (deny) row1.push(button(t(lang, 'b.deny'), cb(deny), 'danger'))
-  const others = []
-  if (!denyOnly && deny === 'decline' && o.supportsFeedback === true) others.push(button(t(lang, 'b.denyNote'), cb('note')))
-  if (truncated && !redacted && !o.shownInFull) others.push(button(t(lang, 'b.more'), cb('more')))
-  if (o.canStop !== false) others.push(button(t(lang, 'b.stop'), cb('stop')))
-
-  return assemble({
-    head: [head],
-    body,
-    foot,
-    rows: [row1, ...chunk(others, 2)],
-    loud: o.loud ?? true,
-  })
+    const row1 = []
+    if (canAccept && !denyOnly) row1.push(button(t(lang, 'b.allowOnce'), cb('accept'), 'success'))
+    if (deny) row1.push(button(t(lang, 'b.deny'), cb(deny), 'danger'))
+    const others = []
+    if (!denyOnly && deny === 'decline' && o.supportsFeedback === true) others.push(button(t(lang, 'b.denyNote'), cb('note')))
+    if (cut && !redacted && !o.shownInFull) others.push(button(t(lang, 'b.more'), cb('more')))
+    if (o.canStop !== false) others.push(button(t(lang, 'b.stop'), cb('stop')))
+    return compose({ head: [head], body, notes, foot, rows: [row1, ...chunk(others, 2)], loud: o.loud ?? true })
+  }
+  // Every part fits its own limit, but together they can still be too long for one message: then the end of the
+  // content is missing, and the card must not offer more than one with a cut command does.
+  const whole = card(truncated)
+  return whole.cut && !truncated ? card(true).msg : whole.msg
 }
 
 /**
- * The whole content of an approval after "🔎 Mehr zeigen": as messages, or as a .txt document when it is long.
- * Returns sends (see layoutLong). No buttons: the decision stays on the card.
+ * The whole content of an approval after "🔎 Mehr zeigen": as messages, or as a .txt document when it is long. All
+ * that a card can show and therefore cut. Returns sends (see layoutLong). No buttons: the decision stays on the card.
  */
-export function approvalDetails({ lang: l, thread, view = 'flat', command, prompt, files, cwd } = {}) {
+export function approvalDetails({ lang: l, thread, view = 'flat', command, prompt, files, cwd, reason, appName } = {}) {
   const lang = resolveLang(l)
   const pieces = []
   const plain = []
+  const app = cleanLabel(appName)
+  if (app) {
+    pieces.push(escapeHtml(app))
+    plain.push(app)
+  }
   const cmd = cleanText(command).trim()
   if (cmd) {
     const shown = hasHiddenChars(cmd) ? revealHiddenChars(cmd) : cmd
@@ -1149,6 +1171,12 @@ export function approvalDetails({ lang: l, thread, view = 'flat', command, promp
   if (dir) {
     pieces.push(`${ht(lang, 'a.in')} <code>${escapeHtml(revealHiddenChars(dir))}</code>`)
     plain.push(`${t(lang, 'a.folder')}: ${revealHiddenChars(dir)}`)
+  }
+  const why = cleanText(reason).trim()
+  if (why) {
+    const line = `${t(lang, 'a.reason')}: ${quote(lang, revealHiddenChars(why))}`
+    pieces.push(escapeHtml(line))
+    plain.push(line)
   }
   const h = validHandle(thread?.handle)
   return layoutLong({
