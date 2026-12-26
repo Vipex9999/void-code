@@ -165,7 +165,10 @@ namespace VoidCode.ComputerUse
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
             stdout.AutoFlush = true;
-            Emit(new Dictionary<string, object> { { "ready", true }, { "pid", Process.GetCurrentProcess().Id }, { "elevated", selfElevated } });
+            // What this engine can do (contract: client.mjs).
+            Emit(Obj("ready", true, "protocol", 2, "platform", "win32", "scope", "screen",
+                "can", Obj("elements", false, "settle", false, "hideOthers", true, "userInput", false, "clipboard", true, "background", false),
+                "pid", Process.GetCurrentProcess().Id, "elevated", selfElevated));
             string line;
             while ((line = stdin.ReadLine()) != null)
             {

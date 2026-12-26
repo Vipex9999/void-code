@@ -1,5 +1,5 @@
 // Computer use, the part inside Void Code's server: one local service (127.0.0.1:24862) between the threads'
-// MCP servers (mcp.mjs), the native engine (engine/VoidComputer.cs) and the overlay in the desktop window
+// MCP servers (mcp.mjs), the native engine (engine/client.mjs) and the overlay in the desktop window
 // (overlay.cjs).
 //
 // It owns everything that decides: which apps each thread may use (granted per thread, kept in memory
@@ -15,8 +15,8 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { spawn } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { Engine, ToolError } from './engine/client.mjs'
 import { createMetrics } from './metrics.mjs'
 import * as policy from './policy.mjs'
 import { servicePort } from '../../extensions/ports.mjs'
@@ -27,13 +27,6 @@ const WATCH_EVERY_MS = 1000
 const HIDE_SETTLE_MS = 260 // Windows' minimise animation; a screenshot right after would still show it
 const START_MENU_FRESH_MS = 5 * 60_000
 
-// kind: all that the measurements keep of an error (the message can name apps and windows).
-class ToolError extends Error {
-  constructor(message, kind = 'other') {
-    super(message)
-    this.kind = kind
-  }
-}
 const fail = (message, kind) => {
   throw new ToolError(message, kind)
 }
@@ -44,107 +37,6 @@ const STOPPED = 'The user stopped computer use with Esc. Do not continue with th
 // header still carries that name.
 const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
 export const windowOrigin = origin => /^t3code(-dev)?:\/\//.test(origin) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
-
-// ---- the engine process ----
-
-const spawnExe = exe => spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
-
-class Engine {
-  constructor(exe, onEvent, building = () => null, launch = spawnExe) {
-    this.exe = exe
-    this.launch = launch
-    this.building = building
-    this.onEvent = onEvent
-    this.proc = null
-    this.ready = null
-    this.pending = new Map()
-    this.next = 0
-  }
-
-  start() {
-    if (this.ready) return this.ready
-    const exe = this.exe()
-    // Right after an update the new engine may still be compiling: wait for it instead of failing.
-    const build = !exe || !fs.existsSync(exe) ? this.building() : null
-    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.', 'engine')))
-    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.', 'engine'))
-    this.ready = new Promise((resolve, reject) => {
-      const proc = this.launch(exe)
-      this.proc = proc
-      let buffer = ''
-      let started = false
-      proc.stdout.setEncoding('utf8')
-      proc.stdout.on('data', chunk => {
-        buffer += chunk
-        let i
-        while ((i = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, i).trim()
-          buffer = buffer.slice(i + 1)
-          if (!line) continue
-          let message
-          try {
-            message = JSON.parse(line)
-          } catch {
-            continue
-          }
-          if (message.ready) {
-            started = true
-            resolve(message)
-          } else if (message.event) this.onEvent?.(message)
-          else {
-            const waiter = this.pending.get(message.id)
-            if (!waiter) continue
-            this.pending.delete(message.id)
-            clearTimeout(waiter.timer)
-            if (message.ok) waiter.resolve(message)
-            else waiter.reject(new ToolError(message.error ?? 'engine error', 'engine'))
-          }
-        }
-      })
-      proc.stderr.on('data', () => {})
-      const gone = error => {
-        if (this.proc !== proc) return
-        this.proc = null
-        this.ready = null
-        for (const waiter of this.pending.values()) {
-          clearTimeout(waiter.timer)
-          waiter.reject(new ToolError('The computer-use engine stopped. Try again.', 'engine'))
-        }
-        this.pending.clear()
-        if (!started) reject(error ?? new ToolError('The computer-use engine did not start.', 'engine'))
-        this.onEvent?.({ event: 'exit' })
-      }
-      proc.on('error', gone)
-      proc.on('exit', () => gone())
-    })
-    return this.ready
-  }
-
-  async call(cmd, args = {}, timeoutMs = 20_000) {
-    await this.start()
-    const id = ++this.next
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new ToolError(`The computer-use engine did not answer (${cmd}).`, 'engine'))
-      }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
-      this.proc.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n')
-    })
-  }
-
-  /** Ends the engine; it gives back the windows it put aside on its own. */
-  stop() {
-    const proc = this.proc
-    if (!proc) return
-    try {
-      proc.stdin.end()
-    } catch {}
-    setTimeout(() => {
-      if (proc.exitCode === null) proc.kill()
-    }, 3000).unref()
-  }
-}
 
 const SELECTION_EXTRAS = new Set(['clipboardRead', 'clipboardWrite', 'systemKeys'])
 
@@ -203,15 +95,20 @@ const OWN_MARKS = " The gold frame around the screen, the bar at its top, the go
 export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500 }) {
   let compactNow = false
   let sharedNow = false
-  const engine = new Engine(engineExe, event => {
-    if (event.event === 'escape') void release('escape')
-    if (event.event === 'exit' && holder) {
-      // The engine gave the windows back as it ended; nothing is hidden any more.
-      hidden = []
-      saveHidden()
-      void release('engine')
-    }
-  }, building, spawnEngine)
+  const engine = new Engine({
+    exe: engineExe,
+    launch: spawnEngine,
+    building,
+    onEvent: event => {
+      if (event.event === 'escape') void release('escape')
+      if (event.event === 'exit' && holder) {
+        // The engine gave the windows back as it ended; nothing is hidden any more.
+        hidden = []
+        saveHidden()
+        void release('engine')
+      }
+    },
+  })
 
   // ---- what is measured of a call (metrics.mjs) ----
 
@@ -241,6 +138,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
   const sessions = new Map()
   let holder = null
   let hidden = []
+  // Apps that are not granted are on the screen and the engine cannot put them aside: no pictures of it then.
+  let exposed = false
   let lastActivity = 0
   let watchTimer = null
   let cursor = null
@@ -544,7 +443,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     const toHide = (await windows())
       .filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && !grantFor(s, w) && !ownWindow(w))
       .map(w => w.hwnd)
-    if (toHide.length) {
+    exposed = toHide.length > 0 && !engine.can.hideOthers && engine.scope === 'screen'
+    if (toHide.length && engine.can.hideOthers) {
       const r = await engine.call('hide', { hwnds: toHide })
       hidden = [...new Set([...hidden, ...(r.hidden ?? [])])]
       saveHidden()
@@ -586,7 +486,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
    * unsaved is lost). Windows of other apps are left alone: those are the user's, also ones they opened meanwhile.
    */
   async function tidy(s) {
-    if (!baseline || !s) return
+    if (!baseline || !s || !engine.can.hideOthers) return
     const own = w => lower(w.path) === lower(process.execPath)
     const up = (await windows()).filter(w => {
       if (w.minimized || w.title === policy.OVERLAY_TITLE || policy.isShellWindow(w) || own(w) || hidden.includes(w.hwnd)) return false
@@ -644,7 +544,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   }
 
   async function unchanged(s, p) {
-    const r = await engine.call('patch', { x: p.x, y: p.y, display: s.shot.display })
+    const r = await engine.call('patch', { x: p.x, y: p.y, ...shown(s.shot) })
     if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.', 'screen-changed')
   }
 
@@ -652,18 +552,37 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   const text = t => ({ type: 'text', text: t })
 
-  async function screenshot(s) {
-    await takeover(s)
+  /** The part of the screen a picture stands for, as the engine takes it (contract: engine/client.mjs). */
+  const shown = view => (view.hwnd ? { display: view.display, hwnd: view.hwnd } : { display: view.display })
+
+  /** What the thread sees: its display, or one window of a granted app when the engine shows only windows. */
+  async function view(s) {
     const screens = (await engine.call('screens')).screens
     const d = screens[s.display] ?? screens[0]
-    const size = policy.screenshotSize(d.w, d.h)
+    if (engine.scope !== 'window') return { display: d.index, w: d.w, h: d.h, title: `Display ${d.index + 1} of ${screens.length}`, note: ' Apps that are not granted are hidden.' }
+    const usable = w => w && !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && grantFor(s, w)
+    const front = (await engine.call('foreground')).window
+    const w = usable(front) ? front : (await windows()).find(usable)
+    if (!w) fail('No window of a granted app is open. Use open_application first.', 'not-granted')
+    return { display: d.index, hwnd: w.hwnd, w: w.w, h: w.h, title: `The window of ${label(w)}`, note: '' }
+  }
+
+  function demandUnexposed() {
+    if (exposed) fail('Apps that are not granted are on the screen and cannot be hidden on this computer. Ask the user to close or minimise them, or ask for them with request_access.', 'not-granted')
+  }
+
+  async function screenshot(s) {
+    await takeover(s)
+    demandUnexposed()
+    const v = await view(s)
+    const size = policy.screenshotSize(v.w, v.h)
     // No effect on screen for a screenshot: to the user, Void Code simply sees the screen live.
-    const cap = await engine.call('capture', { display: d.index, width: size.width, height: size.height, quality: 75 })
-    s.shot = { display: d.index, x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
+    const cap = await engine.call('capture', { ...shown(v), width: size.width, height: size.height, quality: 75 })
+    s.shot = { ...shown(v), x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
     // Said once per thread: the first screenshot that shows the marks names them, later ones need not.
     const marks = sharedNow && !s.toldMarks ? OWN_MARKS : ''
     if (marks) s.toldMarks = true
-    return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`Display ${d.index + 1} of ${screens.length}, ${cap.width}×${cap.height}. Apps that are not granted are hidden.${marks}`)]
+    return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`${v.title}, ${cap.width}×${cap.height}.${v.note}${marks}`)]
   }
 
   const MOUSE = { left_click: ['left', 1], double_click: ['left', 2], triple_click: ['left', 3], right_click: ['right', 1], middle_click: ['middle', 1] }
@@ -691,6 +610,11 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return w
   }
 
+  async function demandClipboard() {
+    await engine.start()
+    if (!engine.can.clipboard) fail('The clipboard cannot be used on this computer.')
+  }
+
   const tools = {
     async screenshot(s) {
       return screenshot(s)
@@ -698,6 +622,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async zoom(s, a) {
       await takeover(s)
+      demandUnexposed()
       const r = a.region
       if (!Array.isArray(r) || r.length !== 4) fail('region must be [x0, y0, x1, y1] in pixels of the last screenshot.', 'input')
       const p0 = toScreen(s, [Math.min(r[0], r[2]), Math.min(r[1], r[3])], 'region')
@@ -706,7 +631,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const h = Math.max(1, p1.y - p0.y)
       const size = policy.screenshotSize(w, h)
       await show('zoom', { x: Math.round((p0.x + p1.x) / 2), y: Math.round((p0.y + p1.y) / 2) })
-      const z = await engine.call('zoom', { x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, width: size.width, height: size.height })
+      const z = await engine.call('zoom', { ...shown(s.shot), x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, width: size.width, height: size.height })
       return [{ type: 'image', data: z.data, mimeType: 'image/jpeg' }, text(`Region [${r.join(', ')}] of the last screenshot, ${z.width}×${z.height}. Coordinates for clicks still refer to the full screenshot.`)]
     },
 
@@ -819,12 +744,14 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async read_clipboard(s) {
       if (!s.clipboardRead) fail('Reading the clipboard needs its own grant (request_access with clipboardRead: true).', 'not-granted')
+      await demandClipboard()
       const r = await engine.call('clipboard-get')
       return [text(r.text ? r.text : '(the clipboard holds no text)')]
     },
 
     async write_clipboard(s, a) {
       if (!s.clipboardWrite) fail('Writing the clipboard needs its own grant (request_access with clipboardWrite: true).', 'not-granted')
+      await demandClipboard()
       await engine.call('clipboard-set', { text: String(a.text ?? '') })
       return [text('clipboard written')]
     },

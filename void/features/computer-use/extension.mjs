@@ -3,6 +3,8 @@
 // Parts:
 //   engine/VoidComputer.cs  the native engine (screenshots, mouse, keyboard, windows), built on this PC with
 //                           the C# compiler that ships with Windows; nothing is downloaded
+//   engine/windows.mjs      builds and starts it
+//   engine/client.mjs       talks to it; the contract every engine keeps
 //   service.mjs             the service inside Void Code's server that decides and acts (127.0.0.1:24862)
 //   mcp.mjs                 the MCP server each Claude or Codex thread starts; copied to ~/.void/void/computer-use
 //   overlay.cjs             the gold frame, pill and cursor in the desktop app's main process
@@ -15,6 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import * as windows from './engine/windows.mjs'
 import { createService, PORT } from './service.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -34,55 +37,18 @@ const stateFile = ctx => path.join(dataDir(ctx), 'state.json')
 
 // ---- engine ----
 
-const ENGINE_SOURCE = () => fs.readFileSync(path.join(HERE, 'engine', 'VoidComputer.cs'), 'utf8')
-const engineHash = () => sha(ENGINE_SOURCE()).slice(0, 12)
-const engineExe = ctx => path.join(dataDir(ctx), 'engine', engineHash(), 'VoidComputer.exe')
-
-function compiler() {
-  const windir = process.env.WINDIR ?? process.env.SystemRoot ?? 'C:\\Windows'
-  for (const fw of ['Framework64', 'Framework']) {
-    const file = path.join(windir, 'Microsoft.NET', fw, 'v4.0.30319', 'csc.exe')
-    if (fs.existsSync(file)) return file
-  }
-  return null
-}
+const engineRoot = ctx => path.join(dataDir(ctx), 'engine')
+const engineExe = ctx => windows.engineExe(engineRoot(ctx))
 
 let building = null
 
-/** Builds the engine from the shipped source with Windows' own C# compiler; one build at a time. */
-function buildEngine(ctx, log = () => {}) {
-  building ??= (async () => {
-    const csc = compiler()
-    if (!csc) throw userError('The C# compiler of Windows (.NET Framework 4.x) was not found.', 'Der C#-Compiler von Windows (.NET Framework 4.x) wurde nicht gefunden.')
-    const exe = engineExe(ctx)
-    const dir = path.dirname(exe)
-    fs.mkdirSync(dir, { recursive: true })
-    const source = path.join(dir, 'VoidComputer.cs')
-    fs.writeFileSync(source, ENGINE_SOURCE())
-    const refs = ['System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'Microsoft.CSharp.dll', 'System.Core.dll'].map(r => `/r:${r}`)
-    const r = await ctx.run(csc, ['/nologo', '/target:exe', '/platform:anycpu', '/optimize+', ...refs, `/out:${exe}`, source], { cwd: dir, timeoutMs: 120_000, onLine: log })
-    if (r.code !== 0 || !fs.existsSync(exe)) throw userError(`The engine could not be built (csc exit ${r.code}).`, `Der Motor ließ sich nicht bauen (csc Code ${r.code}).`)
-    // An engine from an earlier version may still run; the next action starts the new one.
-    service?.stopEngine()
-    for (const old of fs.readdirSync(path.dirname(dir))) {
-      if (old !== path.basename(dir)) fs.rmSync(path.join(path.dirname(dir), old), { recursive: true, force: true, maxRetries: 2 })
-    }
-    log(`built ${exe}`)
-  })().finally(() => {
+/** Builds the engine from the shipped source; one build at a time. */
+function buildEngine(ctx, log) {
+  // An engine from an earlier version may still run; the next action starts the new one.
+  building ??= windows.build(engineRoot(ctx), { run: ctx.run, log, built: () => service?.stopEngine() }).finally(() => {
     building = null
   })
   return building
-}
-
-/** An engine from an earlier Void Code is there, but not the one this version ships: the user already set it up. */
-function outdatedEngine(ctx) {
-  if (fs.existsSync(engineExe(ctx))) return false
-  const root = path.join(dataDir(ctx), 'engine')
-  try {
-    return fs.readdirSync(root).some(name => fs.existsSync(path.join(root, name, 'VoidComputer.exe')))
-  } catch {
-    return false
-  }
 }
 
 // ---- Claude CLI plugin ----
@@ -395,6 +361,7 @@ export default {
     copyMcpServer(ctx)
     service = createService({
       engineExe: () => engineExe(ctx),
+      spawnEngine: windows.launch,
       building: () => building,
       enabled: ctx.enabled,
       compact: () => ctx.option('compactWindow'),
@@ -405,7 +372,7 @@ export default {
     service.listen()
     // After an update that brings a new engine, rebuild it right away instead of waiting for the user to open the
     // setup again: computer use would otherwise stop working without a word.
-    if (outdatedEngine(ctx) && compiler()) {
+    if (windows.outdated(engineRoot(ctx)) && windows.compiler()) {
       buildEngine(ctx).catch(error => console.error('[void] computer-use: engine rebuild failed:', error))
     }
     if (fs.existsSync(engineExe(ctx))) await service.restoreLeftovers()
@@ -473,7 +440,7 @@ export default {
       action: built ? null : 'build-engine',
       detail: built
         ? t('Ready and up to date.', 'Bereit und aktuell.')
-        : compiler()
+        : windows.compiler()
           ? t('Not built yet, or Void Code brings a newer one.', 'Noch nicht gebaut, oder Void Code bringt einen neueren mit.')
           : t('A part of Windows it needs is missing.', 'Ein Teil von Windows, den es braucht, fehlt.'),
     })

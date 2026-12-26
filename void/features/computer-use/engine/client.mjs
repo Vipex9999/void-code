@@ -1,0 +1,153 @@
+// Computer use: talking to the engine, the program that sees the screen and moves the mouse. The service only knows
+// this contract, never the operating system; what belongs to one system is in its adapter (windows.mjs).
+//
+// One JSON object per line. Request {"id":1,"cmd":"capture",...}, answer {"id":1,"ok":true,...} or
+// {"id":1,"ok":false,"error":"..."}; events come without an id: {"event":"escape"} when the user pressed Esc.
+//
+// The first line says what the engine can do (contract version 2):
+//   {"ready":true,"protocol":2,"platform":"win32","scope":"screen","can":{...}}
+//   scope  "screen": pictures show a whole display. "window": pictures show one window; the service names it (hwnd)
+//          in capture, zoom and patch, and nothing is put aside.
+//   can    elements    knows the buttons and fields of a window
+//          settle      waits until the screen is quiet
+//          hideOthers  puts windows aside and brings them back (hide, restore, minimize)
+//          userInput   notices when the user moves the mouse or types
+//          clipboard   reads and writes the clipboard
+//          background  works in a window that is not in front
+// An ability the line does not name is missing, and the service goes the way without it. An engine that names no
+// protocol speaks version 1.
+import fs from 'node:fs'
+
+const ABILITIES = ['elements', 'settle', 'hideOthers', 'userInput', 'clipboard', 'background']
+const only = names => Object.freeze(Object.fromEntries(ABILITIES.map(name => [name, names.includes(name)])))
+const VERSION_1 = Object.freeze({ protocol: 1, platform: 'win32', scope: 'screen', can: only(['hideOthers', 'clipboard']) })
+
+// kind: all that the measurements keep of an error (the message can name apps and windows).
+export class ToolError extends Error {
+  constructor(message, kind = 'other') {
+    super(message)
+    this.kind = kind
+  }
+}
+
+/** What an engine can do, from its first line. */
+export function describeEngine(ready) {
+  if (!Number.isInteger(ready?.protocol) || ready.protocol < 2) return VERSION_1
+  return {
+    protocol: ready.protocol,
+    platform: String(ready.platform ?? ''),
+    scope: ready.scope === 'window' ? 'window' : 'screen',
+    can: only(ABILITIES.filter(name => ready.can?.[name] === true)),
+  }
+}
+
+export class Engine {
+  /**
+   * exe: () => path of the program; building: () => promise while it is still being built, else null;
+   * launch: path => child process; onEvent gets the engine's events and { event: 'exit' }.
+   */
+  constructor({ exe, launch, building = () => null, onEvent }) {
+    this.exe = exe
+    this.launch = launch
+    this.building = building
+    this.onEvent = onEvent
+    this.proc = null
+    this.ready = null
+    this.about = VERSION_1
+    this.pending = new Map()
+    this.next = 0
+  }
+
+  // Known once the engine answered for the first time.
+  get can() {
+    return this.about.can
+  }
+  get scope() {
+    return this.about.scope
+  }
+
+  start() {
+    if (this.ready) return this.ready
+    const exe = this.exe()
+    // Right after an update the new engine may still be compiling: wait for it instead of failing.
+    const build = !exe || !fs.existsSync(exe) ? this.building() : null
+    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.', 'engine')))
+    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.', 'engine'))
+    this.ready = new Promise((resolve, reject) => {
+      const proc = this.launch(exe)
+      this.proc = proc
+      let buffer = ''
+      let started = false
+      proc.stdout.setEncoding('utf8')
+      proc.stdout.on('data', chunk => {
+        buffer += chunk
+        let i
+        while ((i = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, i).trim()
+          buffer = buffer.slice(i + 1)
+          if (!line) continue
+          let message
+          try {
+            message = JSON.parse(line)
+          } catch {
+            continue
+          }
+          if (message.ready) {
+            started = true
+            this.about = describeEngine(message)
+            resolve(message)
+          } else if (message.event) this.onEvent?.(message)
+          else {
+            const waiter = this.pending.get(message.id)
+            if (!waiter) continue
+            this.pending.delete(message.id)
+            clearTimeout(waiter.timer)
+            if (message.ok) waiter.resolve(message)
+            else waiter.reject(new ToolError(message.error ?? 'engine error', 'engine'))
+          }
+        }
+      })
+      proc.stderr.on('data', () => {})
+      const gone = error => {
+        if (this.proc !== proc) return
+        this.proc = null
+        this.ready = null
+        for (const waiter of this.pending.values()) {
+          clearTimeout(waiter.timer)
+          waiter.reject(new ToolError('The computer-use engine stopped. Try again.', 'engine'))
+        }
+        this.pending.clear()
+        if (!started) reject(error ?? new ToolError('The computer-use engine did not start.', 'engine'))
+        this.onEvent?.({ event: 'exit' })
+      }
+      proc.on('error', gone)
+      proc.on('exit', () => gone())
+    })
+    return this.ready
+  }
+
+  async call(cmd, args = {}, timeoutMs = 20_000) {
+    await this.start()
+    const id = ++this.next
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new ToolError(`The computer-use engine did not answer (${cmd}).`, 'engine'))
+      }, timeoutMs)
+      this.pending.set(id, { resolve, reject, timer })
+      this.proc.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n')
+    })
+  }
+
+  /** Ends the engine; it gives back the windows it put aside on its own. */
+  stop() {
+    const proc = this.proc
+    if (!proc) return
+    try {
+      proc.stdin.end()
+    } catch {}
+    setTimeout(() => {
+      if (proc.exitCode === null) proc.kill()
+    }, 3000).unref()
+  }
+}
