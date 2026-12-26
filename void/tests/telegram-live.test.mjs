@@ -78,7 +78,7 @@ describe('live cards', () => {
     assert.equal(row.payload_json.params.disable_notification, true)
     assert.equal(row.loud, false)
     assert.equal(row.payload_json.record.kind, 'live')
-    assert.match(row.payload_json.params.text, /^▶ <b>Thread t-1<\/b> arbeitet · unter 1 min/)
+    assert.match(row.payload_json.params.text, /^▶ <b>Thread t-1<\/b> · unter 1 min\n🟠 Claude · Webshop · #[A-Z0-9]{2}$/)
     const buttons = row.payload_json.params.reply_markup.inline_keyboard.flat().map(b => decodeCallback(b.callback_data))
     const handle = h.store.getThreadLink('t-1').handle
     assert.deepEqual(buttons.map(b => b.choice), [`s${handle}`, 'show'])
@@ -133,7 +133,7 @@ describe('live cards', () => {
     assert.equal(edit.payload_json.method, 'editMessageText')
     assert.equal(edit.payload_json.params.message_id, mid)
     assert.equal(edit.payload_json.params.disable_notification, undefined)
-    assert.match(edit.payload_json.params.text, /arbeitet · 1 min/)
+    assert.match(edit.payload_json.params.text, /^▶ <b>Thread t-1<\/b> · 1 min\n/)
     h.deliver(edit)
     h.advance(5 * SEC)
     h.live.update(h.now())

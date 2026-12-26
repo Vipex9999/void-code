@@ -7,16 +7,19 @@
 // and keeps text within 4096 UTF-16 units. Lengths are measured on the HTML source, which is never shorter than
 // what Telegram counts (it counts after entity parsing), so a message that fits here always fits there.
 //
-// Card shape: status and thread first, who it is at the end:
-//   line 1  status     ✅ <b>Login-Refactor</b> ist fertig · 12 min   (topic view: ✅ Fertig · 12 min, the topic
-//                      already names the thread)
+// Card shape: the thread on top, the content, and who it is at the end:
+//   line 1  thread     ✅ <b>Login-Refactor</b>   ❓ <b>Login-Refactor</b> · 2 von 3   (topic view: ✅ Fertig · 12 min,
+//                      the topic already names the thread)
 //   body               one or two sentences; the rest in <blockquote expandable>; commands in <pre>
+//           (blank)
 //   last    meta       🟠 Claude · Webshop · #K7   (topic view: 🟠 Claude · Opus, #K7 only on cards)
+// The first and the last line are cut to one phone line (lib/width.mjs).
 //
 // Buttons carry callback_data `v1|<kind>|<cardId>|<choice>` (≤ 64 bytes, see encodeCallback). The router never
 // trusts it: it checks owner, card and request state before acting on a tap.
 
 import { format, pluralKey, quote, resolveLang, t, template, tn } from './texts.mjs'
+import { fitLine } from './width.mjs'
 
 export const TEXT_LIMIT = 4096
 export const CAPTION_LIMIT = 1024
@@ -487,14 +490,9 @@ export function parseQuestionChoice(choice) {
 
 // ---- building blocks ----------------------------------------------------------------------------------------------
 
-const RAW = Symbol('html')
-/** Marks a value as ready HTML so ht() does not escape it again. */
-const html = s => ({ [RAW]: s })
-const mapParam = v => (v !== null && typeof v === 'object' && RAW in v ? v[RAW] : escapeHtml(v))
-
-/** A text as HTML: the template and every value escaped, except values wrapped in html(). */
+/** A text as HTML: the template and every value escaped. */
 function ht(lang, key, params) {
-  return format(escapeHtml(template(lang, key)), params, mapParam)
+  return format(escapeHtml(template(lang, key)), params, escapeHtml)
 }
 function htn(lang, key, n, params = {}) {
   return ht(lang, pluralKey(key, n), { n, ...params })
@@ -581,18 +579,21 @@ export function footerLine(thread, { view = 'flat', isCard = false } = {}) {
 
 /**
  * The last line of a card: who it is. `🟠 Claude · Webshop · #K7` (flat) or `🟠 Claude · Opus · #K7` (topic view,
- * #K7 only on cards).
+ * #K7 only on cards). A finished run adds how long it took and how many files it changed. Too long for one line:
+ * the files go first, then the duration, then the project.
  * @param {ThreadRef} [thread]
- * @param {{ view?: 'flat'|'topic', isCard?: boolean }} [opts]
+ * @param {{ view?: 'flat'|'topic', isCard?: boolean, duration?: string, files?: string }} [opts] duration and files
+ *   are plain texts, shown in the flat view only
  */
-export function metaLine(thread = {}, { view = 'flat', isCard = false } = {}) {
+export function metaLine(thread = {}, { view = 'flat', isCard = false, duration = '', files = '' } = {}) {
   const { name, dot } = agentInfo(thread?.provider, thread?.agent)
-  const parts = [`${dot} ${escapeHtml(name)}`]
-  const where = view === 'topic' ? truncate(thread?.model, 32) : truncate(projectName(thread?.project), 28)
-  if (where) parts.push(escapeHtml(where))
-  const tag = footerLine(thread, { view, isCard })
-  if (tag) parts.push(tag)
-  return parts.join(' · ')
+  const topic = view === 'topic'
+  const where = topic ? truncate(thread?.model, 32) : truncate(projectName(thread?.project), 28)
+  const tail = footerLine(thread, { view, isCard })
+  const extras = [{ text: where, drop: 1, min: 8 }]
+  if (!topic) extras.push({ text: duration, drop: 2 }, { text: files, drop: 3 })
+  const fitted = fitLine({ icon: dot, title: name, extras, tail })
+  return [`${dot} ${escapeHtml(fitted.title)}`, ...fitted.extras.map(escapeHtml), tail].filter(Boolean).join(' · ')
 }
 
 /** What line 1 calls a thread: its title, else #K7, else the agent's name. Plain text. */
@@ -602,27 +603,33 @@ export function threadName(thread = {}) {
 }
 
 /**
- * Line 1 of a card: what happened, and to which thread. `✅ <b>Login-Refactor</b> ist fertig · 12 min`; in the
- * topic view the topic names the thread already, so the short form: `✅ Fertig · 12 min`.
- * @param {string} lang
+ * Line 1 of a card: the thread, and after it a word on what is going on where the content does not say it:
+ * `✅ <b>Login-Refactor</b>`, `❓ <b>Login-Refactor</b> · 2 von 3`. The title gives way, the words stay. In the topic
+ * view the topic names the thread already, so only what happened: `✅ Fertig · 12 min`.
  * @param {ThreadRef} thread
  * @param {'flat'|'topic'} view
  * @param {string} icon
- * @param {string} key st.<key> (flat) and its short form
- * @param {string} short the topic view's text (plain)
- * @param {string[]} [extras] plain text parts after a ·
- * @param {object} [params]
+ * @param {{ add?: string[], short?: string, topicAdd?: string[] }} words plain texts: `add` after the title (flat),
+ *   `short` and `topicAdd` in the topic view
  */
-function statusLine(lang, thread, view, icon, key, short, extras = [], params = {}) {
-  const first = view === 'topic'
-    ? escapeHtml(short)
-    : ht(lang, `st.${key}`, { ...params, name: html(`<b>${escapeHtml(threadName(thread))}</b>`) })
-  return [`${icon} ${first}`, ...extras.filter(Boolean).map(escapeHtml)].join(' · ')
+function headLine(thread, view, icon, { add = [], short = '', topicAdd = [] } = {}) {
+  if (view === 'topic') return [`${icon} ${escapeHtml(short)}`, ...topicAdd.filter(Boolean).map(escapeHtml)].join(' · ')
+  const fitted = fitLine({ icon, title: threadName(thread), bold: true, extras: add.map(text => ({ text })) })
+  return [`${icon} <b>${escapeHtml(fitted.title)}</b>`, ...fitted.extras.map(escapeHtml)].join(' · ')
+}
+
+/** One thread of a list: `🟠 Login-Refactor · 18 min · #K7`, cut to one phone line. */
+function listLine(thread, extra = '') {
+  const { name, dot } = agentInfo(thread?.provider, thread?.agent)
+  const h = validHandle(thread?.handle)
+  const tail = h ? `#${h}` : ''
+  const fitted = fitLine({ icon: dot, title: truncate(thread?.title, 48) || name, extras: [{ text: extra }], tail })
+  return escapeHtml([`${dot} ${fitted.title}`, ...fitted.extras, tail].filter(Boolean).join(' · '))
 }
 
 /**
  * D1: the silent card of a running thread while the user is away, edited as it goes (edits never ring).
- * "▶ <b>Login-Refactor</b> arbeitet · 13 min", where the agent keeps a task list "▰▰▰▱▱ Schritt 3 von 5" and the
+ * "▶ <b>Login-Refactor</b> · 13 min", where the agent keeps a task list "▰▰▰▱▱ Schritt 3 von 5" and the
  * tasks (✓ done, ▸ current, ◦ open), the meta line, and [■ Stopp] [📋 Übersicht].
  * @param {{ lang?: string, thread: ThreadRef, startedAt?: number, now: number, view?: 'flat'|'topic',
  *   steps?: { text: string, status: 'pending'|'running'|'completed' }[]|null }} o
@@ -630,8 +637,8 @@ function statusLine(lang, thread, view, icon, key, short, extras = [], params = 
 export function liveCard(o) {
   const lang = resolveLang(o.lang)
   const view = o.view ?? 'flat'
-  const extras = [Number.isFinite(o.startedAt) ? formatDuration(o.now - o.startedAt, lang) : '']
-  const head = [statusLine(lang, o.thread, view, '▶', 'running', t(lang, 'intent.running'), extras)]
+  const running = [Number.isFinite(o.startedAt) ? formatDuration(o.now - o.startedAt, lang) : '']
+  const head = [headLine(o.thread, view, '▶', { add: running, short: t(lang, 'intent.running'), topicAdd: running })]
   const body = []
   const steps = (Array.isArray(o.steps) ? o.steps : []).filter(s => cleanLabel(s?.text))
   if (steps.length) {
@@ -779,13 +786,15 @@ function chunk(list, size) {
 
 /**
  * Puts a message together: head lines, body lines (cut to fit if needed, never the head or footer) and the footer.
- * null/false lines are left out; '' is a blank line; blank lines never pile up.
+ * null/false lines are left out; '' is a blank line; blank lines never pile up. A footer under content gets one
+ * blank line before it.
  */
 function assemble({ head = [], body = [], foot = [], rows = [], loud = false, limit = TEXT_LIMIT }) {
   // '' entries are blank lines we add; they are dropped at the start, at the end and after another blank line.
   // Content lines are never touched (a command in <pre> keeps its own blank lines).
   const kept = []
-  for (const [part, list] of [['h', head], ['b', body], ['f', foot]]) {
+  const footer = body.some(Boolean) ? ['', ...foot] : foot
+  for (const [part, list] of [['h', head], ['b', body], ['f', footer]]) {
     for (const line of list) {
       if (line === null || line === undefined || line === false) continue
       const s = String(line)
@@ -919,12 +928,17 @@ export function questionCard(o) {
   const id = o.cardId
   const cb = action => encodeCallback(CB.question, id, `${step}:${action}`)
 
-  const short = total > 1 ? t(lang, 'intent.questionStep', { n: step + 1, total }) : t(lang, 'intent.question')
-  const head = statusLine(lang, o.thread, view, '❓', total > 1 ? 'questionStep' : 'question', short, multi ? [t(lang, 'intent.multi')] : [], { n: step + 1, total })
+  const head = headLine(o.thread, view, '❓', {
+    add: total > 1 ? [t(lang, 'sx.step', { n: step + 1, total })] : [],
+    short: total > 1 ? t(lang, 'intent.questionStep', { n: step + 1, total }) : t(lang, 'intent.question'),
+  })
 
   const body = []
   const text = cleanText(q.question).trim() || cleanLabel(q.header)
   if (text) body.push(escapeClip(text, QUESTION_MAX).html)
+  // How many may be picked: from two required answers on, that line says it all.
+  const minimum = Math.trunc(Number(q.minSelections) || 0)
+  if (multi) body.push(minimum > 1 ? ht(lang, 'q.minSelect', { n: minimum }) : ht(lang, 'q.multi'))
   const shown = options.slice(0, OPTIONS_SHOWN)
   const labelOf = opt => cleanLabel(opt?.label ?? opt?.value ?? '')
   // The answers sit on the buttons. What a button cannot show (a long label, a description) is listed under the
@@ -940,7 +954,6 @@ export function questionCard(o) {
     body.push(`<blockquote expandable>${lines.join('\n')}</blockquote>`)
   }
   if (options.length > shown.length) body.push(htn(lang, 'q.moreOptions', options.length - shown.length))
-  if (multi && Number(q.minSelections) > 1) body.push(ht(lang, 'q.minSelect', { n: Math.trunc(Number(q.minSelections)) }))
   // Earlier answers of a long form: the last five are enough to see where one is.
   for (let k = Math.max(0, step - 5); k < step; k++) {
     const a = answerText(lang, o.answers?.[k])
@@ -957,12 +970,12 @@ export function questionCard(o) {
   } else {
     rows.push(...chunk(shown.map((opt, k) => button(labelOf(opt) || String(k + 1), cb(`o${k + 1}`), isRecommended(opt) ? 'primary' : undefined)), perRow))
   }
-  const nav = []
-  if (step > 0) nav.push(button(t(lang, 'b.back'), cb('back')))
-  if (multi) nav.push(button(t(lang, step === total - 1 ? 'b.send' : 'b.next'), cb('next'), 'primary'))
-  rows.push(nav)
-  if (allowCustom) rows.push([button(t(lang, 'b.own'), cb('own'))])
-  if (total > 1) rows.push([button(t(lang, 'b.restPc'), cb('pc'))])
+  const others = []
+  if (step > 0) others.push(button(t(lang, 'b.back'), cb('back')))
+  if (multi) others.push(button(t(lang, step === total - 1 ? 'b.send' : 'b.next'), cb('next'), 'primary'))
+  if (allowCustom) others.push(button(t(lang, 'b.own'), cb('own')))
+  if (total > 1) others.push(button(t(lang, 'b.restPc'), cb('pc')))
+  rows.push(...chunk(others, 2))
 
   return assemble({
     head: [head],
@@ -1028,10 +1041,10 @@ export function approvalCard(o) {
   const known = ['command', 'file-change', 'file-read', 'permission', 'mcp-elicitation', 'dynamic_tool_call']
   const kind = known.includes(o.requestKind) ? o.requestKind : cleanText(o.command).trim() ? 'command' : 'other'
   const app = truncate(o.appName, 32)
-  const short = [t(lang, 'intent.approval'), t(lang, `kind.${kind}`)].join(' · ')
-  const head = statusLine(lang, o.thread, view, '🔐', `approval.${kind}`, short, [app])
+  const head = headLine(o.thread, view, '🔐', { short: t(lang, 'intent.approval') })
 
-  const body = []
+  const body = [ht(lang, `a.ask.${kind}`)]
+  if (app) body.push(escapeHtml(app))
   if (o.repeat) body.push(ht(lang, 'a.buttonsOnly'))
   let truncated = false
   let hidden = false
@@ -1075,10 +1088,10 @@ export function approvalCard(o) {
     hidden ||= hasHiddenChars(cwd)
     const p = escapeClip(revealHiddenChars(cwd), 300)
     truncated ||= p.clipped
-    body.push(`${ht(lang, 'a.folder')}  <code>${p.html}</code>`)
+    body.push(`${ht(lang, 'a.in')} <code>${p.html}</code>`)
   }
   const reason = cleanText(o.reason).trim()
-  if (reason) body.push(`${ht(lang, 'a.reason')}   ${escapeHtml(quote(lang, clip(reason, 300)))}`)
+  if (reason) body.push(`${ht(lang, 'a.reason')}: ${escapeHtml(quote(lang, clip(reason, 300)))}`)
   if (o.fullAccess) body.push(`⚠ ${ht(lang, 'a.fullAccess')}`)
 
   const redacted = o.redacted === true
@@ -1092,16 +1105,16 @@ export function approvalCard(o) {
   const row1 = []
   if (canAccept && !denyOnly) row1.push(button(t(lang, 'b.allowOnce'), cb('accept'), 'success'))
   if (deny) row1.push(button(t(lang, 'b.deny'), cb(deny), 'danger'))
-  const row2 = []
-  if (!denyOnly && deny === 'decline' && o.supportsFeedback === true) row2.push(button(t(lang, 'b.denyNote'), cb('note')))
-  if (truncated && !redacted && !o.shownInFull) row2.push(button(t(lang, 'b.more'), cb('more')))
-  const row3 = o.canStop === false ? [] : [button(t(lang, 'b.stop'), cb('stop'))]
+  const others = []
+  if (!denyOnly && deny === 'decline' && o.supportsFeedback === true) others.push(button(t(lang, 'b.denyNote'), cb('note')))
+  if (truncated && !redacted && !o.shownInFull) others.push(button(t(lang, 'b.more'), cb('more')))
+  if (o.canStop !== false) others.push(button(t(lang, 'b.stop'), cb('stop')))
 
   return assemble({
     head: [head],
     body,
     foot,
-    rows: [row1, row2, row3],
+    rows: [row1, ...chunk(others, 2)],
     loud: o.loud ?? true,
   })
 }
@@ -1134,13 +1147,13 @@ export function approvalDetails({ lang: l, thread, view = 'flat', command, promp
   }
   const dir = cleanText(cwd).trim()
   if (dir) {
-    pieces.push(`${ht(lang, 'a.folder')}  <code>${escapeHtml(revealHiddenChars(dir))}</code>`)
+    pieces.push(`${ht(lang, 'a.in')} <code>${escapeHtml(revealHiddenChars(dir))}</code>`)
     plain.push(`${t(lang, 'a.folder')}: ${revealHiddenChars(dir)}`)
   }
   const h = validHandle(thread?.handle)
   return layoutLong({
     lang,
-    head: statusLine(lang, thread, view, '🔎', 'details', t(lang, 'intent.details')),
+    head: headLine(thread, view, '🔎', { add: [t(lang, 'sx.approval')], short: t(lang, 'intent.details') }),
     body: pieces.join('\n'),
     foot: metaLine(thread, { view, isCard: true }),
     fullText: plain.join('\n\n'),
@@ -1149,8 +1162,9 @@ export function approvalDetails({ lang: l, thread, view = 'flat', command, promp
 }
 
 /**
- * A plan card (rings by default): "📋 Plan bereit · 5 Schritte", the plan as plain text (the first lines visible,
- * the rest in an expandable quote), ✅ Umsetzen / ✏️ Ändern …, and 📄 Ganzer Plan when it had to be cut.
+ * A plan card (rings by default): "📋 <b>Suche reparieren</b> · Plan · 5 Schritte", the plan as plain text (the
+ * first lines visible, the rest in an expandable quote), ✅ Umsetzen / ✏️ Ändern …, and 📄 Ganzer Plan when it had to
+ * be cut.
  * Plain text inside the quote on purpose: Telegram does not allow every entity inside a blockquote.
  * @param {{ lang?: string, thread: ThreadRef, cardId: string, markdown: string, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean }} o
  */
@@ -1165,7 +1179,8 @@ export function planCard(o) {
   }
   const md = cleanText(o.markdown)
   const steps = countPlanSteps(md)
-  const head = statusLine(lang, o.thread, view, '📋', 'plan', t(lang, 'intent.plan'), [steps ? tn(lang, 'p.steps', steps) : ''])
+  const count = steps ? tn(lang, 'p.steps', steps) : ''
+  const head = headLine(o.thread, view, '📋', { add: [t(lang, 'sx.plan'), count], short: t(lang, 'intent.plan'), topicAdd: [count] })
   const plain = stripMarkdown(md)
   const lines = plain.split('\n')
   const visible = []
@@ -1176,7 +1191,7 @@ export function planCard(o) {
     used += line.length + 1
   }
   const rest = lines.slice(visible.length).join('\n').trim()
-  const body = [escapeHtml(visible.join('\n'))]
+  const body = [escapeHtml(visible.join('\n').trimEnd())]
   let clipped = false
   if (rest) {
     const r = escapeClip(rest, 2400)
@@ -1210,8 +1225,9 @@ export function countPlanSteps(markdown) {
 }
 
 /**
- * A closed card, edited in place over the original (edits never ring): identity, one status line, footer, no
- * buttons. Example: `✓ Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram · 14:33`.
+ * A closed card, edited in place over the original (edits never ring): the thread, what became of it, the footer,
+ * no buttons. Example: `✓ <b>Login-Refactor</b>` over `Beantwortet: „Nur alte“ · 14:33`. In the topic view the
+ * outcome is line 1.
  * @param {object} o
  * @param {string} [o.lang]
  * @param {ThreadRef} o.thread
@@ -1231,13 +1247,15 @@ export function closedCard(o) {
   const a = answerText(lang, o.answer)
   if (a) line += `: ${escapeHtml(a)}`
   const extra = []
-  if (o.via === 'telegram' || o.via === 'pc') extra.push(ht(lang, `via.${o.via}`))
+  // Telegram is where the reader is, so only the PC is worth saying.
+  if (o.via === 'pc') extra.push(ht(lang, 'via.pc'))
   const time = formatTime(o.at, { timeZone: o.timeZone })
   if (time) extra.push(escapeHtml(time))
   if (extra.length) line += ` · ${extra.join(' · ')}`
-  const name = view === 'topic' ? '' : `<b>${escapeHtml(threadName(o.thread))}</b> · `
+  const topic = view === 'topic'
   return assemble({
-    head: [`${marks[state]} ${name}${line}`],
+    head: [topic ? `${marks[state]} ${line}` : headLine(o.thread, view, marks[state])],
+    body: topic ? [] : [line],
     foot: [metaLine(o.thread, { view, isCard: true })],
     loud: false,
   })
@@ -1259,22 +1277,23 @@ export function reminderCard({ lang: l, thread, what = 'approval', loud = true }
 // ---- cards: results -----------------------------------------------------------------------------------------------
 
 /**
- * A finished run: "✅ Fertig · 12 min · 4 Dateien" (or "✅ Fertig · fragt nach" for a soft question) and the
- * answer at the detail level: 'summary' (default, ~300 characters without Markdown), 'full' (formatted, cut at
- * ~3000) or 'hint' (no text). Buttons: 💬 Antworten, and 📄 Ganze Antwort when text was left out.
- * Silent by default; the notifier decides when it rings (plan K9).
+ * A finished run: "✅ <b>Login-Refactor</b>" (" · fragt nach" for a soft question), the answer at the detail level:
+ * 'summary' (default, ~300 characters without Markdown), 'full' (formatted, cut at ~3000) or 'hint' (no text, then
+ * the word "Fertig"), and how long it took and how many files changed in the footer. Buttons: 💬 Antworten, and
+ * 📄 Ganze Antwort when text was left out. Silent by default; the notifier decides when it rings (plan K9).
  * @param {{ lang?: string, thread: ThreadRef, cardId?: string, markdown?: string, durationMs?: number, files?: number,
  *   asksBack?: boolean, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean, caption?: boolean }} o
- *   caption: the text under an image card (C1), which folds in less of the rest
+ *   caption: the text under an image card (C1), which folds in less of the rest and leaves duration and files to the
+ *   picture
  */
 export function doneCard(o) {
   const lang = resolveLang(o.lang)
+  const asks = o.asksBack ? t(lang, 'sx.asks') : ''
   const short = [t(lang, 'intent.done'), o.asksBack ? t(lang, 'intent.doneAsks') : ''].filter(Boolean).join(' · ')
-  const extras = [
-    Number.isFinite(o.durationMs) ? formatDuration(o.durationMs, lang) : '',
-    Number(o.files) > 0 ? tn(lang, 'd.files', Math.trunc(Number(o.files))) : '',
-  ]
-  return resultCard(o, lang, statusLine(lang, o.thread, o.view ?? 'flat', '✅', o.asksBack ? 'doneAsks' : 'done', short, extras))
+  const duration = Number.isFinite(o.durationMs) ? formatDuration(o.durationMs, lang) : ''
+  const files = Number(o.files) > 0 ? tn(lang, 'd.files', Math.trunc(Number(o.files))) : ''
+  const head = headLine(o.thread, o.view ?? 'flat', '✅', { add: [asks], short, topicAdd: [duration, files] })
+  return resultCard(o, lang, head, { word: t(lang, 'intent.done'), ...(o.caption ? {} : { duration, files }) })
 }
 
 /**
@@ -1292,10 +1311,12 @@ export function captionLength(html) {
 /** An agent message relayed while the thread is followed with "Alles" (💬 Nachricht). Silent by default. */
 export function messageCard(o) {
   const lang = resolveLang(o.lang)
-  return resultCard(o, lang, statusLine(lang, o.thread, o.view ?? 'flat', '💬', 'message', t(lang, 'intent.message')))
+  const word = t(lang, 'intent.message')
+  return resultCard(o, lang, headLine(o.thread, o.view ?? 'flat', '💬', { short: word }), { word })
 }
 
-function resultCard(o, lang, intentLine) {
+/** `word` says what the card is when there is no text to show and line 1 is only the thread's title. */
+function resultCard(o, lang, first, { word, duration, files }) {
   const view = o.view ?? 'flat'
   const id = o.cardId ?? (validHandle(o.thread?.handle) || 'x')
   // Under a picture the caption has 1024 characters, so less of the rest is folded in.
@@ -1307,9 +1328,9 @@ function resultCard(o, lang, intentLine) {
   if (clipped) row.push(button(t(lang, 'b.fullAnswer'), encodeCallback(CB.finished, id, 'full')))
   const rows = [row]
   return assemble({
-    head: [intentLine],
-    body: text ? [text] : [],
-    foot: [metaLine(o.thread, { view, isCard: false })],
+    head: [first],
+    body: text ? [text] : view === 'topic' ? [] : [escapeHtml(word)],
+    foot: [metaLine(o.thread, { view, isCard: false, duration, files })],
     rows,
     loud: o.loud ?? false,
   })
@@ -1325,7 +1346,10 @@ export function fullAnswer({ lang: l, thread, markdown, view = 'flat', kind = 'a
   const isPlan = kind === 'plan'
   return layoutLong({
     lang,
-    head: statusLine(lang, thread, view, '📄', isPlan ? 'fullPlan' : 'fullAnswer', t(lang, isPlan ? 'intent.fullPlan' : 'intent.fullAnswer')),
+    head: headLine(thread, view, '📄', {
+      add: [t(lang, isPlan ? 'sx.fullPlan' : 'sx.fullAnswer')],
+      short: t(lang, isPlan ? 'intent.fullPlan' : 'intent.fullAnswer'),
+    }),
     // Text this long becomes a document anyway; converting it would only cost time.
     body: cleanText(markdown).length > TEXT_LIMIT * MAX_PARTS ? escapeHtml(markdown) : markdownToHtml(markdown),
     foot: metaLine(thread, { view }),
@@ -1338,10 +1362,7 @@ export function fullAnswer({ lang: l, thread, markdown, view = 'flat', kind = 'a
 export function doneBatch({ lang: l, items = [], loud = true } = {}) {
   const lang = resolveLang(l)
   const list = items.filter(Boolean)
-  const body = list.slice(0, 10).map(it => {
-    const d = Number.isFinite(it.durationMs) ? ` · ${formatDuration(it.durationMs, lang)}` : ''
-    return escapeHtml(threadLabel(it.thread) + d)
-  })
+  const body = list.slice(0, 10).map(it => listLine(it.thread, Number.isFinite(it.durationMs) ? formatDuration(it.durationMs, lang) : ''))
   if (list.length > 10) body.push(htn(lang, 'd.more', list.length - 10))
   return assemble({
     head: [`✅ ${htn(lang, 'd.batch', list.length)}`],
@@ -1352,7 +1373,8 @@ export function doneBatch({ lang: l, items = [], loud = true } = {}) {
 }
 
 /**
- * A failed run: "⚠ Fehler · Verbindung abgebrochen" and the error text in a quote (not at detail 'hint').
+ * A failed run: "⚠ <b>Login-Refactor</b> · abgebrochen", the reason as a line and the error text in a quote (not at
+ * detail 'hint').
  * @param {{ lang?: string, thread: ThreadRef, cardId?: string, errorClass?: string, message?: string,
  *   detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean }} o
  */
@@ -1363,8 +1385,8 @@ export function errorCard(o) {
   const why = ['provider_error', 'transport_error', 'permission_error', 'validation_error'].includes(o.errorClass) ? t(lang, `e.${o.errorClass}`) : ''
   const msg = o.detail === 'hint' ? '' : excerpt(o.message, 400)
   return assemble({
-    head: [statusLine(lang, o.thread, view, '⚠', 'error', t(lang, 'intent.error'), [why])],
-    body: msg ? [`<blockquote>${escapeHtml(msg)}</blockquote>`] : [],
+    head: [headLine(o.thread, view, '⚠', { add: [t(lang, 'sx.failed')], short: t(lang, 'intent.error') })],
+    body: [why && escapeHtml(why), msg && `<blockquote>${escapeHtml(msg)}</blockquote>`].filter(Boolean),
     foot: [metaLine(o.thread, { view, isCard: false })],
     rows: o.replyButton ? [[button(t(lang, 'b.reply'), encodeCallback(CB.finished, id, 'reply'))]] : [],
     loud: o.loud ?? true,
@@ -1372,7 +1394,8 @@ export function errorCard(o) {
 }
 
 /**
- * A usage limit: "⏸ Limit erreicht · wieder frei ca. 16:00" and, when T3 resumes on its own, a line saying so.
+ * A usage limit: "⏸ <b>Login-Refactor</b> · Limit", "Wieder frei ca. 16:00." and, when T3 resumes on its own, a line
+ * saying so.
  * @param {{ lang?: string, thread: ThreadRef, resetAt?: number|string|Date, autoResume?: boolean, now?: number|Date,
  *   timeZone?: string, view?: 'flat'|'topic', loud?: boolean }} o
  */
@@ -1381,8 +1404,8 @@ export function limitCard(o) {
   const view = o.view ?? 'flat'
   const when = formatWhen(o.resetAt, o.now, { lang, timeZone: o.timeZone })
   return assemble({
-    head: [statusLine(lang, o.thread, view, '⏸', 'limit', t(lang, 'intent.limit'), [when ? t(lang, 'l.freeAt', { time: when }) : ''])],
-    body: o.autoResume ? [ht(lang, 'l.autoResume')] : [],
+    head: [headLine(o.thread, view, '⏸', { add: [t(lang, 'sx.limit')], short: t(lang, 'intent.limit') })],
+    body: [when && ht(lang, 'l.freeAt', { time: when }), o.autoResume && ht(lang, 'l.autoResume')].filter(Boolean),
     foot: [metaLine(o.thread, { view, isCard: false })],
     loud: o.loud ?? true,
   })
@@ -1718,14 +1741,13 @@ export function onlineAgain({ lang: l, caughtUp = 0, expired = false } = {}) {
   return assemble({ head: [`✦ ${n ? htn(lang, 'on.caughtUp', n) : ht(lang, 'on.back')}`], body: expired ? [ht(lang, 'on.expired')] : [] })
 }
 
-/** "Du bist weg · 2 Threads laufen: #K7 Login-Refactor, #Q4 Migration v3" (silent, once per change to away). */
+/** "Du bist weg · 2 Threads laufen" and a line per thread (silent, once per change to away). */
 export function awayLine({ lang: l, running = [] } = {}) {
   const lang = resolveLang(l)
   const list = running.filter(Boolean)
-  const names = list.slice(0, 5).map(th => threadLabel(th, { titleMax: 28 }))
-  let text = names.join(', ')
-  if (list.length > 5) text += `, ${tn(lang, 'd.more', list.length - 5)}`
-  return assemble({ head: [htn(lang, 'away.running', list.length, { list: text })] })
+  const body = list.slice(0, 5).map(th => listLine(th))
+  if (list.length > 5) body.push(htn(lang, 'd.more', list.length - 5))
+  return assemble({ head: [htn(lang, 'away.running', list.length)], body })
 }
 
 /**
@@ -1745,15 +1767,9 @@ export function morningSummary(o) {
   if (count('plan')) parts.push(tn(lang, 'mo.p', count('plan')))
   if (done.length) parts.push(tn(lang, 'mo.d', done.length))
   const body = []
-  for (const x of open.slice(0, 8)) {
-    const what = t(lang, `what.${['question', 'approval', 'plan'].includes(x.kind) ? x.kind : 'question'}`)
-    body.push(`❗ ${escapeHtml(`${threadLabel(x.thread)} – ${what}`)}`)
-  }
+  for (const x of open.slice(0, 8)) body.push(listLine(x.thread, t(lang, `what.${['question', 'approval', 'plan'].includes(x.kind) ? x.kind : 'question'}`)))
   if (open.length > 8) body.push(htn(lang, 'd.more', open.length - 8))
-  for (const x of done.slice(0, 8)) {
-    const d = Number.isFinite(x.durationMs) ? ` · ${formatDuration(x.durationMs, lang)}` : ''
-    body.push(`✓ ${escapeHtml(threadLabel(x.thread) + d)}`)
-  }
+  for (const x of done.slice(0, 8)) body.push(listLine(x.thread, Number.isFinite(x.durationMs) ? formatDuration(x.durationMs, lang) : ''))
   if (done.length > 8) body.push(htn(lang, 'd.more', done.length - 8))
   return assemble({
     head: [`🌅 ${ht(lang, 'mo.title', { parts: parts.join(', ') || t(lang, 'mo.nothing') })}`],
@@ -1831,8 +1847,10 @@ export function layoutLong(o) {
   const limit = o.limit ?? TEXT_LIMIT
   const maxParts = o.maxParts ?? MAX_PARTS
   const head = fitHtml(String(o.head ?? ''), 600)
-  const foot = fitHtml(String(o.foot ?? ''), 200)
   const body = String(o.body ?? '')
+  const tag = fitHtml(String(o.foot ?? ''), 200)
+  // As on the cards: a blank line between the content and the footer.
+  const foot = tag && body ? `\n${tag}` : tag
   const loud = o.loud === true
   const glue = (...xs) => xs.filter(Boolean).join('\n')
   const message = (text, markup, ring) => {

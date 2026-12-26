@@ -349,7 +349,7 @@ describe('buttons on request cards', () => {
     assert.equal(req.resolved_by, 'telegram')
     const edit = h.outbox.last('editMessageText')
     assert.equal(edit.params.message_id, q.card_message_id)
-    assert.match(edit.params.text, /Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram/)
+    assert.match(edit.params.text, /^✓ <b>Thread t-k7<\/b>\nBeantwortet: „Nur inaktive, älter als 30 Tage“ · \d\d:\d\d\n\n/)
     assert.equal(edit.params.reply_markup, undefined, 'the closed card has no buttons left')
     assert.equal(h.outbox.of('answerCallbackQuery').length, 1, 'exactly one callback answer')
 
@@ -442,7 +442,7 @@ describe('buttons on request cards', () => {
     let res = await h.send(h.tap(q.card_message_id, CB.question, q.id, '0:o1'))
     assert.equal(res.out.action, 'step')
     assert.equal(h.t3.dispatched.length, 0, 'nothing goes to T3 before the last step')
-    assert.match(h.outbox.last('editMessageText').params.text, /fragt · 2 von 2/)
+    assert.match(h.outbox.last('editMessageText').params.text, /^❓ <b>Thread t-k7<\/b> · 2 von 2\n/)
     // A late tap on step 0's card is recognised as stale.
     res = await h.send(h.tap(q.card_message_id, CB.question, q.id, '0:o3'))
     assert.equal(res.out.action, 'stale')
@@ -1225,7 +1225,7 @@ describe('against the fake T3 and the fake Bot API', () => {
     const cmd = fake.record.commands.find(c => c.type === 'runtime-request.respond')
     assert.deepEqual([cmd.requestId, cmd.decision, cmd.commandId], ['req-9', 'accept', `tg:${BOT}.cb:${update.callback_query.id}`])
     await drain()
-    assert.match(bot.message(OWNER, card).text, /Erlaubt · Telegram/)
+    assert.match(bot.message(OWNER, card).text, /^✓ Migration v3\nErlaubt · \d\d:\d\d\n/)
     assert.equal(bot.message(OWNER, card).reply_markup, undefined)
     assert.ok(bot.callbackAnswer(update.callback_query.id), 'the callback query was answered')
   })
