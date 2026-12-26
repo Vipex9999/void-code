@@ -47,6 +47,15 @@ test('a missing row, a new one and one that is there less often than before', ()
   assert.match(text, /Version {3}2 -> 1 {3}before: about, void-about {3}now: void-about/)
 })
 
+test('a row whose title names the version is the same row in the next release', () => {
+  const run = (about, own) => inventory({ about: [[about]], 'void-about': [[own, 'Void Code']] })
+  const before = run('Version0.1.16-void.9', 'Void Code 0.1.16-void.9')
+  const { rows } = compareInventories(before, run('Version0.1.16-void.10', 'Void Code 0.1.16-void.10'))
+  assert.deepEqual(rows, { gone: [], added: [], moved: [] })
+  // The row itself still counts, apart from the one that is only called "Void Code".
+  assert.deepEqual(compareInventories(before, run('Version0.1.16-void.10', 'Void Code')).rows.gone.map(r => r.title), ['Void Code <version>'])
+})
+
 test('the command: 0 without a loss, 1 with one, 2 when the runs cannot be compared', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-rows-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))

@@ -642,8 +642,9 @@ try {
       await takeInventory('/settings/diagnostics')
     }
     fs.writeFileSync(path.join(outDir, 'settings-rows.json'), JSON.stringify(inventory, null, 2))
-    const rowCount = Object.values(inventory.pages).reduce((n, page) => n + page.rows.length, 0)
-    check('the inventory of Settings holds the rows of its pages', rowCount >= 60 && folds > 0, `${rowCount} rows on ${Object.keys(inventory.pages).length} pages, ${folds} folds opened`)
+    // Without the keyboard shortcuts: that page alone has more rows than the check asks for.
+    const rowCount = Object.entries(inventory.pages).reduce((n, [route, page]) => route === '/settings/keybindings' ? n : n + page.rows.length, 0)
+    check('the inventory of Settings holds the rows of its pages', rowCount >= 60 && folds > 0, `${rowCount} rows besides the shortcuts on ${Object.keys(inventory.pages).length} pages, ${folds} folds opened`)
     fs.writeFileSync(path.join(outDir, 'brand.json'), JSON.stringify({ routes: [...routes, '/welcome'], found }, null, 2))
     for (const [route, hits] of Object.entries(found)) console.log(`INFO brand ${route}: ${hits.join(' | ').slice(0, 400)}`)
     check('the brand sweep read every page of Settings', routes.length >= 10, String(routes.length))

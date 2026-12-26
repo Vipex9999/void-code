@@ -39,6 +39,9 @@ function ContrastPanel() {
         <SettingsRow id="contrast" title="Contrast" />
         <SettingsRow id="chat-width" title="Chat width">
           <SettingsRow title="Inside chat width" />
+          <SettingsSection title="Section inside">
+            <SettingsRow title="Inside the section" />
+          </SettingsSection>
         </SettingsRow>
         <SettingsRow title="Without an id" />
         <AdvancedSettings targetIds={["animations", "context"]}>
@@ -80,6 +83,8 @@ describe("settings parts and the view around them", () => {
       "Contrast",
       "Chat width",
       "Inside chat width",
+      "Section inside",
+      "Inside the section",
       "Without an id",
       "Advanced",
       "Fonts",
@@ -102,8 +107,10 @@ describe("settings parts and the view around them", () => {
     expect(outline(other)).toEqual([
       "Interface",
       "Chat width",
-      // Belongs to its row, whatever the rule says.
+      // What a shown row holds belongs to it, whatever the rules say.
       "Inside chat width",
+      "Section inside",
+      "Inside the section",
       "Without an id",
       "Advanced",
       "Section without an id",
@@ -118,7 +125,13 @@ describe("settings parts and the view around them", () => {
       sections: { only: ["interface"] },
       parts: { interface: rule },
     });
-    expect(outline(markup)).toEqual(["In the chat", "Chat width", "Inside chat width"]);
+    expect(outline(markup)).toEqual([
+      "In the chat",
+      "Chat width",
+      "Inside chat width",
+      "Section inside",
+      "Inside the section",
+    ]);
   });
 
   it("bring rows to the top and leave the others in place", () => {
@@ -131,6 +144,8 @@ describe("settings parts and the view around them", () => {
       "Interface",
       "Chat width",
       "Inside chat width",
+      "Section inside",
+      "Inside the section",
       "Contrast",
       "Without an id",
       "Advanced",

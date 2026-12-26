@@ -1,6 +1,7 @@
 // Whether a change to the settings menu lost a setting: compares the rows of two smoke test runs (settings-rows.json,
 // tools/lib/settings-rows.mjs), no matter which page shows them. Several rows can have the same title, so it compares
-// how often each one is there. Section titles are information only.
+// how often each one is there. A version in a title (About) is different in every release and does not count. Section
+// titles are information only.
 //
 //   node tools/compare-settings.mjs <before> <after>     each a settings-rows.json or the folder it is in
 //
@@ -9,11 +10,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+/** "Void Code 0.1.16-void.9" and "Version0.1.16-void.10" name the same row as in the release before. */
+const withoutVersion = title => title.replace(/\s*v?\d+\.\d+\.\d+(?:-[\w.]+)?/gi, ' <version>')
+
 /** Title → the pages it is on, one entry per row. */
 function places(inventory, kind) {
   const found = new Map()
   for (const [page, titles] of Object.entries(inventory.pages)) {
-    for (const title of titles[kind] ?? []) found.set(title, [...(found.get(title) ?? []), page])
+    for (const title of (titles[kind] ?? []).map(withoutVersion)) found.set(title, [...(found.get(title) ?? []), page])
   }
   return found
 }

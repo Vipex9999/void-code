@@ -1,7 +1,7 @@
 // The inventory of Settings: which rows every page shows. The smoke test reads it while it walks through Settings and
 // writes it to settings-rows.json; tools/compare-settings.mjs compares two of them. Counted are T3 Code's rows
-// (SettingsRow). What is built another way (keyboard shortcuts, accounts, themes) and folds other than "Advanced" are not
-// in it.
+// (SettingsRow), each keyboard shortcut and provider too, the providers without a title. What is built another way
+// (accounts, themes) and folds other than "Advanced" are not in it.
 
 // Both run in the window, so they use nothing from around them.
 function openFoldsInPage(words) {
