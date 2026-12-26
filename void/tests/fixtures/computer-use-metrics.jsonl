@@ -1,0 +1,7 @@
+{"at":"2026-12-04T10:00:00.000Z","take":1,"tool":"screenshot","ms":700,"engineMs":100,"waitMs":0,"pauseMs":260,"imageBytes":104000,"error":null}
+{"at":"2026-12-04T10:00:03.700Z","take":1,"tool":"computer_batch","steps":["left_click","type","wait","screenshot"],"ms":3000,"engineMs":500,"waitMs":2000,"pauseMs":200,"imageBytes":100000,"error":null}
+{"at":"2026-12-04T10:00:10.700Z","take":1,"tool":"wait","ms":2000,"engineMs":0,"waitMs":2000,"pauseMs":0,"imageBytes":0,"error":null}
+{"at":"2026-12-04T10:00:16.700Z","take":1,"tool":"left_click","ms":300,"engineMs":100,"waitMs":0,"pauseMs":100,"imageBytes":0,"error":"screen-changed"}
+{"at":"2026-12-04T10:00:
+{"at":"2026-12-12T09:00:00.000Z","take":2,"tool":"screenshot","ms":500,"engineMs":100,"waitMs":0,"pauseMs":0,"imageBytes":90000,"error":null}
+{"at":"2026-12-12T09:00:02.500Z","take":2,"tool":"left_click","ms":400,"engineMs":100,"waitMs":0,"pauseMs":100,"imageBytes":0,"error":null}

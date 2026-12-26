@@ -7,6 +7,8 @@
 // has the screen and bringing them back afterwards, the tier check before every action, and the end of a
 // takeover (the turn ended, Esc, the thread's MCP server went away, or nothing happened for a while).
 //
+// Every tool call leaves one line of figures (never content) in <data>/metrics.jsonl, see metrics.mjs.
+//
 // Every request needs the token from <data>/token, and requests that carry an Origin header (web pages)
 // are refused, so only local programs started by Void Code can drive the computer.
 import http from 'node:http'
@@ -14,6 +16,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { createMetrics } from './metrics.mjs'
 import * as policy from './policy.mjs'
 import { servicePort } from '../../extensions/ports.mjs'
 
@@ -23,9 +27,15 @@ const WATCH_EVERY_MS = 1000
 const HIDE_SETTLE_MS = 260 // Windows' minimise animation; a screenshot right after would still show it
 const START_MENU_FRESH_MS = 5 * 60_000
 
-class ToolError extends Error {}
-const fail = message => {
-  throw new ToolError(message)
+// kind: all that the measurements keep of an error (the message can name apps and windows).
+class ToolError extends Error {
+  constructor(message, kind = 'other') {
+    super(message)
+    this.kind = kind
+  }
+}
+const fail = (message, kind) => {
+  throw new ToolError(message, kind)
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const STOPPED = 'The user stopped computer use with Esc. Do not continue with the computer; tell the user where you stopped and wait for their answer.'
@@ -56,8 +66,8 @@ class Engine {
     const exe = this.exe()
     // Right after an update the new engine may still be compiling: wait for it instead of failing.
     const build = !exe || !fs.existsSync(exe) ? this.building() : null
-    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.')))
-    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.'))
+    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.', 'engine')))
+    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.', 'engine'))
     this.ready = new Promise((resolve, reject) => {
       const proc = this.launch(exe)
       this.proc = proc
@@ -87,7 +97,7 @@ class Engine {
             this.pending.delete(message.id)
             clearTimeout(waiter.timer)
             if (message.ok) waiter.resolve(message)
-            else waiter.reject(new ToolError(message.error ?? 'engine error'))
+            else waiter.reject(new ToolError(message.error ?? 'engine error', 'engine'))
           }
         }
       })
@@ -98,10 +108,10 @@ class Engine {
         this.ready = null
         for (const waiter of this.pending.values()) {
           clearTimeout(waiter.timer)
-          waiter.reject(new ToolError('The computer-use engine stopped. Try again.'))
+          waiter.reject(new ToolError('The computer-use engine stopped. Try again.', 'engine'))
         }
         this.pending.clear()
-        if (!started) reject(error ?? new ToolError('The computer-use engine did not start.'))
+        if (!started) reject(error ?? new ToolError('The computer-use engine did not start.', 'engine'))
         this.onEvent?.({ event: 'exit' })
       }
       proc.on('error', gone)
@@ -116,7 +126,7 @@ class Engine {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new ToolError(`The computer-use engine did not answer (${cmd}).`))
+        reject(new ToolError(`The computer-use engine did not answer (${cmd}).`, 'engine'))
       }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       this.proc.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n')
@@ -202,6 +212,32 @@ export function createService({ engineExe, building = () => null, enabled, compa
       void release('engine')
     }
   }, building, spawnEngine)
+
+  // ---- what is measured of a call (metrics.mjs) ----
+
+  const metrics = createMetrics({ file: path.join(dataDir, 'metrics.jsonl') })
+  const meters = new AsyncLocalStorage()
+  let takes = metrics.lastTake // one number per takeover of the screen
+  // Time in the engine: while at least one of the call's requests is out, so two at once count once.
+  const engineCall = engine.call.bind(engine)
+  engine.call = async (...args) => {
+    const meter = meters.getStore()
+    if (!meter) return engineCall(...args)
+    if (meter.busy++ === 0) meter.since = performance.now()
+    try {
+      return await engineCall(...args)
+    } finally {
+      if (--meter.busy === 0) meter.engineMs += performance.now() - meter.since
+    }
+  }
+  /** A deliberate wait inside a call: waitMs for the agent's own `wait`, pauseMs for ours. */
+  async function pause(ms, field = 'pauseMs') {
+    const meter = meters.getStore()
+    const from = performance.now()
+    await sleep(ms)
+    if (meter) meter[field] += performance.now() - from
+  }
+
   const sessions = new Map()
   let holder = null
   let hidden = []
@@ -245,7 +281,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   function session(thread) {
     let s = sessions.get(thread)
     if (!s) {
-      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, stoppedAt: 0 }
+      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, stoppedAt: 0, take: null }
       sessions.set(thread, s)
     }
     return s
@@ -334,7 +370,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (!point) return
     const distance = cursor ? Math.hypot(point.x - cursor.x, point.y - cursor.y) : 400
     cursor = { x: point.x, y: point.y }
-    await sleep(Math.max(90, Math.min(260, distance * 0.3)))
+    await pause(Math.max(90, Math.min(260, distance * 0.3)))
   }
 
   // ---- apps, windows, grants ----
@@ -424,9 +460,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   function demand(s, w, kind) {
     const access = accessAt(s, w)
-    if (!access.tier) fail(access.why)
-    if (!policy.allows(access.tier, kind)) fail(`"${label(w)}" is granted at tier "${access.tier}". ${policy.tierHint(access.tier)}`)
-    if (w.elevated) fail(`"${label(w)}" runs as administrator; Windows does not let other programs control it. Ask the user to do this step.`)
+    if (!access.tier) fail(access.why, 'not-granted')
+    if (!policy.allows(access.tier, kind)) fail(`"${label(w)}" is granted at tier "${access.tier}". ${policy.tierHint(access.tier)}`, 'tier')
+    if (w.elevated) fail(`"${label(w)}" runs as administrator; Windows does not let other programs control it. Ask the user to do this step.`, 'elevated')
     return access
   }
 
@@ -470,10 +506,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
   // ---- taking and giving back the screen ----
 
   async function takeover(s) {
-    if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
-    if (!s.apps.length) fail('No app is granted in this thread yet. Call request_access with the apps you need first.')
-    if (holder && holder !== s.thread) fail('Another Void Code thread is using the computer right now. Wait until it is done, or tell the user.')
-    if (await stoppedStill(s)) fail(STOPPED)
+    if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).', 'disabled')
+    if (!s.apps.length) fail('No app is granted in this thread yet. Call request_access with the apps you need first.', 'not-granted')
+    if (holder && holder !== s.thread) fail('Another Void Code thread is using the computer right now. Wait until it is done, or tell the user.', 'busy')
+    if (await stoppedStill(s)) fail(STOPPED, 'stopped')
     lastActivity = Date.now()
     if (holder !== s.thread) {
       holder = s.thread
@@ -485,6 +521,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
         if (holder === s.thread) holder = null
         throw error
       }
+      s.take = ++takes
       // The layout and the pointer to come back to; taken before anything is hidden.
       try {
         baseline = new Map((await windows()).map(w => [w.hwnd, Boolean(w.minimized)]))
@@ -511,7 +548,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const r = await engine.call('hide', { hwnds: toHide })
       hidden = [...new Set([...hidden, ...(r.hidden ?? [])])]
       saveHidden()
-      await sleep(HIDE_SETTLE_MS)
+      await pause(HIDE_SETTLE_MS)
     }
   }
 
@@ -563,7 +600,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   /** Fails when the thread lost the screen meanwhile (Esc, or it was handed back): its input must not go on. */
   function stillHolding(s) {
     if (holder === s.thread) return
-    fail(s.stoppedAt ? STOPPED : 'The computer was handed back before this action finished. Take a screenshot to see where things stand.')
+    fail(s.stoppedAt ? STOPPED : 'The computer was handed back before this action finished. Take a screenshot to see where things stand.', s.stoppedAt ? 'stopped' : 'handed-back')
   }
 
   /**
@@ -578,9 +615,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     } catch (e) {
       error = e
     }
-    if (s.stoppedAt && holder !== s.thread) fail(STOPPED)
+    if (s.stoppedAt && holder !== s.thread) fail(STOPPED, 'stopped')
     // The engine's answer can overtake its own "escape" event: its stop error tells the same.
-    if (/stopped by the user \(Esc\)/.test(String(error?.message ?? ''))) fail(STOPPED)
+    if (/stopped by the user \(Esc\)/.test(String(error?.message ?? ''))) fail(STOPPED, 'stopped')
     if (error) throw error
     stillHolding(s)
     return result
@@ -589,10 +626,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
   // ---- coordinates ----
 
   function toScreen(s, coordinate, name = 'coordinate') {
-    const shot = s.shot ?? fail('Take a screenshot first; coordinates refer to the last screenshot.')
-    if (!Array.isArray(coordinate) || coordinate.length !== 2 || !coordinate.every(Number.isFinite)) fail(`${name} must be [x, y] in pixels of the last screenshot.`)
+    const shot = s.shot ?? fail('Take a screenshot first; coordinates refer to the last screenshot.', 'input')
+    if (!Array.isArray(coordinate) || coordinate.length !== 2 || !coordinate.every(Number.isFinite)) fail(`${name} must be [x, y] in pixels of the last screenshot.`, 'input')
     const [x, y] = coordinate
-    if (x < 0 || y < 0 || x >= shot.w || y >= shot.h) fail(`${name} [${x}, ${y}] is outside the last screenshot (${shot.w}×${shot.h}).`)
+    if (x < 0 || y < 0 || x >= shot.w || y >= shot.h) fail(`${name} [${x}, ${y}] is outside the last screenshot (${shot.w}×${shot.h}).`, 'input')
     return { x: shot.x + Math.round((x * shot.sw) / shot.w), y: shot.y + Math.round((y * shot.sh) / shot.h) }
   }
 
@@ -608,7 +645,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   async function unchanged(s, p) {
     const r = await engine.call('patch', { x: p.x, y: p.y, display: s.shot.display })
-    if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.')
+    if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.', 'screen-changed')
   }
 
   // ---- tools ----
@@ -638,7 +675,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
     const kind = button === 'left' && !modifiers ? 'click' : 'click-other'
     demand(s, await windowAt(p), kind)
-    if (modifiers && policy.isSystemCombo(`${modifiers}+a`) && !s.systemKeys) fail(`Holding ${modifiers} while clicking needs the system-keys grant (request_access with systemKeyCombos).`)
+    if (modifiers && policy.isSystemCombo(`${modifiers}+a`) && !s.systemKeys) fail(`Holding ${modifiers} while clicking needs the system-keys grant (request_access with systemKeyCombos).`, 'not-granted')
     await unchanged(s, p)
     await show(name, p)
     await notePointer()
@@ -649,7 +686,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   async function keysTarget(s) {
     const w = (await engine.call('foreground')).window
-    if (!w || policy.isShellWindow(w)) fail('No granted app is in front. Use open_application, or click into the app first.')
+    if (!w || policy.isShellWindow(w)) fail('No granted app is in front. Use open_application, or click into the app first.', 'not-granted')
     demand(s, w, 'keys')
     return w
   }
@@ -662,7 +699,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     async zoom(s, a) {
       await takeover(s)
       const r = a.region
-      if (!Array.isArray(r) || r.length !== 4) fail('region must be [x0, y0, x1, y1] in pixels of the last screenshot.')
+      if (!Array.isArray(r) || r.length !== 4) fail('region must be [x0, y0, x1, y1] in pixels of the last screenshot.', 'input')
       const p0 = toScreen(s, [Math.min(r[0], r[2]), Math.min(r[1], r[3])], 'region')
       const p1 = toScreen(s, [Math.min(Math.max(r[0], r[2]), s.shot.w - 1), Math.min(Math.max(r[1], r[3]), s.shot.h - 1)], 'region')
       const w = Math.max(1, p1.x - p0.x)
@@ -730,7 +767,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await takeover(s)
       const p = toScreen(s, a.coordinate)
       const direction = a.scroll_direction
-      if (!['up', 'down', 'left', 'right'].includes(direction)) fail('scroll_direction must be up, down, left or right.')
+      if (!['up', 'down', 'left', 'right'].includes(direction)) fail('scroll_direction must be up, down, left or right.', 'input')
       const amount = Math.max(1, Math.min(50, Math.round(Number(a.scroll_amount ?? 3)) || 3))
       const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
       demand(s, await windowAt(p), modifiers ? 'click-other' : 'scroll')
@@ -743,7 +780,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async type(s, a) {
       await takeover(s)
-      if (typeof a.text !== 'string' || !a.text) fail('text is required.')
+      if (typeof a.text !== 'string' || !a.text) fail('text is required.', 'input')
       await keysTarget(s)
       await show('type', cursor, { text: a.text.slice(0, 40) })
       await input(s, 'type', { text: a.text }, 120_000)
@@ -753,8 +790,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     async key(s, a) {
       await takeover(s)
       const combo = String(a.text ?? '').trim()
-      if (!combo) fail('text is required, e.g. "ctrl+s" or "Return".')
-      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} acts on Windows itself and needs the system-keys grant (request_access with systemKeyCombos: true).`)
+      if (!combo) fail('text is required, e.g. "ctrl+s" or "Return".', 'input')
+      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} acts on Windows itself and needs the system-keys grant (request_access with systemKeyCombos: true).`, 'not-granted')
       await keysTarget(s)
       const repeat = Math.max(1, Math.min(100, Math.round(Number(a.repeat ?? 1)) || 1))
       await show('key', cursor, { text: combo })
@@ -765,8 +802,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     async hold_key(s, a) {
       await takeover(s)
       const combo = String(a.text ?? '').trim()
-      if (!combo) fail('text is required.')
-      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} needs the system-keys grant.`)
+      if (!combo) fail('text is required.', 'input')
+      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} needs the system-keys grant.`, 'not-granted')
       await keysTarget(s)
       const seconds = Math.max(0.05, Math.min(10, Number(a.duration ?? 1) || 1))
       await show('key', cursor, { text: combo })
@@ -781,13 +818,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
     },
 
     async read_clipboard(s) {
-      if (!s.clipboardRead) fail('Reading the clipboard needs its own grant (request_access with clipboardRead: true).')
+      if (!s.clipboardRead) fail('Reading the clipboard needs its own grant (request_access with clipboardRead: true).', 'not-granted')
       const r = await engine.call('clipboard-get')
       return [text(r.text ? r.text : '(the clipboard holds no text)')]
     },
 
     async write_clipboard(s, a) {
-      if (!s.clipboardWrite) fail('Writing the clipboard needs its own grant (request_access with clipboardWrite: true).')
+      if (!s.clipboardWrite) fail('Writing the clipboard needs its own grant (request_access with clipboardWrite: true).', 'not-granted')
       await engine.call('clipboard-set', { text: String(a.text ?? '') })
       return [text('clipboard written')]
     },
@@ -795,7 +832,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     async wait(s, a) {
       const seconds = Math.max(0, Math.min(30, Number(a.duration ?? 1) || 0))
       if (holder === s.thread) lastActivity = Date.now()
-      await sleep(seconds * 1000)
+      await pause(seconds * 1000, 'waitMs')
       if (holder === s.thread) lastActivity = Date.now()
       return [text(`waited ${seconds}s`)]
     },
@@ -805,7 +842,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const wanted = a.display
       const index =
         typeof wanted === 'number' ? wanted - 1 : screens.findIndex(d => lower(d.name).includes(lower(wanted)) || String(d.index + 1) === String(wanted))
-      if (!screens[index]) fail(`There are ${screens.length} displays; use a number from 1 to ${screens.length}.`)
+      if (!screens[index]) fail(`There are ${screens.length} displays; use a number from 1 to ${screens.length}.`, 'input')
       s.display = index
       s.shot = null
       return [text(`Display ${index + 1} selected. Take a screenshot to see it.`)]
@@ -838,10 +875,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async open_application(s, a) {
       const wanted = String(a.app ?? '').trim()
-      if (!wanted) fail('app is required.')
+      if (!wanted) fail('app is required.', 'input')
       const score = g => policy.nameScore(wanted, { name: g.name, alias: g.alias, exe: g.exes[0] })
       const app = s.apps.filter(g => score(g) >= 1).sort((x, y) => score(y) - score(x))[0]
-      if (!app) fail(`"${wanted}" is not granted in this thread. Ask for it with request_access first.`)
+      if (!app) fail(`"${wanted}" is not granted in this thread. Ask for it with request_access first.`, 'not-granted')
       await takeover(s)
       // The user asked to see it: it stays up when the screen is handed back.
       if (a.keep_open === true) keepOpen.add(app.name)
@@ -857,7 +894,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const known = new Set(before.map(w => w.hwnd))
       await engine.call('launch', { target: app.launch })
       for (let i = 0; i < 40; i++) {
-        await sleep(250)
+        await pause(250)
         // Esc while the app starts: stop waiting for it, and do not bring it to the front.
         stillHolding(s)
         const now = await windows()
@@ -880,18 +917,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
     },
 
     async computer_batch(s, a) {
-      const actions = Array.isArray(a.actions) ? a.actions : fail('actions must be a list of { action, ...arguments }.')
-      if (!actions.length || actions.length > 50) fail('A batch holds 1 to 50 actions.')
+      const actions = Array.isArray(a.actions) ? a.actions : fail('actions must be a list of { action, ...arguments }.', 'input')
+      if (!actions.length || actions.length > 50) fail('A batch holds 1 to 50 actions.', 'input')
       const done = []
       let last = []
       for (const [i, step] of actions.entries()) {
         const name = step?.action
-        if (!BATCHABLE.has(name)) fail(`Action ${i + 1}: "${name}" cannot run in a batch.${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}`)
+        if (!BATCHABLE.has(name)) fail(`Action ${i + 1}: "${name}" cannot run in a batch.${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}`, 'input')
+        meters.getStore()?.steps.push(name)
         try {
           last = await tools[name](s, step)
         } catch (error) {
           if (!(error instanceof ToolError)) throw error
-          fail(`Action ${i + 1} (${name}) failed: ${error.message}${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}\nThe rest of the batch did not run.`)
+          fail(`Action ${i + 1} (${name}) failed: ${error.message}${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}\nThe rest of the batch did not run.`, error.kind)
         }
         done.push(`${i + 1}. ${last.filter(c => c.type === 'text').map(c => c.text).join(' ')}`)
       }
@@ -901,13 +939,46 @@ export function createService({ engineExe, building = () => null, enabled, compa
   }
   const BATCHABLE = new Set(['screenshot', 'zoom', 'left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'cursor_position', 'wait'])
 
+  /** Runs one tool and records its figures, also when it fails. */
+  async function measured(s, name, tool, args) {
+    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, steps: [] }
+    const at = new Date().toISOString()
+    const from = performance.now()
+    const held = holder === s.thread
+    const takeBefore = s.take
+    let content = []
+    let error = null
+    try {
+      content = await meters.run(meter, () => tool(s, args))
+      return content
+    } catch (e) {
+      error = e instanceof ToolError ? e.kind : 'internal'
+      throw e
+    } finally {
+      const ms = performance.now() - from
+      metrics.record({
+        at,
+        // Only calls that had the screen belong to a takeover.
+        take: held || holder === s.thread || s.take !== takeBefore ? s.take : null,
+        tool: name,
+        ...(name === 'computer_batch' ? { steps: meter.steps } : {}),
+        ms: Math.round(ms),
+        engineMs: Math.round(Math.min(ms, meter.engineMs)),
+        waitMs: Math.round(meter.waitMs),
+        pauseMs: Math.round(meter.pauseMs),
+        imageBytes: content.reduce((sum, c) => sum + (c.type === 'image' ? Buffer.byteLength(String(c.data ?? ''), 'base64') : 0), 0),
+        error,
+      })
+    }
+  }
+
   async function runTool(thread, name, args) {
     const s = session(thread)
-    const tool = tools[name]
+    const tool = Object.hasOwn(tools, name) ? tools[name] : null
     if (!tool) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
     try {
       if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
-      const content = await serial(() => tool(s, args ?? {}))
+      const content = await serial(() => measured(s, name, tool, args ?? {}))
       if (holder === thread) lastActivity = Date.now()
       return { content }
     } catch (error) {
@@ -1258,6 +1329,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     restoreLeftovers,
     selfTest,
     stopEngine: () => engine.stop(),
+    metricsWritten: () => metrics.flush(),
     get holder() {
       return holder
     },

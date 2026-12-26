@@ -355,7 +355,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     return ok()
   }
   if (r.cmd === 'screens') return ok({ screens: [{ index: 0, x: 0, y: 0, w: 1000, h: 800 }] })
-  if (r.cmd === 'capture') return ok({ x: 0, y: 0, screenWidth: 1000, screenHeight: 800, width: r.width, height: r.height, data: '' })
+  if (r.cmd === 'capture') return ok({ x: 0, y: 0, screenWidth: 1000, screenHeight: 800, width: r.width, height: r.height, data: process.argv[3] === 'picture' ? 'abcd'.repeat(100) : '' })
   if (r.cmd === 'at') return ok({ window: editor })
   if (r.cmd === 'foreground') return ok({ window: editor })
   if (r.cmd === 'type' && process.argv[3] === 'error-first') {
@@ -966,4 +966,138 @@ test('service: only threads in Void Code\'s own database are served, a brand-new
       fs.rmSync(dir, { recursive: true, force: true })
     } catch {} // the service keeps its read-only connection; the temp root goes at the end
   }
+})
+
+// ---- the measurements ----
+
+const readLines = file => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+
+test('metrics: every call leaves one line of figures; never texts, app names, titles, paths or thread ids', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const fake = fakeEngine('picture')
+  const data = path.join(fake.dir, 'data')
+  const options = { engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: data, t3Db: null }
+  const svc = createService(options)
+  let next = null
+  try {
+    const thread = 'thread-secret-4711'
+    svc.grant(thread, [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], { clipboardWrite: true })
+    const run = (name, args) => svc.runTool(thread, name, args)
+    assert.ok(!(await run('screenshot', {})).isError)
+    await run('computer_batch', { actions: [{ action: 'left_click', coordinate: [10, 10] }, { action: 'key', text: 'ctrl+s' }, { action: 'wait', duration: 0.05 }] })
+    await run('write_clipboard', { text: 'CLIPBOARD-SECRET' })
+    assert.ok((await run('open_application', { app: 'SecretApp' })).isError)
+    await run('computer_batch', { actions: [{ action: 'SECRET-ACTION' }] })
+    await run('SECRET-TOOL', {})
+    await run('__proto__', {})
+    await run('left_click', { coordinate: ['SECRET-COORDINATE', 1] })
+    // The fake engine presses Esc in the middle of typing.
+    assert.ok((await run('type', { text: 'TYPED-SECRET password' })).isError)
+    await svc.metricsWritten()
+
+    const file = path.join(data, 'metrics.jsonl')
+    const content = fs.readFileSync(file, 'utf8')
+    for (const secret of ['SECRET', 'secret', 'password', 'ditor', 'C:/', 'thread', 'ctrl', '4711', fake.dir]) assert.ok(!content.includes(secret), secret)
+    const lines = readLines(file)
+    assert.deepEqual(lines.map(l => [l.tool, l.take, l.error]), [
+      ['screenshot', 1, null],
+      ['computer_batch', 1, null],
+      ['write_clipboard', 1, null],
+      ['open_application', 1, 'not-granted'],
+      ['computer_batch', 1, 'input'],
+      ['left_click', 1, 'input'],
+      ['type', 1, 'stopped'],
+    ])
+    assert.deepEqual(lines[1].steps, ['left_click', 'key', 'wait'])
+    assert.ok(lines[1].waitMs >= 30 && lines[1].pauseMs === 0, JSON.stringify(lines[1]))
+    assert.ok(lines[0].engineMs > 0 && lines[0].engineMs <= lines[0].ms)
+    assert.equal(lines[0].imageBytes, 300)
+    for (const line of lines) {
+      const known = ['at', 'take', 'tool', 'steps', 'ms', 'engineMs', 'waitMs', 'pauseMs', 'imageBytes', 'error']
+      assert.deepEqual(Object.keys(line).filter(k => !known.includes(k)), [])
+    }
+
+    // The next start goes on with the takeover numbers.
+    next = createService(options)
+    next.grant('thread-b', [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], {})
+    await next.runTool('thread-b', 'screenshot', {})
+    await next.metricsWritten()
+    assert.equal(readLines(file).at(-1).take, 2)
+  } finally {
+    // Hand the screen back first: a service that still holds it starts the engine again to restore the desktop.
+    await next?.release('test')
+    svc.stopEngine()
+    next?.stopEngine()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})
+
+test('metrics: a file that cannot be written never gets in the way of computer use', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const fake = fakeEngine()
+  const data = path.join(fake.dir, 'data')
+  // A folder where the file should be: every read and write fails, like a locked file.
+  fs.mkdirSync(path.join(data, 'metrics.jsonl'), { recursive: true })
+  const svc = createService({ engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: data, t3Db: null })
+  try {
+    svc.grant('thread-a', [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], {})
+    for (let i = 0; i < 3; i++) assert.ok(!(await svc.runTool('thread-a', 'screenshot', {})).isError)
+    await svc.metricsWritten()
+  } finally {
+    await svc.release('test')
+    svc.stopEngine()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})
+
+test('metrics: the file never grows beyond its limit; the newest lines stay', async () => {
+  const { createMetrics, MAX_BYTES } = await import('../features/computer-use/metrics.mjs')
+  assert.ok(MAX_BYTES <= 1024 * 1024)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-metrics-'))
+  try {
+    const file = path.join(dir, 'metrics.jsonl')
+    const metrics = createMetrics({ file, maxBytes: 600 })
+    for (let take = 1; take <= 100; take++) {
+      metrics.record({ take, tool: 'screenshot' })
+      await metrics.flush()
+      assert.ok(fs.statSync(file).size <= 600, String(take))
+    }
+    const lines = readLines(file)
+    assert.equal(lines.at(-1).take, 100)
+    assert.ok(lines.length > 5)
+    lines.forEach((line, i) => assert.equal(line.take, 100 - lines.length + 1 + i))
+    assert.equal(createMetrics({ file, maxBytes: 600 }).lastTake, 100)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('metrics: the evaluation reads a sample file and compares two periods', async () => {
+  const tool = path.join(HERE, '..', '..', 'tools', 'computer-use-timing.mjs')
+  const sample = path.join(HERE, 'fixtures', 'computer-use-metrics.jsonl')
+  const { analyze, parseLines, parsePeriod } = await import('../../tools/computer-use-timing.mjs')
+  const calls = parseLines(fs.readFileSync(sample, 'utf8'))
+  assert.equal(calls.length, 6, 'the half line is left out')
+  const early = analyze(calls, parsePeriod('..2026-12-04'))
+  assert.equal(early.rounds, 4)
+  assert.equal(early.takes, 1)
+  assert.equal(early.thinkingMs, 3000 + 4000 + 4000)
+  assert.equal(early.waitMs, 4000)
+  assert.equal(early.totalMs, 11_000 + 6000)
+  assert.equal(early.handsPerRound, 3 / 4)
+  assert.equal(early.lookingRounds, 2)
+  assert.deepEqual(early.errors, { 'screen-changed': 1 })
+  assert.equal(analyze(calls, parsePeriod('2026-12-12..')).rounds, 2)
+
+  const output = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [tool, sample, '--a', '..2026-12-04', '--b', '2026-12-12..'])
+    let out = ''
+    child.stdout.on('data', chunk => (out += chunk))
+    child.on('error', reject)
+    child.on('exit', code => (code ? reject(new Error(`exit ${code}`)) : resolve(out)))
+  })
+  assert.match(output, /Rounds +4 +2\n/)
+  assert.match(output, /Looking-only rounds +2 \(50 %\)/)
 })
