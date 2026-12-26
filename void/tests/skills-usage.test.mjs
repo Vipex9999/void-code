@@ -142,6 +142,15 @@ test('a run that was cut off anywhere goes on, says it is not done, and counts n
   assert.equal(typeof kept().at, 'number')
 })
 
+test('what a run left that was ended while it wrote goes away, one of right now stays', async () => {
+  const folder = path.dirname(target)
+  fs.mkdirSync(folder, { recursive: true })
+  for (const name of ['usage.json.11.tmp', 'usage.json.12.tmp', 'usage.json.bak', 'state.json.11.tmp']) fs.writeFileSync(path.join(folder, name), 'x')
+  for (const name of ['usage.json.11.tmp', 'usage.json.bak', 'state.json.11.tmp']) fs.utimesSync(path.join(folder, name), new Date(0), new Date(0))
+  await countUses(projects, target)
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['state.json.11.tmp', 'usage.json', 'usage.json.12.tmp', 'usage.json.bak'])
+})
+
 test('the process: numbers only after the first full run, and a killed one leaves nothing half', async () => {
   const lines = Array.from({ length: 400 }, () => typed('y'.repeat(20_000)))
   for (let i = 0; i < 8; i++) session(`a/${i}.jsonl`, [uses('x'), ...lines])

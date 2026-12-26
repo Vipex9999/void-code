@@ -107,6 +107,18 @@ async function save(file, state) {
   }
 }
 
+/** What a run left that was ended in the middle of writing. One of the last hour may still be another run's. */
+async function removeLeftovers(file) {
+  const [folder, name] = [path.dirname(file), path.basename(file)]
+  for (const entry of await fs.readdir(folder).catch(() => [])) {
+    if (!entry.startsWith(`${name}.`) || !/^\d+\.tmp$/.test(entry.slice(name.length + 1))) continue
+    const left = path.join(folder, entry)
+    try {
+      if (Date.now() - (await fs.stat(left)).mtimeMs > 3_600_000) await fs.rm(left)
+    } catch {}
+  }
+}
+
 function count(state, { id, kind, name, time }) {
   const key = checksum(id, 12)
   if (state.seen.has(key)) return
@@ -178,6 +190,7 @@ async function readFile(file, key, state, buffer, progress) {
 }
 
 export async function countUses(projects, target, { chunk = CHUNK, saveEveryMs = SAVE_EVERY_MS, onSaved } = {}) {
+  await removeLeftovers(target)
   const state = await load(target)
   // Without the folder there is nothing to count; what was counted before stays.
   const files = await sessionFiles(projects)

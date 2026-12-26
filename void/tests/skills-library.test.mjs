@@ -224,6 +224,15 @@ test('links: into the library, to another program, to nowhere', async () => {
   assert.deepEqual(view.problems, [{ source: 'claude-own', name: 'gone', code: 'broken-link' }])
 })
 
+test('a link to a skill beside it does not take its place', async () => {
+  for (const folder of [places.library, path.join(places.claude, 'skills')]) {
+    skill(path.join(folder, `z-${path.basename(path.dirname(folder))}`))
+    link(path.join(folder, `z-${path.basename(path.dirname(folder))}`), path.join(folder, 'a-link'))
+  }
+  const { view } = await read()
+  assert.deepEqual(view.skills.map(s => [s.id, s.link, s.editable]), [['library:z-.agents', false, true], ['claude-own:z-.claude', false, true]])
+})
+
 test('a link that was switched off is read where it led', async () => {
   const elsewhere = skill(path.join(path.dirname(places.claude), 'other-program', 'robot-arm'))
   write(path.join(places.data, 'state.json'), { skills: { 'library:robot-arm': { off: true, link: elsewhere, shared: true } } })
@@ -263,9 +272,12 @@ test('names from files never lead out of their folder', async () => {
   })
   const plugins = signIn(path.join(places.claude, 'plugins', 'synced'))
   write(path.join(plugins, 'manifest.json'), { plugins: [{ pluginId: 'p', name: '..' }, { pluginId: 'q', name: '../../x' }, { pluginId: 'r', name: 'ok' }, null, { name: 'no id' }] })
-  write(path.join(plugins, 'ok', '.claude-plugin', 'plugin.json'), { name: '../evil & calc', skills: ['../../..', './own'], mcpServers: '../../secret.json' })
+  write(path.join(plugins, 'ok', '.claude-plugin', 'plugin.json'), { name: '../evil & calc', skills: ['../../..', './leads-out', './own'], mcpServers: '../../secret.json' })
   write(path.join(places.claude, 'plugins', 'secret.json'), { mcpServers: { secret: {} } })
   skill(path.join(plugins, 'ok', 'own', 'inside'))
+  // Also not through a link inside the plugin.
+  skill(path.join(places.claude, 'plugins', 'elsewhere', 'outside'))
+  link(path.join(places.claude, 'plugins', 'elsewhere'), path.join(plugins, 'ok', 'leads-out'))
   const { view } = await read()
   // Without a usable record the skill still shows, as one of the library.
   assert.deepEqual(ids(view), ['library:fine'])
@@ -302,6 +314,10 @@ test('skillOverrides: the prefix means the copy from claude.ai, the bare name th
   const { view } = await read()
   assert.equal(get(view, 'claude-own:shorter').tokens, Math.round('shorter'.length / 4))
   assert.equal(get(view, 'claude-own:by-hand').tokens, 0)
+  // Another program's skill of that name: Claude's switches are not about it.
+  skill(path.join(places.codex, 'by-hand'))
+  assert.equal(get((await read()).view, 'codex:by-hand').tokens, Math.round('by-handDoes something.'.length / 4))
+  fs.rmSync(path.join(places.codex, 'by-hand'), { recursive: true })
   settings({ skillOverrides: { both: 'off', other: false } })
   const ignored = (await read()).view
   assert.equal(get(ignored, 'claude-own:both').on, true)

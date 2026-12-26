@@ -449,7 +449,8 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
   }
   const readAll = entries => Promise.all(entries.map(async entry => ({ entry, read: await readSkill(entry.folder) })))
   const collect = async (source, entries, more = () => ({})) => {
-    for (const { entry, read } of await readAll(entries)) {
+    // Folders before links: a link to a skill beside it must not stand in for that skill.
+    for (const { entry, read } of await readAll([...entries].sort((a, b) => a.link - b.link))) {
       if (!read) continue
       const known = read.real ? byReal.get(pathKey(read.real)) : null
       if (read.problem) problems.push({ source, name: entry.name, code: read.problem })
@@ -508,7 +509,8 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
     skills.map(async skill => {
       const cloudName = `${CLOUD_PREFIX}:${skill.name}`
       const isCloud = skill.source === 'claude-cloud'
-      const mode = isCloud ? cloudOverride(skill.name) : settings.override(skill.name)
+      // Claude's settings say nothing about a skill of the same name that Claude never sees.
+      const mode = isCloud ? cloudOverride(skill.name) : skill.shared ? settings.override(skill.name) : undefined
       const count = usage && skill.shared ? usage.skill([isCloud ? cloudName : skill.name, ...(String(record(skill.id).adoptedFrom).startsWith('claude-cloud:') ? [cloudName] : [])]) : null
       const files = skillFiles(skill.real)
       Object.assign(skill, {
