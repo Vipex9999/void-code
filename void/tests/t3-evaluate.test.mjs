@@ -362,17 +362,17 @@ function checkScript() {
 
 const bash = spawnSync('bash', ['-c', 'echo ok'], { encoding: 'utf8' }).stdout?.trim() === 'ok'
 
-function runCheck(t, { base = 'v0.1.16', latest = 'v0.1.16', automatic, input = '', force = false, evaluate = false, voidTags = ['v0.1.16-void.6'], titles = [] }) {
+function runCheck(t, { base = 'v0.1.16', sha = 'f'.repeat(40), latest = 'v0.1.16', automatic, force = false, evaluate = false, voidTags = ['v0.1.16-void.6'], titles = [], fails }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-check-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const stable = ['v0.1.14', 'v0.1.15', 'v0.1.16', 'v0.1.17', 'v0.1.18']
   fs.writeFileSync(path.join(dir, 'gh.mjs'), `
 const a = process.argv.slice(2).join(' ')
 const out = s => process.stdout.write(s + '\\n')
-if (a.includes('contents/release.json')) out(${JSON.stringify(base)})
+if (a.includes('contents/void/backports/backports.json')) out(${JSON.stringify(`${base} ${'f'.repeat(40)}`)})
 else if (a.includes('releases/latest')) out(${JSON.stringify(latest)})
 else if (a.includes('repos/pingdotgg/t3code/releases?per_page=100')) out(${JSON.stringify(stable.join('\n'))})
-else if (a.includes('repos/pingdotgg/t3code/commits/')) out('f'.repeat(40))
+else if (a.includes('repos/pingdotgg/t3code/commits/')) out(${JSON.stringify(sha)})
 else if (a.includes('issues?state=all&labels=t3-auswertung')) { if (${JSON.stringify(titles.join('\n'))}) out(${JSON.stringify(titles.join('\n'))}) }
 else if (a.includes('releases?per_page=100')) out(${JSON.stringify(voidTags.join('\n'))})
 else if (a.includes('git/matching-refs')) {}
@@ -388,10 +388,15 @@ else { process.stderr.write('unexpected gh call: ' + a + '\\n'); process.exit(3)
     encoding: 'utf8',
     env: {
       ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, UPSTREAM: 'pingdotgg/t3code', GITHUB_REPOSITORY: 'Vipex9999/void-code',
-      GITHUB_SHA: 'abc', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, INPUT_TAG: input, FORCE: String(force),
+      GITHUB_SHA: 'abc', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, FORCE: String(force),
       EVALUATE: String(evaluate), AUTOMATIC: String(automatic), GH_TOKEN: 'x',
     },
   })
+  if (fails) {
+    assert.equal(r.status, 1, r.stdout)
+    assert.match(r.stderr, fails)
+    return null
+  }
   assert.equal(r.status, 0, r.stderr)
   return Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(l => l.split('=')))
 }
@@ -418,15 +423,27 @@ test('release.yml: an automatic run never builds; a newer T3 Code is evaluated o
   assert.equal(o.evaluate, 'false')
 })
 
-test('release.yml: a manual run builds the base, or the version it names', { skip: !bash && 'needs bash' }, t => {
+test('release.yml: a manual run builds the base and nothing else', { skip: !bash && 'needs bash' }, t => {
   let o = runCheck(t, { automatic: false, latest: 'v0.1.17', force: true })
   assert.deepEqual([o.build, o.evaluate, o.tag, o.version], ['true', 'false', 'v0.1.16', '0.1.16-void.7'])
   o = runCheck(t, { automatic: false, latest: 'v0.1.17' })
   assert.deepEqual([o.build, o.tag], ['false', 'v0.1.16'])
-  o = runCheck(t, { automatic: false, latest: 'v0.1.17', input: 'v0.1.17' })
-  assert.deepEqual([o.build, o.tag, o.version, o.previous], ['true', 'v0.1.17', '0.1.17-void.1', 'v0.1.16'])
+  o = runCheck(t, { automatic: false, latest: 'v0.1.17', voidTags: [] })
+  assert.deepEqual([o.build, o.tag, o.version, o.previous], ['true', 'v0.1.16', '0.1.16-void.1', 'v0.1.15'])
   o = runCheck(t, { automatic: false, latest: 'v0.1.17', evaluate: true, force: true })
   assert.deepEqual([o.build, o.evaluate], ['false', 'true'])
+  // The patches are made for one commit: a tag T3 Code moved, or no base at all, stops the run.
+  runCheck(t, { automatic: false, force: true, sha: 'e'.repeat(40), fails: /tag v0\.1\.16 is at e{40} now/ })
+  runCheck(t, { automatic: false, force: true, base: '', fails: /No stable base/ })
+  assert.doesNotMatch(WORKFLOW, /inputs\.upstream|INPUT_TAG/)
+})
+
+test('release.yml: the patches go in before the packages, T3 Code\'s tests of them run before our own changes', () => {
+  const job = (name, next) => WORKFLOW.slice(WORKFLOW.indexOf(`\n  ${name}:\n`), WORKFLOW.indexOf(`\n  ${next}:\n`))
+  const build = job('build', 'smoke')
+  const order = ['git -C src checkout -q "$TAG"', 'run: node overlay/void/apply-backports.mjs src\n', 'voidzero-dev/setup-vp@', '- run: vp install', 'apply-backports.mjs . --tests', 'void/apply-source.mjs .'].map(s => build.indexOf(s))
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), order.join())
+  assert.match(job('monitor', 'build'), /sparse-checkout: void\/backports\n[\s\S]*apply-backports\.mjs src --only native\/resource-monitor\n[\s\S]*cargo build/)
 })
 
 test('release.yml: the failure report never wakes "issue → fix" nor the evaluation task', () => {

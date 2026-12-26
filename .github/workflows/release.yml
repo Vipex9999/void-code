@@ -1,22 +1,19 @@
 name: T3 Code sync and release
 run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily T3 Code evaluation' || 'Manual run' }}
 
+# Void Code stays on one T3 Code version, the base in void/backports/backports.json. Single fixes and features from newer
+# ones are patches in void/backports, applied to T3 Code before anything of Void Code (void/apply-backports.mjs).
 # Once a day (started by clock.yml; the schedule is only the reserve): is there a stable T3 Code release newer than the
-# base in release.json? Then the daily run builds nothing: it opens one issue per version with the commits sorted ahead
-# (tools/t3-evaluate.mjs, label t3-auswertung), a Void Code task on the owner's PC writes the assessment, and only the
-# owner's OK switches the base: a manual run with upstream=v0.1.x. Manual runs build, test and publish as before; without
-# upstream they build the base. Anything red stops before publishing; in an automatic run an issue tells the owner.
+# base? Then the daily run builds nothing: it opens one issue per version with the commits sorted ahead
+# (tools/t3-evaluate.mjs, label t3-auswertung), and a Void Code task on the owner's PC writes the assessment. Manual runs
+# build, test and publish. Anything red stops before publishing; in an automatic run an issue tells the owner.
 on:
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
-      upstream:
-        description: "T3 Code version to switch to (empty: the current base from release.json)"
-        type: string
-        default: ""
       force:
-        description: "Build even if this T3 Code version was already released (new features)"
+        description: "Build the next Void Code version (without it only the very first one is built)"
         type: boolean
         default: false
       publish:
@@ -61,18 +58,17 @@ jobs:
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.upstream }}
           FORCE: ${{ inputs.force || false }}
           EVALUATE: ${{ inputs.evaluate || false }}
           AUTOMATIC: ${{ github.event_name == 'schedule' || github.actor == 'github-actions[bot]' }}
         run: |
           set -euo pipefail
           stable='^v[0-9]+\.[0-9]+\.[0-9]+$'
-          # The base: the T3 Code version of the last release. Only a manual run with upstream moves away from it.
-          base="$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/release.json?ref=$GITHUB_SHA" --jq .upstream)"
-          [[ "$base" =~ $stable ]] || { echo "No stable base in release.json: $base" >&2; exit 1; }
-          tag="${INPUT_TAG:-$base}"
-          [[ "$tag" =~ $stable ]] || { echo "Not a stable tag: $tag" >&2; exit 1; }
+          # The base: the T3 Code version Void Code stays on, and the commit its patches are made for.
+          base="$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/void/backports/backports.json?ref=$GITHUB_SHA" --jq '.base | "\(.tag) \(.commit)"')"
+          read -r base commit <<<"$base"
+          [[ "$base" =~ $stable && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "No stable base in void/backports/backports.json: $base $commit" >&2; exit 1; }
+          tag="$base"
           latest="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"
           [[ "$latest" =~ $stable ]] || { echo "Not a stable tag: $latest" >&2; exit 1; }
           # The stable release just before this one, for the tests next to T3 Code. All pages: T3 Code publishes several
@@ -81,6 +77,7 @@ jobs:
           # Without it those tests cannot run; stop here instead of after the whole build.
           [[ -n "$previous" ]] || { echo "No stable T3 Code release before $tag found upstream." >&2; exit 1; }
           sha="$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)"
+          [[ "$sha" == "$commit" ]] || { echo "T3 Code's tag $tag is at $sha now, the patches are made for $commit." >&2; exit 1; }
           # Highest void.N so far, from the releases and from the git tags. Tags survive even if releases are ever lost,
           # so the number never falls back below a version that is already installed.
           last="$({ gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name'; gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/${tag}-void." --jq '.[].ref | ltrimstr("refs/tags/")'; } | grep -E "^${tag//./\\.}-void\.[0-9]+$" | sed 's/.*\.//' | sort -n | tail -1 || true)"
@@ -217,6 +214,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - run: git config --global core.longpaths true
+      # Only the patches on T3 Code and the tool that applies them (it lies one folder up and comes along).
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+          sparse-checkout: void/backports
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
       # Plain git: actions/checkout fails on the submodule entries inside T3 Code's reference repos.
       - name: T3 Code source
         shell: bash
@@ -228,6 +233,7 @@ jobs:
           git -C src sparse-checkout set --no-cone 'native/resource-monitor/'
           git -C src checkout -q "$TAG"
           test "$(git -C src rev-parse HEAD)" = "$SHA"
+          node overlay/void/apply-backports.mjs src --only native/resource-monitor
       # Outside the checkout: cargo cannot read a partial clone.
       - shell: bash
         run: |
@@ -268,6 +274,9 @@ jobs:
           git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
           git -C src checkout -q "$TAG"
           test "$(git -C src rev-parse HEAD)" = "$SHA"
+      # First of all: a patch may change the packages and the Node version that the next steps install.
+      - name: Fixes and features taken over from newer T3 Code versions
+        run: node overlay/void/apply-backports.mjs src
       - uses: voidzero-dev/setup-vp@v1
         with:
           node-version-file: package.json
@@ -276,6 +285,10 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libsecret-1-dev pkg-config patchelf libatomic1 build-essential python3
       - run: vp install
         working-directory: src
+      # Before Void Code's own changes: here every text and path is still named as in T3 Code.
+      - name: T3 Code's own tests for the fixes taken over
+        working-directory: src
+        run: node ../overlay/void/apply-backports.mjs . --tests
       - name: Public T3 Code sign-in and relay ids
         working-directory: src
         run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_ENV"
@@ -305,7 +318,7 @@ jobs:
           # Usage data: Void Code sends none, whatever the environment says (Z5). T3 Code's own AnalyticsService tests
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs
+          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/backports.test.mjs
           # Void Code's own identity (home folder, move, links, registrations, installer), Telegram Remote, Computer Use,
           # skills and the settings: also on Windows, job windows-tests. New test files of these parts are picked up by
           # their names, and a part without tests yet does not stop the others.

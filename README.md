@@ -186,13 +186,14 @@ folder.
 
 ## Development
 
-Nothing from T3 Code is copied into this repository. Each build checks out a T3 Code release and applies
-[`void/`](void) on top; every edit names the exact place it changes, and a place that moved stops the build instead of
-shipping something half-done.
+Apart from single fixes taken over as patches ([`void/backports/`](void/backports)), nothing from T3 Code is copied into
+this repository. Each build checks out T3 Code v0.1.16, applies those patches and then [`void/`](void) on top; every edit
+names the exact place it changes, and a place that moved stops the build instead of shipping something half-done.
 
 | Path | Purpose |
 |---|---|
 | `void/brand.json`, `void/apply-source.mjs`, `void/rename-texts.mjs` | name, update source and branding, every translation kept |
+| `void/backports/`, `void/apply-backports.mjs` | single fixes and features from newer T3 Code versions, as patches |
 | `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Void Code's own screens, built from T3 Code's UI parts, with their German |
 | `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | the extension host, added after the build |
 | `void/identity-source.mjs`, `void/names-source.mjs`, `void/desktop/`, `void/assets/installer/` | Void Code's own data folder, app identity, links and command, and the one-time move from `~/.t3` |
@@ -250,9 +251,11 @@ Void Code © 2026 VpexZ. All rights reserved. Under the [Void Code License](LICE
 - **Everything here** is Void Code's own work under the Void Code License, also in folders added later, except:
 - **Parts by others**, which keep their own licence file in their folder. Today that is
   `void/features/token-optimizer` (with its copy of the plugin in `plugin/`), a modified work based on Token Optimizer
-  by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE).
-- **T3 Code** is not part of this repository. The app built from it contains T3 Code © 2026 T3 Tools Inc. under the
-  [MIT License](LICENSE-T3-CODE).
+  by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE), and
+  `void/backports`, single fixes from newer versions of T3 Code as patches, by T3 Tools Inc. and contributors under the
+  [MIT License](void/backports/LICENSE).
+- **T3 Code** itself is not part of this repository. The app built from it contains T3 Code © 2026 T3 Tools Inc. under
+  the [MIT License](LICENSE-T3-CODE).
 
 No licence here covers names or logos. "Void Code" and its logo are VpexZ's. "T3 Code" and "T3 Connect" are marks of
 T3 Tools, Inc. and are used here only to say what this project is based on.

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Prepares /root/void-build in WSL for the trial build. Everything except the apt packages stays in that folder.
+# T3 Code comes in the version Void Code stays on (void/backports/backports.json).
 set -euo pipefail
-B=/root/void-build; TAG="${1:-v0.1.13}"; mkdir -p $B; cd $B
+B=/root/void-build; HERE="$(cd "$(dirname "$0")/.." && pwd)"
+TAG="$(sed -nE 's/.*"tag": "(v[0-9.]+)".*/\1/p' "$HERE/void/backports/backports.json")"; mkdir -p $B; cd $B
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends libsecret-1-dev pkg-config build-essential python3 ca-certificates curl unzip xz-utils >/dev/null
