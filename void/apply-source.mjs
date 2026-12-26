@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UPSTREAM_TEAM } from './text-rules.mjs'
-import { VOID_GROUP, VOID_PAGES, VOID_SEARCH as VOID_SEARCH_ITEMS } from './settings-pages.mjs'
+import { applySettings } from './settings-source.mjs'
 import { applyFolders } from './folders-source.mjs'
 import { applyIdentity, checkIdentity } from './identity-source.mjs'
 import { applyNames } from './names-source.mjs'
@@ -236,32 +236,10 @@ edit(adapter,
   ['"T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks."',
     `"${brand.name} could not confirm Claude bypass permissions here, so Full access is running with approval checks."`])
 
-// Settings → group "Void Code" below T3 Code's "Agents" (V7): the extensions overview, one page per extension, and
-// About Void Code, all our own pages (void/web). Search finds each page, the extensions also by name. The pages talk
-// to void/extensions/host.mjs and act on this computer only, so they show no scope menu (V6).
-const extensionNames = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })
-  .filter(e => e.isDirectory())
-  .map(e => JSON.parse(fs.readFileSync(path.join(HERE, 'features', e.name, 'feature.json'), 'utf8')).name)
-const VOID_SEARCH = VOID_SEARCH_ITEMS.map(item => item.id === 'extensions' ? { ...item, terms: [...item.terms, ...extensionNames] } : item)
-// Written the way T3 Code's formatter wants it (100 columns): the terms on one line while they fit.
-const voidSearchTerms = terms => {
-  const line = `    searchTerms: [${terms.map(t => `msg(${JSON.stringify(t)})`).join(', ')}],`
-  return line.length <= 100 ? `${line}\n` : `    searchTerms: [\n${terms.map(t => `      msg(${JSON.stringify(t)}),\n`).join('')}    ],\n`
-}
-const voidSearchItem = item => `  {\n    id: ${JSON.stringify(item.id)},\n    title: msg(${JSON.stringify(item.title)}),\n    to: "/settings/${item.page}",\n${voidSearchTerms(item.terms)}  },\n`
-edit('apps/web/src/components/settings/settingsSearch.ts',
-  ['  | "/settings/labs"\n', `${VOID_PAGES.map(({ path: p }) => `  | "/settings/${p}"\n`).join('')}  | "/settings/labs"\n`],
-  ['  "/settings/labs": msg("Labs"),', `${VOID_PAGES.map(({ path: p, label }) => `  "/settings/${p}": msg(${JSON.stringify(label)}),\n`).join('')}  "/settings/labs": msg("Labs"),`],
-  ['      "/settings/scheduled-tasks",\n    ],\n  },\n',
-    `      "/settings/scheduled-tasks",\n    ],\n  },\n  {\n    heading: msg(${JSON.stringify(VOID_GROUP)}),\n    paths: [\n${VOID_PAGES.map(({ path: p }) => `      "/settings/${p}",\n`).join('')}    ],\n  },\n`],
-  // Exported up to T3 Code 0.1.13, module-private since 0.1.14.
-  ['SETTINGS_SEARCH_ITEMS = [\n', `SETTINGS_SEARCH_ITEMS = [\n${VOID_SEARCH.map(voidSearchItem).join('')}`],
-  ['  "/settings/labs": null,', `${VOID_PAGES.map(({ path: p }) => `  "/settings/${p}": null,\n`).join('')}  "/settings/labs": null,`])
-edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
-  ['  FlaskConicalIcon,\n', '  FlaskConicalIcon,\n  GaugeIcon,\n  MousePointerIcon,\n  PuzzleIcon,\n  SendIcon,\n'],
-  ['  "/settings/labs": FlaskConicalIcon,', `${VOID_PAGES.map(({ path: p, icon }) => `  "/settings/${p}": ${icon},\n`).join('')}  "/settings/labs": FlaskConicalIcon,`])
-edit('apps/web/src/components/settings/SettingsScopeSentence.tsx',
-  ['  "/settings/open-source-licenses",\n]);', `  "/settings/open-source-licenses",\n  // Void Code's pages act on this computer only.\n${VOID_PAGES.map(({ path: p }) => `  "/settings/${p}",\n`).join('')}]);`])
+// Settings: the group "Void Code", its pages and search entries, and the filter behind views made of several of
+// T3 Code's pages (void/settings-source.mjs).
+applySettings(edit)
+
 // The Void Code design gets a gold inner ring in its two orbs (V10); the blue ring that marks the choice stays.
 edit('apps/web/src/components/settings/ThemePreviewCircles.tsx',
   ['                <ThemePreviewCircle colors={preview.colors} mode={mode} />\n',
