@@ -193,7 +193,7 @@ names the exact place it changes, and a place that moved stops the build instead
 | Path | Purpose |
 |---|---|
 | `void/brand.json`, `void/apply-source.mjs`, `void/rename-texts.mjs` | name, update source and branding, every translation kept |
-| `void/backports/`, `void/apply-backports.mjs` | single fixes and features from newer T3 Code versions, as patches |
+| `void/backports/`, `void/apply-backports.mjs`, `tools/t3-backport.mjs` | single fixes and features from newer T3 Code versions, as patches, and the tool that takes one over |
 | `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Void Code's own screens, built from T3 Code's UI parts, with their German |
 | `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | the extension host, added after the build |
 | `void/identity-source.mjs`, `void/names-source.mjs`, `void/desktop/`, `void/assets/installer/` | Void Code's own data folder, app identity, links and command, and the one-time move from `~/.t3` |
