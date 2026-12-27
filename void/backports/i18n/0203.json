@@ -1,0 +1,37 @@
+{
+  "apps/web": {
+    "de": {
+      "08e4f118ba567126": "Warten auf den nächsten Versuch"
+    },
+    "en": {
+      "08e4f118ba567126": "Waiting to retry"
+    },
+    "es": {
+      "08e4f118ba567126": "Esperando para volver a intentarlo"
+    },
+    "fr": {
+      "08e4f118ba567126": "En attente d’une nouvelle tentative"
+    },
+    "ja": {
+      "08e4f118ba567126": "再試行を待っています"
+    },
+    "ko": {
+      "08e4f118ba567126": "다시 시도할 때까지 기다리는 중입니다"
+    },
+    "pl": {
+      "08e4f118ba567126": "Oczekiwanie na ponowną próbę"
+    },
+    "pt-BR": {
+      "08e4f118ba567126": "Aguardando nova tentativa"
+    },
+    "ru": {
+      "08e4f118ba567126": "Ожидание повторной попытки"
+    },
+    "sv": {
+      "08e4f118ba567126": "Väntar på ett nytt försök"
+    },
+    "zh": {
+      "08e4f118ba567126": "正在等待重试"
+    }
+  }
+}

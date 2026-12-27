@@ -1,0 +1,14 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index 525716fec9f279a2e9860415a8533872894a1319..d5b2c9f7574ad7e0dbee4b2a670f01c619fc8eb1 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -13811,7 +13811,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+         originalFile: null,
+         userModified: false,
+       },
+-      diffStr: "--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
++      diffStr:
++        "diff --git a//workspace/notes.md b//workspace/notes.md\nnew file mode 100644\n--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
+     },
+   ])("stores the diff panel patch for $case", (testCase) =>
+     Effect.gen(function* () {

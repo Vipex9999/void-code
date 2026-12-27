@@ -1,0 +1,48 @@
+{
+  "apps/web": {
+    "de": {
+      "b81f5fc9003057ee": "Thread: Vorherige Runde",
+      "173fd40dfa216f55": "Thread: Nächste Runde"
+    },
+    "en": {
+      "b81f5fc9003057ee": "Thread: Previous Turn",
+      "173fd40dfa216f55": "Thread: Next Turn"
+    },
+    "es": {
+      "b81f5fc9003057ee": "Hilo: turno anterior",
+      "173fd40dfa216f55": "Hilo: turno siguiente"
+    },
+    "fr": {
+      "b81f5fc9003057ee": "Fil : tour précédent",
+      "173fd40dfa216f55": "Fil : tour suivant"
+    },
+    "ja": {
+      "b81f5fc9003057ee": "スレッド: 前のターン",
+      "173fd40dfa216f55": "スレッド: 次のターン"
+    },
+    "ko": {
+      "b81f5fc9003057ee": "스레드: 이전 턴",
+      "173fd40dfa216f55": "스레드: 다음 턴"
+    },
+    "pl": {
+      "b81f5fc9003057ee": "Wątek: Poprzednia tura",
+      "173fd40dfa216f55": "Wątek: Następna tura"
+    },
+    "pt-BR": {
+      "b81f5fc9003057ee": "Thread: turno anterior",
+      "173fd40dfa216f55": "Thread: próximo turno"
+    },
+    "ru": {
+      "b81f5fc9003057ee": "Тред: предыдущий ход",
+      "173fd40dfa216f55": "Тред: следующий ход"
+    },
+    "sv": {
+      "b81f5fc9003057ee": "Tråd: föregående omgång",
+      "173fd40dfa216f55": "Tråd: nästa omgång"
+    },
+    "zh": {
+      "b81f5fc9003057ee": "会话：上一轮",
+      "173fd40dfa216f55": "会话：下一轮"
+    }
+  }
+}

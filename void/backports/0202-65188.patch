@@ -1,0 +1,228 @@
+diff --git a/apps/server/src/orchestration-v2/story/StubAdapter.ts b/apps/server/src/orchestration-v2/story/StubAdapter.ts
+index 29cfe6852072a7929f12a581746edcf156acf7a9..b2848b7ec86567c867fb9719759eb13685019b35 100644
+--- a/apps/server/src/orchestration-v2/story/StubAdapter.ts
++++ b/apps/server/src/orchestration-v2/story/StubAdapter.ts
+@@ -33,6 +33,7 @@ export interface StoryProviderConfig {
+   readonly scriptOpenSession?: boolean;
+   readonly scriptResumeThread?: boolean;
+   readonly supportsResumeTurn?: boolean;
++  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+   readonly continuationKey?: string;
+   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
+   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
+@@ -183,6 +184,9 @@ export const make = (input: {
+           lastError: null,
+         },
+         supportsRestartSteerReceipts: () => driver === "codex",
++        ...(input.config.hasPendingBackgroundWork === undefined
++          ? {}
++          : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
+         events: Stream.fromQueue(events),
+         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
+         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
+diff --git a/apps/web/src/components/BranchToolbar.logic.ts b/apps/web/src/components/BranchToolbar.logic.ts
+index 92e3482a4714d2f90db443a3acba7a7c11a79458..b434c5e5f5be7ba99ab8ba2942f84b1f8f5e0d8a 100644
+--- a/apps/web/src/components/BranchToolbar.logic.ts
++++ b/apps/web/src/components/BranchToolbar.logic.ts
+@@ -259,7 +259,7 @@ export interface BranchHold {
+   readonly environmentId: EnvironmentId;
+   /**
+    * Each checkout the thread can show before it catches up, with the branch its status reported
+-   * before the switch. A move from a worktree to the project root lists both.
++   * before the switch. A draft's move from a worktree to the project root lists both.
+    */
+   readonly checkouts: ReadonlyArray<{ readonly cwd: string; readonly replaces: string | null }>;
+ }
+diff --git a/apps/web/src/components/BranchToolbarBranchSelector.tsx b/apps/web/src/components/BranchToolbarBranchSelector.tsx
+index 33bd24c7e97239441305b11580911c5aa0559461..8b0439734867e993095ab7d1d19a5a49161ba791 100644
+--- a/apps/web/src/components/BranchToolbarBranchSelector.tsx
++++ b/apps/web/src/components/BranchToolbarBranchSelector.tsx
+@@ -4,6 +4,7 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
+ import { useRightPanelStore } from "../rightPanelStore";
+ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import {
++  type AtomCommandResult,
+   isAtomCommandInterrupted,
+   squashAtomCommandFailure,
+ } from "@t3tools/client-runtime/state/runtime";
+@@ -138,7 +139,6 @@ export function BranchToolbarBranchSelector({
+   const composerFloatingLayerProps = useComposerMenuProps();
+   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+-  const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, "thread session stop");
+   const updateThreadMetadata = useAtomCommand(
+     threadEnvironment.updateMetadata,
+     "thread metadata update",
+@@ -198,13 +198,39 @@ export function BranchToolbarBranchSelector({
+ 
+   const readLatestThreadState = () =>
+     readThreadShell(threadRef) ??
+-    serverThread ?? { runtime: null, worktreePath: activeWorktreePath };
++    serverThread ?? { runtime: null, branch: activeThreadBranch, worktreePath: activeWorktreePath };
++
++  const reportSwitchFailure = (result: AtomCommandResult<unknown, unknown>) => {
++    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
++    toastManager.add(
++      stackedThreadToast({
++        type: "error",
++        title: gt`Failed to switch ref.`,
++        description: toBranchActionErrorMessage(squashAtomCommandFailure(result)),
++      }),
++    );
++  };
++
++  const moveServerThread = async (
++    branch: string | null,
++    worktreePath: string | null,
++    expectedBranch?: string,
++  ) => {
++    const result = await updateThreadMetadata({
++      environmentId,
++      input: { threadId, branch, worktreePath, expectedBranch },
++    });
++    // Once a later pick moved the thread on, the server rightly refuses to move it back.
++    const movedOn =
++      expectedBranch !== undefined && readThreadShell(threadRef)?.branch !== expectedBranch;
++    if (!movedOn) reportSwitchFailure(result);
++    return result._tag === "Success";
++  };
+ 
+   const setThreadBranch = (
+     branch: string | null,
+     worktreePath: string | null,
+     automatic = false,
+-    onMetadataFailure?: () => void,
+     remoteBase = false,
+   ) => {
+     if (
+@@ -227,12 +253,6 @@ export function BranchToolbarBranchSelector({
+       );
+       return false;
+     }
+-    if (latest.runtime && worktreePath !== latest.worktreePath) {
+-      void stopThreadSession({
+-        environmentId,
+-        input: { threadId: activeThreadId },
+-      });
+-    }
+     if (hasServerThread) {
+       void (automatic ? updateEmptyThreadMetadata : updateThreadMetadata)({
+         environmentId,
+@@ -243,7 +263,7 @@ export function BranchToolbarBranchSelector({
+           ...(automatic ? { expectedEmpty: true } : {}),
+         },
+       }).then((result) => {
+-        if (result._tag !== "Success") onMetadataFailure?.();
++        if (!automatic) reportSwitchFailure(result);
+       });
+     }
+     if (hasServerThread) {
+@@ -529,7 +549,7 @@ export function BranchToolbarBranchSelector({
+     let latest = readLatestThreadState();
+     if (isSelectingWorktreeBase) {
+       if (latest.worktreePath) return;
+-      setThreadBranch(listedRef.name, null, false, undefined, listedRef.isRemote === true);
++      setThreadBranch(listedRef.name, null, false, listedRef.isRemote === true);
+       handleOpenChange(false);
+       onComposerFocusRequest?.();
+       return;
+@@ -577,6 +597,18 @@ export function BranchToolbarBranchSelector({
+       setOptimisticBranch(selectedBranchName);
+       const checkoutKey = pickerCheckoutKey(environmentId, selectionTarget.checkoutCwd);
+       pickerCheckouts.set(checkoutKey, null);
++      // The server refuses a move that would end background work, so ask it before Git changes
++      // the project's checkout, which other threads can share.
++      const movesThread =
++        hasServerThread && selectionTarget.nextWorktreePath !== latest.worktreePath;
++      if (
++        movesThread &&
++        !(await moveServerThread(selectedBranchName, selectionTarget.nextWorktreePath))
++      ) {
++        pickerCheckouts.delete(checkoutKey);
++        setOptimisticBranch(previousBranch);
++        return;
++      }
+       const checkoutResult = await switchRef({
+         environmentId,
+         input: {
+@@ -590,25 +622,19 @@ export function BranchToolbarBranchSelector({
+           : selectedBranchName;
+         pickerCheckouts.set(checkoutKey, nextBranchName);
+         const movesCheckout = selectionTarget.checkoutCwd !== branchCwd;
+-        let hold: BranchHold | null = null;
++        // The move saved this branch, and saving it again could undo a later pick.
++        const saved = movesThread && nextBranchName === selectedBranchName;
+         const applied =
+-          (hasServerThread || isCurrentPick()) &&
+-          setThreadBranch(
+-            nextBranchName,
+-            selectionTarget.nextWorktreePath,
+-            false,
+-            // A failed move leaves the thread in its old checkout, which never had the new branch.
+-            movesCheckout
+-              ? () => setBranchHold((current) => (current === hold ? null : current))
+-              : undefined,
+-          );
++          saved ||
++          ((hasServerThread || isCurrentPick()) &&
++            setThreadBranch(nextBranchName, selectionTarget.nextWorktreePath));
+         if (applied) {
+-          hold = {
++          setBranchHold({
+             branch: nextBranchName,
+             environmentId,
+-            // The thread keeps its old checkout until the metadata update moves it to the new one.
++            // A moved thread that shows its old checkout again was moved back by a later pick.
+             checkouts: [
+-              { cwd: branchCwd, replaces: canonicalActiveBranch },
++              ...(movesThread ? [] : [{ cwd: branchCwd, replaces: canonicalActiveBranch }]),
+               ...(movesCheckout
+                 ? [
+                     {
+@@ -618,22 +644,16 @@ export function BranchToolbarBranchSelector({
+                   ]
+                 : []),
+             ],
+-          };
+-          setBranchHold(hold);
++          });
+         }
+         setOptimisticBranch(applied ? nextBranchName : previousBranch);
+         return;
+       }
+       pickerCheckouts.delete(checkoutKey);
+       setOptimisticBranch(previousBranch);
+-      if (!isAtomCommandInterrupted(checkoutResult)) {
+-        toastManager.add(
+-          stackedThreadToast({
+-            type: "error",
+-            title: gt`Failed to switch ref.`,
+-            description: toBranchActionErrorMessage(squashAtomCommandFailure(checkoutResult)),
+-          }),
+-        );
++      reportSwitchFailure(checkoutResult);
++      if (movesThread) {
++        await moveServerThread(latest.branch, latest.worktreePath, selectedBranchName);
+       }
+     });
+   };
+diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
+index f26c862191d1fe08946c3b6f58cf71e69cc83c8d..3bfdacda168f14d4507430c1fb55f407c9bba2e9 100644
+--- a/packages/client-runtime/src/operations/commands.ts
++++ b/packages/client-runtime/src/operations/commands.ts
+@@ -162,6 +162,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+   readonly worktreePath?: string | null;
+   readonly regenerateTitle?: boolean;
+   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
++  readonly expectedBranch?: string | null | undefined;
+   readonly expectedEmpty?: boolean;
+ }
+ 
+@@ -799,6 +800,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
+         ...(input.title === undefined ? {} : { title: input.title }),
+         ...(input.branch === undefined ? {} : { branch: input.branch }),
+         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
++        ...(input.expectedBranch === undefined ? {} : { expectedBranch: input.expectedBranch }),
+         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
+         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
+         ...(input.linkedPullRequest === undefined

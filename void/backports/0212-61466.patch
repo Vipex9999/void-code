@@ -1,0 +1,141 @@
+diff --git a/apps/web/src/components/ThreadNotificationCoordinator.tsx b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+index 4b208fd9c7b95ae5cd8d669c877051a18e1d6a5b..b1fbc2806d7f38abdc4f190f4d420acaed66650a 100644
+--- a/apps/web/src/components/ThreadNotificationCoordinator.tsx
++++ b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+@@ -5,6 +5,7 @@ import {
+   type PendingSubagentRequest,
+   presentThreadShell,
+ } from "@t3tools/client-runtime/state/models";
++import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
+ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+ import type { AnyRouter } from "@tanstack/react-router";
+ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+@@ -189,7 +190,14 @@ export function startThreadNotifications(
+         .has(threadKey({ environmentId, threadId: thread.id }))
+     )
+       return;
+-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
++    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
++      getClientSettings();
++    // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
++    const mode =
++      kind === "completion" &&
++      !resolveThreadAlertKinds(notificationsOnlyWhenNeeded).notifyOnCompletion
++        ? "off"
++        : notificationMode;
+     const active = activeThread();
+     const title =
+       kind === "completion"
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index e5ea661304213e9763cf8941f14071b665eb5138..c55046f1e71b2c802d3e71d70ad1a4caf4d49050 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -556,6 +556,10 @@ export function useSettingsRestore(onRestored?: () => void) {
+     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
+       ? [gt`Thread notifications`]
+       : []),
++    ...(settings.notificationsOnlyWhenNeeded !==
++    DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
++      ? [gt`Only when a thread needs you`]
++      : []),
+     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
+       ? [gt`In-app notifications`]
+       : []),
+@@ -749,6 +753,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
++      notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
+       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
+       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
+       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
+@@ -899,6 +904,20 @@ export function GeneralSettingsPanel() {
+     <SettingsPageContainer>
+       <SettingsSection id="notifications" title={gt`Notifications`}>
+         <NotificationSettings />
++        <SettingsRow
++          {...setting("notifications-only-when-needed")}
++          description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}
++          control={
++            <Switch
++              checked={settings.notificationsOnlyWhenNeeded}
++              disabled={settings.notificationMode === "off"}
++              onCheckedChange={(checked) =>
++                updateSettings({ notificationsOnlyWhenNeeded: checked })
++              }
++              aria-label={gt`Only when a thread needs you`}
++            />
++          }
++        />
+         <SettingsRow
+           {...setting("in-app-notifications")}
+           description={
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index f7335d6ad16f9b397ea3fde5490639fff6356382..9aa50a06fef8dbc48c35920cd958e7a95b3577c4 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -840,6 +840,12 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/general",
+     searchTerms: [msg("notification sound alert completion input approval desktop")],
+   },
++  {
++    id: "notifications-only-when-needed",
++    title: msg("Only when a thread needs you"),
++    to: "/settings/general",
++    searchTerms: [msg("notification sound quiet completion finished approval input failure")],
++  },
+   {
+     id: "in-app-notifications",
+     title: msg("In-app notifications"),
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 0fbc277315fd7bd2080c31dac2dbfad8588b8d17..f7ffa90fff710e4012c26d7c8923429f9d10f11b 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -585,6 +585,10 @@
+       "types": "./src/state/threadSearch.ts",
+       "default": "./src/state/threadSearch.ts"
+     },
++    "./state/thread-alert-kinds": {
++      "types": "./src/state/threadAlertKinds.ts",
++      "default": "./src/state/threadAlertKinds.ts"
++    },
+     "./state/thread-visits": {
+       "types": "./src/state/threadVisits.ts",
+       "default": "./src/state/threadVisits.ts"
+diff --git a/packages/client-runtime/src/state/threadAlertKinds.ts b/packages/client-runtime/src/state/threadAlertKinds.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6431e240618d18adcff6cd34b17cd685c13ab522
+--- /dev/null
++++ b/packages/client-runtime/src/state/threadAlertKinds.ts
+@@ -0,0 +1,9 @@
++/** Which thread alerts a device raises. Only when needed keeps finished turns quiet; approvals, questions and failures still alert. */
++export function resolveThreadAlertKinds(onlyWhenNeeded: boolean) {
++  return {
++    notifyOnApproval: true,
++    notifyOnInput: true,
++    notifyOnCompletion: !onlyWhenNeeded,
++    notifyOnFailure: true,
++  };
++}
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index e37a63ec8fa947fdf4a1a7de98a4b2dae1409ce7..070a53809e6a7619919a73d7326f3e8e884f54a8 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -435,6 +435,9 @@ export const ClientSettingsSchema = Schema.Struct({
+     Schema.withDecodingDefault(Effect.succeed("off" as const)),
+   ),
+   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
++  notificationsOnlyWhenNeeded: Schema.Boolean.pipe(
++    Schema.withDecodingDefault(Effect.succeed(false)),
++  ),
+   diffColorScheme: DiffColorScheme.pipe(
+     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
+   ),
+@@ -2473,6 +2476,7 @@ export function requiredScopesForProjectMutation(
+ export const ClientSettingsPatch = Schema.Struct({
+   notificationMode: Schema.optionalKey(NotificationMode),
+   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
++  notificationsOnlyWhenNeeded: Schema.optionalKey(Schema.Boolean),
+   diffColorScheme: Schema.optionalKey(DiffColorScheme),
+   chatWidth: Schema.optionalKey(ChatWidth),
+   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),

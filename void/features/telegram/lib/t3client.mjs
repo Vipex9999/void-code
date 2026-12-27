@@ -31,6 +31,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { LIMITS_MAX_AGE_MS, limitsOf, limitsStale } from './limits.mjs'
 
 // ---- T3 shapes (documentation only; JSON on the wire, dates are ISO strings, ids plain strings) ----
 
@@ -145,6 +146,8 @@ export const DEFAULT_TIMING = Object.freeze({
   backoffMaxMs: 30_000,
   discoveryRetryMs: 2_000, // server-runtime.json not written yet (the host starts with the server)
   noAccessRetryMs: 5 * 60_000,
+  limitsWaitMs: 2_500, // getUsageLimits: how long a newer reading may take before the last one is used
+  limitsAskEveryMs: 60_000, // and how often the providers are asked at most (one that fails keeps its old reading)
   maxResends: 2, // a call lost with its socket is sent again after the reconnect (same commandId)
 })
 
@@ -996,6 +999,29 @@ export function createT3Client({
     })
   }
 
+  let limitsAsked = null // { at, done }: the last request for newer limits
+  /** Asks T3 to read the providers' limits again; resolves once it has, or after limitsWaitMs, whichever is first. */
+  function refreshLimits() {
+    if (!limitsAsked || (limitsAsked.settled && clock.now() - limitsAsked.at >= T.limitsAskEveryMs)) {
+      const asked = { at: clock.now(), settled: false, done: null }
+      // Not given up on when the wait is over: the reading a slow provider finishes later serves the next question.
+      asked.done = call('server.refreshProviders', { limitsOnly: true }, { maxResends: 0 })
+        .catch(error => logSafe('debug', `t3: the usage limits were not read again (${error?.code ?? 'error'})`))
+        .finally(() => {
+          asked.settled = true
+        })
+      limitsAsked = asked
+    }
+    const { done } = limitsAsked
+    return new Promise(resolve => {
+      const timer = clock.setTimeout(resolve, T.limitsWaitMs)
+      done.then(() => {
+        clock.clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+
   /** Waits for a connection, sends, and sends again after a reconnect when the socket died under it. */
   async function call(tag, payload, options = {}) {
     const resends = options.maxResends ?? T.maxResends
@@ -1049,7 +1075,8 @@ export function createT3Client({
         const ok = await revokeQuietly(current.sessionId, 'our')
         if (ok && sessionFile) {
           try {
-            fs.rmSync(sessionFile, { force: true })
+            // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+            fs.unlinkSync(sessionFile)
           } catch {}
         }
       }
@@ -1078,6 +1105,23 @@ export function createT3Client({
       const unknown = fields.filter(f => !PROJECTION_FIELDS.includes(f))
       if (unknown.length) throw new TypeError(`unknown projection fields: ${unknown.join(', ')}`)
       return call('orchestration.getThreadProjection', { threadId, fields: [...fields] }, options)
+    },
+
+    /**
+     * The providers' usage limits, as limits.mjs lets them out: no mail address, folder or setting. A reading older
+     * than five minutes is asked for again first; if that takes too long, the last one goes out with its checkedAt.
+     * @param {{ instanceId?: string|null, model?: string|null }} [thread]  a thread's provider instance and model: only
+     *   what limits that thread. Without it: every account.
+     * @returns {Promise<import('./limits.mjs').Account[]>}
+     */
+    async getUsageLimits({ instanceId = null, model = null } = {}) {
+      // The answer is T3's whole configuration: read, filtered and dropped here.
+      let config = await call('server.getConfig', {})
+      if (limitsStale(config, { instanceId, now: clock.now(), maxAgeMs: LIMITS_MAX_AGE_MS })) {
+        await refreshLimits()
+        config = await call('server.getConfig', {}).catch(() => config)
+      }
+      return limitsOf(config, { instanceId, model, now: clock.now() })
     },
 
     /**

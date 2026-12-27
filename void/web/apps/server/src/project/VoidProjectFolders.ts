@@ -1,6 +1,6 @@
 // Void Code: where new projects and threads without a project keep their folders.
 //
-// Settings → Worktrees → "Project folders" names two folders (server settings voidProjectsDirectory and
+// Settings → Projects & Git → Folders & worktrees → "Project folders" names two folders (server settings voidProjectsDirectory and
 // voidScratchDirectory). Empty means T3 Code's own places in the data folder (~/.void/projects, ~/.void/scratch).
 // relocateVoidFolders moves what still lives in the data folder to the chosen folders: projects that were made
 // there (a No project thread turned into a project stays in ~/.void/scratch otherwise) and the folders of No

@@ -1,0 +1,21 @@
+diff --git a/apps/server/src/project/AgentSessionScanner.test.ts b/apps/server/src/project/AgentSessionScanner.test.ts
+index 4abb192534e07238c614dd394754d3bff9437dfe..1c10210a8adc211f39b1d842814a7c5f53e21e86 100644
+--- a/apps/server/src/project/AgentSessionScanner.test.ts
++++ b/apps/server/src/project/AgentSessionScanner.test.ts
+@@ -1985,6 +1985,16 @@ describe("parseAgentSessionTranscript", () => {
+             commandMode: "task-notification",
+           },
+         }),
++        JSON.stringify({
++          type: "attachment",
++          sessionId: "claude-session",
++          attachment: {
++            type: "queued_command",
++            prompt: '<agent-message from="a7997689">Subagent report</agent-message>',
++            commandMode: "prompt",
++            isMeta: true,
++          },
++        }),
+         JSON.stringify({
+           type: "assistant",
+           sessionId: "claude-session",

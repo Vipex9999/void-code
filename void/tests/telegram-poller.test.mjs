@@ -496,13 +496,26 @@ describe('poller', () => {
 
   test('stop() ends the long poll at once and leaves the offset', async () => {
     const s = store()
-    const p = poller(s)
+    // A long poll that lasts: only a cut one ends within this test.
+    fake.longPollMaxMs = 25_000
+    cleanup.push(() => (fake.longPollMaxMs = 250))
+    let poll = null
+    const real = api()
+    const call = (method, ...rest) => {
+      const answer = real.call(method, ...rest)
+      if (method === 'getUpdates') {
+        const mine = (poll = { end: null })
+        answer.then(() => (mine.end = 'answered'), () => (mine.end = 'cut'))
+      }
+      return answer
+    }
+    const p = poller(s, { api: { ...real, call } })
     p.start()
     const m = push('x')
     await until(() => p.delivered.length === 1, 'delivery')
-    const t0 = Date.now()
+    await until(() => fake.poll, 'the next long poll waiting at Telegram')
     await p.stop()
-    assert.ok(Date.now() - t0 < 200, 'stop does not wait for the long poll')
+    assert.equal(poll.end, 'cut', 'stop does not wait for the long poll')
     assert.equal(s.getPollState().offset, m + 1)
     assert.equal(p.state, 'off')
   })
@@ -512,7 +525,6 @@ describe('poller', () => {
 
 describe('outbox', () => {
   const card = (text, extra = {}) => ({ text, parse_mode: 'HTML', disable_notification: false, ...extra })
-  const sentMethods = () => fake.calls.filter(c => c.method !== 'getUpdates').map(c => c.method)
 
   test('defaults: 1 s per chat, priorities follow the plan', () => {
     assert.equal(OUT_TIMING.minGapMs, 1000)
@@ -527,7 +539,11 @@ describe('outbox', () => {
   test('sends by priority: callback answer, card, receipt, done, info', async () => {
     const s = store()
     const cb = fake.pushCallback({ chatId: OWNER, messageId: 1, data: 'v1|q|1|o1' }).callback_query.id
-    const o = outbox(s)
+    // The order in which the outbox starts its calls. A callback answer and the first message go out side by side (the
+    // answer has its own lane and nobody waits for it), so which of the two the server reads first is up to the network.
+    const started = []
+    const real = api()
+    const o = outbox(s, { api: { ...real, call: (method, ...rest) => (started.push(method), real.call(method, ...rest)) } })
     o.enqueue({ chatId: OWNER, kind: 'info', payload: card('info') })
     o.enqueue({ chatId: OWNER, kind: 'done', payload: card('done') })
     o.enqueue({ chatId: OWNER, kind: 'receipt', payload: card('receipt') })
@@ -535,24 +551,29 @@ describe('outbox', () => {
     o.answerCallback(OWNER, cb, { text: 'ok' })
     o.start()
     await until(() => fake.sent(OWNER).length === 4, 'four messages')
-    assert.equal(sentMethods()[0], 'answerCallbackQuery')
+    assert.deepEqual(started, ['answerCallbackQuery', ...Array(4).fill('sendMessage')])
     assert.deepEqual(fake.sent(OWNER).map(m => m.plain), ['card', 'receipt', 'done', 'info'])
-    assert.deepEqual(fake.callbackAnswer(cb), { text: 'ok', show_alert: false, url: null, cache_time: 0 })
+    assert.deepEqual(await until(() => fake.callbackAnswer(cb), 'the callback answer'), { text: 'ok', show_alert: false, url: null, cache_time: 0 })
   })
 
   test('paces one chat to minGapMs, but a callback answer does not wait', async () => {
     const s = store()
-    const o = outbox(s, { timing: { minGapMs: 300 } })
+    const cb = fake.pushCallback({ chatId: OWNER, messageId: 1, data: 'x' }).callback_query.id
+    // When the outbox starts its calls, not when they arrive: that is what it paces, whatever the network does. The
+    // user taps while the first message is on its way.
+    const started = []
+    const real = api()
+    const call = (method, ...rest) => {
+      if (started.push({ method, at: Date.now() }) === 1) queueMicrotask(() => o.answerCallback(OWNER, cb))
+      return real.call(method, ...rest)
+    }
+    const o = outbox(s, { timing: { minGapMs: 300 }, api: { ...real, call } })
     o.start()
     for (const t of ['1', '2', '3']) o.enqueue({ chatId: OWNER, kind: 'info', payload: card(t) })
-    await until(() => fake.sent(OWNER).length === 1, 'first send')
-    const cb = fake.pushCallback({ chatId: OWNER, messageId: 1, data: 'x' }).callback_query.id
-    const tCb = Date.now()
-    o.answerCallback(OWNER, cb)
-    await until(() => fake.callbackAnswer(cb), 'callback answered')
-    assert.ok(Date.now() - tCb < 200, 'callback answer is not paced')
     await until(() => fake.sent(OWNER).length === 3, 'all sends')
-    const at = fake.sent(OWNER).map(m => m.at)
+    assert.ok(await until(() => fake.callbackAnswer(cb), 'callback answered'))
+    assert.deepEqual(started.map(c => c.method), ['sendMessage', 'answerCallbackQuery', 'sendMessage', 'sendMessage'], 'callback answer is not paced')
+    const at = started.filter(c => c.method === 'sendMessage').map(c => c.at)
     assert.ok(at[1] - at[0] >= 290 && at[2] - at[1] >= 290, `gaps ${at[1] - at[0]}, ${at[2] - at[1]}`)
   })
 
@@ -648,6 +669,31 @@ describe('outbox', () => {
     assert.equal(s.getOutbox(gone.ids[0]).state, 'failed')
     await sleep(300)
     assert.equal(fake.callsOf('editMessageText').filter(c => c.params.message_id === 99999).length, 1, 'not retried')
+  })
+
+  test('editCard changes a text and a picture alike; an unchanged or deleted one is not tried the other way', async () => {
+    const s = store()
+    const o = outbox(s)
+    o.start()
+    o.enqueue({ chatId: OWNER, kind: 'overview', payload: { ...card('Übersicht'), reply_markup: { inline_keyboard: [[{ text: 'A', callback_data: 'v1|o|ov|show' }]] } } })
+    o.enqueue({ chatId: OWNER, kind: 'overview', payload: { method: 'sendPhoto', params: { caption: 'Übersicht', reply_markup: { inline_keyboard: [[{ text: 'A', callback_data: 'v1|o|ov|show' }]] } }, file: { field: 'photo', filename: 'a.png', data: 'png' } } })
+    await until(() => fake.sent(OWNER).length === 2, 'both sent')
+    const mids = fake.sent(OWNER).map(m => m.message_id)
+    const settled = async ids => {
+      await until(() => !['queued', 'sending'].includes(s.getOutbox(ids[0]).state), 'settled')
+      return s.getOutbox(ids[0]).state
+    }
+    for (const mid of mids) {
+      assert.equal(await settled(o.editCard(OWNER, mid, card('<b>Offline</b>'), { kind: 'overview' }).ids), 'sent')
+      const m = fake.sent(OWNER).find(x => x.message_id === mid)
+      assert.equal(m.plain, 'Offline')
+      assert.equal(m.reply_markup, null, 'the buttons go')
+    }
+    const calls = () => [fake.callsOf('editMessageCaption').length, fake.callsOf('editMessageText').length]
+    assert.deepEqual(calls(), [2, 1])
+    assert.equal(await settled(o.editCard(OWNER, mids[1], card('<b>Offline</b>')).ids), 'sent', 'nothing changed counts as done')
+    assert.equal(await settled(o.editCard(OWNER, 99999, card('weg')).ids), 'failed')
+    assert.deepEqual(calls(), [4, 1])
   })
 
   test('429: the row waits retry_after and is sent exactly once', async () => {

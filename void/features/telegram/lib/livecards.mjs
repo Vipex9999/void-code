@@ -174,7 +174,9 @@ export function createLiveCards(deps) {
     for (const w of list) {
       const v = w.view
       fetchPlans(v, at)
-      const msg = liveCard({ lang: s.lang, thread: threadRef(v.id, w.link ?? null), startedAt: w.started, now: at, steps: plansCache.get(v.id)?.steps ?? null, view: s.view })
+      // "Inhalt bleibt am PC" keeps the tasks there too: the card then says how far the run is, not at what.
+      const detail = ['full', 'summary', 'hint'].includes(w.link?.detail) ? w.link.detail : s.detail
+      const msg = liveCard({ lang: s.lang, thread: threadRef(v.id, w.link ?? null), startedAt: w.started, now: at, steps: plansCache.get(v.id)?.steps ?? null, stepTexts: detail !== 'hint', view: s.view })
       const c = cards.get(v.id)
       if (!c) {
         if (at - (failedAt.get(v.id) ?? -Infinity) < T.retryAfterMs) continue

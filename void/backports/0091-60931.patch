@@ -1,0 +1,22 @@
+diff --git a/apps/server/src/checkpointing/CheckpointDiffQuery.ts b/apps/server/src/checkpointing/CheckpointDiffQuery.ts
+index 2ce0fc24fbbc74b3ec5a036420292e57a46052cb..2ff54c2e574ef510215cc6523e04eb7df74c5597 100644
+--- a/apps/server/src/checkpointing/CheckpointDiffQuery.ts
++++ b/apps/server/src/checkpointing/CheckpointDiffQuery.ts
+@@ -286,14 +286,15 @@ export const make = Effect.gen(function* () {
+         ),
+         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
+       );
+-      // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
++      // Settled runs capture a checkpoint (RunExecutionService), so they are turns with a diff.
+       const turnRunIds = new Set(
+         projection.runs
+           .filter(
+             (run) =>
+               run.status === "completed" ||
+               run.status === "interrupted" ||
+-              run.status === "cancelled",
++              run.status === "cancelled" ||
++              run.status === "failed",
+           )
+           .map((run) => run.id),
+       );

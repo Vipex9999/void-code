@@ -118,13 +118,14 @@ async function claudeJson(ctx, op, claude, args) {
 }
 
 /** ~/.void/void/marketplace: Void Code's Claude Code marketplace with our copy, refreshed when Void Code brings a new one. */
-function prepareMarketplace(ctx) {
+async function prepareMarketplace(ctx) {
   const root = ctx.marketplace.root()
   const target = path.join(root, 'plugins', 'token-optimizer')
   const stamp = path.join(target, 'VENDOR.json')
   const current = ctx.readJson(stamp)
   if (!current || current.commit !== VENDOR.commit || current.version !== VENDOR.version || current.copied !== VENDOR.copied) {
-    fs.rmSync(target, { recursive: true, force: true })
+    // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+    await fs.promises.rm(target, { recursive: true, force: true })
     ctx.copyFolder(PLUGIN, target)
   }
   // Other extensions keep their own entries in the same marketplace.
@@ -140,13 +141,14 @@ function prepareMarketplace(ctx) {
 }
 
 /** Copies the original's history (quality scores, trends, checkpoints) so nothing is lost on the switch. */
-function carryOverData(ctx, op) {
+async function carryOverData(ctx, op) {
   const data = path.join(ctx.paths.claude, 'plugins', 'data')
   const from = path.join(data, 'token-optimizer-alexgreensh-token-optimizer')
   const to = path.join(data, `token-optimizer-${MARKETPLACE}`)
   if (!fs.existsSync(from) || fs.existsSync(to)) return
   op.progress({ en: 'Copying your Token Optimizer history…', de: 'Dein bisheriger Token-Optimizer-Verlauf wird übernommen…' })
-  fs.cpSync(from, to, { recursive: true, errorOnExist: false, force: false })
+  // Not cpSync: in Node 24.13 it ends the whole program without a word when an umlaut is in the path.
+  await fs.promises.cp(from, to, { recursive: true, errorOnExist: false, force: false })
   op.log(`copied ${from} -> ${to}`)
 }
 
@@ -432,11 +434,11 @@ function limitSourceCheck(ctx) {
   const state = blocked({ t3Home: ctx.paths.base }) ?? inspect({ t3Home: ctx.paths.base })
   switch (state) {
     case 'present':
-      return { ...base, state: 'ok', detail: t('Listed under Settings → Providers → Usage providers.', 'Unter Einstellungen → Anbieter → Nutzungsanbieter eingetragen.') }
+      return { ...base, state: 'ok', detail: t('Listed under Settings → Agents → Providers → Usage providers.', 'Unter Einstellungen → Agenten → Anbieter → Nutzungsanbieter eingetragen.') }
     case 'duplicate':
       return { ...base, state: 'ok', detail: t('You added this source yourself already; Void Code adds no second one.', 'Du hast diese Quelle schon selbst eingetragen; Void Code trägt keine zweite ein.') }
     case 'off':
-      return { ...base, state: 'warning', action: 'add-limits-source', detail: t('Switched off under Settings → Providers → Usage providers. Void Code leaves it that way until you restore it.', 'Unter Einstellungen → Anbieter → Nutzungsanbieter ausgeschaltet. Void Code lässt das so, bis du sie wiederherstellst.') }
+      return { ...base, state: 'warning', action: 'add-limits-source', detail: t('Switched off under Settings → Agents → Providers → Usage providers. Void Code leaves it that way until you restore it.', 'Unter Einstellungen → Agenten → Anbieter → Nutzungsanbieter ausgeschaltet. Void Code lässt das so, bis du sie wiederherstellst.') }
     case 'absent':
       return { ...base, state: 'warning', action: 'add-limits-source', detail: t('Not listed in the settings, for example because it was removed there. Void Code does not add it back by itself.', 'Nicht in den Einstellungen eingetragen, zum Beispiel weil sie dort entfernt wurde. Void Code trägt sie nicht von selbst wieder ein.') }
     case 'stale':
@@ -460,9 +462,11 @@ export default {
     const bar = startBridge({ enabled: ctx.enabled })
     await syncLimits(ctx, 'repair')
     watchFirstRead(ctx, bar)
-    // A Python found in a folder this server's PATH misses (a fresh install) is handed to every Claude thread.
-    const python = await ctx.findPython()
-    if (python) pythonDirs(python.executable).forEach(ctx.addToPath)
+    // A Python found in a folder this server's PATH misses (a fresh install) is handed to every Claude thread. In the
+    // background: the other extensions start after this one and need not wait for a slow Python.
+    void ctx.findPython().then(python => {
+      if (python) pythonDirs(python.executable).forEach(ctx.addToPath)
+    }, () => {})
   },
 
   /** The switch is the whole of Token Optimizer: off also switches the plugin off in Claude Code. */
@@ -482,8 +486,8 @@ export default {
       id: LIMITS_OPTION,
       label: { en: 'Limits in the usage views', de: 'Limits in den Nutzungsansichten' },
       description: {
-        en: 'Adds Void Code as a usage source (Settings → Providers → Usage providers), so the limits only Void Code can read, such as Codex\'s from its session files, also show on the Usage page and in the thread details. While there are none to show, the Usage page says "Void Code: No accounts reported." If you remove or switch off the source there, it stays that way; the check "Limits in the usage views" can restore it. Switching this or Token Optimizer off removes the source again. Do that before you uninstall Void Code; otherwise the source stays behind in your settings and shows "Could not read the HTTP quota source."',
-        de: 'Trägt Void Code als Nutzungsquelle ein (Einstellungen → Anbieter → Nutzungsanbieter), damit die Limits, die nur Void Code lesen kann, etwa die von Codex aus seinen Sitzungsdateien, auch auf der Seite „Nutzung“ und in den Thread-Details erscheinen. Solange es keine gibt, steht dort „Void Code: Keine Konten gemeldet.“ Entfernst du die Quelle dort oder schaltest du sie aus, bleibt das so; die Prüfung „Limits in den Nutzungsansichten“ kann sie wiederherstellen. Schaltest du diese Option oder Token Optimizer aus, wird die Quelle wieder entfernt. Mach das, bevor du Void Code deinstallierst; sonst bleibt die Quelle in deinen Einstellungen zurück und zeigt „Could not read the HTTP quota source.“',
+        en: 'Adds Void Code as a usage source (Settings → Agents → Providers → Usage providers), so the limits only Void Code can read, such as Codex\'s from its session files, also show on the Usage page and in the thread details. While there are none to show, the Usage page says "Void Code: No accounts reported." If you remove or switch off the source there, it stays that way; the check "Limits in the usage views" can restore it. Switching this or Token Optimizer off removes the source again. Do that before you uninstall Void Code; otherwise the source stays behind in your settings and shows "Could not read the HTTP quota source."',
+        de: 'Trägt Void Code als Nutzungsquelle ein (Einstellungen → Agenten → Anbieter → Nutzungsanbieter), damit die Limits, die nur Void Code lesen kann, etwa die von Codex aus seinen Sitzungsdateien, auch auf der Seite „Nutzung“ und in den Thread-Details erscheinen. Solange es keine gibt, steht dort „Void Code: Keine Konten gemeldet.“ Entfernst du die Quelle dort oder schaltest du sie aus, bleibt das so; die Prüfung „Limits in den Nutzungsansichten“ kann sie wiederherstellen. Schaltest du diese Option oder Token Optimizer aus, wird die Quelle wieder entfernt. Mach das, bevor du Void Code deinstallierst; sonst bleibt die Quelle in deinen Einstellungen zurück und zeigt „Could not read the HTTP quota source.“',
       },
       default: false,
     },
@@ -540,8 +544,8 @@ export default {
         required: false,
         state: 'skipped',
         detail: t(
-          'Claude is not set up in Void Code yet (Settings → Providers). The bar works without it.',
-          'Claude ist in Void Code noch nicht eingerichtet (Einstellungen → Anbieter). Die Leiste läuft auch ohne.',
+          'Claude is not set up in Void Code yet (Settings → Agents → Providers). The bar works without it.',
+          'Claude ist in Void Code noch nicht eingerichtet (Einstellungen → Agenten → Anbieter). Die Leiste läuft auch ohne.',
         ),
       })
     } else {
@@ -654,10 +658,10 @@ export default {
         const claude = ctx.findClaude()
         if (!claude) throw userError('Claude was not found on this PC.', 'Claude wurde auf diesem PC nicht gefunden.')
         op.progress({ en: 'Getting it ready…', de: 'Wird vorbereitet…' })
-        prepareMarketplace(ctx)
+        await prepareMarketplace(ctx)
         op.progress({ en: 'Connecting it to Claude…', de: 'Wird mit Claude verbunden…' })
         await ctx.marketplace.ensureInClaude(claude, line => op.log(line))
-        carryOverData(ctx, op)
+        await carryOverData(ctx, op)
         op.progress({ en: 'Installing Token Optimizer…', de: 'Token Optimizer wird installiert…' })
         const before = await claudePlugins(ctx, claude)
         if (!before.ours) await claudeJson(ctx, op, claude, ['plugin', 'install', OURS, '--scope', 'user'])
@@ -686,7 +690,9 @@ export default {
     },
 
     'remove-plugin': {
-      label: { en: 'Remove from Claude', de: 'Aus Claude entfernen' },
+      label: { en: 'Remove', de: 'Entfernen' },
+      title: { en: 'Remove from Claude', de: 'Aus Claude entfernen' },
+      description: { en: 'Its history stays on this computer, and the bar keeps working.', de: 'Sein Verlauf bleibt auf diesem Computer, und die Leiste läuft weiter.' },
       kind: 'danger',
       confirm: {
         en: 'Remove Token Optimizer from Claude? Its history stays on this computer, and the bar keeps working.',

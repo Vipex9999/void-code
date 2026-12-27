@@ -21,8 +21,11 @@ body:
       label: Where does it happen?
       options:
         - Installing or updating
-        - Settings → Extensions
+        - Computer Use
+        - Telegram Remote
         - Token Optimizer
+        - Skills & plugins
+        - Settings
         - Somewhere else in the app
     validations:
       required: true

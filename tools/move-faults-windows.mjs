@@ -59,14 +59,24 @@ async function earlierVoidCode() {
   commandOnPath(T3)
 }
 
+/** The last lines of the extension host's log, for a message. */
+function lastWords() {
+  try {
+    return ` | its log: ${fs.readFileSync(path.join(OWN.home, 'void', 'host.log'), 'utf8').trim().split('\n').slice(-4).join(' / ')}`
+  } catch {
+    return ' | it wrote no log'
+  }
+}
+
 /** Waits until every place is right and the app answers; reports it as one check with all that is still wrong. */
 async function arrives(name, ms = 240_000) {
   const wrong = () => movedHomeChecks(old, now).filter(c => !c.ok)
   // First the end, then the looking: an open database or a git in a worktree would get in the way of the move.
-  const up = await until('the end of the move and the app itself', async () => moveOver() && await extensionHost(), ms, 1000).catch(() => false)
+  let why = ''
+  const up = await until('the end of the move and the app itself', async () => moveOver() && await extensionHost(), ms, 1000).catch(error => { why = error.message; return false })
   if (up) await until('everything in its place', () => wrong().length === 0, 90_000, 3000).catch(() => {})
   const left = wrong().map(c => `${c.name}: ${c.detail}`)
-  if (!up) left.unshift(moveOver() ? 'the app did not come up' : `the move did not end: ${JSON.stringify(readJson(places.journal))?.slice(0, 300)}`)
+  if (!up) left.unshift(moveOver() ? `the app or its service did not answer: ${why}${lastWords()}` : `the move did not end: ${JSON.stringify(readJson(places.journal))?.slice(0, 300)}`)
   if (readJson(places.moved)?.version !== 1) left.push(`no ${places.moved}`)
   if (fs.existsSync(T3.profile) || !fs.existsSync(path.join(OWN.profile, 'Local State'))) left.push('the profile is not in its new place')
   return check(name, left.length === 0, left.join(' | '))

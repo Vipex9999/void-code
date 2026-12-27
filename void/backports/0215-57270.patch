@@ -1,0 +1,175 @@
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index b199b400acc711b6396e036c79bff881529e8f45..9645f5c5a9e02f8fabc042109d3f3c7e83ac1f6b 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -359,7 +359,10 @@ import {
+ } from "./chat/ChatOverlayHosts";
+ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
+ import { useCitedHistory } from "./chat/citationProcedure";
+-import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
++import type {
++  MessagesTimelineHistoryControls,
++  TimelineTurnNavigation,
++} from "./chat/MessagesTimeline";
+ import { ThreadTimeline } from "./chat/ThreadTimeline";
+ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
+ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
+@@ -3271,6 +3274,7 @@ export default function ChatView(props: ChatViewProps) {
+   });
+ 
+   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
++  const turnNavigationRef = useRef<TimelineTurnNavigation>(null);
+   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
+     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
+     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
+@@ -3301,6 +3305,14 @@ export default function ChatView(props: ChatViewProps) {
+       "thread.copyReference": ({ event }) => {
+         if (!event.repeat) copyActiveThreadReference();
+       },
++      "thread.previousTurn": ({ event }) =>
++        !event.isComposing &&
++        event.keyCode !== 229 &&
++        turnNavigationRef.current?.step("previous") === true,
++      "thread.nextTurn": ({ event }) =>
++        !event.isComposing &&
++        event.keyCode !== 229 &&
++        turnNavigationRef.current?.step("next") === true,
+       "chat.find": () => {
+         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
+           return false;
+@@ -4137,6 +4149,7 @@ export default function ChatView(props: ChatViewProps) {
+             >
+               <WorkspaceMutationIdContext value={workspaceMutationId}>
+                 <ThreadTimeline
++                  turnNavigationRef={turnNavigationRef}
+                   pendingApprovals={pendingApprovals}
+                   heldApprovalRequestIds={heldApprovalRequestIds}
+                   respondingRequestIds={respondingRequestIds}
+diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
+index f31d715dd554bd0d84a53715d2a01675eb2c3696..c4986fd5cc59a8df8b26cf1b18d831305371dc9d 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.tsx
+@@ -66,10 +66,12 @@ import {
+   useLayoutEffect,
+   useEffect,
+   useEffectEvent,
++  useImperativeHandle,
+   useRef,
+   useState,
+   type ComponentRef,
+   type ReactNode,
++  type Ref,
+   type SyntheticEvent,
+ } from "react";
+ import {
+@@ -378,6 +380,12 @@ interface MessagesTimelineProps {
+   findQuery?: string;
+   activeFindMatch?: ThreadFindMatch | null;
+   findNavigationId?: number;
++  turnNavigationRef?: Ref<TimelineTurnNavigation>;
++}
++
++export interface TimelineTurnNavigation {
++  /** Jumps like the minimap arrows; false when there is no turn that way. */
++  step(direction: "previous" | "next"): boolean;
+ }
+ 
+ export function MessagesTimeline(props: MessagesTimelineProps) {
+@@ -439,6 +447,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   findQuery = "",
+   activeFindMatch = null,
+   findNavigationId = 0,
++  turnNavigationRef,
+   latestRun,
+   announcedRun = null,
+   detailBehindShell = false,
+@@ -925,6 +934,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
+         };
+   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
+   const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
++  useImperativeHandle(turnNavigationRef, () => ({
++    step: (direction) => minimapRef.current?.step(direction) ?? false,
++  }));
+   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
+     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
+       onAnchorReady(anchorMessageId, info.anchorIndex);
+diff --git a/apps/web/src/components/chat/TimelineMinimap.tsx b/apps/web/src/components/chat/TimelineMinimap.tsx
+index a3b0211ae335568cd8668206abaea5cc2088875f..7fe23a2b7203210a12c5b0ef631b2f5f1aca69b4 100644
+--- a/apps/web/src/components/chat/TimelineMinimap.tsx
++++ b/apps/web/src/components/chat/TimelineMinimap.tsx
+@@ -44,7 +44,11 @@ export function TimelineMinimap({
+ }: {
+   hasPersistentGutter: boolean;
+   hitStrip: { left: number; width: number };
+-  ref: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
++  ref: Ref<{
++    setCurrentIndex(index: number | null): void;
++    setAtEnd(atEnd: boolean): void;
++    step(direction: "previous" | "next"): boolean;
++  }>;
+   items: ReadonlyArray<TimelineMinimapItem>;
+   stripMap: Map<string, HTMLSpanElement>;
+   onWheel: (event: WheelEvent) => void;
+@@ -55,7 +59,6 @@ export function TimelineMinimap({
+   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
+   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
+   const [atEnd, setAtEnd] = useState(false);
+-  useImperativeHandle(ref, () => ({ setCurrentIndex, setAtEnd }));
+   const wheelTargetRef = (node: HTMLDivElement | null) => {
+     if (!node) return;
+     node.addEventListener("wheel", onWheel, { passive: false });
+@@ -91,6 +94,15 @@ export function TimelineMinimap({
+     resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
+   const nextItem =
+     resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
++  useImperativeHandle(ref, () => ({
++    setCurrentIndex,
++    setAtEnd,
++    step: (direction) => {
++      const item = direction === "previous" ? previousItem : nextItem;
++      if (item) onSelect(item);
++      return item !== null;
++    },
++  }));
+ 
+   // A rail too short for every item groups neighbours onto one strip; the pointer and
+   // keyboard still resolve single items.
+diff --git a/apps/web/src/components/chat/useChatShortcuts.ts b/apps/web/src/components/chat/useChatShortcuts.ts
+index afd3fe63d43225781e55297f364b0cce1ebb3f02..cfeba0fccc0d0a26d721eea40e76bfcbc2656126 100644
+--- a/apps/web/src/components/chat/useChatShortcuts.ts
++++ b/apps/web/src/components/chat/useChatShortcuts.ts
+@@ -43,6 +43,8 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+   "thread.copyReference",
+   "thread.steerQueuedMessage",
+   "thread.editQueuedMessage",
++  "thread.previousTurn",
++  "thread.nextTurn",
+ ]);
+ // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
+ const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+index 3becc9ac2719314f41f6a732259483444d591294..d6a7cd462f33749321c59cead49b6125efb2ed60 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+@@ -549,6 +549,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+   "thread.stop": msg("Thread: Stop"),
+   "thread.previous": msg("Thread: Previous"),
+   "thread.next": msg("Thread: Next"),
++  "thread.previousTurn": msg("Thread: Previous Turn"),
++  "thread.nextTurn": msg("Thread: Next Turn"),
+   "thread.settle": msg("Thread: Settle"),
+   "thread.pin": msg("Thread: Pin"),
+   "thread.popout": msg("Thread: Pop Out into Window"),
+diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
+index 25ef158d696500160e6f13dcc2ad0da94b0fd89c..c21a0dcfd66257ea660a8e51a1889d3a967022da 100644
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -40,6 +40,8 @@ const THREAD_KEYBINDING_COMMANDS = [
+   "thread.editQueuedMessage",
+   "thread.previous",
+   "thread.next",
++  "thread.previousTurn",
++  "thread.nextTurn",
+   "thread.copyReference",
+   "thread.settle",
+   "thread.pin",

@@ -1,13 +1,14 @@
-// What the installer tests on GitHub share (update-test-windows, beside-t3-windows, move-faults-windows): where the old
-// Void Code, the new one and the official T3 Code live on Windows, starting and stopping them, and reading what they
-// left behind. Everything here works on the real folders and the real registry of the machine, so it refuses to run
-// anywhere but on a throwaway machine of GitHub Actions.
+// What the installer tests on GitHub share (update-test-windows, beside-t3-windows, move-faults-windows) and
+// native-windows with them: where the old Void Code, the new one and the official T3 Code live on Windows, starting and
+// stopping them, and reading what they left behind. Everything here works on the real folders and the real registry of
+// the machine, so it refuses to run anywhere but on a throwaway machine of GitHub Actions.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { ask } from './ask.mjs'
 
 export const OLD_GUID = 'e9197887-efb3-55e0-985e-d6d3b5dd594a'
 export const OWN_GUID = '633f57b8-10d8-5c85-b265-80b7aef12656'
@@ -161,7 +162,7 @@ export const AS_UPDATER = ['--updated', '/S', '--force-run']
 
 // ---- the window ----
 
-const pages = async port => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter(t => t.type === 'page')
+const pages = async port => ((await ask(`http://127.0.0.1:${port}/json`, {}, 10_000)).body ?? []).filter(t => t.type === 'page')
 
 /** Both apps' windows show t3code://app; the mover's own small window does not, so it never counts as the app. */
 export async function connect(port, out, ms = 120_000) {
@@ -177,6 +178,7 @@ export async function connect(port, out, ms = 120_000) {
     wait(30_000).then(() => null),
   ])
   return {
+    cdp,
     js: async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value,
     shot: async name => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); if (r?.data) fs.writeFileSync(path.join(out, name), Buffer.from(r.data, 'base64')) },
     close: () => ws.close(),
@@ -193,8 +195,12 @@ export function desktopShot(file) {
   }
 }
 
-export const extensionHost = () => fetch('http://127.0.0.1:24860/v1/extensions').then(r => r.json()).then(b => b.ok && b.extensions.some(e => e.id === 'token-optimizer'))
-export const barService = () => fetch('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } }).then(r => r.ok)
+// Each try has a limit, so until() asks again and says so when the service took the request and never answered.
+export const extensionHost = async () => {
+  const { body } = await ask('http://127.0.0.1:24860/v1/extensions')
+  return Boolean(body?.ok && body.extensions.some(e => e.id === 'token-optimizer'))
+}
+export const barService = async () => (await ask('http://127.0.0.1:24861/status', { headers: { Origin: 't3code://app' } })).ok
 
 // ---- registry, links ----
 
@@ -303,6 +309,8 @@ export function saveEvidence(out, name = 'evidence') {
   fs.mkdirSync(dir, { recursive: true })
   for (const [label, app] of [['t3', T3], ['void', OWN]]) {
     keep(`${label} logs`, () => { const logs = path.join(app.home, 'userdata', 'logs'); if (fs.existsSync(logs)) fs.cpSync(logs, path.join(dir, `${label}-logs`), { recursive: true }) })
+    // What the extension host noted: what it started, what took long, which program did not answer (extensions/log.mjs).
+    keep(`${label} service log`, () => { const log = path.join(app.home, 'void', 'host.log'); if (fs.existsSync(log)) fs.copyFileSync(log, path.join(dir, `${label}-host.log`)) })
     keep(`${label} files`, () => fs.writeFileSync(path.join(dir, `${label}-files.txt`), listing(app.home).join('\n')))
   }
   keep('mark', () => { if (fs.existsSync(places.moved)) fs.copyFileSync(places.moved, path.join(dir, 'moved-from-t3.json')) })

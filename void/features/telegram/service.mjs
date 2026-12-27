@@ -43,8 +43,10 @@ import { createSecrets } from './lib/secrets.mjs'
 import { createT3Client } from './lib/t3client.mjs'
 import { createWatcher, createKvMemory, lastAssistantText } from './lib/watcher.mjs'
 import { createRequests } from './lib/requests.mjs'
-import { createNotifier, resolveSettings, minutesOf, redactSecrets, storeCardInputs } from './lib/notifier.mjs'
+import { createNotifier, resolveSettings, minutesOf, storeCardInputs, quietEnd, doneToday } from './lib/notifier.mjs'
+import { redactSecrets } from './lib/redact.mjs'
 import { route, conversationPartner, PARTNER_TTL_MS } from './lib/router.mjs'
+import { cardArrived } from './lib/asked.mjs'
 import { createResponder, outboxSink, applySentLink, toRouterRequest, toRouterPending, threadRef } from './lib/responder.mjs'
 import { createPinBar } from './lib/pinbar.mjs'
 import { createImageRenderer } from './lib/imagecards.mjs'
@@ -133,9 +135,9 @@ export function windowOrigin(origin, env = process.env) {
 }
 
 /** Small texts of the service itself (de + en), next to texts.mjs which holds the bot's cards. */
-const SERVICE_TEXTS = Object.freeze({
-  de: Object.freeze({ test: '✦ Test aus Void Code – die Verbindung steht.' }),
-  en: Object.freeze({ test: '✦ Test from Void Code – the connection works.' }),
+export const SERVICE_TEXTS = Object.freeze({
+  de: Object.freeze({ test: 'Test: Die Verbindung steht.' }),
+  en: Object.freeze({ test: 'Test: The connection works.' }),
 })
 
 const realClock = {
@@ -583,6 +585,8 @@ export function createTelegramService(deps) {
     else stopNotifying()
   }
 
+  const images = () => (engine.images ??= createImageRenderer({ log }))
+
   async function startPolling() {
     const token = secret.botToken
     if (engine.poller && engine.apiToken === token) return
@@ -600,7 +604,7 @@ export function createTelegramService(deps) {
       log,
       timing: libTiming.outbox,
       // Image cards (C1, C2) are drawn when they are sent; the worker starts on the first and ends when idle.
-      renderImage: spec => (engine.images ??= createImageRenderer({ log })).render(spec),
+      renderImage: spec => images().render(spec),
       // The tab view (E1): a thread's messages go to its forum topic, created with its first message.
       resolveTopic: row => topicFor(row),
       hooks: {
@@ -720,6 +724,10 @@ export function createTelegramService(deps) {
       liveTiming: libTiming.live,
       // The live card's task list: Claude's tasks, Codex' plan (T3 keeps both as todo lists).
       plans: threadId => engine.t3.getThreadProjection(threadId, ['plans', 'runs']),
+      // The numbers of a finished run (lib/donecard.mjs).
+      read: (threadId, fields) => engine.t3.getThreadProjection(threadId, fields),
+      limits: o => engine.t3.getUsageLimits(o),
+      drawable: spec => images().svg(spec) !== null,
       speak: o => void speakAnswer(o),
       // The notifier writes rows straight into the store; the outbox has to be told to look.
       enqueue: row => {
@@ -780,6 +788,8 @@ export function createTelegramService(deps) {
       commands: { handle: (...a) => commands.handle(...a) },
       cards: { fullAnswer: sendFullAnswer },
       pinRequired: () => false,
+      detail: detailOf,
+      fullAccess: threadId => safe(() => engine.watcher?.thread(threadId)?.runtimeMode) === 'full-access',
       timeZone,
     })
     commands = createCommands({
@@ -794,6 +804,8 @@ export function createTelegramService(deps) {
       pairing: { handleMessage: m => ensurePairing().handleMessage(m) },
       live,
       status: statusForCommands,
+      runOf: threadId => engine.watcher?.thread(threadId) ?? null,
+      detail: detailOf,
       cards: { fullAnswer: sendFullAnswer },
       timeZone,
       onFocus: () => engine.pinbar?.poke(),
@@ -850,6 +862,9 @@ export function createTelegramService(deps) {
     async getThreadProjection() {
       throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
     },
+    async getUsageLimits() {
+      throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
+    },
     async http() {
       throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
     },
@@ -874,17 +889,20 @@ export function createTelegramService(deps) {
     },
     dispatch: (...a) => (engine.t3 ?? offlineT3).dispatch(...a),
     getThreadProjection: (...a) => (engine.t3 ?? offlineT3).getThreadProjection(...a),
+    getUsageLimits: (...a) => (engine.t3 ?? offlineT3).getUsageLimits(...a),
   }
 
   function statusForCommands() {
     const s = notifierSettings()
     const p = safe(() => engine.notifier?.presence() ?? null)
+    const quietUntil = safe(() => quietEnd(now(), s.quiet, s.timeZone)) ?? null
     return {
-      pcName,
       presence: p?.state ?? 'unknown',
       mode: s.mode,
-      quiet: s.quiet.enabled ? { from: s.quiet.from, to: s.quiet.to } : null,
-      lastContact: safe(() => store.getPollState().last_roundtrip_at ?? null),
+      // From and to the same means never.
+      quiet: s.quiet.enabled && s.quiet.from !== s.quiet.to ? { from: s.quiet.from, to: s.quiet.to, active: quietUntil !== null } : null,
+      quietUntil,
+      doneToday: safe(() => doneToday(engine.watcher?.threads(), now(), s.timeZone)) ?? 0,
     }
   }
 
@@ -922,6 +940,10 @@ export function createTelegramService(deps) {
       // until a tap finds the request closed (as in onWatcherEvent).
       if (engine.notifier) engine.notifier.onCardSent(row.request_id, mid)
       else safe(() => engine.requests?.cardSent(row.request_id, mid))
+    }
+    // The request changed while this card was on its way: a yes to it does not count, and it is brought up to date.
+    if (row.kind === 'card' && /^send/.test(row.payload_json?.method ?? '') && safe(() => cardArrived(store, row, (info?.messageIds ?? []).at(-1)), false)) {
+      engine.notifier?.refreshCard(row.request_id)
     }
   }
 
@@ -1152,7 +1174,7 @@ export function createTelegramService(deps) {
     const mid = cb.message?.message_id
     if (result.kind === 'paired') {
       answerTap(cb, t(lang(), 'pair.done'))
-      if (Number.isSafeInteger(chatId) && Number.isSafeInteger(mid)) safe(() => engine.outbox.editText(chatId, mid, notice({ lang: lang(), key: 'pair.done', icon: '✦' })))
+      if (Number.isSafeInteger(chatId) && Number.isSafeInteger(mid)) safe(() => engine.outbox.editText(chatId, mid, notice({ lang: lang(), key: 'pair.done' })))
       afterPaired(result.owner, result.previousOwner)
     } else if (result.kind === 'declined') {
       answerTap(cb)
@@ -1232,6 +1254,12 @@ export function createTelegramService(deps) {
     }
   }
 
+  /** How much of a thread's text may leave the PC: its own setting, else the general one. */
+  function detailOf(threadId) {
+    const own = store.getThreadLink(threadId)?.detail
+    return ['full', 'summary', 'hint'].includes(own) ? own : notifierSettings().detail
+  }
+
   // ---- "📄 Ganze Antwort" on a done card ----
 
   /**
@@ -1245,7 +1273,7 @@ export function createTelegramService(deps) {
     if (!to || !engine.outbox) return { ok: false }
     const link = safe(() => store.getThreadLink(threadId))
     const s = notifierSettings()
-    const detail = ['full', 'summary', 'hint'].includes(link?.detail) ? link.detail : s.detail
+    const detail = detailOf(threadId)
     const fail = (key, reason) => {
       reply(to, notice({ lang: lang(), key }))
       return { ok: false, reason }
@@ -1410,7 +1438,8 @@ export function createTelegramService(deps) {
       for (const name of safe(() => fs.readdirSync(dir), []) ?? []) {
         const file = path.join(dir, name)
         try {
-          if (fs.statSync(file).mtimeMs < limit) fs.rmSync(file, { force: true })
+          // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+          if (fs.statSync(file).mtimeMs < limit) fs.unlinkSync(file)
         } catch {}
       }
     }
@@ -1645,7 +1674,7 @@ export function createTelegramService(deps) {
   }
 
   /**
-   * PC asleep, Void Code closing, or the extension switched off: one silent line, the overview set to "offline
+   * PC asleep, Void Code closing, or the extension switched off: one silent line, the overview set to "Offline
    * seit …" and the bot's profile saying it, all within the time presence.cjs gives (about 2 s).
    */
   async function goOffline(reason, budgetMs = T.offlineBudgetMs) {
@@ -1654,14 +1683,15 @@ export function createTelegramService(deps) {
     if (!o || !outbox || engine.offlineSent) return false
     engine.offlineSent = true
     engine.offlineAt = now()
+    // Results still waiting for their numbers go now, as they are; nobody would send them later.
+    safe(() => engine.notifier?.flush())
     safe(() => store.kvSet(KV_OFFLINE, { at: now(), reason }))
     const card = offlineLine({ lang: lang(), reason })
     safe(() => outbox.enqueue({ chatId: o.chat_id, kind: 'info', priority: PRIORITY.callback, payload: card, dedupeKey: 'offline-line' }))
     const overview = safe(() => store.latestSent(o.chat_id, { kinds: ['overview'] }))
     if (overview?.message_id) {
-      const msg = overviewCard({ lang: lang(), pcName, now: now(), offlineSince: now(), timeZone: notifierSettings().timeZone })
-      delete msg.reply_markup
-      safe(() => outbox.editText(o.chat_id, overview.message_id, msg, { kind: 'overview', priority: PRIORITY.callback }))
+      const msg = overviewCard({ lang: lang(), offlineSince: now(), timeZone: notifierSettings().timeZone })
+      safe(() => outbox.editCard(o.chat_id, overview.message_id, msg, { kind: 'overview', priority: PRIORITY.callback }))
     }
     const description = setShortDescription(false, { timeoutMs: budgetMs })
     await Promise.race([Promise.allSettled([outbox.whenIdle(), description]), sleep(budgetMs, clock)])
@@ -2133,7 +2163,7 @@ export function createTelegramService(deps) {
       await reconcile()
     },
 
-    /** Settings → Extensions: "Einrichten" opens the wizard in the panel (it polls GET state and sees this). */
+    /** Settings → Connections → Telegram Remote: "Einrichten" opens the wizard in the panel (it polls GET state and sees this). */
     requestWizard(kind = 'setup') {
       wizardRequest = { kind, at: now() }
       touchSetup()

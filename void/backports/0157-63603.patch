@@ -1,0 +1,63 @@
+diff --git a/apps/web/src/components/clerk/BrowserManagedAuthShell.tsx b/apps/web/src/components/clerk/BrowserManagedAuthShell.tsx
+index 843329421873cff3339acdf0aebfa8e56a2ca64f..0cd54fd507eace5cef86e49c600608643dffa2b1 100644
+--- a/apps/web/src/components/clerk/BrowserManagedAuthShell.tsx
++++ b/apps/web/src/components/clerk/BrowserManagedAuthShell.tsx
+@@ -1,8 +1,10 @@
+ import { ClerkProvider } from "@clerk/react";
++import { clerkJSScriptUrl, clerkUIScriptUrl } from "@clerk/react/internal";
+ import type { ReactNode } from "react";
+ 
+ import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";
+ import { clerkAppearance } from "./clerkAppearance";
++import { preloadClerkScript } from "./preloadClerkScript";
+ 
+ /** Lazy-load Clerk so cloudless local mode never downloads it. */
+ export default function BrowserManagedAuthShell({
+@@ -12,6 +14,8 @@ export default function BrowserManagedAuthShell({
+   readonly publishableKey: string;
+   readonly children: ReactNode;
+ }) {
++  preloadClerkScript(clerkJSScriptUrl({ publishableKey }));
++  preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
+   return (
+     <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey}>
+       <ManagedRelayAuthProvider>{children}</ManagedRelayAuthProvider>
+diff --git a/apps/web/src/components/clerk/ElectronManagedAuthShell.tsx b/apps/web/src/components/clerk/ElectronManagedAuthShell.tsx
+index 8ed4de1ffba10f19b530e29cbfd23a6fe6badf85..d99314ec803826f983d382d9e1cc6691f2b614b8 100644
+--- a/apps/web/src/components/clerk/ElectronManagedAuthShell.tsx
++++ b/apps/web/src/components/clerk/ElectronManagedAuthShell.tsx
+@@ -1,9 +1,11 @@
+ import { passkeys } from "@clerk/electron/passkeys";
+ import { ClerkProvider } from "@clerk/electron/react";
++import { clerkUIScriptUrl } from "@clerk/react/internal";
+ import type { ReactNode } from "react";
+ 
+ import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";
+ import { clerkAppearance } from "./clerkAppearance";
++import { preloadClerkScript } from "./preloadClerkScript";
+ 
+ /** Load only lazily inside desktop; clerk-js is statically bundled and would otherwise enter every
+  * client's startup graph. */
+@@ -14,6 +16,7 @@ export default function ElectronManagedAuthShell({
+   readonly publishableKey: string;
+   readonly children: ReactNode;
+ }) {
++  preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
+   return (
+     <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey} passkeys={passkeys}>
+       <ManagedRelayAuthProvider>{children}</ManagedRelayAuthProvider>
+diff --git a/apps/web/src/components/clerk/preloadClerkScript.ts b/apps/web/src/components/clerk/preloadClerkScript.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e6a85a8f43c837bf1548ef4abe3c5d725a9aab5
+--- /dev/null
++++ b/apps/web/src/components/clerk/preloadClerkScript.ts
+@@ -0,0 +1,9 @@
++import { preload } from "react-dom";
++
++/**
++ * Clerk loads its scripts with `async`, which Chromium holds back on a slow connection while a few
++ * other requests are in flight. Saved LAN routes that never answer keep it held until Clerk gives up.
++ */
++export function preloadClerkScript(url: string) {
++  preload(url, { as: "script", crossOrigin: "anonymous", fetchPriority: "high" });
++}

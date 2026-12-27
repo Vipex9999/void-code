@@ -1,0 +1,18 @@
+diff --git a/apps/web/src/lib/toolCallDiff.test.ts b/apps/web/src/lib/toolCallDiff.test.ts
+index e8c73b20782e1ccf0164c19db38367cf464607e4..4b1284956150c81618e6c89de0062c0dc463b590 100644
+--- a/apps/web/src/lib/toolCallDiff.test.ts
++++ b/apps/web/src/lib/toolCallDiff.test.ts
+@@ -155,6 +155,13 @@ describe("toolCallDiff", () => {
+       "a.ts",
+       "b.ts",
+     ]);
++    // Windows line endings: the same headers change, and every line keeps its CRLF.
++    for (const diffStr of [twoFiles, acp]) {
++      const crlf = (text: string | undefined) => text?.replaceAll("\n", "\r\n");
++      expect(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: crlf(diffStr)! }, root).patch).toBe(
++        crlf(toolCallDiff({ fileName: `${root}/a.ts`, diffStr }, root).patch),
++      );
++    }
+     // Only where a name starts: a quoted name with a space before the root.
+     expect(
+       paths(toolCallDiff({ fileName: `${root}/docs ${root}/a.md`, diffStr: hunk }, root).patch),

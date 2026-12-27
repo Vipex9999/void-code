@@ -1,0 +1,37 @@
+{
+  "apps/web": {
+    "de": {
+      "eaf3beb8101eccd9": "Nichts ausgewählt"
+    },
+    "en": {
+      "eaf3beb8101eccd9": "None selected"
+    },
+    "es": {
+      "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+    },
+    "fr": {
+      "eaf3beb8101eccd9": "Aucune sélection"
+    },
+    "ja": {
+      "eaf3beb8101eccd9": "選択なし"
+    },
+    "ko": {
+      "eaf3beb8101eccd9": "선택한 항목 없음"
+    },
+    "pl": {
+      "eaf3beb8101eccd9": "Nic nie wybrano"
+    },
+    "pt-BR": {
+      "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+    },
+    "ru": {
+      "eaf3beb8101eccd9": "Ничего не выбрано"
+    },
+    "sv": {
+      "eaf3beb8101eccd9": "Inget valt"
+    },
+    "zh": {
+      "eaf3beb8101eccd9": "未选择任何选项"
+    }
+  }
+}

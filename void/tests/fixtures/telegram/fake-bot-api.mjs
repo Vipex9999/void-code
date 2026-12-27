@@ -825,7 +825,7 @@ export class FakeBotApi extends EventEmitter {
       entry.text = params.caption
       entry.plain = msg.caption
     }
-    if ('reply_markup' in params || params.text != null) entry.reply_markup = params.reply_markup ?? null
+    if ('reply_markup' in params || params.text != null || params.caption != null) entry.reply_markup = params.reply_markup ?? null
   }
 
   _checkText(text, parseMode, { caption = false } = {}) {
@@ -1013,6 +1013,7 @@ export class FakeBotApi extends EventEmitter {
 
   m_editMessageText(params) {
     const { chat, msg } = this._ownMessage(params, 'edit')
+    if (msg.text === undefined) throw bad('there is no text in the message to edit')
     const plain = this._checkText(params.text, params.parse_mode)
     validateMarkup(params.reply_markup)
     const src = msg._source?.params ?? {}
@@ -1030,11 +1031,13 @@ export class FakeBotApi extends EventEmitter {
 
   m_editMessageCaption(params) {
     const { chat, msg } = this._ownMessage(params, 'edit')
+    if (msg.text !== undefined) throw bad('there is no caption in the message to edit')
     const plain = this._checkText(params.caption ?? '', params.parse_mode, { caption: true })
     validateMarkup(params.reply_markup)
     if (msg.caption === plain && JSON.stringify(msg.reply_markup ?? null) === JSON.stringify(params.reply_markup ?? null)) throw bad('message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message')
     msg.caption = plain
     if (params.reply_markup?.inline_keyboard) msg.reply_markup = { inline_keyboard: params.reply_markup.inline_keyboard }
+    else delete msg.reply_markup
     msg.edit_date = this._date()
     this._logEdit(chat, msg, params)
     return this._public(msg)

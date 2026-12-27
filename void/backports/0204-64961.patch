@@ -1,0 +1,45 @@
+diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
+index cc1582ef12f5c1634be949ded89bcd546508cb48..c0b94f97e8e4c5a7934efe29ec1a5498db5fc0c8 100644
+--- a/apps/web/src/components/CommandPalette.tsx
++++ b/apps/web/src/components/CommandPalette.tsx
+@@ -3265,27 +3265,6 @@ function OpenCommandPaletteDialog(props: {
+     }
+ 
+     const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
+-    if (
+-      event.key === "ArrowDown" &&
+-      highlightClearedRef.current &&
+-      firstItemValue &&
+-      !event.nativeEvent.isComposing
+-    ) {
+-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+-      event.preventDefault();
+-      highlightClearedRef.current = false;
+-      setHighlightedItemValue(firstItemValue);
+-      if (threadSearchQuery.length > 0) {
+-        setInteractedSearchQuery(threadSearchQuery);
+-      }
+-      scrollCommandPaletteRowIntoView(
+-        resultListRef.current,
+-        resultRows.rowIndexByItemIndex[0] ?? 0,
+-        true,
+-      );
+-      return;
+-    }
+-
+     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
+     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+       const highlightedItem = findHighlightedCommandPaletteItem(
+@@ -3676,7 +3655,11 @@ function OpenCommandPaletteDialog(props: {
+         <CommandPaletteVirtualizedResults
+           rows={resultRows.rows}
+           listRef={resultListRef}
+-          highlightedItemValue={highlightedItemValue}
++          // The first row shows as active until the user highlights one, matching what Enter runs.
++          highlightedItemValue={
++            highlightedItemValue ??
++            (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null)
++          }
+           isActionsOnly={isActionsOnly}
+           keybindings={keybindings}
+           onExecuteItem={executeItem}

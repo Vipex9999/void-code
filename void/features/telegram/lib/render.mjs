@@ -7,16 +7,25 @@
 // and keeps text within 4096 UTF-16 units. Lengths are measured on the HTML source, which is never shorter than
 // what Telegram counts (it counts after entity parsing), so a message that fits here always fits there.
 //
-// Card shape: status and thread first, who it is at the end:
-//   line 1  status     ✅ <b>Login-Refactor</b> ist fertig · 12 min   (topic view: ✅ Fertig · 12 min, the topic
-//                      already names the thread)
+// Card shape: the thread on top, the content, and who it is at the end:
+//   line 1  thread     ✅ <b>Login-Refactor</b>   ❓ <b>Login-Refactor</b> · 2 von 3   (topic view: ✅ Fertig · 12 min,
+//                      the topic already names the thread)
 //   body               one or two sentences; the rest in <blockquote expandable>; commands in <pre>
+//           (blank)
 //   last    meta       🟠 Claude · Webshop · #K7   (topic view: 🟠 Claude · Opus, #K7 only on cards)
+// The first and the last line are cut to one phone line (lib/width.mjs).
+//
+// What people and agents wrote and a card shows as it is (titles, projects, questions, answers, tasks, quoted
+// messages) passes publicText() here. Longer agent text (answers, plans, errors) comes in redacted: the caller has to
+// know when that failed.
 //
 // Buttons carry callback_data `v1|<kind>|<cardId>|<choice>` (≤ 64 bytes, see encodeCallback). The router never
 // trusts it: it checks owner, card and request state before acting on a tap.
 
 import { format, pluralKey, quote, resolveLang, t, template, tn } from './texts.mjs'
+import { fitLine } from './width.mjs'
+import { tableLines, tablesOf } from './tables.mjs'
+import { publicText, safeRedact } from './redact.mjs'
 
 export const TEXT_LIMIT = 4096
 export const CAPTION_LIMIT = 1024
@@ -36,6 +45,7 @@ const OPTION_DESC_MAX = 160
 const OPTIONS_BLOCK_MAX = 1800
 const OPTIONS_SHOWN = 12
 const FILES_SHOWN = 8
+const REASON_MAX = 1000 // why the agent asks
 const LEAD_MAX = 220 // the visible lead of an answer: one or two whole sentences
 const LEAD_SHORT = 60 // a lead shorter than this takes one more sentence (a heading alone says little)
 const LEAD_SLACK = 60 // a rest this short is shown instead of folded away
@@ -43,9 +53,13 @@ const REST_MAX = 3000 // the folded rest of an answer; longer answers also get "
 const FULL_BODY_MAX = 3000
 const LIVE_BAR = 5 // segments of the live card's progress bar
 const LIVE_STEPS = 8 // task lines on a live card
+const FILE_NAME_MAX = 32
+const OPEN_TASK_MAX = 80
 const CAPTION_REST_MAX = 560 // the folded rest under an image card; status, lead and meta line take the remainder
 const SUMMARY_SOURCE_MAX = 20_000 // summaries look at the start of a text only
 const PICKER_MAX = 6
+/** Threads the overview lists per group (waiting, working), in its picture and as buttons; the rest is counted. */
+export const OVERVIEW_ROWS = 5
 const BUTTON_LABEL_MAX = 48
 const BUTTON_FITS = 36 // what a phone shows of a full-width button text; longer answers are listed under the question too
 
@@ -55,9 +69,10 @@ const BUTTON_FITS = 36 // what a phone shows of a full-width button text; longer
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g
 // Direction overrides can make a title or name read differently from what it is (Trojan Source). Labels drop them.
 const BIDI_CHARS = /[؜‎‏‪-‮⁦-⁩]/g
-// Characters that hide what a command really does: bidi controls plus zero-width and invisible format characters.
-const HIDDEN_CHAR = /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/
-const HIDDEN_CHARS = new RegExp(HIDDEN_CHAR.source, 'g')
+// Characters that hide what a command really does: bidi controls, zero-width and other invisible characters, and the
+// control characters that cleanText() drops.
+const HIDDEN_CHAR = /[\p{Cf}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u034F\u115F\u1160\u2065\u3164\uFFA0]/u
+const HIDDEN_CHARS = new RegExp(HIDDEN_CHAR.source, 'gu')
 // Direction overrides and isolates have no place in what we show; the plain marks (LRM, RLM, ALM) stay, because
 // right-to-left text needs them. A command is checked for them before escaping and shows them as ⟦U+202E⟧.
 const BIDI_OVERRIDES = /[‪-‮⁦-⁩]/g
@@ -70,9 +85,13 @@ const escapePiece = s => s.replace(BIDI_OVERRIDES, '').replace(/[&<>"]/g, c => H
  * @param {unknown} value
  */
 export function cleanText(value) {
+  return wellFormed(value).replace(CONTROL_CHARS, '')
+}
+
+/** cleanText() that keeps the control characters, for the checks that must not miss them. */
+function wellFormed(value) {
   if (value === null || value === undefined) return ''
-  const s = typeof value === 'string' ? value : String(value)
-  return s.toWellFormed().replace(/\r\n?/g, '\n').replace(CONTROL_CHARS, '')
+  return (typeof value === 'string' ? value : String(value)).toWellFormed().replace(/\r\n?/g, '\n')
 }
 
 /** Text for one line (titles, names, labels): no direction tricks, whitespace collapsed. */
@@ -91,12 +110,12 @@ export function escapeHtml(value) {
 
 /** True when the text holds characters that change how it reads without being seen. */
 export function hasHiddenChars(value) {
-  return HIDDEN_CHAR.test(cleanText(value))
+  return HIDDEN_CHAR.test(wellFormed(value))
 }
 
-/** Makes hidden characters visible as ⟦U+202E⟧, so an approval shows what would really run. */
+/** Clean text with its hidden characters visible as ⟦U+202E⟧, so an approval shows what would really run. */
 export function revealHiddenChars(value) {
-  return cleanText(value).replace(HIDDEN_CHARS, c => `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟧`)
+  return wellFormed(value).replace(HIDDEN_CHARS, c => `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟧`)
 }
 
 const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' })
@@ -192,13 +211,20 @@ const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 
 /**
- * Agent Markdown as plain text: for summaries, documents' captions and the "Zusammenfassung" detail level.
+ * Agent Markdown as plain text (a table row as `Seebox | 12 € | 50 GB`): for summaries, documents' captions and the "Zusammenfassung" detail level.
  * @param {unknown} md
  */
 export function stripMarkdown(md) {
   const out = []
   let fence = null
-  for (const line of cleanText(md).split('\n')) {
+  const lines = cleanText(md).split('\n')
+  const tables = tableLines(lines)
+  for (const [i, line] of lines.entries()) {
+    const row = tables.get(i)
+    if (row !== undefined) {
+      if (row !== null) out.push(stripInline(row))
+      continue
+    }
     const f = FENCE.exec(line)
     if (fence) {
       if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2]) fence = null
@@ -248,12 +274,13 @@ function inlineHtml(line) {
 
 /**
  * Agent Markdown as Telegram HTML: code blocks → <pre><code class="language-x">, `code`, **bold**, *italic*,
- * ~~strike~~, [links](https://…) (http and https only), headings bold, > quotes, list bullets. Everything else is
- * escaped text. The result is always balanced HTML.
+ * ~~strike~~, [links](https://…) (http and https only), headings bold, > quotes, list bullets, tables without their
+ * frame. Everything else is escaped text. The result is always balanced HTML.
  * @param {unknown} md
  */
 export function markdownToHtml(md) {
   const lines = cleanText(md).split('\n')
+  const tables = tableLines(lines)
   const out = []
   let quoteLines = null
   const flushQuote = () => {
@@ -262,6 +289,12 @@ export function markdownToHtml(md) {
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
+    const row = tables.get(i)
+    if (row !== undefined) {
+      flushQuote()
+      if (row !== null) out.push(inlineHtml(row))
+      continue
+    }
     const f = FENCE.exec(line)
     if (f) {
       flushQuote()
@@ -487,14 +520,9 @@ export function parseQuestionChoice(choice) {
 
 // ---- building blocks ----------------------------------------------------------------------------------------------
 
-const RAW = Symbol('html')
-/** Marks a value as ready HTML so ht() does not escape it again. */
-const html = s => ({ [RAW]: s })
-const mapParam = v => (v !== null && typeof v === 'object' && RAW in v ? v[RAW] : escapeHtml(v))
-
-/** A text as HTML: the template and every value escaped, except values wrapped in html(). */
+/** A text as HTML: the template and every value escaped. */
 function ht(lang, key, params) {
-  return format(escapeHtml(template(lang, key)), params, mapParam)
+  return format(escapeHtml(template(lang, key)), params, escapeHtml)
 }
 function htn(lang, key, n, params = {}) {
   return ht(lang, pluralKey(key, n), { n, ...params })
@@ -502,7 +530,7 @@ function htn(lang, key, n, params = {}) {
 
 /**
  * Agent names and the colour dot of the identity line (plan K3: Claude coral, Codex blue, Gemini and Antigravity
- * purple, OpenCode green; others a neutral dot, gold stays Void Code's own ✦).
+ * purple, OpenCode green; others a neutral dot, gold stays Void Code's own).
  */
 const AGENTS = {
   claudeagent: ['Claude', '🟠'], claude: ['Claude', '🟠'],
@@ -525,6 +553,89 @@ export function agentInfo(provider, name) {
 }
 
 /**
+ * @typedef {object} Meter  something that fills up, as a card shows it: the context window or a usage limit
+ * @property {'context'|'hours'|'day'|'week'|'month'|'other'} kind
+ * @property {number|null} [hours]
+ * @property {string|null} [label]
+ * @property {number} percent
+ * @property {number|null} [resetsAt]
+ */
+
+/**
+ * What a meter is called, by what it covers: "Kontextfenster", "5-Stunden-Limit", "Wochenlimit", "Monatslimit"
+ * (Codex' free plan). short: "Kontext", "5 Std.", "Woche", for a line that holds several.
+ * @param {string} lang
+ * @param {Meter} meter
+ * @param {{ short?: boolean }} [o]
+ */
+export function limitName(lang, meter, { short = false } = {}) {
+  return t(resolveLang(lang), `limit.${short ? 'short.' : ''}${meter.kind}`, { n: meter.hours, name: meter.label })
+}
+
+/** A limit's name where its account stands above it: "5 Stunden", "Woche". */
+export function windowName(lang, meter) {
+  return meter.kind === 'hours' ? tn(resolveLang(lang), 'limit.window', meter.hours) : limitName(lang, meter, { short: true })
+}
+
+/** From this age on a reading of the limits is no longer judged, only shown with its time. */
+export const LIMITS_OLD_MS = 60 * 60_000
+
+/**
+ * The limits as /status lists them, in the picture and in the text: a block per account, and one per group where the
+ * provider meters groups apart ("Antigravity · Gemini"). Limits that have started anew since the reading are left out.
+ * @param {import('./limits.mjs').Account[]} [accounts]
+ * @param {number} now
+ * @returns {{ driver: string, title: string, checkedAt: number|null, old: boolean, windows: import('./limits.mjs').Window[] }[]}
+ */
+export function limitBlocks(accounts, now) {
+  const blocks = []
+  for (const a of accounts ?? []) {
+    const windows = a.windows.filter(w => !w.resetsAt || w.resetsAt > now)
+    for (const group of new Set(windows.map(w => w.group ?? null))) {
+      blocks.push({
+        driver: a.driver,
+        title: [a.provider, a.account, group].filter(Boolean).join(' · '),
+        checkedAt: a.checkedAt,
+        old: !a.checkedAt || now - a.checkedAt > LIMITS_OLD_MS,
+        windows: windows.filter(w => (w.group ?? null) === group),
+      })
+    }
+  }
+  return blocks
+}
+
+/** How close a meter is to its end: null, 'high' from 80 %, 'full' from 95 %. */
+export function meterLevel(meter) {
+  return meter.percent >= 95 ? 'full' : meter.percent >= 80 ? 'high' : null
+}
+
+/** Number and percent sign: '84 %', '84%' in English. */
+export const percentText = (lang, percent) => t(resolveLang(lang), 'limit.percent', { n: percent })
+
+/** A count with its thousands apart: '12.904', '12,904' in English. */
+export const countText = (lang, n) => new Intl.NumberFormat(resolveLang(lang) === 'en' ? 'en-US' : 'de-DE', { useGrouping: 'always' }).format(n)
+
+/** The lines a run changed: ['+197', '−87']; a side with none is left out. */
+export function linesText(lang, { additions = 0, deletions = 0 }) {
+  return [additions > 0 ? `+${countText(lang, additions)}` : '', deletions > 0 ? `−${countText(lang, deletions)}` : '']
+}
+
+/** When a limit starts anew: 'neu 23:40' today, 'neu Mi 09:00' within the week, else 'neu 09.01. 09:00'. */
+export function resetText(at, now, { lang, timeZone } = {}) {
+  const d = toDate(at)
+  if (!d) return ''
+  const l = resolveLang(lang)
+  const day = x => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(x)
+  const locale = l === 'en' ? 'en-US' : 'de-DE'
+  // A week from now is the same weekday as today: that needs the date.
+  const days = Math.round((Date.parse(day(d)) - Date.parse(day(now))) / 86_400_000)
+  const date = days === 0 ? '' : days > 0 && days < 7
+    ? new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }).format(d).replace(/\.$/, '')
+    : new Intl.DateTimeFormat(locale, { day: l === 'en' ? 'numeric' : '2-digit', month: l === 'en' ? 'short' : '2-digit', timeZone }).format(d)
+  return t(l, 'limit.reset', { time: [date, formatTime(d, { timeZone })].filter(Boolean).join(' ') })
+}
+
+/**
  * @typedef {object} ThreadRef what a card says about its thread
  * @property {string} [provider] providerInstanceId ('claudeAgent', 'codex', …)
  * @property {string} [agent] display name override (custom providers)
@@ -534,6 +645,20 @@ export function agentInfo(provider, name) {
  * @property {string} [handle] two-character handle like 'K7' (without #)
  * @property {number|null} [topicId] forum topic, null in the flat view (render does not use it; outbox does)
  */
+
+// What T3 calls the project of threads without one, and the app's own name: neither tells the reader anything.
+const NO_PROJECT = /^(no project|void code)$/i
+
+/** A project's title as the chat shows it: '' when there is none worth naming. */
+export function projectName(name) {
+  const s = cleanLabel(publicText(name))
+  return NO_PROJECT.test(s) ? '' : s
+}
+
+/** A thread's title as the chat shows it. A title is often the user's first message, so it can hold a password. */
+export function titleText(thread) {
+  return cleanLabel(publicText(thread?.title))
+}
 
 /** The handle if it looks like one, else ''. Handles come from the store alphabet; anything else is not shown. */
 export function validHandle(handle) {
@@ -554,7 +679,7 @@ export function identityLine(thread = {}, view = 'flat') {
     const model = truncate(thread.model, 32)
     return model ? `${head} · ${escapeHtml(model)}` : head
   }
-  const where = [truncate(thread.project, 28), truncate(thread.title, 48)].filter(Boolean)
+  const where = [truncate(projectName(thread.project), 28), truncate(titleText(thread), 48)].filter(Boolean)
   return where.length ? `${head} · ${where.map(escapeHtml).join(' › ')}` : head
 }
 
@@ -572,57 +697,66 @@ export function footerLine(thread, { view = 'flat', isCard = false } = {}) {
 
 /**
  * The last line of a card: who it is. `🟠 Claude · Webshop · #K7` (flat) or `🟠 Claude · Opus · #K7` (topic view,
- * #K7 only on cards).
+ * #K7 only on cards). A finished run adds how long it took. Too long for one line: the project gives way.
  * @param {ThreadRef} [thread]
- * @param {{ view?: 'flat'|'topic', isCard?: boolean }} [opts]
+ * @param {{ view?: 'flat'|'topic', isCard?: boolean, duration?: string }} [opts] duration: plain text, shown in the
+ *   flat view only
  */
-export function metaLine(thread = {}, { view = 'flat', isCard = false } = {}) {
+export function metaLine(thread = {}, { view = 'flat', isCard = false, duration = '' } = {}) {
   const { name, dot } = agentInfo(thread?.provider, thread?.agent)
-  const parts = [`${dot} ${escapeHtml(name)}`]
-  const where = view === 'topic' ? truncate(thread?.model, 32) : truncate(thread?.project, 28)
-  if (where) parts.push(escapeHtml(where))
-  const tag = footerLine(thread, { view, isCard })
-  if (tag) parts.push(tag)
-  return parts.join(' · ')
+  const topic = view === 'topic'
+  const where = topic ? truncate(thread?.model, 32) : truncate(projectName(thread?.project), 28)
+  const tail = footerLine(thread, { view, isCard })
+  const extras = [{ text: where, drop: 1, min: 8 }]
+  if (!topic) extras.push({ text: duration })
+  const fitted = fitLine({ icon: dot, title: name, extras, tail })
+  return [`${dot} ${escapeHtml(fitted.title)}`, ...fitted.extras.map(escapeHtml), tail].filter(Boolean).join(' · ')
 }
 
 /** What line 1 calls a thread: its title, else #K7, else the agent's name. Plain text. */
 export function threadName(thread = {}) {
   const h = validHandle(thread?.handle)
-  return truncate(thread?.title, 48) || (h ? `#${h}` : '') || agentInfo(thread?.provider, thread?.agent).name
+  return truncate(titleText(thread), 48) || (h ? `#${h}` : '') || agentInfo(thread?.provider, thread?.agent).name
 }
 
 /**
- * Line 1 of a card: what happened, and to which thread. `✅ <b>Login-Refactor</b> ist fertig · 12 min`; in the
- * topic view the topic names the thread already, so the short form: `✅ Fertig · 12 min`.
- * @param {string} lang
+ * Line 1 of a card: the thread, and after it a word on what is going on where the content does not say it:
+ * `✅ <b>Login-Refactor</b>`, `❓ <b>Login-Refactor</b> · 2 von 3`. The title gives way, the words stay. In the topic
+ * view the topic names the thread already, so only what happened: `✅ Fertig · 12 min`.
  * @param {ThreadRef} thread
  * @param {'flat'|'topic'} view
  * @param {string} icon
- * @param {string} key st.<key> (flat) and its short form
- * @param {string} short the topic view's text (plain)
- * @param {string[]} [extras] plain text parts after a ·
- * @param {object} [params]
+ * @param {{ add?: string[], short?: string, topicAdd?: string[] }} words plain texts: `add` after the title (flat),
+ *   `short` and `topicAdd` in the topic view
  */
-function statusLine(lang, thread, view, icon, key, short, extras = [], params = {}) {
-  const first = view === 'topic'
-    ? escapeHtml(short)
-    : ht(lang, `st.${key}`, { ...params, name: html(`<b>${escapeHtml(threadName(thread))}</b>`) })
-  return [`${icon} ${first}`, ...extras.filter(Boolean).map(escapeHtml)].join(' · ')
+function headLine(thread, view, icon, { add = [], short = '', topicAdd = [] } = {}) {
+  if (view === 'topic') return [`${icon} ${escapeHtml(short)}`, ...topicAdd.filter(Boolean).map(escapeHtml)].join(' · ')
+  const fitted = fitLine({ icon, title: threadName(thread), bold: true, extras: add.map(text => ({ text })) })
+  return [`${icon} <b>${escapeHtml(fitted.title)}</b>`, ...fitted.extras.map(escapeHtml)].join(' · ')
+}
+
+/** One thread of a list: `🟠 Login-Refactor · 18 min · #K7`, cut to one phone line. */
+function listLine(thread, extra = '') {
+  const { name, dot } = agentInfo(thread?.provider, thread?.agent)
+  const h = validHandle(thread?.handle)
+  const tail = h ? `#${h}` : ''
+  const fitted = fitLine({ icon: dot, title: truncate(titleText(thread), 48) || name, extras: [{ text: extra }], tail })
+  return escapeHtml([`${dot} ${fitted.title}`, ...fitted.extras, tail].filter(Boolean).join(' · '))
 }
 
 /**
  * D1: the silent card of a running thread while the user is away, edited as it goes (edits never ring).
- * "▶ <b>Login-Refactor</b> arbeitet · 13 min", where the agent keeps a task list "▰▰▰▱▱ Schritt 3 von 5" and the
+ * "▶ <b>Login-Refactor</b> · 13 min", where the agent keeps a task list "▰▰▰▱▱ Schritt 3 von 5" and the
  * tasks (✓ done, ▸ current, ◦ open), the meta line, and [■ Stopp] [📋 Übersicht].
  * @param {{ lang?: string, thread: ThreadRef, startedAt?: number, now: number, view?: 'flat'|'topic',
- *   steps?: { text: string, status: 'pending'|'running'|'completed' }[]|null }} o
+ *   steps?: { text: string, status: 'pending'|'running'|'completed' }[]|null, stepTexts?: boolean }} o
+ *   stepTexts false: only how far the list is, not what is on it
  */
 export function liveCard(o) {
   const lang = resolveLang(o.lang)
   const view = o.view ?? 'flat'
-  const extras = [Number.isFinite(o.startedAt) ? formatDuration(o.now - o.startedAt, lang) : '']
-  const head = [statusLine(lang, o.thread, view, '▶', 'running', t(lang, 'intent.running'), extras)]
+  const running = [Number.isFinite(o.startedAt) ? formatDuration(o.now - o.startedAt, lang) : '']
+  const head = [headLine(o.thread, view, '▶', { add: running, short: t(lang, 'intent.running'), topicAdd: running })]
   const body = []
   const steps = (Array.isArray(o.steps) ? o.steps : []).filter(s => cleanLabel(s?.text))
   if (steps.length) {
@@ -640,13 +774,13 @@ export function liveCard(o) {
     const lines = []
     if (from > 0) lines.push(escapeHtml(tn(lang, 'lv.earlier', from)))
     shown.forEach((s, i) => {
-      const text = escapeHtml(truncate(cleanLabel(s.text), 60))
+      const text = escapeHtml(truncate(publicText(s.text), 60))
       if (from + i === current) lines.push(`▸ <b>${text}</b>`)
       else lines.push(`${s.status === 'completed' ? '✓' : '◦'} ${text}`)
     })
     const after = total - from - shown.length
     if (after > 0) lines.push(escapeHtml(tn(lang, 'o.more', after)))
-    body.push(lines.join('\n'))
+    if (o.stepTexts !== false) body.push(lines.join('\n'))
   }
   const h = validHandle(o.thread?.handle)
   const row = []
@@ -665,7 +799,7 @@ export function pinBar({ lang: l, thread = null } = {}) {
   const lang = resolveLang(l)
   const head = [`✍️ ${ht(lang, 'pb.none')}`]
   if (thread) {
-    const proj = truncate(thread.project, 28)
+    const proj = truncate(projectName(thread.project), 28)
     head[0] = `✍️ ${agentInfo(thread.provider, thread.agent).dot} <b>${escapeHtml(threadName(thread))}</b>${proj ? ` · ${escapeHtml(proj)}` : ''}`
     head.push(ht(lang, 'pb.to'))
   }
@@ -692,14 +826,14 @@ export function switchList({ lang: l, threads = [], current = null } = {}) {
 /** A thread named in running text: `#K7 Login-Refactor`, with the dot and project when asked for. Plain text. */
 export function threadLabel(thread = {}, { dot = false, project = false, titleMax = 40 } = {}) {
   const h = validHandle(thread.handle)
-  const title = truncate(thread.title, titleMax)
+  const title = truncate(titleText(thread), titleMax)
   const parts = []
   if (dot) parts.push(agentInfo(thread.provider, thread.agent).dot)
   if (h) parts.push(`#${h}`)
   if (title) parts.push(title)
   if (!h && !title) parts.push(agentInfo(thread.provider, thread.agent).name)
   let label = parts.join(' ')
-  const proj = project ? truncate(thread.project, 24) : ''
+  const proj = project ? truncate(projectName(thread.project), 24) : ''
   if (proj) label += ` · ${proj}`
   return label
 }
@@ -739,16 +873,6 @@ export function formatDuration(ms, lang) {
   return m % 60 ? t(l, 'dur.hmin', { h, m: m % 60 }) : t(l, 'dur.h', { h })
 }
 
-function ago(at, now, lang) {
-  const d = toDate(at)
-  const n = toDate(now)
-  if (!d || !n) return ''
-  const m = Math.floor((n.getTime() - d.getTime()) / 60_000)
-  if (m < 1) return t(lang, 'o.agoNow')
-  if (m < 120) return t(lang, 'o.agoMin', { n: m })
-  return t(lang, 'o.agoH', { n: Math.floor(m / 60) })
-}
-
 function toDate(at) {
   if (at === null || at === undefined || at === '') return null
   const d = at instanceof Date ? at : new Date(typeof at === 'number' ? at : String(at))
@@ -769,14 +893,21 @@ function chunk(list, size) {
 }
 
 /**
- * Puts a message together: head lines, body lines (cut to fit if needed, never the head or footer) and the footer.
- * null/false lines are left out; '' is a blank line; blank lines never pile up.
+ * Puts a message together: head lines, body lines (cut to fit if needed, never the rest), notes about the body and
+ * the footer. null/false lines are left out; '' is a blank line; blank lines never pile up. A footer under content
+ * gets one blank line before it.
  */
-function assemble({ head = [], body = [], foot = [], rows = [], loud = false, limit = TEXT_LIMIT }) {
+function assemble(parts) {
+  return compose(parts).msg
+}
+
+/** assemble() plus whether the body had to be cut, for the card where that decides what may be offered. */
+function compose({ head = [], body = [], notes = [], foot = [], rows = [], loud = false, limit = TEXT_LIMIT }) {
   // '' entries are blank lines we add; they are dropped at the start, at the end and after another blank line.
   // Content lines are never touched (a command in <pre> keeps its own blank lines).
   const kept = []
-  for (const [part, list] of [['h', head], ['b', body], ['f', foot]]) {
+  const footer = body.some(Boolean) || notes.some(Boolean) ? ['', ...foot] : foot
+  for (const [part, list] of [['h', head], ['b', body], ['n', notes], ['f', footer]]) {
     for (const line of list) {
       if (line === null || line === undefined || line === false) continue
       const s = String(line)
@@ -789,15 +920,20 @@ function assemble({ head = [], body = [], foot = [], rows = [], loud = false, li
   const bodyItems = kept.filter(x => x.part === 'b')
   const bodyText = textOf(bodyItems)
   const budget = limit - (textOf(kept).length - bodyText.length)
+  let cut = false
   if (bodyText.length > budget && bodyItems.length) {
+    cut = true
     kept.splice(kept.indexOf(bodyItems[0]), bodyItems.length, { part: 'b', s: fitHtml(bodyText, Math.max(32, budget)) })
   }
   let text = textOf(kept).trim() || '…'
-  if (text.length > limit) text = fitHtml(text, limit)
+  if (text.length > limit) {
+    cut = true
+    text = fitHtml(text, limit)
+  }
   const msg = { text, parse_mode: 'HTML', disable_notification: !loud }
   const keyboard = rows.filter(r => Array.isArray(r) && r.length)
   if (keyboard.length) msg.reply_markup = { inline_keyboard: keyboard }
-  return msg
+  return { msg, cut }
 }
 
 /**
@@ -833,6 +969,21 @@ export function splitLead(plain) {
   return { lead: text.slice(0, cut).trim(), rest }
 }
 
+/** splitLead() for Markdown that never ends the lead inside a table: the table goes into the rest as a whole. */
+function leadAndRest(md) {
+  const plain = stripMarkdown(md)
+  const split = splitLead(plain)
+  if (!split.rest) return split
+  const lines = md.split('\n')
+  const [table] = tablesOf(lines)
+  if (!table) return split
+  const before = stripMarkdown(lines.slice(0, table.start).join('\n'))
+  // An answer that starts with its table has no lead.
+  if (!before) return { lead: '', rest: plain }
+  const { lead, rest } = splitLead(before)
+  return { lead, rest: [rest, stripMarkdown(lines.slice(table.start).join('\n'))].filter(Boolean).join('\n\n') }
+}
+
 /**
  * Body text from agent Markdown at a detail level: a lead of one or two sentences, the rest folded into an
  * expandable quote in the same message. 'full' shows the formatted text when it fits. Returns the HTML and whether
@@ -847,10 +998,9 @@ function detailBody(markdown, detail, { fullMax = FULL_BODY_MAX, restMax = REST_
     const full = md.length <= fullMax * 3 ? markdownToHtml(md) : ''
     if (full && full.length <= fullMax) return { html: full, clipped: false }
   }
-  const plain = stripMarkdown(md.slice(0, SUMMARY_SOURCE_MAX))
-  const { lead, rest } = splitLead(plain)
+  const { lead, rest } = leadAndRest(md.slice(0, SUMMARY_SOURCE_MAX))
   let clipped = md.length > SUMMARY_SOURCE_MAX
-  const parts = [escapeHtml(lead)]
+  const parts = lead ? [escapeHtml(lead)] : []
   if (rest) {
     // Plain text inside the quote on purpose: Telegram does not allow every entity inside a blockquote.
     const r = escapeClip(rest, restMax)
@@ -863,7 +1013,7 @@ function detailBody(markdown, detail, { fullMax = FULL_BODY_MAX, restMax = REST_
 const isRecommended = opt => /\((?:empfohlen|recommended)\)/i.test(cleanText(opt?.label))
 
 function answerText(lang, answer) {
-  const s = Array.isArray(answer) ? answer.map(cleanLabel).filter(Boolean).join(', ') : cleanLabel(answer)
+  const s = cleanLabel(publicText(Array.isArray(answer) ? answer.map(cleanLabel).filter(Boolean).join(', ') : answer))
   return s ? quote(lang, truncate(s, 60)) : ''
 }
 
@@ -879,6 +1029,17 @@ function answerText(lang, answer) {
  * @property {number} [minSelections]
  * @property {boolean} [allowCustomAnswer]
  */
+
+/** A question with its texts as they may leave the PC; the options keep their values, which are what is sent back. */
+function publicQuestion(q) {
+  return {
+    ...q,
+    header: publicText(q.header),
+    question: publicText(q.question),
+    options: (Array.isArray(q.options) ? q.options : []).filter(Boolean)
+      .map(o => ({ ...o, label: publicText(o.label ?? o.value), description: publicText(o.description) })),
+  }
+}
 
 /**
  * A question card (rings by default). With several questions it is a step card that is edited in place: the
@@ -901,7 +1062,7 @@ export function questionCard(o) {
   const questions = Array.isArray(o.questions) && o.questions.length ? o.questions : [{ question: '' }]
   const total = questions.length
   const step = Math.min(Math.max(0, Math.trunc(Number(o.step) || 0)), total - 1)
-  const q = questions[step] ?? {}
+  const q = publicQuestion(questions[step] ?? {})
   const options = Array.isArray(q.options) ? q.options.filter(Boolean) : []
   const multi = q.multiSelect === true && options.length > 0
   const selected = new Set((o.selected ?? []).map(Number))
@@ -910,12 +1071,17 @@ export function questionCard(o) {
   const id = o.cardId
   const cb = action => encodeCallback(CB.question, id, `${step}:${action}`)
 
-  const short = total > 1 ? t(lang, 'intent.questionStep', { n: step + 1, total }) : t(lang, 'intent.question')
-  const head = statusLine(lang, o.thread, view, '❓', total > 1 ? 'questionStep' : 'question', short, multi ? [t(lang, 'intent.multi')] : [], { n: step + 1, total })
+  const head = headLine(o.thread, view, '❓', {
+    add: total > 1 ? [t(lang, 'sx.step', { n: step + 1, total })] : [],
+    short: total > 1 ? t(lang, 'intent.questionStep', { n: step + 1, total }) : t(lang, 'intent.question'),
+  })
 
   const body = []
   const text = cleanText(q.question).trim() || cleanLabel(q.header)
   if (text) body.push(escapeClip(text, QUESTION_MAX).html)
+  // How many may be picked: from two required answers on, that line says it all.
+  const minimum = Math.trunc(Number(q.minSelections) || 0)
+  if (multi) body.push(minimum > 1 ? ht(lang, 'q.minSelect', { n: minimum }) : ht(lang, 'q.multi'))
   const shown = options.slice(0, OPTIONS_SHOWN)
   const labelOf = opt => cleanLabel(opt?.label ?? opt?.value ?? '')
   // The answers sit on the buttons. What a button cannot show (a long label, a description) is listed under the
@@ -931,7 +1097,6 @@ export function questionCard(o) {
     body.push(`<blockquote expandable>${lines.join('\n')}</blockquote>`)
   }
   if (options.length > shown.length) body.push(htn(lang, 'q.moreOptions', options.length - shown.length))
-  if (multi && Number(q.minSelections) > 1) body.push(ht(lang, 'q.minSelect', { n: Math.trunc(Number(q.minSelections)) }))
   // Earlier answers of a long form: the last five are enough to see where one is.
   for (let k = Math.max(0, step - 5); k < step; k++) {
     const a = answerText(lang, o.answers?.[k])
@@ -948,12 +1113,12 @@ export function questionCard(o) {
   } else {
     rows.push(...chunk(shown.map((opt, k) => button(labelOf(opt) || String(k + 1), cb(`o${k + 1}`), isRecommended(opt) ? 'primary' : undefined)), perRow))
   }
-  const nav = []
-  if (step > 0) nav.push(button(t(lang, 'b.back'), cb('back')))
-  if (multi) nav.push(button(t(lang, step === total - 1 ? 'b.send' : 'b.next'), cb('next'), 'primary'))
-  rows.push(nav)
-  if (allowCustom) rows.push([button(t(lang, 'b.own'), cb('own'))])
-  if (total > 1) rows.push([button(t(lang, 'b.restPc'), cb('pc'))])
+  const others = []
+  if (step > 0) others.push(button(t(lang, 'b.back'), cb('back')))
+  if (multi) others.push(button(t(lang, step === total - 1 ? 'b.send' : 'b.next'), cb('next'), 'primary'))
+  if (allowCustom) others.push(button(t(lang, 'b.own'), cb('own')))
+  if (total > 1) others.push(button(t(lang, 'b.restPc'), cb('pc')))
+  rows.push(...chunk(others, 2))
 
   return assemble({
     head: [head],
@@ -964,6 +1129,20 @@ export function questionCard(o) {
   })
 }
 
+/** What an approval asks for, secrets hidden. The caller did that already; anything found here also keeps Allow off. */
+function redactedApproval(o) {
+  let redacted = o.redacted === true
+  const red = value => {
+    if (value === null || value === undefined || value === '') return value
+    const r = safeRedact(value)
+    redacted ||= r.redacted
+    return r.text
+  }
+  const texts = { command: red(o.command), prompt: red(o.prompt), cwd: red(o.cwd), reason: red(o.reason), appName: red(o.appName) }
+  const files = Array.isArray(o.files) ? o.files.map(f => (f ? { ...f, path: red(f.path) } : f)) : o.files
+  return { ...o, ...texts, files, redacted }
+}
+
 const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession', 'accept'])
 
 /**
@@ -971,8 +1150,9 @@ const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession'
  * "Ablehnen" (decline, or cancel when the request has no decline) and "Ablehnen + Notiz" (decline with feedback,
  * only when the provider supports feedback). acceptForSession and acceptAlways are never offered.
  *
- * Allow appears only when everything that would run is visible on the card: a cut, redacted or hidden-character
- * command, a cut file list or prompt, or a request without any details leave only Ablehnen (plan 4.3, 8.4).
+ * Allow appears only when everything that is asked for is visible on the card: a redacted or hidden-character
+ * command, anything cut (command, file list, prompt, folder, reason, the asking tool's name, or all of them together
+ * because the message would be too long), or a request without any details leave only Ablehnen (plan 4.3, 8.4).
  * "🔎 Mehr zeigen" (choice 'more') sends the whole content (approvalDetails); after that the caller may render the
  * card again with shownInFull to offer Allow. Redacted or hidden-character content never gets Allow.
  * @param {object} o
@@ -989,6 +1169,7 @@ const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession'
  * @param {{ decision: string }[]} [o.options] decisions the request allows (T3 approval options)
  * @param {boolean} [o.supportsFeedback] the live approval accepts a note with decline
  * @param {boolean} [o.redacted] the redactor removed secrets from the content
+ * @param {boolean} [o.pcOnly] the first card of this request could not offer Allow, so no later one does
  * @param {'full'|'summary'|'hint'} [o.detail] 'hint' = "Freigabe nötig in #Q4 – am PC entscheiden" with Ablehnen only
  * @param {boolean} [o.fullAccess] the thread runs in full-access mode (warning line)
  * @param {boolean} [o.shownInFull] the whole content was already sent (approvalDetails)
@@ -997,7 +1178,8 @@ const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession'
  * @param {'flat'|'topic'} [o.view]
  * @param {boolean} [o.loud]
  */
-export function approvalCard(o) {
+export function approvalCard(input) {
+  const o = redactedApproval(input)
   const lang = resolveLang(o.lang)
   const view = o.view ?? 'flat'
   const cb = choice => encodeCallback(CB.approval, o.cardId, choice)
@@ -1019,21 +1201,19 @@ export function approvalCard(o) {
   const known = ['command', 'file-change', 'file-read', 'permission', 'mcp-elicitation', 'dynamic_tool_call']
   const kind = known.includes(o.requestKind) ? o.requestKind : cleanText(o.command).trim() ? 'command' : 'other'
   const app = truncate(o.appName, 32)
-  const short = [t(lang, 'intent.approval'), t(lang, `kind.${kind}`)].join(' · ')
-  const head = statusLine(lang, o.thread, view, '🔐', `approval.${kind}`, short, [app])
+  const head = headLine(o.thread, view, '🔐', { short: t(lang, 'intent.approval') })
 
-  const body = []
+  const body = [ht(lang, `a.ask.${kind}`)]
+  if (app) body.push(escapeHtml(app))
   if (o.repeat) body.push(ht(lang, 'a.buttonsOnly'))
-  let truncated = false
-  let hidden = false
+  let truncated = app !== cleanLabel(o.appName)
+  const hidden = [o.command, o.prompt, o.cwd, o.reason, o.appName, ...(Array.isArray(o.files) ? o.files.map(f => f?.path) : [])].some(hasHiddenChars)
   let hasContent = false
-  const command = cleanText(o.command).trim()
+  const command = revealHiddenChars(o.command).trim()
   if (command) {
     hasContent = true
-    hidden = hasHiddenChars(command)
-    const shown = hidden ? revealHiddenChars(command) : command
-    const lines = shown.split('\n')
-    const firstLines = lines.length > COMMAND_LINES ? lines.slice(0, COMMAND_LINES).join('\n') : shown
+    const lines = command.split('\n')
+    const firstLines = lines.length > COMMAND_LINES ? lines.slice(0, COMMAND_LINES).join('\n') : command
     const c = escapeClip(firstLines, COMMAND_MAX)
     truncated ||= c.clipped || lines.length > COMMAND_LINES
     body.push(`<pre>${c.html}${lines.length > COMMAND_LINES && !c.clipped ? '\n…' : ''}</pre>`)
@@ -1042,8 +1222,7 @@ export function approvalCard(o) {
   if (files.length) {
     hasContent = true
     for (const f of files.slice(0, FILES_SHOWN)) {
-      hidden ||= hasHiddenChars(f.path)
-      const p = escapeClip(revealHiddenChars(cleanText(f.path).trim()), 200)
+      const p = escapeClip(revealHiddenChars(f.path).trim(), 200)
       truncated ||= p.clipped
       const counts = [Number.isFinite(f.added) ? `+${f.added}` : '', Number.isFinite(f.removed) ? `−${f.removed}` : ''].filter(Boolean).join(' ')
       body.push(`<code>${p.html}</code>${counts ? ` · ${counts}` : ''}`)
@@ -1053,85 +1232,100 @@ export function approvalCard(o) {
       body.push(htn(lang, 'a.moreFiles', files.length - FILES_SHOWN))
     }
   }
-  const prompt = cleanText(o.prompt).trim()
+  const prompt = revealHiddenChars(o.prompt).trim()
   if (prompt && prompt !== command) {
     hasContent = true
-    hidden ||= hasHiddenChars(prompt)
-    const p = escapeClip(revealHiddenChars(prompt), 1200)
+    const p = escapeClip(prompt, 1200)
     truncated ||= p.clipped
     body.push(`<blockquote>${p.html}</blockquote>`)
   }
-  const cwd = cleanText(o.cwd).trim()
+  const cwd = revealHiddenChars(o.cwd).trim()
   if (cwd) {
-    hidden ||= hasHiddenChars(cwd)
-    const p = escapeClip(revealHiddenChars(cwd), 300)
+    const p = escapeClip(cwd, 300)
     truncated ||= p.clipped
-    body.push(`${ht(lang, 'a.folder')}  <code>${p.html}</code>`)
+    body.push(`${ht(lang, 'a.in')} <code>${p.html}</code>`)
   }
-  const reason = cleanText(o.reason).trim()
-  if (reason) body.push(`${ht(lang, 'a.reason')}   ${escapeHtml(quote(lang, clip(reason, 300)))}`)
-  if (o.fullAccess) body.push(`⚠ ${ht(lang, 'a.fullAccess')}`)
+  const reason = revealHiddenChars(o.reason).trim()
+  if (reason) {
+    const p = escapeClip(reason, REASON_MAX)
+    truncated ||= p.clipped
+    body.push(`${ht(lang, 'a.reason')}: ${quote(lang, p.html)}`)
+  }
 
   const redacted = o.redacted === true
-  const needsFull = truncated && !o.shownInFull
-  const denyOnly = redacted || hidden || needsFull || !hasContent
-  if (redacted) body.push(ht(lang, 'a.secret'))
-  else if (hidden) body.push(ht(lang, 'a.hidden'))
-  else if (needsFull) body.push(ht(lang, 'a.tooLong'))
-  else if (!hasContent) body.push(ht(lang, 'a.noDetails'))
+  const card = cut => {
+    const needsFull = cut && !o.shownInFull
+    const denyOnly = redacted || hidden || needsFull || !hasContent || o.pcOnly === true
+    // Notes, not body: what is said about the content must survive when the content is cut.
+    const notes = []
+    if (o.fullAccess) notes.push(`⚠ ${ht(lang, 'a.fullAccess')}`)
+    if (redacted) notes.push(ht(lang, 'a.secret'))
+    else if (hidden) notes.push(ht(lang, 'a.hidden'))
+    else if (needsFull) notes.push(ht(lang, 'a.tooLong'))
+    else if (!hasContent) notes.push(ht(lang, 'a.noDetails'))
+    else if (o.pcOnly) notes.push(ht(lang, 'a.pcOnly'))
 
-  const row1 = []
-  if (canAccept && !denyOnly) row1.push(button(t(lang, 'b.allowOnce'), cb('accept'), 'success'))
-  if (deny) row1.push(button(t(lang, 'b.deny'), cb(deny), 'danger'))
-  const row2 = []
-  if (!denyOnly && deny === 'decline' && o.supportsFeedback === true) row2.push(button(t(lang, 'b.denyNote'), cb('note')))
-  if (truncated && !redacted && !o.shownInFull) row2.push(button(t(lang, 'b.more'), cb('more')))
-  const row3 = o.canStop === false ? [] : [button(t(lang, 'b.stop'), cb('stop'))]
-
-  return assemble({
-    head: [head],
-    body,
-    foot,
-    rows: [row1, row2, row3],
-    loud: o.loud ?? true,
-  })
+    const row1 = []
+    if (canAccept && !denyOnly) row1.push(button(t(lang, 'b.allowOnce'), cb('accept'), 'success'))
+    if (deny) row1.push(button(t(lang, 'b.deny'), cb(deny), 'danger'))
+    const others = []
+    if (!denyOnly && deny === 'decline' && o.supportsFeedback === true) others.push(button(t(lang, 'b.denyNote'), cb('note')))
+    if (cut && !redacted && !o.shownInFull) others.push(button(t(lang, 'b.more'), cb('more')))
+    if (o.canStop !== false) others.push(button(t(lang, 'b.stop'), cb('stop')))
+    return compose({ head: [head], body, notes, foot, rows: [row1, ...chunk(others, 2)], loud: o.loud ?? true })
+  }
+  // Every part fits its own limit, but together they can still be too long for one message: then the end of the
+  // content is missing, and the card must not offer more than one with a cut command does.
+  const whole = card(truncated)
+  return whole.cut && !truncated ? card(true).msg : whole.msg
 }
 
 /**
- * The whole content of an approval after "🔎 Mehr zeigen": as messages, or as a .txt document when it is long.
- * Returns sends (see layoutLong). No buttons: the decision stays on the card.
+ * The whole content of an approval after "🔎 Mehr zeigen": as messages, or as a .txt document when it is long. All
+ * that a card can show and therefore cut. Returns sends (see layoutLong). No buttons: the decision stays on the card.
  */
-export function approvalDetails({ lang: l, thread, view = 'flat', command, prompt, files, cwd } = {}) {
-  const lang = resolveLang(l)
+export function approvalDetails(o = {}) {
+  const { thread, view = 'flat', command, prompt, files, cwd, reason, appName } = redactedApproval(o)
+  const lang = resolveLang(o.lang)
   const pieces = []
   const plain = []
-  const cmd = cleanText(command).trim()
+  const app = cleanLabel(appName)
+  if (app) {
+    pieces.push(escapeHtml(app))
+    plain.push(app)
+  }
+  const cmd = revealHiddenChars(command).trim()
   if (cmd) {
-    const shown = hasHiddenChars(cmd) ? revealHiddenChars(cmd) : cmd
-    pieces.push(`<pre>${escapeHtml(shown)}</pre>`)
-    plain.push(shown)
+    pieces.push(`<pre>${escapeHtml(cmd)}</pre>`)
+    plain.push(cmd)
   }
   for (const f of Array.isArray(files) ? files : []) {
-    const p = revealHiddenChars(cleanText(f?.path).trim())
+    const p = revealHiddenChars(f?.path).trim()
     if (!p) continue
     const counts = [Number.isFinite(f.added) ? `+${f.added}` : '', Number.isFinite(f.removed) ? `−${f.removed}` : ''].filter(Boolean).join(' ')
     pieces.push(`<code>${escapeHtml(p)}</code>${counts ? ` · ${counts}` : ''}`)
     plain.push(counts ? `${p} · ${counts}` : p)
   }
-  const pr = cleanText(prompt).trim()
+  const pr = revealHiddenChars(prompt).trim()
   if (pr && pr !== cmd) {
-    pieces.push(escapeHtml(revealHiddenChars(pr)))
-    plain.push(revealHiddenChars(pr))
+    pieces.push(escapeHtml(pr))
+    plain.push(pr)
   }
-  const dir = cleanText(cwd).trim()
+  const dir = revealHiddenChars(cwd).trim()
   if (dir) {
-    pieces.push(`${ht(lang, 'a.folder')}  <code>${escapeHtml(revealHiddenChars(dir))}</code>`)
-    plain.push(`${t(lang, 'a.folder')}: ${revealHiddenChars(dir)}`)
+    pieces.push(`${ht(lang, 'a.in')} <code>${escapeHtml(dir)}</code>`)
+    plain.push(`${t(lang, 'a.folder')}: ${dir}`)
+  }
+  const why = revealHiddenChars(reason).trim()
+  if (why) {
+    const line = `${t(lang, 'a.reason')}: ${quote(lang, why)}`
+    pieces.push(escapeHtml(line))
+    plain.push(line)
   }
   const h = validHandle(thread?.handle)
   return layoutLong({
     lang,
-    head: statusLine(lang, thread, view, '🔎', 'details', t(lang, 'intent.details')),
+    head: headLine(thread, view, '🔎', { add: [t(lang, 'sx.approval')], short: t(lang, 'intent.details') }),
     body: pieces.join('\n'),
     foot: metaLine(thread, { view, isCard: true }),
     fullText: plain.join('\n\n'),
@@ -1140,8 +1334,9 @@ export function approvalDetails({ lang: l, thread, view = 'flat', command, promp
 }
 
 /**
- * A plan card (rings by default): "📋 Plan bereit · 5 Schritte", the plan as plain text (the first lines visible,
- * the rest in an expandable quote), ✅ Umsetzen / ✏️ Ändern …, and 📄 Ganzer Plan when it had to be cut.
+ * A plan card (rings by default): "📋 <b>Suche reparieren</b> · Plan · 5 Schritte", the plan as plain text (the
+ * first lines visible, the rest in an expandable quote), ✅ Umsetzen / ✏️ Ändern …, and 📄 Ganzer Plan when it had to
+ * be cut.
  * Plain text inside the quote on purpose: Telegram does not allow every entity inside a blockquote.
  * @param {{ lang?: string, thread: ThreadRef, cardId: string, markdown: string, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean }} o
  */
@@ -1156,7 +1351,8 @@ export function planCard(o) {
   }
   const md = cleanText(o.markdown)
   const steps = countPlanSteps(md)
-  const head = statusLine(lang, o.thread, view, '📋', 'plan', t(lang, 'intent.plan'), [steps ? tn(lang, 'p.steps', steps) : ''])
+  const count = steps ? tn(lang, 'p.steps', steps) : ''
+  const head = headLine(o.thread, view, '📋', { add: [t(lang, 'sx.plan'), count], short: t(lang, 'intent.plan'), topicAdd: [count] })
   const plain = stripMarkdown(md)
   const lines = plain.split('\n')
   const visible = []
@@ -1167,7 +1363,7 @@ export function planCard(o) {
     used += line.length + 1
   }
   const rest = lines.slice(visible.length).join('\n').trim()
-  const body = [escapeHtml(visible.join('\n'))]
+  const body = [escapeHtml(visible.join('\n').trimEnd())]
   let clipped = false
   if (rest) {
     const r = escapeClip(rest, 2400)
@@ -1200,9 +1396,13 @@ export function countPlanSteps(markdown) {
   return numbered || bullets
 }
 
+// Outcomes whose words already name the PC ("Am PC beantwortet").
+const SAYS_PC = new Set(['answeredPc', 'decidedPc', 'restPc'])
+
 /**
- * A closed card, edited in place over the original (edits never ring): identity, one status line, footer, no
- * buttons. Example: `✓ Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram · 14:33`.
+ * A closed card, edited in place over the original (edits never ring): the thread, what became of it, the footer,
+ * no buttons. Example: `✓ <b>Login-Refactor</b>` over `Beantwortet: „Nur alte“ · 14:33`. In the topic view the
+ * outcome is line 1.
  * @param {object} o
  * @param {string} [o.lang]
  * @param {ThreadRef} o.thread
@@ -1222,19 +1422,21 @@ export function closedCard(o) {
   const a = answerText(lang, o.answer)
   if (a) line += `: ${escapeHtml(a)}`
   const extra = []
-  if (o.via === 'telegram' || o.via === 'pc') extra.push(ht(lang, `via.${o.via}`))
+  // Telegram is where the reader is, so only the PC is worth saying, and once.
+  if (o.via === 'pc' && !SAYS_PC.has(state)) extra.push(ht(lang, 'via.pc'))
   const time = formatTime(o.at, { timeZone: o.timeZone })
   if (time) extra.push(escapeHtml(time))
   if (extra.length) line += ` · ${extra.join(' · ')}`
-  const name = view === 'topic' ? '' : `<b>${escapeHtml(threadName(o.thread))}</b> · `
+  const topic = view === 'topic'
   return assemble({
-    head: [`${marks[state]} ${name}${line}`],
+    head: [topic ? `${marks[state]} ${line}` : headLine(o.thread, view, marks[state])],
+    body: topic ? [] : [line],
     foot: [metaLine(o.thread, { view, isCard: true })],
     loud: false,
   })
 }
 
-/** "🔑 #K7 Login-Refactor braucht ein Geheimnis – bitte in Void Code eingeben." Secrets never travel over Telegram. */
+/** "🔑 #K7 Login-Refactor braucht ein Geheimnis – bitte am PC …" Secrets never travel over Telegram. */
 export function secretNotice({ lang: l, thread, loud = true } = {}) {
   const lang = resolveLang(l)
   return assemble({ head: [`🔑 ${ht(lang, 's.notice', { who: threadLabel(thread) })}`], loud })
@@ -1250,22 +1452,76 @@ export function reminderCard({ lang: l, thread, what = 'approval', loud = true }
 // ---- cards: results -----------------------------------------------------------------------------------------------
 
 /**
- * A finished run: "✅ Fertig · 12 min · 4 Dateien" (or "✅ Fertig · fragt nach" for a soft question) and the
- * answer at the detail level: 'summary' (default, ~300 characters without Markdown), 'full' (formatted, cut at
- * ~3000) or 'hint' (no text). Buttons: 💬 Antworten, and 📄 Ganze Antwort when text was left out.
- * Silent by default; the notifier decides when it rings (plan K9).
- * @param {{ lang?: string, thread: ThreadRef, cardId?: string, markdown?: string, durationMs?: number, files?: number,
- *   asksBack?: boolean, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean, caption?: boolean }} o
- *   caption: the text under an image card (C1), which folds in less of the rest
+ * What a finished run changed: "README.md geändert (+4 −2)", "login.ts und session.ts geändert (…)", from three files
+ * on "7 Dateien geändert (+197 −87)". Plain text; '' without files.
+ * @param {string} lang
+ * @param {{ count: number, additions: number, deletions: number, files?: { name: string }[], shared?: boolean }|null} [files]
+ *   shared: another thread works in the same folder, so the changes may be its own
+ */
+export function filesLine(lang, files) {
+  if (!(files?.count > 0)) return ''
+  const names = (files.files ?? []).map(f => clipName(cleanLabel(f?.name), FILE_NAME_MAX)).filter(Boolean)
+  const what = files.count <= 2 && names.length === files.count
+    ? names.join(` ${t(lang, 'd.and')} `)
+    : tn(lang, 'd.files', files.count, { n: countText(lang, files.count) })
+  const sums = linesText(lang, files).filter(Boolean).join(' ')
+  return t(lang, files.shared ? 'd.changedInFolder' : 'd.changed', { what }) + (sums ? ` (${sums})` : '')
+}
+
+/** A file name cut in the middle, so its beginning and its ending stay readable. */
+function clipName(name, max) {
+  const chars = graphemes(name)
+  if (chars.length <= max) return name
+  const tail = Math.floor(max / 3)
+  return `${chars.slice(0, max - tail - 1).join('')}…${chars.slice(-tail).join('')}`
+}
+
+/** "Noch offen: Anleitung ergänzen und 2 weitere". Plain text; '' when nothing is open. */
+export function openLine(lang, open) {
+  const text = truncate(open?.text, OPEN_TASK_MAX)
+  if (!text) return ''
+  return t(lang, open.more > 0 ? 'd.openMore' : 'd.open', { task: text, n: open.more })
+}
+
+/**
+ * The meters in words: the calm ones together in one line ("Kontext 41 % · 5 Std. 62 %"), each one near its end on its
+ * own ("Wochenlimit 84 %, neu Mi 09:00"). Plain texts. `before` stands at the start of the first line.
+ */
+export function meterLines(lang, meters = [], { now, timeZone, before = '' } = {}) {
+  const calm = meters.filter(m => !meterLevel(m)).map(m => `${limitName(lang, m, { short: true })} ${percentText(lang, m.percent)}`)
+  const near = meters.filter(meterLevel).map(m => [`${limitName(lang, m)} ${percentText(lang, m.percent)}`, m.resetsAt ? resetText(m.resetsAt, now, { lang, timeZone }) : ''].filter(Boolean).join(', '))
+  return [[before, ...calm].filter(Boolean).join(' · '), ...near].filter(Boolean)
+}
+
+/** From when to when a run worked: "21:53 bis 22:05"; within one minute only that one. */
+export function rangeText(lang, range, { timeZone } = {}) {
+  const from = formatTime(range?.from, { timeZone })
+  const to = formatTime(range?.to, { timeZone })
+  return from && to && from !== to ? t(lang, 'd.range', { from, to }) : to || from
+}
+
+/**
+ * A finished run: "✅ <b>Login-Refactor</b>" (" · fragt nach" for a soft question), the answer at the detail level:
+ * 'summary' (default, ~300 characters without Markdown), 'full' (formatted, cut at ~3000) or 'hint' (no text, then
+ * the word "Fertig"), a line each for the changed files, the open task and the meters, and how long it took in the
+ * footer (in the topic view after "Fertig"). Buttons: 📄 Ganze Antwort when text was left out. Silent by default; the
+ * notifier decides when it rings (plan K9).
+ *
+ * The card shows what it is given: what stands in a picture is left out by the caller (donecard.mjs).
+ * @param {{ lang?: string, thread: ThreadRef, cardId?: string, markdown?: string, durationMs?: number,
+ *   files?: object|null, open?: { text: string, more: number }|null, meters?: Meter[], range?: { from: number, to: number }|null,
+ *   now?: number, timeZone?: string, asksBack?: boolean, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic',
+ *   loud?: boolean, caption?: boolean }} o
+ *   caption: the text goes under a picture, where Telegram takes 1024 characters
  */
 export function doneCard(o) {
   const lang = resolveLang(o.lang)
+  const asks = o.asksBack ? t(lang, 'sx.asks') : ''
   const short = [t(lang, 'intent.done'), o.asksBack ? t(lang, 'intent.doneAsks') : ''].filter(Boolean).join(' · ')
-  const extras = [
-    Number.isFinite(o.durationMs) ? formatDuration(o.durationMs, lang) : '',
-    Number(o.files) > 0 ? tn(lang, 'd.files', Math.trunc(Number(o.files))) : '',
-  ]
-  return resultCard(o, lang, statusLine(lang, o.thread, o.view ?? 'flat', '✅', o.asksBack ? 'doneAsks' : 'done', short, extras))
+  const duration = Number.isFinite(o.durationMs) ? formatDuration(o.durationMs, lang) : ''
+  const head = headLine(o.thread, o.view ?? 'flat', '✅', { add: [asks], short, topicAdd: [duration] })
+  const notes = [filesLine(lang, o.files), openLine(lang, o.open), ...meterLines(lang, o.meters, { now: o.now, timeZone: o.timeZone, before: rangeText(lang, o.range, o) })]
+  return resultCard(o, lang, head, { word: t(lang, 'intent.done'), duration, notes: notes.filter(Boolean) })
 }
 
 /**
@@ -1283,14 +1539,17 @@ export function captionLength(html) {
 /** An agent message relayed while the thread is followed with "Alles" (💬 Nachricht). Silent by default. */
 export function messageCard(o) {
   const lang = resolveLang(o.lang)
-  return resultCard(o, lang, statusLine(lang, o.thread, o.view ?? 'flat', '💬', 'message', t(lang, 'intent.message')))
+  const word = t(lang, 'intent.message')
+  return resultCard(o, lang, headLine(o.thread, o.view ?? 'flat', '💬', { short: word }), { word })
 }
 
-function resultCard(o, lang, intentLine) {
+/** `word` says what the card is when there is no text to show and line 1 is only the thread's title. */
+function resultCard(o, lang, first, { word, duration, notes = [] }) {
   const view = o.view ?? 'flat'
   const id = o.cardId ?? (validHandle(o.thread?.handle) || 'x')
   // Under a picture the caption has 1024 characters, so less of the rest is folded in.
-  const { html: text, clipped } = detailBody(o.markdown, o.detail ?? 'summary', o.caption ? { fullMax: CAPTION_REST_MAX, restMax: CAPTION_REST_MAX } : {})
+  const room = CAPTION_REST_MAX - notes.join('\n').length
+  const { html: text, clipped } = detailBody(o.markdown, o.detail ?? 'summary', o.caption ? { fullMax: room, restMax: room } : {})
   // Replying needs no button: whatever the user writes next goes to the thread that spoke last (or a swipe on the
   // card). Only an answer that did not fit gets one.
   const row = []
@@ -1298,9 +1557,10 @@ function resultCard(o, lang, intentLine) {
   if (clipped) row.push(button(t(lang, 'b.fullAnswer'), encodeCallback(CB.finished, id, 'full')))
   const rows = [row]
   return assemble({
-    head: [intentLine],
-    body: text ? [text] : [],
-    foot: [metaLine(o.thread, { view, isCard: false })],
+    head: [first],
+    body: text ? [text] : view === 'topic' ? [] : [escapeHtml(word)],
+    notes: notes.map(escapeHtml),
+    foot: [metaLine(o.thread, { view, isCard: false, duration })],
     rows,
     loud: o.loud ?? false,
   })
@@ -1316,7 +1576,10 @@ export function fullAnswer({ lang: l, thread, markdown, view = 'flat', kind = 'a
   const isPlan = kind === 'plan'
   return layoutLong({
     lang,
-    head: statusLine(lang, thread, view, '📄', isPlan ? 'fullPlan' : 'fullAnswer', t(lang, isPlan ? 'intent.fullPlan' : 'intent.fullAnswer')),
+    head: headLine(thread, view, '📄', {
+      add: [t(lang, isPlan ? 'sx.fullPlan' : 'sx.fullAnswer')],
+      short: t(lang, isPlan ? 'intent.fullPlan' : 'intent.fullAnswer'),
+    }),
     // Text this long becomes a document anyway; converting it would only cost time.
     body: cleanText(markdown).length > TEXT_LIMIT * MAX_PARTS ? escapeHtml(markdown) : markdownToHtml(markdown),
     foot: metaLine(thread, { view }),
@@ -1329,10 +1592,7 @@ export function fullAnswer({ lang: l, thread, markdown, view = 'flat', kind = 'a
 export function doneBatch({ lang: l, items = [], loud = true } = {}) {
   const lang = resolveLang(l)
   const list = items.filter(Boolean)
-  const body = list.slice(0, 10).map(it => {
-    const d = Number.isFinite(it.durationMs) ? ` · ${formatDuration(it.durationMs, lang)}` : ''
-    return escapeHtml(threadLabel(it.thread) + d)
-  })
+  const body = list.slice(0, 10).map(it => listLine(it.thread, Number.isFinite(it.durationMs) ? formatDuration(it.durationMs, lang) : ''))
   if (list.length > 10) body.push(htn(lang, 'd.more', list.length - 10))
   return assemble({
     head: [`✅ ${htn(lang, 'd.batch', list.length)}`],
@@ -1343,7 +1603,8 @@ export function doneBatch({ lang: l, items = [], loud = true } = {}) {
 }
 
 /**
- * A failed run: "⚠ Fehler · Verbindung abgebrochen" and the error text in a quote (not at detail 'hint').
+ * A failed run: "⚠ <b>Login-Refactor</b> · abgebrochen", the reason as a line and the error text in a quote (not at
+ * detail 'hint').
  * @param {{ lang?: string, thread: ThreadRef, cardId?: string, errorClass?: string, message?: string,
  *   detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean }} o
  */
@@ -1354,8 +1615,8 @@ export function errorCard(o) {
   const why = ['provider_error', 'transport_error', 'permission_error', 'validation_error'].includes(o.errorClass) ? t(lang, `e.${o.errorClass}`) : ''
   const msg = o.detail === 'hint' ? '' : excerpt(o.message, 400)
   return assemble({
-    head: [statusLine(lang, o.thread, view, '⚠', 'error', t(lang, 'intent.error'), [why])],
-    body: msg ? [`<blockquote>${escapeHtml(msg)}</blockquote>`] : [],
+    head: [headLine(o.thread, view, '⚠', { add: [t(lang, 'sx.failed')], short: t(lang, 'intent.error') })],
+    body: [why && escapeHtml(why), msg && `<blockquote>${escapeHtml(msg)}</blockquote>`].filter(Boolean),
     foot: [metaLine(o.thread, { view, isCard: false })],
     rows: o.replyButton ? [[button(t(lang, 'b.reply'), encodeCallback(CB.finished, id, 'reply'))]] : [],
     loud: o.loud ?? true,
@@ -1363,7 +1624,8 @@ export function errorCard(o) {
 }
 
 /**
- * A usage limit: "⏸ Limit erreicht · wieder frei ca. 16:00" and, when T3 resumes on its own, a line saying so.
+ * A usage limit: "⏸ <b>Login-Refactor</b> · Limit", "Wieder frei ca. 16:00." and, when T3 resumes on its own, a line
+ * saying so.
  * @param {{ lang?: string, thread: ThreadRef, resetAt?: number|string|Date, autoResume?: boolean, now?: number|Date,
  *   timeZone?: string, view?: 'flat'|'topic', loud?: boolean }} o
  */
@@ -1372,8 +1634,8 @@ export function limitCard(o) {
   const view = o.view ?? 'flat'
   const when = formatWhen(o.resetAt, o.now, { lang, timeZone: o.timeZone })
   return assemble({
-    head: [statusLine(lang, o.thread, view, '⏸', 'limit', t(lang, 'intent.limit'), [when ? t(lang, 'l.freeAt', { time: when }) : ''])],
-    body: o.autoResume ? [ht(lang, 'l.autoResume')] : [],
+    head: [headLine(o.thread, view, '⏸', { add: [t(lang, 'sx.limit')], short: t(lang, 'intent.limit') })],
+    body: [when && ht(lang, 'l.freeAt', { time: when }), o.autoResume && ht(lang, 'l.autoResume')].filter(Boolean),
     foot: [metaLine(o.thread, { view, isCard: false })],
     loud: o.loud ?? true,
   })
@@ -1479,7 +1741,7 @@ export function picker(o) {
     ? htn(lang, 'k.backlog', Math.max(1, Math.trunc(Number(o.backlog) || 1)))
     : ht(lang, { none: 'k.none', nudge: 'k.nudge', stop: 'k.stop' }[o.heading] ?? 'k.title')
   const body = []
-  const ex = cleanText(o.excerpt).replace(/\s+/g, ' ').trim()
+  const ex = cleanText(publicText(o.excerpt)).replace(/\s+/g, ' ').trim()
   if (ex) body.push(escapeHtml(quote(lang, truncate(ex, 60))))
   const rows = (o.candidates ?? []).slice(0, PICKER_MAX).map((c, i) => {
     const badge = BADGES[c?.badge] ? ` ${BADGES[c.badge]}` : ''
@@ -1505,7 +1767,7 @@ export function closedElsewhereAsk(o) {
   const tag = threadLabel(o.thread, { titleMax: 30 })
   const bits = []
   if (reason === 'answeredPc') {
-    const a = Array.isArray(o.answer) ? o.answer.map(cleanLabel).join(', ') : cleanLabel(o.answer)
+    const a = cleanLabel(publicText(Array.isArray(o.answer) ? o.answer.map(cleanLabel).join(', ') : o.answer))
     if (a) bits.push(quote(lang, truncate(a, 24)))
   }
   const time = formatTime(o.at, { timeZone: o.timeZone })
@@ -1536,108 +1798,128 @@ export function forceReplyPrompt(o) {
 
 // ---- overview, status and notices ---------------------------------------------------------------------------------
 
+/** Whether a thread shares its title with another one of the list, whatever the case; both then show their tag. */
+export function sameTitles(threads) {
+  const key = thread => threadName(thread).toLowerCase()
+  const keys = threads.map(key)
+  const twice = new Set(keys.filter((k, i) => keys.indexOf(k) !== i))
+  return thread => twice.has(key(thread))
+}
+
 /**
- * The overview (pinned, edited in place, never rings):
- *   ✦ Void Code · <PC>   Stand 14:32 · PC: weg        (or "✦ Void Code · offline seit 14:32")
- *   ❗ Wartet auf dich (2)
- *     #K7 🟠 Login-Refactor · Webshop – Frage (vor 3 min)
- *   ▶ Arbeitet (1)    ✓ Heute fertig (4)    🌙 Ruhezeit bis 07:00
- * In the flat view the buttons re-post a waiting thread's card (choice h<handle>).
+ * One button per thread of the overview. Under the picture only the dot and the title, the picture says the rest;
+ * without it also what a thread waits for (`🟠 Login-Refactor · Frage`), how far a running one is (`· 5 von 8 fertig`)
+ * or its project. Too long: the project goes first, then the title is cut. Two buttons that would read the same, or
+ * name threads with the same title, get their tag.
+ * @param {{ thread: ThreadRef, kind?: string, steps?: { done: number, total: number }|null }[]} list only threads with
+ *   a handle; `kind` when it waits
+ */
+function overviewButtons(list, lang, pictured) {
+  const extraOf = x => {
+    if (pictured) return []
+    if (x.kind) return [{ text: t(lang, `what.${x.kind}`) }]
+    if (x.steps?.total > 0) return [{ text: t(lang, 'o.progress', x.steps) }]
+    return [{ text: truncate(projectName(x.thread.project), 28), drop: 1 }]
+  }
+  const label = (x, tagged) => {
+    const { dot } = agentInfo(x.thread.provider, x.thread.agent)
+    const tag = `#${validHandle(x.thread.handle)}`
+    const title = threadName(x.thread)
+    const tail = tagged && title !== tag ? tag : ''
+    const fitted = fitLine({ icon: dot, title, extras: extraOf(x), tail })
+    return [`${dot} ${fitted.title}`, ...fitted.extras, tail].filter(Boolean).join(' · ')
+  }
+  const labels = list.map(x => label(x, false))
+  const twice = sameTitles(list.map(x => x.thread))
+  return list.map((x, i) => button(
+    twice(x.thread) || labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]) ? label(x, true) : labels[i],
+    encodeCallback(CB.overview, 'ov', `h${validHandle(x.thread.handle)}`),
+    x.kind ? 'primary' : undefined,
+  ))
+}
+
+/**
+ * The overview (/threads, never rings): the counts as text and one button per thread, the ones that wait for the user
+ * first, five of each. A tap (choice h<handle>) shows the open card, or asks for a message to a thread that just works.
+ *   <b>2 warten auf dich</b> · 3 arbeiten
+ *   Heute fertig: 4 · Ruhezeit bis 07:00
+ * With offlineSince only "<b>Offline seit 22:41</b>", no buttons.
  * @param {object} o
  * @param {string} [o.lang]
- * @param {string} [o.pcName]
- * @param {number|Date} o.now
  * @param {string} [o.timeZone]
- * @param {'here'|'away'|'unknown'} [o.presence]
- * @param {number|string|Date|null} [o.offlineSince] set → offline header
- * @param {{ thread: ThreadRef, kind: 'question'|'approval'|'plan', since?: number|string|Date }[]} [o.waiting]
- * @param {number} [o.working]
- * @param {ThreadRef[]} [o.workingThreads] the running threads, listed by name under "Arbeitet"
+ * @param {number|string|Date|null} [o.offlineSince]
+ * @param {{ thread: ThreadRef, kind?: 'question'|'approval'|'plan'|'secret' }[]} [o.waiting]
+ * @param {{ thread: ThreadRef, steps?: { done: number, total: number }|null }[]} [o.working] the running threads that do not wait
  * @param {number} [o.doneToday]
  * @param {number|string|Date|null} [o.quietUntil] set while quiet hours are on
+ * @param {boolean} [o.pictured] the text goes under the picture (cardimage.mjs boardImage), which lists the threads:
+ *   without what they wait for, how far they are and how many more there are
  */
 export function overviewCard(o) {
   const lang = resolveLang(o.lang)
   const tz = { timeZone: o.timeZone }
-  const pc = truncate(o.pcName, 32) || 'PC'
-  let head
-  if (o.offlineSince) head = `✦ ${ht(lang, 'o.offline', { time: formatTime(o.offlineSince, tz) })}`
-  else {
-    const extra = [ht(lang, 'o.stand', { time: formatTime(o.now, tz) })]
-    if (o.presence === 'here' || o.presence === 'away') extra.push(ht(lang, o.presence === 'here' ? 'o.pcHere' : 'o.pcAway'))
-    head = `✦ ${ht(lang, 'o.head', { pc })}   ${extra.join(' · ')}`
-  }
-  const waiting = (o.waiting ?? []).filter(Boolean)
-  const body = []
-  if (waiting.length) {
-    body.push(`❗ ${ht(lang, 'o.waiting', { n: waiting.length })}`)
-    for (const w of waiting.slice(0, 8)) {
-      const h = validHandle(w.thread?.handle)
-      const { dot } = agentInfo(w.thread?.provider, w.thread?.agent)
-      const what = t(lang, `what.${['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question'}`)
-      const since = ago(w.since, o.now, lang)
-      const name = [truncate(w.thread?.title, 36), truncate(w.thread?.project, 20)].filter(Boolean).join(' · ')
-      body.push(`  ${escapeHtml([h ? `#${h}` : '', dot, name].filter(Boolean).join(' '))} – ${escapeHtml(what)}${since ? ` (${escapeHtml(since)})` : ''}`)
-    }
-    if (waiting.length > 8) body.push(`  ${htn(lang, 'o.more', waiting.length - 8)}`)
-  } else body.push(ht(lang, 'o.nothing'))
-  const status = []
-  const workingThreads = (o.workingThreads ?? []).filter(Boolean)
-  if (workingThreads.length) {
-    // Listed by name: a bare tag like #T9 says nothing to someone who sees it for the first time.
-    body.push(`▶ ${ht(lang, 'o.working', { n: Math.max(workingThreads.length, Math.trunc(Number(o.working) || 0)) })}`)
-    for (const w of workingThreads.slice(0, 8)) {
-      const h = validHandle(w.handle)
-      const name = [truncate(w.title, 36), truncate(w.project, 20)].filter(Boolean).join(' · ')
-      body.push(`  ${escapeHtml([h ? `#${h}` : '', agentInfo(w.provider, w.agent).dot, name].filter(Boolean).join(' '))}`)
-    }
-    if (workingThreads.length > 8) body.push(`  ${htn(lang, 'o.more', workingThreads.length - 8)}`)
-  } else if (Number(o.working) > 0) status.push(`▶ ${ht(lang, 'o.working', { n: Math.trunc(Number(o.working)) })}`)
-  if (Number(o.doneToday) > 0) status.push(`✓ ${ht(lang, 'o.doneToday', { n: Math.trunc(Number(o.doneToday)) })}`)
-  if (o.quietUntil) status.push(`🌙 ${ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) })}`)
-  if (status.length) body.push(status.join('    '))
-  const buttons = waiting.slice(0, 6).filter(w => validHandle(w.thread?.handle))
-    .map(w => button(showLabel(w.thread), encodeCallback(CB.overview, 'ov', `h${validHandle(w.thread.handle)}`)))
-  return assemble({ head: [head], body, rows: chunk(buttons, 2), loud: false })
+  if (o.offlineSince) return assemble({ head: [`<b>${ht(lang, 'o.offline', { time: formatTime(o.offlineSince, tz) })}</b>`] })
+  const waiting = (o.waiting ?? []).filter(w => w?.thread).map(w => ({ thread: w.thread, kind: ['question', 'approval', 'plan', 'secret'].includes(w.kind) ? w.kind : 'question' }))
+  const working = (o.working ?? []).filter(w => w?.thread)
+  const counts = []
+  if (waiting.length) counts.push(htn(lang, 'o.waiting', waiting.length))
+  if (working.length) counts.push(htn(lang, 'o.working', working.length))
+  const done = Math.trunc(Number(o.doneToday) || 0)
+  const day = [done > 0 ? ht(lang, 'o.doneToday', { n: done }) : '', o.quietUntil ? ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) }) : ''].filter(Boolean)
+  const listed = [...waiting.slice(0, OVERVIEW_ROWS), ...working.slice(0, OVERVIEW_ROWS)].filter(x => validHandle(x.thread.handle))
+  const more = waiting.length + working.length - listed.length
+  return assemble({
+    head: [
+      counts.length ? [`<b>${counts[0]}</b>`, ...(o.pictured ? [] : counts.slice(1))].join(' · ') : ht(lang, 'o.nothing'),
+      day.join(' · ') || null,
+      more > 0 && !o.pictured ? htn(lang, 'o.more', more) : null,
+    ],
+    rows: overviewButtons(listed, lang, o.pictured === true).map(b => [b]),
+  })
 }
 
-/** A button that opens a thread: its tag and a short title ("#T9 AI Phone Call…"). */
-export function showLabel(thread) {
-  return threadLabel(thread, { titleMax: 22 })
+/** One line per block of limits: `Claude: 5 Std. 38 % (neu 23:40), Woche 84 % (neu Mi 09:00)`. Plain texts. */
+function limitTexts(lang, accounts, now, { timeZone } = {}) {
+  return limitBlocks(accounts, now).map(b => {
+    const windows = b.windows.map(w => {
+      const reset = w.resetsAt ? ` (${resetText(w.resetsAt, now, { lang, timeZone })})` : ''
+      return `${limitName(lang, w, { short: true })} ${percentText(lang, w.percent)}${reset}`
+    })
+    const asOf = b.old && b.checkedAt ? ` · ${t(lang, 'limit.asOf', { time: formatWhen(b.checkedAt, now, { lang, timeZone }) })}` : ''
+    return `${b.title}: ${windows.join(', ')}${asOf}`
+  })
 }
 
 /**
- * /status, answered from local data only (zero tokens).
- * @param {{ lang?: string, pcName?: string, t3State?: 'ready'|'connecting'|'offline'|'no-access',
+ * /status, answered without an agent (zero tokens):
+ *   <b>Verbunden</b> · du bist weg
+ *   2 warten · 3 arbeiten · 4 heute fertig
+ *   Ruhezeit bis 07:00
+ * and the limits, unless they stand in the picture above it. When the bot writes is named only where it is not the
+ * usual "when you are away".
+ * @param {{ lang?: string, t3State?: 'ready'|'connecting'|'offline'|'no-access',
  *   presence?: 'here'|'away'|'unknown', mode?: 'away'|'always'|'followed', quiet?: { from: string, to: string, active?: boolean }|null,
- *   openRequests?: number, working?: number, mutedUntil?: number|string|Date|null, locked?: boolean,
- *   lastContact?: number|string|Date|null, timeZone?: string, compact?: boolean }} o
- *   compact: the caption under the overview picture (C2), which leaves out what the picture shows
+ *   waiting?: number, working?: number, doneToday?: number, mutedUntil?: number|string|Date|null, locked?: boolean,
+ *   limits?: import('./limits.mjs').Account[], now?: number, timeZone?: string }} o
  */
 export function statusCard(o) {
   const lang = resolveLang(o.lang)
   const tz = { timeZone: o.timeZone }
-  const lines = []
   const t3 = ['ready', 'connecting', 'offline', 'no-access'].includes(o.t3State) ? o.t3State : 'offline'
-  const full = !o.compact
-  lines.push(ht(lang, `st.t3.${t3}`))
-  if (full) lines.push(ht(lang, o.presence === 'here' ? 'st.pcHere' : o.presence === 'away' ? 'st.pcAway' : 'st.pcUnknown'))
-  if (['away', 'always', 'followed'].includes(o.mode)) lines.push(ht(lang, `st.mode.${o.mode}`))
-  if (o.quiet && o.quiet.from && o.quiet.to) {
-    // Active quiet hours are in the picture's last line.
-    if (!o.quiet.active) lines.push(ht(lang, 'st.quiet', { from: o.quiet.from, to: o.quiet.to }))
-    else if (full) lines.push(ht(lang, 'st.quietActive', { to: o.quiet.to }))
-  } else lines.push(ht(lang, 'st.quietOff'))
-  if (full) {
-    const open = Math.max(0, Math.trunc(Number(o.openRequests) || 0))
-    lines.push(open ? htn(lang, 'st.open', open) : ht(lang, 'st.openNone'))
-    const working = Math.max(0, Math.trunc(Number(o.working) || 0))
-    if (working) lines.push(htn(lang, 'st.working', working))
-  }
+  const first = [`<b>${ht(lang, `st.t3.${t3}`)}</b>`]
+  // "No access" already says to look at the PC.
+  if (t3 !== 'no-access' && (o.presence === 'here' || o.presence === 'away')) first.push(ht(lang, o.presence === 'here' ? 'st.pcHere' : 'st.pcAway'))
+  const [waiting, working, done] = [o.waiting, o.working, o.doneToday].map(n => Math.max(0, Math.trunc(Number(n) || 0)))
+  const counts = [waiting ? htn(lang, 'st.waiting', waiting) : '', working ? htn(lang, 'o.working', working) : ''].filter(Boolean)
+  if (!counts.length) counts.push(ht(lang, 'st.openNone'))
+  if (done) counts.push(ht(lang, 'st.doneToday', { n: done }))
+  const lines = [counts.join(' · ')]
+  if (['always', 'followed'].includes(o.mode)) lines.push(ht(lang, `st.mode.${o.mode}`))
+  if (o.quiet?.from && o.quiet.to) lines.push(o.quiet.active ? ht(lang, 'o.quietUntil', { time: o.quiet.to }) : ht(lang, 'st.quiet', { from: o.quiet.from, to: o.quiet.to }))
   if (o.mutedUntil) lines.push(ht(lang, 'st.mutedUntil', { time: formatTime(o.mutedUntil, tz) }))
-  if (o.lastContact) lines.push(ht(lang, 'st.lastSeen', { time: formatTime(o.lastContact, tz) }))
   if (o.locked) lines.push(`🔒 ${ht(lang, 'st.locked')}`)
-  return assemble({ head: [`✦ ${ht(lang, 'st.title', { pc: truncate(o.pcName, 32) || 'PC' })}`], body: lines })
+  lines.push(...limitTexts(lang, o.limits, o.now ?? Date.now(), tz).map(escapeHtml))
+  return assemble({ head: [first.join(' · '), ...lines] })
 }
 
 /**
@@ -1658,7 +1940,7 @@ export function strangerNotice(o) {
 export function welcomeCard({ lang: l, pcName } = {}) {
   const lang = resolveLang(l)
   return assemble({
-    head: [`✦ ${ht(lang, 'w.title', { pc: truncate(pcName, 32) || 'PC' })}`],
+    head: [`<b>${ht(lang, 'w.title', { pc: truncate(pcName, 32) || 'PC' })}</b>`],
     body: [ht(lang, 'w.l1'), ...['w.l2', 'w.l3', 'w.l4', 'w.l5'].map(k => `• ${ht(lang, k)}`), ht(lang, 'w.cmds')],
     loud: true,
   })
@@ -1692,7 +1974,7 @@ export function editedNotice({ lang: l, cardId } = {}) {
 }
 
 /**
- * "💤 PC schläft – Nachrichten kommen an, sobald Void Code wieder läuft." (silent). reason 'disabled' when the
+ * "💤 PC schläft. Deine Nachrichten warten." (silent). reason 'disabled' when the
  * extension is switched off.
  * @param {{ lang?: string, reason?: 'suspend'|'quit'|'disabled' }} o
  */
@@ -1706,17 +1988,16 @@ export function offlineLine({ lang: l, reason = 'quit' } = {}) {
 export function onlineAgain({ lang: l, caughtUp = 0, expired = false } = {}) {
   const lang = resolveLang(l)
   const n = Math.max(0, Math.trunc(Number(caughtUp) || 0))
-  return assemble({ head: [`✦ ${n ? htn(lang, 'on.caughtUp', n) : ht(lang, 'on.back')}`], body: expired ? [ht(lang, 'on.expired')] : [] })
+  return assemble({ head: [n ? htn(lang, 'on.caughtUp', n) : ht(lang, 'on.back')], body: expired ? [ht(lang, 'on.expired')] : [] })
 }
 
-/** "Du bist weg · 2 Threads laufen: #K7 Login-Refactor, #Q4 Migration v3" (silent, once per change to away). */
+/** "Du bist weg · 2 Threads laufen" and a line per thread (silent, once per change to away). */
 export function awayLine({ lang: l, running = [] } = {}) {
   const lang = resolveLang(l)
   const list = running.filter(Boolean)
-  const names = list.slice(0, 5).map(th => threadLabel(th, { titleMax: 28 }))
-  let text = names.join(', ')
-  if (list.length > 5) text += `, ${tn(lang, 'd.more', list.length - 5)}`
-  return assemble({ head: [htn(lang, 'away.running', list.length, { list: text })] })
+  const body = list.slice(0, 5).map(th => listLine(th))
+  if (list.length > 5) body.push(htn(lang, 'd.more', list.length - 5))
+  return assemble({ head: [htn(lang, 'away.running', list.length)], body })
 }
 
 /**
@@ -1736,15 +2017,9 @@ export function morningSummary(o) {
   if (count('plan')) parts.push(tn(lang, 'mo.p', count('plan')))
   if (done.length) parts.push(tn(lang, 'mo.d', done.length))
   const body = []
-  for (const x of open.slice(0, 8)) {
-    const what = t(lang, `what.${['question', 'approval', 'plan'].includes(x.kind) ? x.kind : 'question'}`)
-    body.push(`❗ ${escapeHtml(`${threadLabel(x.thread)} – ${what}`)}`)
-  }
+  for (const x of open.slice(0, 8)) body.push(listLine(x.thread, t(lang, `what.${['question', 'approval', 'plan'].includes(x.kind) ? x.kind : 'question'}`)))
   if (open.length > 8) body.push(htn(lang, 'd.more', open.length - 8))
-  for (const x of done.slice(0, 8)) {
-    const d = Number.isFinite(x.durationMs) ? ` · ${formatDuration(x.durationMs, lang)}` : ''
-    body.push(`✓ ${escapeHtml(threadLabel(x.thread) + d)}`)
-  }
+  for (const x of done.slice(0, 8)) body.push(listLine(x.thread, Number.isFinite(x.durationMs) ? formatDuration(x.durationMs, lang) : ''))
   if (done.length > 8) body.push(htn(lang, 'd.more', done.length - 8))
   return assemble({
     head: [`🌅 ${ht(lang, 'mo.title', { parts: parts.join(', ') || t(lang, 'mo.nothing') })}`],
@@ -1772,7 +2047,7 @@ export function notice({ lang: l, key, params, icon, loud = false } = {}) {
 export function voiceEcho({ lang: l, text } = {}) {
   const lang = resolveLang(l)
   const [open, close] = lang === 'en' ? ['“', '”'] : ['„', '“']
-  const said = cleanText(String(text ?? '')).replace(/\s+/g, ' ').trim()
+  const said = cleanText(publicText(text)).replace(/\s+/g, ' ').trim()
   const room = 3600
   const all = said.length > room ? `${said.slice(0, room).replace(/\s+\S*$/, '')} …` : said
   if (all.length <= 280) return assemble({ head: [`🎙 <i>${escapeHtml(open + all + close)}</i>`], loud: false })
@@ -1822,8 +2097,10 @@ export function layoutLong(o) {
   const limit = o.limit ?? TEXT_LIMIT
   const maxParts = o.maxParts ?? MAX_PARTS
   const head = fitHtml(String(o.head ?? ''), 600)
-  const foot = fitHtml(String(o.foot ?? ''), 200)
   const body = String(o.body ?? '')
+  const tag = fitHtml(String(o.foot ?? ''), 200)
+  // As on the cards: a blank line between the content and the footer.
+  const foot = tag && body ? `\n${tag}` : tag
   const loud = o.loud === true
   const glue = (...xs) => xs.filter(Boolean).join('\n')
   const message = (text, markup, ring) => {

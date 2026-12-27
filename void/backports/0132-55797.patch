@@ -1,0 +1,23 @@
+diff --git a/apps/web/src/components/ComposerPromptEditorTiptap.tsx b/apps/web/src/components/ComposerPromptEditorTiptap.tsx
+index 0d9f3d6e52a3b86013a40c379a280583773f8a93..6d71c9b391141a9bd76ca3f0b380d9924db59b76 100644
+--- a/apps/web/src/components/ComposerPromptEditorTiptap.tsx
++++ b/apps/web/src/components/ComposerPromptEditorTiptap.tsx
+@@ -1562,6 +1562,18 @@ function ComposerPromptEditorTiptapInner(
+       editorProps: {
+         attributes: editorAttributes,
+         handleDOMEvents: {
++          // Chromium shares one document undo stack across inputs, so undoing past another field's
++          // edits can fire historyUndo/historyRedo on an unfocused composer.
++          beforeinput: (view, event) => {
++            if (
++              (event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
++              !view.hasFocus()
++            ) {
++              event.preventDefault();
++              return true;
++            }
++            return false;
++          },
+           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
+           // preventDefault, so a bound app command still runs.
+           keydown: (_view, event) => {

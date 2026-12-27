@@ -1,0 +1,43 @@
+diff --git a/apps/web/src/lib/diffRendering.test.ts b/apps/web/src/lib/diffRendering.test.ts
+index 7c12c6842a4d19855e7ba39f8f400eec59ecee50..a6c06f64179a5b561e6b6f5880401903bad89af1 100644
+--- a/apps/web/src/lib/diffRendering.test.ts
++++ b/apps/web/src/lib/diffRendering.test.ts
+@@ -121,6 +121,38 @@ describe("getRenderablePatch", () => {
+     expect(getDiffLineStat(filtered.files)).toEqual({ additions, deletions });
+   });
+ 
++  it("hides whitespace in a large rewritten file without moving a line", () => {
++    const lines = (side: string) =>
++      Array.from({ length: 12_000 }, (_, index) =>
++        index % 300 === 0
++          ? `${side === "old" ? "" : "  "}kept ${index}`
++          : `${side} line ${index} ${index * 7}`,
++      );
++    const [before, after] = [lines("old"), lines("new")];
++    const patch = [
++      "diff --git a/file.ts b/file.ts",
++      "--- a/file.ts",
++      "+++ b/file.ts",
++      `@@ -1,${before.length} +1,${after.length} @@`,
++      ...before.map((line) => `-${line}`),
++      ...after.map((line) => `+${line}`),
++    ].join("\n");
++
++    const filtered = getRenderablePatch(patch, "pr", { ignoreWhitespace: true });
++    if (filtered?.kind !== "files") throw new Error("Expected files");
++    expect(getDiffLineStat(filtered.files)).toEqual({ additions: 11_960, deletions: 11_960 });
++    const file = filtered.files[0]!;
++    const context = file.hunks.flatMap((hunk) =>
++      hunk.hunkContent.filter((block) => block.type === "context"),
++    );
++    expect(context).toHaveLength(40);
++    for (const block of context) {
++      expect(file.additionLines[block.additionLineIndex]?.trim()).toBe(
++        file.deletionLines[block.deletionLineIndex]?.trim(),
++      );
++    }
++  });
++
+   it("keeps a pure insertion where git placed it when hiding whitespace", () => {
+     const patch = [
+       "diff --git a/example.ts b/example.ts",

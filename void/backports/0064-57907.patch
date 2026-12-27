@@ -1,0 +1,19 @@
+diff --git a/apps/server/src/serverSettings.ts b/apps/server/src/serverSettings.ts
+index 480910384866036ac46f1949a59fb7c0dbc24fb5..b39ef939925b9ff2ba5219be49548d891d981b34 100644
+--- a/apps/server/src/serverSettings.ts
++++ b/apps/server/src/serverSettings.ts
+@@ -553,7 +553,13 @@ function readMcpServerSnippet(entry: unknown): unknown {
+           ...(sensitive && { sensitive }),
+         }))
+       : values;
+-  const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
++  // Other agents' configs write `disabled`; an explicit `enabled` still wins.
++  const enabled =
++    "enabled" in entry
++      ? { enabled: entry.enabled }
++      : entry.disabled === true
++        ? { enabled: false }
++        : {};
+   if (typeof entry.command === "string") {
+     const { args, env } = entry;
+     const transport = { type: "stdio", command: entry.command, args, env: variables(env) };

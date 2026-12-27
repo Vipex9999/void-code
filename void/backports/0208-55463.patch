@@ -1,0 +1,26 @@
+diff --git a/apps/web/src/components/settings/ArchivedThreadsPanel.tsx b/apps/web/src/components/settings/ArchivedThreadsPanel.tsx
+index ceafe2644c17b431cda8a948382e435482c5d864..014621bd7ce69bd864718f4e3b6cde81c80350f1 100644
+--- a/apps/web/src/components/settings/ArchivedThreadsPanel.tsx
++++ b/apps/web/src/components/settings/ArchivedThreadsPanel.tsx
+@@ -229,7 +229,7 @@ export function ArchivedThreadsPanel() {
+             if (
+               matches(thread.project.title) ||
+               matches(thread.project.searchPath) ||
+-              matches(thread.environmentLabel)
++              (hasMultipleEnvironments && matches(thread.environmentLabel))
+             ) {
+               strong = true;
+               threads.push(thread);
+@@ -238,7 +238,11 @@ export function ArchivedThreadsPanel() {
+             if (!foldedQuery) continue;
+             const match = scoreThreadSearch(
+               foldedQuery,
+-              threadSearchSubject(thread, group.title, thread.environmentLabel),
++              threadSearchSubject(
++                thread,
++                group.title,
++                hasMultipleEnvironments ? thread.environmentLabel : undefined,
++              ),
+               0,
+               { typos, picks: false },
+             );

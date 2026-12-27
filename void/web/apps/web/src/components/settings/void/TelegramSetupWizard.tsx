@@ -1,8 +1,8 @@
-// Void Code: setting up Telegram in three steps (plan 4.5), opened from Settings → Extensions in place of the
+// Void Code: setting up Telegram in three steps (plan 4.5), opened from its settings page in place of the
 // plain setup dialog: 1 the bot (token, a new bot from BotFather, or a file), 2 pairing with the user's Telegram,
 // 3 done. Every step talks to the Telegram service; the token goes there once and never comes back (the window
 // sees "123456:••••" at most).
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import {
   CheckIcon,
   CircleDashedIcon,
@@ -25,7 +25,7 @@ import { QRCodeSvg } from "../../ui/qr-code";
 import { Spinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../../ui/wizard";
-import type { ExtensionView } from "./extensions.logic";
+import { hostText, type ExtensionView } from "./extensions.logic";
 import {
   BOTFATHER_URL,
   cleanFilePath,
@@ -66,6 +66,7 @@ export function TelegramSetupWizard({
   onClose: (customize?: boolean) => void;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const kind = wizardKind(asked);
   const telegram = useTelegram(true, true);
   const state = telegram.state;
@@ -97,9 +98,8 @@ export function TelegramSetupWizard({
         <WizardHeader
           title={step === null ? gt`Connect Telegram Remote` : titles[step]}
           description={
-            step === 0
-              ? gt`Your agents can write to you on Telegram, ask questions and send files.`
-              : undefined
+            // What Telegram Remote is, in full: before the first step, and for whoever opens "Details" later.
+            step === 0 || step === 2 ? hostText(extension.description, locale) : undefined
           }
         >
           <StepDots steps={steps} current={step ?? 0} />

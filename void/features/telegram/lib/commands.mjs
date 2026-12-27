@@ -4,24 +4,33 @@
 // Both alias sets always work, whatever language the bot speaks (the router's parseCommand maps them to one name);
 // the answer is in the bot's language, which follows the Void Code UI (plan 4.4). Unknown commands, and /neu which is
 // not part of Phase 1, get the short hint "Kenne ich nicht · /hilfe" and never reach an agent. /status and /threads
-// answer from local data only (no tokens, no T3 round trip beyond what the watcher already knows).
+// cost no tokens: they answer from what the watcher knows, and ask T3 for a moment for the task lists and the limits.
 //
 // State this module owns, in the store's kv table (the notifier and the snapshot read the same keys):
 //   KV.locked  {at, by}      /sperren: every input is ignored until the PC unlocks (router snapshot.locked)
 //   KV.muted   epoch ms      /stumm without a thread: everything silent until then (notifier)
 // A muted thread uses thread_link.muted_until.
 import { parseStart } from './pairing.mjs'
-import { helpCard, statusCard, overviewCard, captionLength, CAPTION_LIMIT, showLabel, notice, forceReplyPrompt, formatTime, threadLabel, threadName, switchList, encodeCallback, CB, escapeHtml } from './render.mjs'
+import {
+  helpCard, statusCard, overviewCard, OVERVIEW_ROWS, captionLength, CAPTION_LIMIT, limitBlocks, notice, forceReplyPrompt, formatTime, threadLabel,
+  threadName, titleText, switchList, CB, escapeHtml, stripMarkdown,
+} from './render.mjs'
 import { t, resolveLang, format } from './texts.mjs'
 import { requestClass, parsePrefix } from './router.mjs'
 import { createSender, storeOutbox, threadRef, toRouterRequest, rt } from './responder.mjs'
 import { PRIORITY } from './store.mjs'
+import { safeLabel } from './redact.mjs'
+import { STEP_FIELDS, stepsOfRun } from './runfacts.mjs'
 
 export const KV = Object.freeze({ locked: 'telegram:locked', muted: 'telegram:mutedUntil' })
 /** /stumm without an argument mutes for this long. */
 export const DEFAULT_MUTE_MS = 60 * 60_000
 /** Longest mute a number can ask for ("/stumm 99h" is a typo more often than a wish). */
 export const MAX_MUTE_MS = 7 * 24 * 60 * 60_000
+export const COMMANDS_TIMING = Object.freeze({
+  tasksMaxMs: 2_500, // /threads: how long the task lists may take together; what has not come is left out
+  limitsMaxMs: 5_000, // /status: getUsageLimits() waits 2.5 s for a newer reading itself, this is for a T3 that hangs
+})
 
 const LIVE = new Set(['preparing', 'queued', 'starting', 'running', 'waiting'])
 const noop = () => {}
@@ -30,11 +39,11 @@ const noop = () => {}
 export const COMMAND_TEXTS = Object.freeze({
   de: Object.freeze({
     'pair.needCode': 'Schick mir jetzt den Code, der in Void Code steht (z. B. KQ7M-4PXH).',
-    'c.threadUnknown': 'Diesen Thread kenne ich nicht · /threads zeigt alle.',
+    'c.threadUnknown': 'Diesen Thread kenne ich nicht · /threads',
   }),
   en: Object.freeze({
     'pair.needCode': 'Now send me the code shown in Void Code (e.g. KQ7M-4PXH).',
-    'c.threadUnknown': 'I don’t know that thread · /threads shows all of them.',
+    'c.threadUnknown': 'I don’t know that thread · /threads',
   }),
 })
 
@@ -87,7 +96,7 @@ export function parseMute(args, now, { morningHour = 7 } = {}) {
 export function pairingReply(outcome, lang) {
   const l = resolveLang(lang)
   switch (outcome?.kind) {
-    case 'claimed': return notice({ lang: l, key: 'pair.ok', icon: '✦' })
+    case 'claimed': return notice({ lang: l, key: 'pair.ok' })
     case 'need_code': return { text: escapeHtml(ct(l, 'pair.needCode')), parse_mode: 'HTML', disable_notification: true }
     case 'link_invalid': return notice({ lang: l, key: 'pair.expired' })
     case 'wrong_code': return notice({ lang: l, key: 'pair.badCode' })
@@ -100,7 +109,8 @@ export function pairingReply(outcome, lang) {
 /**
  * @param {object} deps
  * @param {any} deps.store
- * @param {{ state?: string }} [deps.t3]                     only its state is read (/status)
+ * @param {{ state?: string, getThreadProjection?: Function, getUsageLimits?: () => Promise<import('./limits.mjs').Account[]> }} [deps.t3]
+ *   its state and the limits (/status), the task lists of running threads (/threads)
  * @param {any} deps.responder                               lib/responder.mjs instance (stop, cards, stop picker)
  * @param {{ enqueue(item:any): any }} [deps.outbox]
  * @param {{ now(): number }} [deps.clock]
@@ -108,12 +118,16 @@ export function pairingReply(outcome, lang) {
  * @param {string|(() => string)} [deps.lang]
  * @param {any} [deps.pairing]                               lib/pairing.mjs instance (/start with a payload)
  * @param {(threadId: string) => ({status?:string, archived?:boolean, deleted?:boolean, last_activity_at?:number}|null)} [deps.live]
- * @param {() => object} [deps.status]                       {pcName, presence, mode, quiet, lastContact, doneToday, quietUntil}
+ * @param {() => object} [deps.status]                       {presence, mode, quiet, doneToday, quietUntil}
+ * @param {(threadId: string) => ({ runId?: string|null, runStartedAt?: number|null }|null)} [deps.runOf]  the run a thread works on
+ * @param {(threadId: string) => 'full'|'summary'|'hint'} [deps.detail]  how much of a thread may leave the PC; without
+ *   it, or with 'hint', no task is named
  * @param {{ fullAnswer?(threadId:string, o:object): any }} [deps.cards]
  * @param {string|(() => string|undefined)} [deps.timeZone]
  * @param {number} [deps.morningHour]
  * @param {() => void} [deps.onFocus]                       the thread written to changed (pinned line)
  * @param {() => boolean} [deps.imageCards]                 /status and /threads as a picture (C2)
+ * @param {Partial<typeof COMMANDS_TIMING>} [deps.timing]
  */
 export function createCommands(deps) {
   const { store, responder } = deps
@@ -130,6 +144,21 @@ export function createCommands(deps) {
   const liveOf = threadId => {
     try { return deps.live?.(threadId) ?? null } catch { return null }
   }
+  const T = { ...COMMANDS_TIMING, ...deps.timing }
+  const setTimer = clock.setTimeout ?? setTimeout
+  const clearTimer = clock.clearTimeout ?? clearTimeout
+  /** A promise's value, or the fallback when it fails or takes longer than `ms`. */
+  const within = (promise, ms, fallback) => new Promise(resolve => {
+    const timer = setTimer(() => resolve(fallback), ms)
+    timer?.unref?.()
+    promise.then(resolve, () => resolve(fallback)).finally(() => clearTimer(timer))
+  })
+  const runOf = threadId => {
+    try { return deps.runOf?.(threadId) ?? null } catch { return null }
+  }
+  const namesTasks = threadId => {
+    try { return ['full', 'summary'].includes(deps.detail?.(threadId)) } catch { return false }
+  }
   const statusInfo = () => {
     try { return deps.status?.() ?? {} } catch { return {} }
   }
@@ -145,70 +174,100 @@ export function createCommands(deps) {
       .map(x => x.link.thread_id)
   }
 
-  /** Open requests that wait for the user, newest per thread, as the overview lists them. */
-  function waitingList() {
+  /** Every open request of a thread that still exists, with its class. */
+  function openRequests() {
+    return store.listOpenRequests({ states: ['open'] })
+      .map(r => ({ ...r, cls: requestClass(toRouterRequest(r)) }))
+      .filter(r => {
+        const live = liveOf(r.thread_id)
+        return !live?.deleted && !live?.archived
+      })
+  }
+
+  /**
+   * Open requests that wait for the user, newest per thread, as the overview lists them. A secret is entered on the PC,
+   * so a request that can be answered here goes first.
+   */
+  function waitingList(open) {
     const byThread = new Map()
-    for (const r of store.listOpenRequests({ states: ['open'] })) {
-      const cls = requestClass(toRouterRequest(r))
-      if (cls === 'secret') continue
-      const live = liveOf(r.thread_id)
-      if (live?.deleted || live?.archived) continue
+    const here = r => r.cls !== 'secret'
+    for (const r of open) {
       const prev = byThread.get(r.thread_id)
-      if (!prev || prev.created_at < r.created_at) byThread.set(r.thread_id, { ...r, cls })
+      if (!prev || (here(r) === here(prev) ? prev.created_at < r.created_at : here(r))) byThread.set(r.thread_id, r)
     }
     return [...byThread.values()].sort((a, b) => a.created_at - b.created_at)
   }
 
-  /** What the overview shows: waiting threads (oldest request first), running ones, and the day's numbers. */
+  /**
+   * What the overview shows: waiting threads (oldest request first), running ones, and the day's numbers. /status
+   * takes its counts from here too, so both always say the same.
+   */
   function overviewData() {
     const info = statusInfo()
-    const waiting = waitingList()
+    const waiting = waitingList(openRequests())
     // A thread that waits for the user is listed once, under "waits for you", not also as working.
     const waitingIds = new Set(waiting.map(r => r.thread_id))
-    const running = runningThreads().filter(id => !waitingIds.has(id))
-    const o = {
-      lang: lang(), pcName: info.pcName, now: now(), timeZone: zone(), presence: info.presence,
-      waiting: waiting.map(r => ({ thread: refOf(r.thread_id), kind: r.cls === 'soft' ? 'question' : r.cls, since: r.created_at })),
-      working: running.length, workingThreads: running.map(refOf), doneToday: info.doneToday, quietUntil: info.quietUntil,
+    const working = runningThreads().filter(id => !waitingIds.has(id))
+    return {
+      info,
+      o: {
+        lang: lang(), now: now(), timeZone: zone(),
+        waiting: waiting.map(r => ({ thread: refOf(r.thread_id), kind: r.cls === 'soft' ? 'question' : r.cls, since: r.created_at })),
+        working: working.map(id => ({ id, thread: refOf(id), startedAt: runOf(id)?.runStartedAt ?? null, steps: null })),
+        doneToday: info.doneToday ?? 0, quietUntil: info.quietUntil ?? null,
+      },
     }
-    const shown = []
-    for (const id of [...waiting.map(r => r.thread_id), ...running]) {
-      const h = store.getThreadLink(id)?.handle
-      if (h && !shown.some(s => s.h === h)) shown.push({ h, id })
+  }
+
+  /** How far a run is with its own tasks and which one is up, or null when it keeps no list. */
+  async function stepsOf(threadId) {
+    const steps = stepsOfRun(await deps.t3.getThreadProjection(threadId, [...STEP_FIELDS]), runOf(threadId)?.runId)
+    if (!steps) return null
+    const current = steps.find(s => s.status === 'running') ?? steps.find(s => s.status !== 'completed')
+    return {
+      done: steps.filter(s => s.status === 'completed').length,
+      total: steps.length,
+      // A task that holds a secret is not named.
+      current: current && namesTasks(threadId) ? safeLabel(stripMarkdown(current.text))?.slice(0, 200) ?? null : null,
     }
-    const buttons = shown.slice(0, 8).map(({ h, id }) => ({ text: showLabel(refOf(id)), callback_data: encodeCallback(CB.overview, 'ov', `h${h}`) }))
-    const rows = []
-    for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2))
-    return { o, rows, waiting, running }
+  }
+
+  /** Reads the task lists of the threads that are listed, side by side. */
+  async function readSteps(working) {
+    if (deps.t3?.state !== 'ready') return
+    await Promise.all(working.map(async w => {
+      w.steps = await within(stepsOf(w.id), T.tasksMaxMs, null)
+    }))
   }
 
   /** The picture of the overview (C2): its spec for the outbox, which draws it when it sends. */
-  function overviewImageSpec(o) {
-    const slim = th => ({ provider: th?.provider ?? null, agent: th?.agent ?? null, title: th?.title ?? null, project: th?.project ?? null, handle: th?.handle ?? null })
+  function boardSpec(o) {
+    const slim = th => ({ provider: th.provider ?? null, agent: th.agent ?? null, title: titleText(th), handle: th.handle ?? null })
+    const rows = list => list.slice(0, OVERVIEW_ROWS)
     return {
-      kind: 'overview', lang: o.lang, pcName: o.pcName ?? null, now: o.now, timeZone: o.timeZone ?? null, presence: o.presence ?? null,
-      // All of them: the picture lists the first few and counts the rest.
-      waiting: o.waiting.slice(0, 50).map(w => ({ thread: slim(w.thread), kind: w.kind, since: w.since ?? null })),
-      workingThreads: o.workingThreads.slice(0, 50).map(slim),
-      doneToday: o.doneToday ?? 0, quietUntil: o.quietUntil ?? null,
+      kind: 'board', lang: o.lang, now: o.now,
+      waiting: rows(o.waiting).map(w => ({ thread: slim(w.thread), kind: w.kind, since: w.since ?? null })),
+      moreWaiting: Math.max(0, o.waiting.length - OVERVIEW_ROWS),
+      working: rows(o.working).map(w => ({ thread: slim(w.thread), startedAt: w.startedAt, steps: w.steps })),
+      moreWorking: Math.max(0, o.working.length - OVERVIEW_ROWS),
     }
   }
 
+  const picturesOn = () => {
+    try { return deps.imageCards?.() === true } catch { return false }
+  }
+
   /**
-   * Sends a text card, or with image cards on the overview picture with `caption` under it and the text card as the
-   * fallback (no renderer, no font, or a picture Telegram refuses). `pictureMarkup`: the picture's own buttons.
+   * Sends a picture with `caption` (a card: what the picture does not show, and its buttons), and `msg`, the card that
+   * says all of it, as the fallback: no renderer, no font, or a picture Telegram refuses. Without a spec only `msg`.
    */
-  function replyWithPicture(ctx, msg, { caption, spec, kind, record, pictureMarkup }) {
-    const imageOn = (() => {
-      try { return deps.imageCards?.() === true } catch { return false }
-    })()
-    if (!imageOn || !caption || captionLength(caption) > CAPTION_LIMIT) return reply(ctx, msg, { kind, record })
+  function replyWithPicture(ctx, msg, { caption, spec, kind, record }) {
+    if (!spec || !caption.text || captionLength(caption.text) > CAPTION_LIMIT) return reply(ctx, msg, { kind, record })
     const text = { text: msg.text, parse_mode: msg.parse_mode ?? 'HTML', disable_notification: true }
     if (msg.reply_markup) text.reply_markup = msg.reply_markup
     if (ctx.messageId) text.reply_parameters = { message_id: ctx.messageId, allow_sending_without_reply: true }
-    const params = { caption, parse_mode: 'HTML', disable_notification: true }
-    const markup = pictureMarkup ?? text.reply_markup
-    if (markup) params.reply_markup = markup
+    const params = { caption: caption.text, parse_mode: 'HTML', disable_notification: true }
+    if (caption.reply_markup) params.reply_markup = caption.reply_markup
     if (text.reply_parameters) params.reply_parameters = text.reply_parameters
     return enqueue({
       chatId: ctx.chatId, kind, method: 'sendPhoto', params, image: spec, record,
@@ -217,32 +276,35 @@ export function createCommands(deps) {
   }
 
   /** /threads: the overview with one button per waiting or running thread (tap: show its card or write to it). */
-  function overview(ctx) {
-    const { o, rows, waiting, running } = overviewData()
-    const msg = overviewCard(o)
-    if (rows.length) msg.reply_markup = { inline_keyboard: rows }
-    else delete msg.reply_markup
-    const caption = escapeHtml(t(o.lang, 'img.caption', { time: formatTime(o.now, { timeZone: o.timeZone }) }))
-    replyWithPicture(ctx, msg, { caption, spec: overviewImageSpec(o), kind: 'overview', record: { kind: 'overview', loud: false } })
-    return { action: 'overview', waiting: waiting.length, running: running.length }
+  async function overview(ctx) {
+    const { o } = overviewData()
+    await readSteps(o.working.slice(0, OVERVIEW_ROWS))
+    replyWithPicture(ctx, overviewCard(o), {
+      caption: overviewCard({ ...o, pictured: true }),
+      // With nothing to list the text says so.
+      spec: picturesOn() && (o.waiting.length || o.working.length) ? boardSpec(o) : null,
+      kind: 'overview', record: { kind: 'overview', loud: false },
+    })
+    return { action: 'overview', waiting: o.waiting.length, running: o.working.length }
   }
 
-  /** /status: the connection and settings; with image cards on, under the overview picture. */
-  function status(ctx) {
-    const info = statusInfo()
-    const open = store.listOpenRequests({ states: ['open'] }).filter(r => requestClass(toRouterRequest(r)) !== 'soft').length
+  /** /status: the connection, the day in numbers and what is used of the limits, as a picture where there are any. */
+  async function status(ctx) {
+    const { info, o } = overviewData()
+    const t3State = deps.t3?.state ?? 'offline'
+    const limits = t3State === 'ready' && deps.t3.getUsageLimits ? await within(deps.t3.getUsageLimits(), T.limitsMaxMs, []) : []
     const muted = Number(store.kvGet(KV.muted, 0)) || 0
     const card = {
-      lang: lang(), pcName: info.pcName, t3State: deps.t3?.state ?? 'offline', presence: info.presence, mode: info.mode,
-      quiet: info.quiet ?? null, openRequests: open, working: runningThreads().length,
-      mutedUntil: muted > now() ? muted : null, locked: !!store.kvGet(KV.locked, null), lastContact: info.lastContact ?? null, timeZone: zone(),
+      lang: o.lang, now: now(), timeZone: o.timeZone, t3State, presence: info.presence, mode: info.mode, quiet: info.quiet ?? null,
+      waiting: o.waiting.length, working: o.working.length, doneToday: o.doneToday,
+      mutedUntil: muted > now() ? muted : null, locked: !!store.kvGet(KV.locked, null),
     }
-    const msg = statusCard(card)
-    const { o, rows } = overviewData()
-    const caption = statusCard({ ...card, compact: true }).text
-    // The text card has no buttons (as before); the picture lists threads, so it offers them like /threads.
-    replyWithPicture(ctx, msg, { caption, spec: overviewImageSpec(o), kind: 'info', record: null, pictureMarkup: rows.length ? { inline_keyboard: rows } : undefined })
-    return { action: 'status', open }
+    replyWithPicture(ctx, statusCard({ ...card, limits }), {
+      caption: statusCard(card),
+      spec: picturesOn() && limitBlocks(limits, now()).length ? { kind: 'status', lang: o.lang, timeZone: o.timeZone, limits: limits.map(({ instanceId, ...shown }) => shown) } : null,
+      kind: 'info', record: null,
+    })
+    return { action: 'status', waiting: o.waiting.length }
   }
 
   async function start(ctx, command) {
@@ -259,7 +321,7 @@ export function createCommands(deps) {
         return { action: 'pairing', outcome: outcome.kind }
       }
     }
-    say1(ctx, 'c.startPaired', undefined, '✦')
+    say1(ctx, 'c.startPaired')
     // /start is what one sends when the chat looks empty: the pinned line comes back with it.
     try { deps.onStart?.() } catch {}
     return { action: 'start' }
@@ -398,12 +460,15 @@ export function createCommands(deps) {
         return { action: 'stale' }
       }
       try { store.setFocus(ctx.chatId, link.thread_id) } catch {}
+      // The one the list named; for a secret that is the notice that the PC needs it, not a prompt to write one here.
       const open = store.listOpenRequests({ threadId: link.thread_id, states: ['open'] })
-        .filter(r => !['secret', 'soft'].includes(requestClass(toRouterRequest(r))))
+        .map(r => ({ id: r.id, cls: requestClass(toRouterRequest(r)) }))
+        .filter(r => r.cls !== 'soft')
+      const card = open.findLast(r => r.cls !== 'secret') ?? open.at(-1)
       toast(ctx)
-      if (open.length) {
-        responder.sendCard(open.at(-1).id, ctx.chatId, { repeat: true })
-        return { action: 'card', threadId: link.thread_id, requestId: Number(open.at(-1).id) }
+      if (card) {
+        responder.sendCard(card.id, ctx.chatId, { repeat: true })
+        return { action: 'card', threadId: link.thread_id, requestId: Number(card.id) }
       }
       promptReply(ctx, link.thread_id)
       return { action: 'prompt', threadId: link.thread_id }

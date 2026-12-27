@@ -1,0 +1,296 @@
+diff --git a/patches/micromark-core-commonmark@2.0.3.patch b/patches/micromark-core-commonmark@2.0.3.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..779b0c919e890aaf7a04537925527c55c6cf4034
+--- /dev/null
++++ b/patches/micromark-core-commonmark@2.0.3.patch
+@@ -0,0 +1,86 @@
++diff --git a/dev/lib/label-end.js b/dev/lib/label-end.js
++index 492756f04eb7e5f0b77d0c4283692ef7457e6d7c..73b6be803ef55d5fba2c1758b74d4c0dd58011eb 100644
++--- a/dev/lib/label-end.js
+++++ b/dev/lib/label-end.js
++@@ -180,6 +180,12 @@ function resolveToLabelEnd(events, context) {
++   return events
++ }
++ 
+++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
+++// A walk that finds none records where it started; later walks stop there while the event at
+++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
+++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
+++const searched = new WeakMap()
+++
++ /**
++  * @this {TokenizeContext}
++  *   Context.
++@@ -193,8 +199,11 @@ function tokenizeLabelEnd(effects, ok, nok) {
++   /** @type {boolean} */
++   let defined
++ 
+++  const clean = searched.get(self.events)
+++  const floor =
+++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0
++   // Find an opening.
++-  while (index--) {
+++  while (index-- > floor) {
++     if (
++       (self.events[index][1].type === types.labelImage ||
++         self.events[index][1].type === types.labelLink) &&
++@@ -205,6 +214,13 @@ function tokenizeLabelEnd(effects, ok, nok) {
++     }
++   }
++ 
+++  if (!labelStart && self.events.length > 0) {
+++    searched.set(self.events, {
+++      length: self.events.length,
+++      last: self.events[self.events.length - 1]
+++    })
+++  }
+++
++   return start
++ 
++   /**
++diff --git a/lib/label-end.js b/lib/label-end.js
++index 927808f648bac3803c8149d3b24c97e6def7e103..8a26e6390839551b444e76c61182f38973bd617b 100644
++--- a/lib/label-end.js
+++++ b/lib/label-end.js
++@@ -153,6 +153,12 @@ function resolveToLabelEnd(events, context) {
++   return events;
++ }
++ 
+++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
+++// A walk that finds none records where it started; later walks stop there while the event at
+++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
+++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
+++const searched = new WeakMap();
+++
++ /**
++  * @this {TokenizeContext}
++  *   Context.
++@@ -166,13 +172,23 @@ function tokenizeLabelEnd(effects, ok, nok) {
++   /** @type {boolean} */
++   let defined;
++ 
+++  const clean = searched.get(self.events);
+++  const floor =
+++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0;
++   // Find an opening.
++-  while (index--) {
+++  while (index-- > floor) {
++     if ((self.events[index][1].type === "labelImage" || self.events[index][1].type === "labelLink") && !self.events[index][1]._balanced) {
++       labelStart = self.events[index][1];
++       break;
++     }
++   }
+++  if (!labelStart && self.events.length > 0) {
+++    searched.set(self.events, {
+++      length: self.events.length,
+++      last: self.events[self.events.length - 1]
+++    });
+++  }
+++
++   return start;
++ 
++   /**
+diff --git a/patches/micromark-extension-gfm-footnote@2.1.0.patch b/patches/micromark-extension-gfm-footnote@2.1.0.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..3874b1675ded735073d3fa6ee3fa40c4dac2646c
+--- /dev/null
++++ b/patches/micromark-extension-gfm-footnote@2.1.0.patch
+@@ -0,0 +1,88 @@
++diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
++index caf14864b88a30af515a578a9536444d54c8a9f8..39a0f55a28b43ee00a988090856e1c79f01fafae 100644
++--- a/dev/lib/syntax.js
+++++ b/dev/lib/syntax.js
++@@ -50,6 +50,12 @@ export function gfmFootnote() {
++   }
++ }
++ 
+++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
+++// A walk that finds none records where it started; later walks stop there while the event at
+++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
+++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
+++const searched = new WeakMap()
+++
++ // To do: remove after micromark update.
++ /**
++  * @this {TokenizeContext}
++@@ -62,8 +68,11 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
++   /** @type {Token} */
++   let labelStart
++ 
+++  const clean = searched.get(self.events)
+++  const floor =
+++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0
++   // Find an opening.
++-  while (index--) {
+++  while (index-- > floor) {
++     const token = self.events[index][1]
++ 
++     if (token.type === types.labelImage) {
++@@ -83,6 +92,13 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
++     }
++   }
++ 
+++  if (!labelStart && self.events.length > 0) {
+++    searched.set(self.events, {
+++      length: self.events.length,
+++      last: self.events[self.events.length - 1]
+++    })
+++  }
+++
++   return start
++ 
++   /**
++diff --git a/lib/syntax.js b/lib/syntax.js
++index 5a8b1af5ea41c63aa4185d5b0afe143a894c938b..ee5eee462955deac84cc94893795bc47b55ca94c 100644
++--- a/lib/syntax.js
+++++ b/lib/syntax.js
++@@ -52,6 +52,12 @@ export function gfmFootnote() {
++   };
++ }
++ 
+++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
+++// A walk that finds none records where it started; later walks stop there while the event at
+++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
+++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
+++const searched = new WeakMap();
+++
++ // To do: remove after micromark update.
++ /**
++  * @this {TokenizeContext}
++@@ -64,8 +70,11 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
++   /** @type {Token} */
++   let labelStart;
++ 
+++  const clean = searched.get(self.events);
+++  const floor =
+++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0;
++   // Find an opening.
++-  while (index--) {
+++  while (index-- > floor) {
++     const token = self.events[index][1];
++     if (token.type === "labelImage") {
++       labelStart = token;
++@@ -77,6 +86,13 @@ function tokenizePotentialGfmFootnoteCall(effects, ok, nok) {
++       break;
++     }
++   }
+++  if (!labelStart && self.events.length > 0) {
+++    searched.set(self.events, {
+++      length: self.events.length,
+++      last: self.events[self.events.length - 1]
+++    });
+++  }
+++
++   return start;
++ 
++   /**
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index efc83e2f735aa2c06e9e3fd4020ab861773600a6..b4fda4e636be2a686e0538388d67444a672be1ea 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -347,6 +347,8 @@ overrides:
+   mdast-util-math: 3.0.0
+   micromark-extension-llm-math: 3.1.0
+   micromark: 4.0.2
++  micromark-core-commonmark: 2.0.3
++  micromark-extension-gfm-footnote: 2.1.0
+   mdast-util-to-hast: 13.2.1
+   alchemy: 2.0.0-beta.85
+   expo-audio: 58.0.12
+@@ -467,6 +469,8 @@ patchedDependencies:
+   knip@6.53.0: a9a009edfd3012c3b03d723c66f16009a24835d9558fafdcd8d0817b97e224a7
+   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
+   mdast-util-to-hast@13.2.1: 57ea46c73aea3c876ab8d351fe0482ddd081dcb4a0610576e399dbe5eb59d2b1
++  micromark-core-commonmark@2.0.3: 994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8
++  micromark-extension-gfm-footnote@2.1.0: 100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2
+   micromark-extension-gfm-table@2.1.1: 9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8
+   micromark-extension-llm-math@3.1.0: 0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25
+   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
+@@ -11283,6 +11287,7 @@ packages:
+   glob@13.0.7:
+     resolution: {integrity: sha512-wfsFgXQ8A3SEI9XGf7Nl3Y9l7ffSrGh7SUCT7vU/2CzYPep9kjxAn1S40F9OPKxAMGCVl7HtNlJhrCJUeUq83g==}
+     engines: {node: 18 || 20 || >=22}
++    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+ 
+   glob@14.0.7:
+     resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
+@@ -23598,7 +23603,7 @@ snapshots:
+       mdast-util-gfm-strikethrough: 2.0.1(supports-color@8.1.1)
+       mdast-util-gfm-table: 2.0.0(supports-color@8.1.1)
+       mdast-util-gfm-task-list-item: 2.0.0(supports-color@8.1.1)
+-      micromark-extension-gfm-footnote: 2.1.0
++      micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
+       micromark-extension-gfm-strikethrough: 2.1.0
+       micromark-extension-gfm-table: 2.1.1(patch_hash=9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8)
+       micromark-extension-gfm-task-list-item: 2.1.0
+@@ -24816,7 +24821,7 @@ snapshots:
+       - supports-color
+       - utf-8-validate
+ 
+-  micromark-core-commonmark@2.0.3:
++  micromark-core-commonmark@2.0.3(patch_hash=994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8):
+     dependencies:
+       decode-named-character-reference: 1.3.0
+       devlop: 1.1.0
+@@ -24891,10 +24896,10 @@ snapshots:
+       micromark-util-symbol: 2.0.1
+       micromark-util-types: 2.0.2
+ 
+-  micromark-extension-gfm-footnote@2.1.0:
++  micromark-extension-gfm-footnote@2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2):
+     dependencies:
+       devlop: 1.1.0
+-      micromark-core-commonmark: 2.0.3
++      micromark-core-commonmark: 2.0.3(patch_hash=994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8)
+       micromark-factory-space: 2.0.1
+       micromark-util-character: 2.1.1
+       micromark-util-normalize-identifier: 2.0.1
+@@ -24934,7 +24939,7 @@ snapshots:
+   micromark-extension-gfm@3.0.0:
+     dependencies:
+       micromark-extension-gfm-autolink-literal: 2.1.0
+-      micromark-extension-gfm-footnote: 2.1.0
++      micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
+       micromark-extension-gfm-strikethrough: 2.1.0
+       micromark-extension-gfm-table: 2.1.1(patch_hash=9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8)
+       micromark-extension-gfm-tagfilter: 2.0.0
+@@ -24984,7 +24989,7 @@ snapshots:
+     dependencies:
+       '@types/estree': 1.0.9
+       devlop: 1.1.0
+-      micromark-core-commonmark: 2.0.3
++      micromark-core-commonmark: 2.0.3(patch_hash=994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8)
+       micromark-util-character: 2.1.1
+       micromark-util-events-to-acorn: 2.0.3
+       micromark-util-symbol: 2.0.1
+@@ -25123,7 +25128,7 @@ snapshots:
+       debug: 4.4.3(supports-color@8.1.1)
+       decode-named-character-reference: 1.3.0
+       devlop: 1.1.0
+-      micromark-core-commonmark: 2.0.3
++      micromark-core-commonmark: 2.0.3(patch_hash=994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8)
+       micromark-factory-space: 2.0.1
+       micromark-util-character: 2.1.1
+       micromark-util-chunked: 2.0.1
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index d503b1a7e307b514e772379bd8ad63b4630d0d52..705e0932ef873c40e93d990f4f6e071b657a3f56 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -121,6 +121,8 @@ overrides:
+   mdast-util-math: 3.0.0
+   micromark-extension-llm-math: 3.1.0
+   micromark: 4.0.2
++  micromark-core-commonmark: 2.0.3
++  micromark-extension-gfm-footnote: 2.1.0
+   mdast-util-to-hast: 13.2.1
+   alchemy: "catalog:"
+   expo-audio: 58.0.12
+@@ -252,6 +254,8 @@ patchedDependencies:
+   "@legendapp/list@3.9.0": patches/@legendapp__list@3.9.0.patch
+   micromark-extension-gfm-table@2.1.1: patches/micromark-extension-gfm-table@2.1.1.patch
+   micromark@4.0.2: patches/micromark@4.0.2.patch
++  micromark-core-commonmark@2.0.3: patches/micromark-core-commonmark@2.0.3.patch
++  micromark-extension-gfm-footnote@2.1.0: patches/micromark-extension-gfm-footnote@2.1.0.patch
+   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
+   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
+   expo-video@58.0.14: patches/expo-video@58.0.14.patch

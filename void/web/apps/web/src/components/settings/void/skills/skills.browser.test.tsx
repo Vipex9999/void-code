@@ -1,0 +1,522 @@
+// The page Skills & Plugins against the example answers of its service (fixtures/skills.json), in a real browser.
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { render, stubGlobal } from "../../../../../test/render";
+import "../../../../index.css";
+import { toastManager } from "../../../ui/toast";
+import fixtures from "./fixtures/skills.json";
+import { SkillsPanel } from "./SkillsPanel";
+
+type Answer = object | ((body: unknown) => object);
+
+// The question about taking the skills over is already answered; its own tests ask it again.
+const open = fixtures["GET /v1/skills"];
+const first = { ...open, setup: { state: "declined", backupAt: null } };
+
+/** The service for one test: what it answers for "GET ", "POST switch" …, what it was asked, and the messages shown. */
+function service(initial: Readonly<Record<string, Answer>> = { "GET ": first }) {
+  const answers: Record<string, Answer> = { ...initial };
+  const asked: { readonly route: string; readonly body: unknown }[] = [];
+  const toasts: object[] = [];
+  const spy = vi.spyOn(toastManager, "add").mockImplementation((toast) => {
+    toasts.push(toast);
+    return "toast";
+  });
+  const network = stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    const route = `${init?.method ?? "GET"} ${url.pathname.replace(/^\/v1\/skills\/?/, "")}`;
+    const body: unknown = init?.body ? JSON.parse(String(init.body)) : null;
+    asked.push({ route, body });
+    const answer = answers[route];
+    if (!answer) throw new TypeError("Failed to fetch");
+    return Response.json(typeof answer === "function" ? answer(body) : answer);
+  });
+  return {
+    answers,
+    toasts,
+    asks: (route: string) => asked.filter((entry) => entry.route === route),
+    [Symbol.dispose]() {
+      network[Symbol.dispose]();
+      spy.mockRestore();
+      window.localStorage.removeItem("void:skills-setup");
+    },
+  };
+}
+
+/** An element with these words in it, among others. */
+const text = (words: string) => page.getByText(words, { exact: false });
+const row = (id: string) => page.getByRole("switch", { name: `Turn on ${id}`, exact: true });
+
+describe("the list", () => {
+  // This one first: a later test finds the last known list, as the page does when it is opened again.
+  it("says when its service does not answer, and tries again on request", async () => {
+    using host = service({});
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("Void Code's service didn't answer")).toBeVisible();
+    const again = page.getByRole("button", { name: "Try again" }).element() as HTMLElement;
+    host.answers["GET "] = first;
+    // At once: the page also asks by itself when its window gets the focus, and the button is gone then.
+    again.click();
+    await expect.element(text("15 of 19 on")).toBeVisible();
+  });
+
+  it("is empty with words, not with a blank page", async () => {
+    using _host = service({ "GET ": { ...first, skills: [], plugins: [], problems: [] } });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("No skills yet")).toBeVisible();
+  });
+
+  it("searches, and leads back when nothing is found", async () => {
+    using _host = service();
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("searchbox", { name: "Search skills" }).fill("sourdough");
+    await expect.element(text("1 shown")).toBeInTheDocument();
+    await page.getByRole("searchbox", { name: "Search skills" }).fill("nothing like it");
+    await page.getByRole("button", { name: "Show all skills" }).click();
+    await expect.element(text("19 shown")).toBeInTheDocument();
+  });
+
+  it("switches a skill off and shows what the service then says", async () => {
+    using host = service();
+    host.answers["POST switch"] = () => {
+      host.answers["GET "] = {
+        ...first,
+        skills: first.skills.map((skill) =>
+          skill.name === "docx" ? { ...skill, on: false, loaded: false } : skill,
+        ),
+      };
+      return { ok: true, results: [{ id: "claude-cloud:docx", ok: true, error: null }] };
+    };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await row("docx").click();
+    await expect.element(text("14 of 19 on")).toBeVisible();
+    await expect.element(row("docx")).not.toBeChecked();
+    expect(host.asks("POST switch")[0]?.body).toEqual({ ids: ["claude-cloud:docx"], on: false });
+    expect(host.toasts).toEqual([]);
+  });
+
+  it("goes back and says why when a switch did not work", async () => {
+    using host = service();
+    host.answers["POST switch"] = {
+      ok: true,
+      results: [{ id: "claude-cloud:docx", ok: false, error: "settings-unreadable" }],
+    };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await row("docx").click();
+    await vi.waitFor(() => expect(host.toasts).toHaveLength(1));
+    expect(host.toasts[0]).toMatchObject({
+      type: "error",
+      title: "Couldn't switch docx",
+      description: "Claude's settings file is damaged. Void Code leaves it as it is.",
+    });
+    await expect.element(row("docx")).toBeChecked();
+  });
+
+  it("changes nothing while skills are being taken over", async () => {
+    using _host = service({
+      "GET ": fixtures["GET /v1/skills (counting, while skills are being taken over)"],
+    });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("Counting uses…")).toBeVisible();
+    await expect.element(text("Skills are being taken over: 1 of 3")).toBeVisible();
+    await expect.element(row("bread-baking")).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("the plugins", () => {
+  it("show what they bring, and Void Code's own ones lead to their page", async () => {
+    using _host = service();
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("tab", { name: /Plugins/ }).click();
+    await page.getByRole("button", { name: "bookshop", exact: true }).click();
+    await expect.element(text("mail, warehouse")).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Open Token Optimizer" }))
+      .toHaveAttribute("href", "/settings/token-optimizer");
+    expect(row("Token Optimizer").query()).toBeNull();
+  });
+});
+
+describe("turning off what is unused", () => {
+  it("asks first, and only turns off what is ticked", async () => {
+    using host = service();
+    host.answers["POST switch"] = (body) => ({
+      ok: true,
+      results: (body as { ids: string[] }).ids.map((id) => ({ id, ok: true, error: null })),
+    });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "Turn off unused …" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("checkbox", { name: /find-skills/ }).click();
+    expect(host.asks("POST switch")).toEqual([]);
+    await dialog.getByRole("button", { name: /^Turn off \d+$/ }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    const { ids, on } = host.asks("POST switch")[0]!.body as { ids: string[]; on: boolean };
+    expect(on).toBe(false);
+    expect(ids).toContain("bookshop@synced");
+    expect(ids).not.toContain("claude-own:find-skills");
+    expect(ids).not.toContain("door-guard@synced");
+  });
+});
+
+describe("the details of a skill", () => {
+  const item = fixtures["GET /v1/skills/item?id=claude-own%3Abird-calls"];
+  const openSkill = async () => {
+    const screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "bird-calls", exact: true }).first().click();
+    return screen;
+  };
+  const field = page.getByRole("textbox", { name: "Text of bird-calls" });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+  it("shows the text without running what is in it", async () => {
+    using _host = service({
+      "GET ": first,
+      "GET item": { ...item, markdown: `${item.markdown}\n<button>Not a button</button>` },
+    });
+    await using _screen = await openSkill();
+    await expect.element(page.getByRole("heading", { name: "Bird calls" })).toBeVisible();
+    await expect.element(text("Not a button")).toBeVisible();
+    expect(button("Not a button").query()).toBeNull();
+    await expect.element(text("Text changed")).toBeVisible();
+  });
+
+  it("saves the edited text and names the one it started from", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST save"] = fixtures["POST /v1/skills/save"];
+    await using _screen = await openSkill();
+    await button("Edit").click();
+    await expect.element(button("Save")).toBeDisabled();
+    await field.fill("# New text");
+    await button("Save").click();
+    await expect.element(field).not.toBeInTheDocument();
+    expect(host.asks("POST save")[0]?.body).toEqual({
+      id: "claude-own:bird-calls",
+      markdown: "# New text",
+      baseHash: item.hash,
+    });
+  });
+
+  it("overwrites nothing when another program changed it, and keeps what was written here", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST save"] = fixtures["POST /v1/skills/save (changed meanwhile, status 409)"];
+    await using _screen = await openSkill();
+    await button("Edit").click();
+    await field.fill("# Mine");
+    await button("Save").click();
+    await expect.element(text("nothing was saved")).toBeVisible();
+    await expect.element(field).toHaveValue("# Mine");
+    await expect.element(button("Save")).toBeDisabled();
+    host.answers["GET item"] = { ...item, markdown: "# Theirs", hash: "other" };
+    await button("Load the new text").click();
+    await expect.element(page.getByRole("heading", { name: "Theirs" })).toBeVisible();
+    expect(host.asks("POST save")).toHaveLength(1);
+  });
+
+  it("says that a text is too long, and keeps it in the field", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST save"] = fixtures["POST /v1/skills/save (too long, status 413)"];
+    await using _screen = await openSkill();
+    await button("Edit").click();
+    await field.fill("# Very long");
+    await button("Save").click();
+    await expect.element(text("too long to be saved")).toBeVisible();
+    await expect.element(field).toHaveValue("# Very long");
+    // Shortened, it can be saved right away.
+    host.answers["POST save"] = fixtures["POST /v1/skills/save"];
+    await field.fill("# Short");
+    await button("Save").click();
+    await expect.element(field).not.toBeInTheDocument();
+  });
+
+  it("asks before it throws away an edited text", async () => {
+    using _host = service({ "GET ": first, "GET item": item });
+    await using _screen = await openSkill();
+    await button("Edit").click();
+    await field.fill("# Mine");
+    await button("Close").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect.element(field).toHaveValue("# Mine");
+    await button("Close").click();
+    await button("Discard").click();
+    await expect.element(field).not.toBeInTheDocument();
+  });
+
+  it("puts a skill away only after a question, and offers the way back", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST archive"] = fixtures["POST /v1/skills/archive"];
+    host.answers["POST undo"] = fixtures["POST /v1/skills/undo"];
+    await using _screen = await openSkill();
+    await button("Put away …").click();
+    expect(host.asks("POST archive")).toEqual([]);
+    await button("Put away").click();
+    await vi.waitFor(() => expect(host.toasts).toHaveLength(1));
+    const [toast] = host.toasts as { title: string; actionProps: { onClick: () => void } }[];
+    expect(toast?.title).toBe("bird-calls is put away");
+    toast?.actionProps.onClick();
+    await vi.waitFor(() => expect(host.asks("POST undo")[0]?.body).toEqual({ changeId: "c5" }));
+  });
+
+  it("closes the message about it once the skill is back from the archive", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    const archived = fixtures["POST /v1/skills/archive"];
+    host.answers["POST archive"] = () => {
+      const { changeId } = archived;
+      const entry = { name: "bird-calls", source: "claude-own", at: first.scannedAt, changeId };
+      host.answers["GET "] = { ...first, archived: [entry] };
+      return archived;
+    };
+    host.answers["POST undo"] = fixtures["POST /v1/skills/undo"];
+    const close = vi.spyOn(toastManager, "close").mockImplementation(() => {});
+    try {
+      await using _screen = await openSkill();
+      await button("Put away …").click();
+      await button("Put away").click();
+      await page.getByRole("button", { name: "Archived (1)" }).click();
+      expect(close).not.toHaveBeenCalled();
+      await page.getByRole("button", { name: "Bring back bird-calls", exact: true }).click();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledExactlyOnceWith("toast"));
+    } finally {
+      close.mockRestore();
+    }
+  });
+
+  it("only shows a skill from claude.ai", async () => {
+    using host = service();
+    const docx = first.skills.find(({ name }) => name === "docx")!;
+    host.answers["GET item"] = { ...item, skill: docx, history: [] };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await button("docx").click();
+    await expect.element(text("comes from claude.ai")).toBeVisible();
+    expect(button("Edit").query()).toBeNull();
+    expect(button("Put away …").query()).toBeNull();
+  });
+});
+
+describe("archived skills", () => {
+  const section = page.getByRole("button", { name: "Archived (2)" });
+  const bring = page.getByRole("button", { name: "Bring back seed-catalog", exact: true });
+
+  it("wait closed below the list, and only where there are some", async () => {
+    using _host = service();
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(section).toHaveAttribute("aria-expanded", "false");
+    expect(bring.query()).toBeNull();
+    await section.click();
+    await expect.element(bring).toBeVisible();
+    await expect.element(text("seed-catalog")).toBeVisible();
+    // Nothing is ever deleted for good from here.
+    expect(page.getByRole("button", { name: /delete/i }).query()).toBeNull();
+  });
+
+  it("are not shown when there are none", async () => {
+    using _host = service({ "GET ": { ...first, archived: [] } });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("15 of 19 on")).toBeVisible();
+    expect(page.getByRole("button", { name: /^Archived/ }).query()).toBeNull();
+  });
+
+  it("stay reachable when no skill is left", async () => {
+    using _host = service({ "GET ": { ...first, skills: [] } });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("No skills yet")).toBeVisible();
+    await expect.element(section).toBeVisible();
+  });
+
+  it("come back on request, and open their folder", async () => {
+    using host = service();
+    host.answers["POST open-folder"] = fixtures["POST /v1/skills/open-folder"];
+    host.answers["POST undo"] = () => {
+      host.answers["GET "] = {
+        ...first,
+        archived: first.archived.filter(({ name }) => name !== "seed-catalog"),
+      };
+      return fixtures["POST /v1/skills/undo"];
+    };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await section.click();
+    await page.getByRole("button", { name: "Open folder of seed-catalog" }).click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST open-folder")[0]?.body).toEqual({ changeId: "c3" }),
+    );
+    await bring.click();
+    await expect.element(page.getByRole("button", { name: "Archived (1)" })).toBeVisible();
+    expect(host.asks("POST undo")[0]?.body).toEqual({ changeId: "c3" });
+    expect(host.toasts).toEqual([{ type: "success", title: "seed-catalog is back" }]);
+  });
+
+  it("stay listed and say why when they cannot come back", async () => {
+    using host = service();
+    host.answers["POST undo"] = { ok: false, error: "name-taken" };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await section.click();
+    await bring.click();
+    await vi.waitFor(() => expect(host.toasts).toHaveLength(1));
+    expect(host.toasts[0]).toMatchObject({
+      type: "error",
+      title: "Couldn't bring seed-catalog back",
+      description: "There is already a skill with this name in that place.",
+    });
+    await expect.element(bring).toBeEnabled();
+  });
+});
+
+describe("taking skills over", () => {
+  const proposal = fixtures["GET /v1/skills/setup"];
+  const started = fixtures["POST /v1/skills/setup"];
+  const operation = started.operation;
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  const taking = (now: object) => ({
+    ...open,
+    setup: { state: "running", backupAt: null },
+    operation: { ...operation, ...now },
+  });
+  const finished = (results: object[], more: object = {}) => ({
+    ...open,
+    setup: { state: "done", backupAt: operation.startedAt },
+    operation: {
+      ...operation,
+      phase: "done",
+      current: null,
+      done: results.length,
+      results,
+      finishedAt: operation.startedAt + 1000,
+      ...more,
+    },
+  });
+  const worked = (id: string) => ({ id, ok: true, error: null });
+
+  it("asks by itself, and again next time after Later", async () => {
+    using host = service({ "GET ": open, "GET setup": proposal, "POST setup/later": { ok: true } });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("Your own skills")).toBeVisible();
+    await button("Later").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(host.asks("POST setup/later")).toHaveLength(1);
+    await page.getByRole("button", { name: "Take over skills …" }).click();
+    await expect.element(text("Your own skills")).toBeVisible();
+  });
+
+  it("sends what is ticked, with the version chosen for a conflict", async () => {
+    using host = service({ "GET ": open, "GET setup": proposal });
+    host.answers["POST setup"] = () => {
+      host.answers["GET "] = taking({});
+      return started;
+    };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await dialog.getByRole("checkbox", { name: "route-notes" }).click();
+    await dialog.getByRole("checkbox", { name: "chrome-browser" }).click();
+    await dialog.getByRole("combobox").click();
+    await page.getByRole("option", { name: "Keep the one from Antigravity" }).click();
+    await button("Take over").click();
+    await expect.element(text("Taking over…")).toBeVisible();
+    const { choices } = host.asks("POST setup")[0]!.body as {
+      choices: { id: string; action: string; keep?: string }[];
+    };
+    const ids = choices.map(({ id }) => id);
+    expect(ids).not.toContain("claude-own:route-notes");
+    expect(ids).not.toContain("claude-own:find-skills");
+    expect(ids).not.toContain("claude-cloud:chrome-browser");
+    expect(choices).toContainEqual({
+      id: "claude-own:bird-calls",
+      action: "adopt",
+      keep: "antigravity:bird-calls",
+    });
+    expect(choices).toContainEqual({ id: "bookshop@synced", action: "off" });
+  });
+
+  it("follows it skill by skill, names what did not work, and takes it back", async () => {
+    using host = service({
+      "GET ": taking({ done: 1, current: "codex:changelog-writer", results: [] }),
+      "GET setup": proposal,
+    });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await expect.element(dialog.getByText("changelog-writer")).toBeVisible();
+    host.answers["GET "] = finished([
+      worked("claude-own:route-notes"),
+      { id: "claude-own:bird-calls", ok: false, error: "in-use" },
+    ]);
+    await expect.element(text("1 of 2 worked")).toBeVisible();
+    await expect.element(text("Another program has a file of it open")).toBeVisible();
+    expect(dialog.getByText("route-notes").query()).toBeNull();
+    host.answers["POST setup/undo"] = () => {
+      host.answers["GET "] = {
+        ...finished([worked("claude-own:route-notes")], { kind: "undo", startedAt: 5 }),
+        setup: { state: "declined", backupAt: null },
+      };
+      return fixtures["POST /v1/skills/setup/undo"];
+    };
+    await button("Undo").click();
+    await expect.element(text("Everything is back where it was")).toBeVisible();
+    await button("Done").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  it("says when Void Code was restarted in the middle of it", async () => {
+    using host = service({ "GET ": taking({}), "GET setup": proposal });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await expect.element(text("Taking over…")).toBeVisible();
+    host.answers["GET "] = open;
+    await expect.element(text("restarted in the middle")).toBeVisible();
+  });
+
+  it("stays with the choice when another change is in the way", async () => {
+    using _host = service({
+      "GET ": open,
+      "GET setup": proposal,
+      "POST setup": fixtures["POST /v1/skills/setup (while one is running, status 409)"],
+    });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await button("Take over").click();
+    await expect.element(text("Skills are being taken over right now")).toBeVisible();
+    await expect.element(button("Take over")).toBeEnabled();
+  });
+
+  it("takes nothing over when asked to, and does not ask for later then", async () => {
+    using host = service({ "GET ": open, "GET setup": proposal });
+    host.answers["POST setup"] = () => {
+      host.answers["GET "] = first;
+      return fixtures["POST /v1/skills/setup (nothing chosen)"];
+    };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await button("Show").click();
+    await button("Take over nothing").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(host.asks("POST setup")[0]?.body).toEqual({ choices: [] });
+    expect(host.asks("POST setup/later")).toEqual([]);
+  });
+
+  it("opens on request even after the answer, and says when it is closed", async () => {
+    using _host = service({ "GET ": first, "GET setup": proposal });
+    const closed = vi.fn();
+    await using _screen = await render(<SkillsPanel desktop setup onSetupClose={closed} />);
+    await button("Later").click();
+    expect(closed).toHaveBeenCalledOnce();
+  });
+
+  it("counts what a plugin brings in words that fit one skill, and none", async () => {
+    const bringing = async (skills: string[]) => {
+      using _host = service({
+        "GET ": {
+          ...open,
+          plugins: open.plugins.map((plugin) =>
+            plugin.id === "bookshop@synced" ? { ...plugin, skills } : plugin,
+          ),
+        },
+        "GET setup": proposal,
+      });
+      await using _screen = await render(<SkillsPanel desktop />);
+      const words =
+        skills.length === 0
+          ? "Plugin: connections to mail, warehouse"
+          : "Plugin: 1 skill, connections to mail, warehouse";
+      await expect.element(dialog.getByText(words, { exact: true })).toBeVisible();
+    };
+    await bringing(["orders"]);
+    await bringing([]);
+  });
+});

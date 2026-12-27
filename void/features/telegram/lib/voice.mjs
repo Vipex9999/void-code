@@ -1,9 +1,9 @@
 // Telegram voice messages both ways (plan 7.1, 7.2).
 //   in   a voice note → lib/audio.mjs (Ogg/Opus → 16 kHz PCM) → T3's own speech recognition, the model the user set up
-//        in Void Code under Settings → Voice (POST /api/voice/transcribe). Nothing new to download, nothing leaves
+//        in Void Code under Settings → General → Voice (POST /api/voice/transcribe). Nothing new to download, nothing leaves
 //        the PC. Without a model the thread gets the audio file as before, and the user is told how to set one up.
 //   out  an answer → speakable text (speechText) → a voice: the Windows voices (lib/systemvoice.mjs, default) or a
-//        voice model of T3's own (Settings → Voice → Read aloud → Local model; POST /api/voice/synthesis/local/stream,
+//        voice model of T3's own (Settings → General → Voice → Read aloud → Local model; POST /api/voice/synthesis/local/stream,
 //        then the MP3 from /api/voice/synthesis/audio) → a file for sendVoice (Ogg/Opus, or MP3, which Telegram
 //        also shows as a voice message).
 // A failure here never blocks a text: the transcript falls back to the file, the spoken answer to the text answer.
@@ -28,8 +28,8 @@ export const LISTEN_MAX_SECONDS = 15 * 60
 
 const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu
 const SPOKEN = {
-  de: { code: 'Code steht im Text.', link: 'Link', table: 'Die Tabelle steht im Text.', more: 'Der Rest steht im Text.', and: 'und' },
-  en: { code: 'The code is in the text.', link: 'link', table: 'The table is in the text.', more: 'The rest is in the text.', and: 'and' },
+  de: { code: 'Code steht im Text.', link: 'Link', table: 'Die Tabelle steht in der Nachricht.', more: 'Der Rest steht im Text.', and: 'und', hidden: 'ausgeblendet' },
+  en: { code: 'The code is in the text.', link: 'link', table: 'The table is in the message.', more: 'The rest is in the text.', and: 'and', hidden: 'hidden' },
 }
 
 /**
@@ -79,6 +79,7 @@ export function speechText(markdown, { lang = 'de', maxChars = SPEAK_MAX_CHARS }
       .replace(/\s*(?:→|->|=>)\s*/g, ', ')
       .replace(/\s+&\s+/g, ` ${w.and} `)
       .replace(EMOJI, '')
+      .replace(/•{2,}/g, w.hidden) // a secret the redactor took out
       .replace(/[*_#<>|]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
@@ -206,7 +207,8 @@ export function createVoice({ t3, systemVoice = null, dir, settings = () => VOIC
       return { file, mime: 'audio/ogg', filename: 'answer.ogg', seconds }
     } finally {
       try {
-        fs.rmSync(wav, { force: true })
+        // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+        fs.unlinkSync(wav)
       } catch {}
     }
   }
@@ -268,7 +270,7 @@ export function createVoice({ t3, systemVoice = null, dir, settings = () => VOIC
       if (!/^answer-.*\.(ogg|mp3|wav|txt)$/.test(name)) continue
       const file = path.join(dir, name)
       try {
-        if (fs.statSync(file).mtimeMs < now() - maxAgeMs) fs.rmSync(file, { force: true })
+        if (fs.statSync(file).mtimeMs < now() - maxAgeMs) fs.unlinkSync(file)
       } catch {}
     }
   }

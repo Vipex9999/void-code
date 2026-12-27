@@ -23,7 +23,7 @@
 // 4. Quiet hours: everything still goes out, silently; nothing is dropped; no nudges; at the end one loud
 //    "Über Nacht: …" summary. Option: approvals still ring.
 // 5. Detail level (full / summary / hint, per thread or global) and redaction: agent text is passed through
-//    redactSecrets before it is rendered. A redacted approval never offers "Erlauben"; if redaction itself fails,
+//    redactSecrets before it is rendered (titles, tasks, questions and quoted answers in render.mjs). A redacted approval never offers "Erlauben"; if redaction itself fails,
 //    only a hint without content is sent (plan 8.7: "Scheitert der Schwärzer, wird nichts gesendet").
 // 6. At most 10 result messages per thread and hour (30 in mode 'always'); above that the newest is held back and
 //    sent once the hour frees up (one message in place of many). Request cards are never held back and do not use
@@ -39,18 +39,18 @@
 //   kind 'info'  away line, batch summary, morning summary
 // When a 'card' row is delivered, the outbox must call notifier.onCardSent(request_id, message_id).
 import { PRIORITY } from './store.mjs'
+import { composeDone, readFacts } from './donecard.mjs'
 import { createLiveCards } from './livecards.mjs'
 import { classifySoftQuestion } from './router.mjs'
 import { classOf, createRequests, DEFAULT_DECISIONS } from './requests.mjs'
+import { redactSecrets, shownAnswer } from './redact.mjs'
+import { askedOf, isOlder, noteChange, stampCard } from './asked.mjs'
 import {
   approvalCard,
   awayLine,
-  CAPTION_LIMIT,
-  captionLength,
   closedCard,
   decodeCallback,
   doneBatch,
-  doneCard,
   errorCard,
   excerpt,
   limitCard,
@@ -76,6 +76,7 @@ export const DEFAULT_NOTIFIER_TIMING = Object.freeze({
   batchSettleMs: 30 * SECOND, // a background finish waits this long for others ...
   batchWindowMs: 2 * MINUTE, // ... but never longer than this after the first one (K9: "innerhalb von 2 min")
   nudgeAfterMs: 20 * MINUTE, // K20
+  factsHoldMs: 6 * SECOND, // a finished run's text waits this long in the queue for its numbers (donecard.mjs reads for 5 s)
   rateCap: 10, // result messages per thread ...
   rateCapAlways: 30, // ... in mode 'always', where every finish of a thread the user works in at the PC counts
   rateWindowMs: HOUR, // ... and hour
@@ -93,7 +94,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   timeZone: undefined,
   view: 'flat',
   mutedUntil: null,
-  // Finished runs and /status as a small picture (falls back to text when it cannot be drawn).
+  // Finished runs, /threads and /status as a small picture (falls back to text when it cannot be drawn).
   imageCards: true,
   // A silent card per running thread while the user is away, edited as it goes.
   liveCards: true,
@@ -198,59 +199,24 @@ export function isQuietAt(at, quiet, timeZone) {
   return from < to ? m >= from && m < to : m >= from || m < to
 }
 
-// ---- redaction ----
-
-const MASK = '••••'
-const KEYWORDS = String.raw`password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|(?:secret|private|signing|encryption)[_-]?key|client[_-]?secret|auth[_-]?token|credentials?`
-/** Values next to a secret-looking name that are clearly not secrets (types, placeholders, env references). */
-const BENIGN_VALUE = /^(?:string|number|boolean|bool|int|str|any|unknown|object|null|none|nil|undefined|true|false|required|optional|redacted|hidden|\*+|•+|x{3,}|\.{3}|…|<[^>]*>?|\$\{[^}]*\}?|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%|process\.env\.[\w.]+|os\.environ\S*|env\.[\w.]+|\{\{[^}]*(?:\}\})?)$/i
-
-/** [pattern, replacement(match, groups)] — a replacement equal to the match is not a redaction. */
-const RULES = [
-  [/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g, () => MASK],
-  // credentials in URLs: keep scheme and user, hide the password
-  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]+)(@)/gi, (m, g) => `${g[0]}${MASK}${g[2]}`],
-  [/\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{16,}=*)/g, (m, g) => `${g[0]}${g[1]}${MASK}`],
-  [/(?<!\d)\d{5,12}:[A-Za-z0-9_-]{30,}/g, () => MASK], // Telegram bot token
-  [/\bsk-(?:ant-(?:api\d{2}-)?|proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g, () => MASK],
-  [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}/g, () => MASK],
-  [/\bgh[pousr]_[A-Za-z0-9]{30,}/g, () => MASK],
-  [/\bgithub_pat_[A-Za-z0-9_]{30,}/g, () => MASK],
-  [/\bglpat-[A-Za-z0-9_-]{20,}/g, () => MASK],
-  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, () => MASK],
-  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, () => MASK],
-  [/\bAIza[0-9A-Za-z_-]{35}/g, () => MASK],
-  [/\bya29\.[0-9A-Za-z_-]{20,}/g, () => MASK],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, () => MASK], // JWT
-  [/\bnpm_[A-Za-z0-9]{36}\b/g, () => MASK],
-  [/\bhf_[A-Za-z0-9]{30,}\b/g, () => MASK],
-  // NAME=value / "name": "value" where the name says secret
-  [
-    new RegExp(String.raw`(\b[\w.-]*?(?:${KEYWORDS})\b["']?\s*[:=]\s*)(["']?)([^\s"'\x60,;)}\]]{3,})(\2)`, 'gi'),
-    (m, g) => (BENIGN_VALUE.test(g[2]) ? m : `${g[0]}${g[1]}${MASK}${g[3]}`),
-  ],
-]
-
-/**
- * Hides secrets in agent text before it leaves the PC (plan 8.7). Errs on the side of hiding: a false positive only
- * masks a word (and makes an approval card deny-only), a false negative leaks a key.
- * @param {unknown} input
- * @returns {{ text: string, redacted: boolean }}
- */
-export function redactSecrets(input) {
-  let out = typeof input === 'string' ? input : input === null || input === undefined ? '' : String(input)
-  let count = 0
-  for (const [re, replace] of RULES) {
-    out = out.replace(re, (...args) => {
-      const match = args[0]
-      const groups = args.slice(1, -2)
-      const r = replace(match, groups)
-      if (r !== match) count++
-      return r
-    })
-  }
-  return { text: out, redacted: count > 0 }
+/** When the quiet hours that cover `at` end (epoch ms, on the minute), or null outside of them. */
+export function quietEnd(at, quiet, timeZone) {
+  if (!isQuietAt(at, quiet, timeZone)) return null
+  const to = minutesOf(quiet.to)
+  const end = at - (at % MINUTE) + ((to - localMinutes(at, timeZone) + 1440) % 1440) * MINUTE
+  // In the night the clocks change the wall clock moves by an hour on the way there.
+  const off = to - localMinutes(end, timeZone)
+  return end + (off > 720 ? off - 1440 : off < -720 ? off + 1440 : off) * MINUTE
 }
+
+/** How many threads finished their latest run today, for the overview. Threads of the user only, no subagents. */
+export function doneToday(threads, at, timeZone) {
+  const day = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone })
+  const today = day.format(at)
+  return (threads ?? []).filter(th => th?.status === 'completed' && !th.subagent && !th.deleted && Number.isFinite(th.finishedAt) && day.format(th.finishedAt) === today).length
+}
+
+// ---- redaction (lib/redact.mjs) ----
 
 /** Question texts and option labels redacted (option values stay untouched: they are what the answer sends). */
 export function redactQuestions(questions) {
@@ -293,27 +259,31 @@ export function cardInputs(detail) {
     const kind = a.requestKind ?? detail.kind ?? null
     const prompt = redactSecrets(a.prompt ?? '')
     const reason = redactSecrets(a.reason ?? '')
+    const app = redactSecrets(a.appName ?? '')
     return {
       requestKind: kind,
       // Codex puts the command (plus "cwd …" lines) into the prompt; for other kinds the prompt is a description.
       ...(kind === 'command' ? { command: prompt.text } : { prompt: prompt.text }),
       reason: reason.text,
-      appName: a.appName ?? null,
+      appName: app.text || null,
       supportsFeedback: detail.supportsFeedback === true,
-      redacted: prompt.redacted || reason.redacted,
+      redacted: prompt.redacted || reason.redacted || app.redacted,
     }
   } catch {
     return detail.cls === 'plan' ? { markdown: '', redacted: true } : { requestKind: detail.approval?.requestKind ?? detail.kind ?? null, redacted: true }
   }
 }
 
-/** Stores cardInputs(detail) on the request when they changed. Never throws. */
+/** Stores cardInputs(detail) on the request when they changed; cards that showed other ones are older ones then. Never throws. */
 export function storeCardInputs(store, request, detail) {
   try {
     const inputs = cardInputs(detail)
     if (!inputs || !request?.id) return request
     if (JSON.stringify(request.steps_json ?? null) === JSON.stringify(inputs)) return request
-    return store.updateRequest(request.id, { steps_json: inputs }) ?? request
+    const next = store.updateRequest(request.id, { steps_json: inputs }) ?? request
+    // The first inputs of a new request are no change: nothing was shown before.
+    if (request.steps_json != null) noteChange(store, request, next)
+    return next
   } catch {
     return request
   }
@@ -387,11 +357,12 @@ export function involvement({ link, info, runId, durationMs, away, longRunMs = D
 /**
  * One outbox row. payload_json is what the outbox sends:
  *   { method: 'sendMessage'|'editMessageText', params: {text, parse_mode, disable_notification?, reply_markup?,
- *     message_id? (edits), reply_parameters? (nudges)}, record?: {kind, thread_id, request_id, excerpt, loud} }
+ *     message_id? (edits), reply_parameters? (nudges)}, record?: {kind, thread_id, request_id, excerpt, loud},
+ *     asked?: what a request card asks for (lib/asked.mjs) }
  * The outbox adds chat_id (and message_thread_id from topic_id) to params, and after a successful send stores
  * `record` with store.recordSent({chat_id, message_id, topic_id, ...record}).
  */
-export function outboxRow({ chatId, kind, method = 'sendMessage', params, record = null, loud = false, priority, dedupeKey = null, threadId = null, requestId = null, notBefore = null, topicId = null }) {
+export function outboxRow({ chatId, kind, method = 'sendMessage', params, record = null, loud = false, priority, dedupeKey = null, threadId = null, requestId = null, notBefore = null, topicId = null, asked = null }) {
   const p = { ...params }
   if (method === 'editMessageText') delete p.disable_notification
   else p.disable_notification = !loud
@@ -399,7 +370,7 @@ export function outboxRow({ chatId, kind, method = 'sendMessage', params, record
     chat_id: chatId,
     topic_id: topicId ?? null,
     kind,
-    payload_json: { method, params: p, ...(record ? { record } : {}) },
+    payload_json: { method, params: p, ...(record ? { record } : {}), ...(asked ? { asked } : {}) },
     loud: Boolean(loud),
     priority,
     dedupe_key: dedupeKey,
@@ -449,12 +420,16 @@ function offersAllow(msg) {
  * @param {object|(() => object)} [deps.settings]  see DEFAULT_SETTINGS
  * @param {Partial<typeof DEFAULT_NOTIFIER_TIMING>} [deps.timing]
  * @param {(row: object) => unknown} [deps.enqueue]  default store.enqueue
+ * @param {(threadId: string, fields: string[]) => Promise<object>} [deps.read]  slices of a thread's projection, for the
+ *   numbers of a finished run; without it the card has its text alone
+ * @param {(o: { instanceId?: string|null, model?: string|null }) => Promise<import('./limits.mjs').Account[]>} [deps.limits]
+ * @param {(spec: object) => boolean} [deps.drawable]  whether a picture can be drawn with the fonts of this PC
  * @param {(threadId: string) => Promise<object>} [deps.plans]  a thread's plans and runs, for the live card's tasks
  * @param {Partial<import('./livecards.mjs').LIVE_TIMING>} [deps.liveTiming]
  * @param {(o: { threadId: string, runId: string, text: string, replyTo: number|null, notBefore: number|null, lang: string }) => unknown} [deps.speak]
  *   the answer as a voice message (service: lib/voice.mjs, then sendVoice); called after the text card is queued
  */
-export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null, plans = null, liveTiming = {}, speak = null } = {}) {
+export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null, plans = null, liveTiming = {}, speak = null, read = null, limits = null, drawable = undefined } = {}) {
   if (!store) throw new TypeError('notifier: store required')
   const T = { ...DEFAULT_NOTIFIER_TIMING, ...timing }
   const now = () => (typeof clock.now === 'function' ? clock.now() : Date.now())
@@ -478,6 +453,9 @@ export function createNotifier({ store, requests, watcher = null, clock = global
   // cards above, these are pulled forward when the user leaves or the PC sleeps or quits, so a result is not stuck
   // in the outbox until the next start.
   const graceDone = new Map()
+  // dedupe key → { item, loud, notBefore, heldUntil } of a result whose numbers are still being read. Its text lies in the
+  // queue already, so a crash loses nothing; the finished card replaces it there.
+  const waiting = new Map()
   const sends = new Map() // threadId → send times in the rate window
   let batch = null // { items, firstAt, lastAt }
   let timer = null
@@ -685,6 +663,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       requestId: r.id,
       notBefore,
       topicId: link.topic_id,
+      asked: askedOf(store.getRequest(r.id)),
     }))
     if (notBefore) graceUntil.set(r.id, notBefore)
     else graceUntil.delete(r.id)
@@ -715,6 +694,12 @@ export function createNotifier({ store, requests, watcher = null, clock = global
   function releaseGraceDone(at = now()) {
     for (const [key, row] of graceDone) {
       graceDone.delete(key)
+      const job = waiting.get(key)
+      if (job) {
+        // Its numbers come within seconds; then it goes without the grace.
+        job.notBefore = null
+        continue
+      }
       // A row already due may be in flight or sent; putting it again would send it twice.
       if (!(row.not_before > at)) continue
       try {
@@ -755,24 +740,35 @@ export function createNotifier({ store, requests, watcher = null, clock = global
 
   // ---- closing and refreshing cards ----
 
-  function editCard(r, params, dedupeKey) {
+  function editCard(r, params, dedupeKey, asked = null) {
     const o = owner()
     if (!o || !r.card_message_id) return
     const link = store.getThreadLink(r.thread_id)
     const p = { message_id: r.card_message_id, text: params.text, parse_mode: params.parse_mode ?? 'HTML' }
     if (params.reply_markup) p.reply_markup = params.reply_markup
-    put(outboxRow({ chatId: o.chat_id, kind: 'edit', method: 'editMessageText', params: p, loud: false, priority: PRIORITY.card, dedupeKey, threadId: r.thread_id, requestId: r.id, topicId: link?.topic_id ?? null }))
+    put(outboxRow({ chatId: o.chat_id, kind: 'edit', method: 'editMessageText', params: p, loud: false, priority: PRIORITY.card, dedupeKey, threadId: r.thread_id, requestId: r.id, topicId: link?.topic_id ?? null, asked }))
+  }
+
+  /** The card on the phone shows what the request asks for now. */
+  function refreshCard(r, detail) {
+    const card = renderRequestCard(r, detail, cfg(), store.getThreadLink(r.thread_id))
+    if (classOf(r) === 'approval' || card.redacted) req.markRedacted(r.id, card.redacted)
+    const asked = askedOf(store.getRequest(r.id))
+    editCard(r, isOlder(store, r.id, r.card_message_id) ? stampCard(card.msg, asked) : card.msg, `edit:${r.id}`, asked)
   }
 
   function applyEffect(eff) {
     if (!eff?.request) return
     const r = eff.request
     if (eff.type === 'opened') {
+      let now = r
       if (eff.detail) {
         details.set(r.id, eff.detail)
-        storeCardInputs(store, r, eff.detail)
+        now = storeCardInputs(store, r, eff.detail)
       }
       if (eff.created || eff.reopened || r.state === 'created') considerCard(r, { detail: eff.detail })
+      // It changed while the service was away.
+      else if (r.state === 'open' && r.card_message_id && askedOf(now) !== askedOf(r)) refreshCard(now, eff.detail)
       return
     }
     if (eff.type === 'changed') {
@@ -780,12 +776,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         details.set(r.id, eff.detail)
         storeCardInputs(store, r, eff.detail)
       }
-      if (r.state === 'open' && r.card_message_id) {
-        const s = cfg()
-        const card = renderRequestCard(r, eff.detail, s, store.getThreadLink(r.thread_id))
-        if (classOf(r) === 'approval' || card.redacted) req.markRedacted(r.id, card.redacted)
-        editCard(r, card.msg, `edit:${r.id}`)
-      } else if (r.state === 'queued' && store.cancelOutbox({ dedupe_key: `card:${r.id}` }) > 0) {
+      if (r.state === 'open' && r.card_message_id) refreshCard(r, eff.detail)
+      else if (r.state === 'queued' && store.cancelOutbox({ dedupe_key: `card:${r.id}` }) > 0) {
         considerCard(r, { detail: eff.detail, force: true })
       }
       return
@@ -798,12 +790,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       if (!eff.card || !r.card_message_id) return
       const s = cfg()
       const link = store.getThreadLink(r.thread_id)
-      let answer = eff.card.answer
-      try {
-        answer = answer ? redactSecrets(answer).text : answer
-      } catch {
-        answer = null
-      }
+      const answer = shownAnswer(r.steps_json, eff.card.answer)
       const msg = closedCard({ lang: s.lang, thread: threadRef(r.thread_id, link), state: eff.card.state, answer, via: eff.card.via, at: eff.card.at, timeZone: s.timeZone, view: s.view })
       editCard(r, msg, `close:${r.id}`)
       event('card_closed', r.thread_id, { request: r.id, state: eff.card.state })
@@ -839,15 +826,16 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     if (s.mode === 'followed' && before?.follow !== true) return skip('not_followed')
     if (s.doneMode === 'none' && e.outcome === 'completed') return skip('done_off')
     if (!inv.involved && s.doneMode !== 'all') return skip('not_involved')
+    if (e.limit?.refused && limitTold(threadId, e.limit.refused, at)) return skip('same_limit')
 
     const link = ensureLink(threadId)
     const thread = threadRef(threadId, link)
     const detail = validDetail(link.detail) ?? s.detail
     live.retire(threadId)
     let msg
+    let compose = null
     let softQuestion = null
     let preview = ''
-    let image = null
     let spoken = null
     if (e.outcome === 'completed') {
       let text = ''
@@ -861,21 +849,16 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         const c = classifySoftQuestion(e.text)
         if (c.soft) softQuestion = c.question
       }
-      const card = { lang: s.lang, thread, markdown: text, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined, asksBack: Boolean(softQuestion), detail: level, view: s.view, loud: inv.involved }
-      msg = doneCard(card)
       spoken = { text, level }
       preview = level === 'hint' ? '' : excerpt(stripMarkdown(text), 120)
-      // C1: a picture with the text as its caption. Not for a soft question: its card is edited when answered,
-      // and a picture's text cannot become a text message. The outbox sends the text card if no picture comes.
-      if (s.imageCards && !softQuestion) {
-        const caption = doneCard({ ...card, caption: true })
-        if (captionLength(caption.text) <= CAPTION_LIMIT) {
-          image = {
-            spec: { kind: 'done', lang: s.lang, thread: { provider: thread.provider, title: thread.title, project: thread.project, handle: thread.handle, model: thread.model }, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined },
-            caption,
-          }
-        }
+      const card = {
+        lang: s.lang, thread, view: s.view, loud: inv.involved, timeZone: s.timeZone,
+        source: e.text ?? '', text, detail: level, asksBack: Boolean(softQuestion),
+        durationMs: e.durationMs, startedAt: e.startedAt, completedAt: e.completedAt,
+        // The files are counted in the folder: someone else's work there is among them.
+        shared: Boolean(info?.cwd) && (watcher?.threads?.() ?? []).some(t => t.id !== threadId && t.live && !t.subagent && t.cwd === info.cwd),
       }
+      compose = (facts, pictures) => composeDone({ ...card, facts, pictures, now: now() }, drawable)
     } else if (e.outcome === 'failed') {
       let message = ''
       try {
@@ -887,8 +870,9 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     }
     // The answer to a message from Telegram quotes that message, so one sees at once what it answers.
     const quoted = inv.reasons.includes('telegram') ? link.last_in_mid : null
+    // The words first; finishItem() adds the numbers and the picture once they are known.
+    if (compose) msg = compose(undefined, false).msg
     msg = quoting(msg, quoted)
-    if (image) image.caption = quoting(image.caption, quoted)
 
     // A soft question only exists while its card is in the chat (router level 7 needs it to be a loud bot message).
     const soft = softQuestion ? req.openSoft({ threadId, runId: e.runId, question: softQuestion }) : null
@@ -899,7 +883,12 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       runId: e.runId,
       durationMs: e.durationMs,
       msg,
-      image,
+      image: null,
+      compose,
+      quoted,
+      // Nothing is read for a text that stays on the PC or a question back: their card would not show it.
+      facts: compose && read && !softQuestion && spoken.level !== 'hint' ? readFacts({ threadId, runId: e.runId, provider: info?.provider, model: info?.model }, { read, limits, clock: { now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }, timing }) : null,
+      then: null,
       link,
       record: { kind: 'card', thread_id: threadId, request_id: soft?.id ?? null, excerpt: preview, loud: false },
       notBefore: !away && s.mode !== 'away' ? at + T.graceMs : null,
@@ -917,12 +906,26 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       event('done_batched', threadId, { run: e.runId })
       return
     }
-    sendResult(item, loud, at)
+    // The voice comes after the card, so it waits with it.
+    if (spoken) item.then = () => speakAnswer(item, spoken, { info, quoted })
     event('done', threadId, { run: e.runId, outcome: e.outcome, loud, reasons: inv.reasons })
-    if (spoken) speakAnswer(item, spoken, { info, quoted })
+    sendResult(item, loud, at)
 
     function skip(reason) {
       event('done_skipped', threadId, { run: e.runId, outcome: e.outcome, reason })
+    }
+  }
+
+  /**
+   * Whether one of these runs already told of the limit. T3 tries again by itself, up to three times, and each refused
+   * try would bring the same card once more. Read from the store, so a restart in between changes nothing.
+   */
+  function limitTold(threadId, runIds, at) {
+    try {
+      return store.listEvents({ threadId, since: at - 7 * 24 * 60 * 60_000, limit: 1000 })
+        .some(({ action, detail }) => action === 'done' && detail?.outcome === 'limit' && runIds.includes(detail.run))
+    } catch {
+      return false // a card too many is better than none
     }
   }
 
@@ -944,9 +947,17 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     }
   }
 
+  /** The card as it goes out, from what is known now. Without `picture` its text says everything. */
+  function finishItem(item, picture = true) {
+    if (!item.compose) return
+    const { msg, image } = item.compose(item.facts?.known, picture && cfg().imageCards)
+    item.compose = null
+    item.msg = quoting(msg, item.quoted)
+    item.image = image && { ...image, caption: quoting(image.caption, item.quoted) }
+  }
+
   function sendResult(item, loud, at) {
-    const o = owner()
-    if (!o) return
+    if (!owner()) return
     const window = rateWindow(item.threadId, at)
     let dedupeKey = `done:${item.threadId}:${item.runId}`
     let notBefore = item.notBefore
@@ -957,19 +968,79 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       notBefore = Math.max(notBefore ?? 0, window[0] + T.rateWindowMs)
       event('rate_capped', item.threadId, { run: item.runId })
     } else countSend(item.threadId, at)
+    const job = { item, loud, dedupeKey, notBefore, heldUntil: null }
+    waiting.delete(dedupeKey) // an older result under this key is replaced, its numbers are no longer wanted
+    if (item.facts && !item.facts.settled) {
+      job.heldUntil = Math.max(notBefore ?? 0, at + T.factsHoldMs)
+      waiting.set(dedupeKey, job)
+      queueResult(job, job.heldUntil)
+      item.facts.done.then(() => settleResult(job))
+    } else {
+      finishItem(item)
+      queueResult(job, notBefore)
+      item.then?.()
+    }
+    if (loud) store.updateThreadLink(item.threadId, { last_loud_out_at: at })
+  }
+
+  function queueResult({ item, loud, dedupeKey, notBefore: due }, notBefore) {
+    const o = owner()
+    if (!o) return
     let row = outboxRow({ chatId: o.chat_id, kind: 'done', params: item.msg, record: { ...item.record, loud }, loud, priority: PRIORITY.done, dedupeKey, threadId: item.threadId, notBefore, topicId: item.link?.topic_id ?? null })
     if (item.image) row = photoRow(row, item.image)
     put(row)
     // Only a grace delay is pulled forward on leaving; a capped row keeps waiting for its hour.
-    if (notBefore && notBefore === item.notBefore) graceDone.set(dedupeKey, row)
-    if (loud) store.updateThreadLink(item.threadId, { last_loud_out_at: at })
+    if (due && due === item.notBefore) graceDone.set(dedupeKey, row)
+    else graceDone.delete(dedupeKey)
+  }
+
+  /**
+   * The numbers of a waiting result are in (or will not come): the finished card takes the place of its text. `picture`
+   * false: right now and without one, because the PC is about to be gone.
+   */
+  function settleResult(job, { picture = true, keepGrace = true } = {}) {
+    if (waiting.get(job.dedupeKey) !== job) return
+    waiting.delete(job.dedupeKey)
+    const { item } = job
+    try {
+      const at = now()
+      const grace = job.notBefore !== null && job.notBefore === item.notBefore
+      if (grace && !keepGrace) job.notBefore = null
+      // A row already due may be in flight or sent; putting it again would send it twice.
+      if (job.heldUntil > at) {
+        finishItem(item, picture)
+        queueResult(job, job.notBefore > at ? job.notBefore : null)
+      }
+      event('done_facts', item.threadId, { run: item.runId, waitedMs: item.facts.waitedMs, files: item.facts.known.files !== null, picture: Boolean(item.image) })
+      item.then?.()
+    } catch (err) {
+      logger('error', `notifier: finishing a result failed, its text goes out: ${err?.message ?? err}`)
+    }
+  }
+
+  /** What waits in memory goes into the queue now, as far as it is known: the PC sleeps or Void Code closes. */
+  function flushResults(at, { keepGrace = false } = {}) {
+    flushBatch(at, true)
+    for (const job of [...waiting.values()]) {
+      job.item.facts.stop()
+      settleResult(job, { picture: false, keepGrace })
+    }
   }
 
   function flushBatch(at, force = false) {
     if (!batch) return
     if (!force && at - batch.lastAt < T.batchSettleMs && at - batch.firstAt < T.batchWindowMs) return
+    // The summary is the newest message: it waits until every card is ready to go before it.
+    if (!force && batch.items.some(it => it.facts && !it.facts.settled)) return
     const { items } = batch
     batch = null
+    if (force) {
+      for (const it of items) {
+        if (!it.facts || it.facts.settled) continue
+        it.facts.stop()
+        finishItem(it, false)
+      }
+    }
     const s = cfg()
     if (items.length === 1) {
       sendResult(items[0], finalLoud(true, s, items[0].link, at), at)
@@ -1121,15 +1192,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
           default:
             break
         }
-        // The PC sleeps or Void Code closes: what waits in memory (a batch) goes into the outbox now, so the
-        // service's last send before going offline can still take it.
-        if (['suspend', 'quit', 'session-end'].includes(r.event)) {
-          try {
-            flushBatch(at, true)
-          } catch (err) {
-            logger('error', `notifier: batch before sleep failed: ${err?.message ?? err}`)
-          }
-        }
+        // The PC sleeps or Void Code closes: the service's last send before going offline can still take it.
+        if (['suspend', 'quit', 'session-end'].includes(r.event)) api.flush()
         if (!pres.gone) pres.lastReportAt = at
       } else {
         const idle = Number.isFinite(Number(r.idleMs)) ? Number(r.idleMs) : Number(r.idleSec) * SECOND
@@ -1151,9 +1215,18 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       return presenceState(pres, at, T, startedAt)
     },
 
-    /** Whether results wait in memory (a batch): the service keeps the PC awake until they are in the outbox. */
+    /** Whether results are not ready to go yet (a batch, numbers being read): the service keeps the PC awake for them. */
     pending() {
-      return batch !== null
+      return batch !== null || waiting.size > 0
+    },
+
+    /** The PC sleeps, Void Code closes or the bot is switched off: every result goes into the outbox as it is now. */
+    flush() {
+      try {
+        flushResults(now())
+      } catch (err) {
+        logger('error', `notifier: results before going offline failed: ${err?.message ?? err}`)
+      }
     },
 
     /**
@@ -1182,6 +1255,16 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       } catch (err) {
         logger('error', `notifier: card sent bookkeeping failed: ${err?.message ?? err}`)
         return null
+      }
+    },
+
+    /** A card arrived that shows what its request asked for before (lib/asked.mjs cardArrived): bring it up to date. */
+    refreshCard(requestId) {
+      try {
+        const r = store.getRequest(requestId)
+        if (r?.state === 'open' && r.card_message_id) refreshCard(r, details.get(r.id) ?? null)
+      } catch (err) {
+        logger('error', `notifier: updating a card failed: ${err?.message ?? err}`)
       }
     },
 
@@ -1261,15 +1344,15 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       timer?.unref?.()
     },
 
-    /** Stops the timer. A pending batch is sent now rather than lost. */
+    /** Stops the timer. What still waits is sent now rather than lost. */
     stop() {
       running = false
       if (timer) clock.clearTimeout(timer)
       timer = null
       try {
-        flushBatch(now(), true)
+        flushResults(now(), { keepGrace: true })
       } catch (err) {
-        logger('error', `notifier: final batch failed: ${err?.message ?? err}`)
+        logger('error', `notifier: final results failed: ${err?.message ?? err}`)
       }
     },
   }

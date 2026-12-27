@@ -1,0 +1,110 @@
+diff --git a/apps/web/src/markdown/wordsHast.ts b/apps/web/src/markdown/wordsHast.ts
+index d777a39bd3d1929e0068df7d7119471567fcbb00..0885bd302cebdf0f5ba127ae089080be998c1908 100644
+--- a/apps/web/src/markdown/wordsHast.ts
++++ b/apps/web/src/markdown/wordsHast.ts
+@@ -15,6 +15,7 @@ import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-reque
+ import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+ import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+ import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
++import { isWindowsDrivePath } from "@t3tools/shared/path";
+ import {
+   rehypeNormalizeLocalFileLinks,
+   rehypePreserveImageSourceMeta,
+@@ -488,6 +489,8 @@ const windowsPath = (url: string) => {
+   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
+ };
+ 
++const driveFileUrl = (path: string) => `file:///${path.replaceAll("\\", "/")}`;
++
+ const isElement = (node: unknown, tagName?: string): node is Element =>
+   (node as Element | undefined)?.type === "element" &&
+   (tagName === undefined || (node as Element).tagName === tagName);
+@@ -768,7 +771,8 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
+   let offset = 0;
+   for (const { index, path } of absoluteFilePathMatches(value)) {
+     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
+-    parts.push(link(path, path));
++    // A drive path links as a Markdown link to it does.
++    parts.push(link(isWindowsDrivePath(path) ? driveFileUrl(path) : path, path));
+     offset = index + path.length;
+   }
+   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
+@@ -861,7 +865,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
+     } else if (tagName === "a" && typeof props.href === "string") {
+       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
+       const path = windowsPath(props.href);
+-      props.href = path ? `file:///${path.replaceAll("\\", "/")}` : normalizeUri(props.href);
++      props.href = path ? driveFileUrl(path) : normalizeUri(props.href);
+     } else if (tagName === "img" && typeof props.src === "string") {
+       const changeRequest = walk.options.extensions.changeRequest;
+       const src = changeRequest
+diff --git a/packages/shared/src/markdownLinks.ts b/packages/shared/src/markdownLinks.ts
+index ec37c264b605658457e8b5c025c0a83bd8566734..40a2a03a50de0e74488a760229e69de1c220b975 100644
+--- a/packages/shared/src/markdownLinks.ts
++++ b/packages/shared/src/markdownLinks.ts
+@@ -3,6 +3,7 @@ import {
+   isHostPath,
+   isNetworkPath,
+   isWindowsAbsolutePath,
++  isWindowsDrivePath,
+   stripSlashPrefixedWindowsDrive,
+   workspaceRelativeFilePath,
+ } from "./path.ts";
+@@ -1128,7 +1129,7 @@ const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
+ const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
+ // A separator right before `/` starts the next path, so `/a.md,/b.md` is two paths.
+ const BARE_ABSOLUTE_PATH = new RegExp(
+-  `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(\\/(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)`,
++  `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})((?:\\/|[A-Za-z]:[\\\\/])(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)`,
+   "gu",
+ );
+ 
+@@ -1154,7 +1155,9 @@ function bareFilePath(source: string): string | null {
+   const path = source.slice(0, end);
+   // Trimming `/tmp/a/....` to `/tmp/a/` would hide its elided segment.
+   if (path.endsWith("/") && source.startsWith("...", end)) return null;
++  const drive = isWindowsDrivePath(path);
+   if (
++    !drive &&
+     !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
+     !POSITION_SUFFIX_PATTERN.test(path)
+   )
+@@ -1162,7 +1165,7 @@ function bareFilePath(source: string): string | null {
+   // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
+   const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
+   const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
+-  const basename = filePath.slice(filePath.lastIndexOf("/") + 1);
++  const basename = filePath.slice(nameStart(filePath, drive));
+   if (
+     !POSITION_SUFFIX_PATTERN.test(path) &&
+     !FILE_EXTENSION_PATTERN.test(basename) &&
+@@ -1175,6 +1178,12 @@ function bareFilePath(source: string): string | null {
+   return path;
+ }
+ 
++// A drive path separates with `\` as well as `/`.
++const nameStart = (path: string, drive: boolean) =>
++  Math.max(path.lastIndexOf("/"), drive ? path.lastIndexOf("\\") : -1) + 1;
++
++/** Bare absolute file paths in prose, `C:\x` included. Callers pass Markdown source text, where
++ * `\.` is still a separator and not an escape. */
+ export function absoluteFilePathMatches(text: string): Array<{ index: number; path: string }> {
+   const paths: Array<{ index: number; path: string }> = [];
+   for (const match of text.matchAll(BARE_ABSOLUTE_PATH)) {
+@@ -1184,13 +1193,13 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
+     // ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
+     // last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
+     // dashes and the first one are tried so a long run of dashes stays linear.
+-    const nameStart = source.lastIndexOf("/") + 1;
++    const start = nameStart(source, isWindowsDrivePath(source));
+     let path = bareFilePath(source);
+     if (path === null) {
+-      const dashes = [...source.slice(nameStart).matchAll(/[\u2013\u2014]/gu)];
++      const dashes = [...source.slice(start).matchAll(/[\u2013\u2014]/gu)];
+       const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
+       for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
+-        path = bareFilePath(source.slice(0, nameStart + tries[i]!.index));
++        path = bareFilePath(source.slice(0, start + tries[i]!.index));
+       }
+     }
+     if (path) paths.push({ index: match.index + match[1]!.length, path });

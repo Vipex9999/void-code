@@ -126,14 +126,24 @@ test('MCP: in a thread it offers the full tool set with valid schemas, and unkno
   try {
     const init = await mcp.call('initialize', { protocolVersion: '2099-01-01', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
     assert.match(init.result.instructions, /request_access/)
+    // Claude Code cuts longer ones.
+    assert.ok(init.result.instructions.length < 2048, String(init.result.instructions.length))
     const { tools } = (await mcp.call('tools/list', {})).result
     const names = tools.map(t => t.name)
-    for (const name of ['request_access', 'screenshot', 'zoom', 'left_click', 'double_click', 'type', 'key', 'scroll', 'left_click_drag', 'open_application', 'list_apps', 'computer_batch', 'wait']) {
+    for (const name of ['request_access', 'screenshot', 'zoom', 'left_click', 'double_click', 'type', 'key', 'scroll', 'left_click_drag', 'open_application', 'list_apps', 'computer_batch', 'wait', 'read_screen', 'wait_for']) {
       assert.ok(names.includes(name), name)
     }
     for (const t of tools) {
       assert.equal(t.inputSchema.type, 'object', t.name)
       for (const r of t.inputSchema.required ?? []) assert.ok(r in t.inputSchema.properties, `${t.name}.${r}`)
+      // Not every provider takes these.
+      assert.doesNotMatch(JSON.stringify(t.inputSchema), /"(oneOf|anyOf|allOf|\$ref)"/, t.name)
+    }
+    // By name or by place; the arguments of before still work.
+    for (const name of ['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'scroll']) {
+      const { properties, required } = tools.find(t => t.name === name).inputSchema
+      assert.ok(properties.target && properties.coordinate, name)
+      assert.ok(!required.includes('target') && !required.includes('coordinate'), name)
     }
     const bad = await mcp.call('nope/nothing', {})
     assert.equal(bad.error.code, -32601)
@@ -200,6 +210,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
   const script = path.join(home, 'void', 'computer-use', 'mcp.mjs')
   fs.copyFileSync(MCP, script)
   const grants = []
+  const opened = []
   const selections = new Map()
   const server = http.createServer((req, res) => {
     let body = ''
@@ -229,6 +240,10 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
         grants.push(JSON.parse(body))
         return json({ ok: true })
       }
+      if (req.url === '/v1/tool') {
+        opened.push(JSON.parse(body))
+        return json({ content: [{ type: 'text', text: 'Brave is open.' }] })
+      }
       if (req.url.startsWith('/v1/attach')) return res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       json({ ok: true })
     })
@@ -237,7 +252,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
   const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-ask', VOID_THREAD_ID: 'thread-ask', VOID_COMPUTER_PORT: String(server.address().port) }, script)
   try {
     await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'test', version: '1' } })
-    const answer = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer', 'Brave', 'Editor', 'Netflix'], reason: 'Ordner und Seiten ansehen', clipboardWrite: true } })
+    const answer = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer', 'Brave', 'Editor', 'Netflix'], reason: 'Ordner und Seiten ansehen', clipboardWrite: true, open: 'Brave' } })
     let asks = []
     for (let i = 0; i < 100 && asks.length === 0; i++) {
       await new Promise(resolve => setTimeout(resolve, 20))
@@ -255,7 +270,11 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     // The user unticks Explorer: the card sends its ticks to the service, then answers yes.
     selections.set(card.id, { apps: ['Brave'], extras: ['clipboardWrite'] })
     mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: asks[0].id, result: { action: 'accept' } }) + '\n')
-    const text = (await answer).result.content[0].text
+    const { content } = (await answer).result
+    const text = content[0].text
+    // The app to start with is opened after the grant, and its answer comes along.
+    assert.deepEqual(opened.map(o => [o.name, o.args.app]), [['open_application', 'Brave']])
+    assert.equal(content[1].text, 'Brave is open.')
     assert.match(text, /Windows-Explorer: declined by the user \(unticked on the card\)/)
     assert.match(text, /Brave: granted, tier full/)
     assert.match(text, /Editor: already granted/)
@@ -265,7 +284,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     assert.deepEqual(grants.map(g => [g.apps.map(a => a.name), g.clipboardWrite]), [[['Brave'], true]])
 
     // A yes without ticks (the card's message was lost) grants nothing.
-    const second = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer'], reason: 'Ordner ansehen' } })
+    const second = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer'], reason: 'Ordner ansehen', open: 'Explorer' } })
     let next = []
     for (let i = 0; i < 100 && next.length === 0; i++) {
       await new Promise(resolve => setTimeout(resolve, 20))
@@ -274,6 +293,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: next[0].id, result: { action: 'accept' } }) + '\n')
     assert.match((await second).result.content[0].text, /Windows-Explorer: not granted: the card sent no selection/)
     assert.equal(grants.length, 1)
+    assert.equal(opened.length, 1, 'an app that was not allowed is not opened')
   } finally {
     mcp.stop()
     server.close()
@@ -355,7 +375,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     return ok()
   }
   if (r.cmd === 'screens') return ok({ screens: [{ index: 0, x: 0, y: 0, w: 1000, h: 800 }] })
-  if (r.cmd === 'capture') return ok({ x: 0, y: 0, screenWidth: 1000, screenHeight: 800, width: r.width, height: r.height, data: '' })
+  if (r.cmd === 'capture') return ok({ x: 0, y: 0, screenWidth: 1000, screenHeight: 800, width: r.width, height: r.height, data: process.argv[3] === 'picture' ? 'abcd'.repeat(100) : '' })
   if (r.cmd === 'at') return ok({ window: editor })
   if (r.cmd === 'foreground') return ok({ window: editor })
   if (r.cmd === 'type' && process.argv[3] === 'error-first') {
@@ -427,17 +447,47 @@ test('Esc in the middle of typing, when the engine answers before its Esc event:
   }
 })
 
-test('the engine stops typing, held keys and drags at their next step once Esc was pressed', () => {
+test('the engine stops typing, held keys, drags, clicks and scrolling at their next step once Esc was pressed', () => {
   const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
   const body = name => {
-    const start = source.indexOf(`static void ${name}(`)
+    const start = source.search(new RegExp(`static (void|string) ${name}\\(`))
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
-  for (const name of ['TypeText', 'KeyCombo', 'Drag']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
+  for (const name of ['TypeText', 'KeyCombo', 'Drag', 'ClickFor', 'PressOn', 'Scroll']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
+  // A button that is down always comes up again.
+  assert.match(body('Button'), /if \(action != "up"\) ThrowIfStopped\(\);/)
   assert.match(body('KeyCombo'), /PauseUnlessStopped\(/)
   assert.match(source, /stopRequested = true;\s*\n\s*Emit\(new Dictionary<string, object> \{ \{ "event", "escape" \} \}\)/)
   assert.match(body('Arm'), /if \(on\) stopRequested = false;/)
+})
+
+test('a click meant for a window is pressed only through the last look, and that look has a thread of its own', () => {
+  const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
+  const body = name => {
+    const start = source.indexOf(name)
+    assert.ok(start >= 0, name)
+    return source.slice(start, source.indexOf('\n        }\n', start))
+  }
+  // The second press of a double click does not get what the first one opened.
+  assert.match(body('static string ClickFor('), /PressOn\(user, meant, x, y, f\)[\s\S]*if \(meant != 0 && !InFront\(meant, x, y\)\) break;[\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*InFront\(meant, x, y\)/)
+  assert.doesNotMatch(body('static string ClickFor('), /Send\(/)
+  // The app is waited for before the user's mouse is held still.
+  assert.match(body('static string PressOn('), /InTheWay\([\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[^\n]*Near\(Pointer\(\), x, y\)\)\);\n\s*if \(!look\.Held\) return null;/)
+  assert.match(body('static LastLook Press('), /new LastLook\([\s\S]*using \(new MouseHook\(look\)\)[\s\S]*if \(UserHolds\(\)\) look\.GiveWay\(\);\s*else if \(Borrow\([^\n]*!Stays\(x, y\)\) look\.Miss\(\);[\s\S]*Send\([\s\S]*finally \{ look\.Release\(\); \}/)
+  assert.doesNotMatch(body('static LastLook Press('), /InTheWay|Listens|UntilLetGo/)
+  // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
+  assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)
+})
+
+test('the engine never makes a window vanish: every change of how one is shown goes through the call that looks whether it is there', () => {
+  const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
+  // Windows answers the first ShowWindow of a program that was started without a window by hiding that window.
+  const start = source.indexOf('static void Show(')
+  const show = source.slice(start, source.indexOf('\n        }\n', start))
+  assert.match(show, /ShowWindow\(hwnd, how\);\s+if \(!Native\.IsWindowVisible\(hwnd\)\) Native\.ShowWindow\(hwnd, how\);/)
+  assert.doesNotMatch(source.replace(show, ''), /Native\.ShowWindow\(/)
+  assert.match(source, /if \(!Native\.IsWindowVisible\(hwnd\)\) Show\(hwnd, Native\.SW_SHOW\);/, 'one that is there is not shown again')
 })
 
 test('a takeover that cannot arm Esc leaves the screen free: other threads are not blocked, and the next try arms again', async () => {
@@ -966,4 +1016,172 @@ test('service: only threads in Void Code\'s own database are served, a brand-new
       fs.rmSync(dir, { recursive: true, force: true })
     } catch {} // the service keeps its read-only connection; the temp root goes at the end
   }
+})
+
+// ---- the measurements ----
+
+const readLines = file => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+
+test('metrics: every call leaves one line of figures; never texts, app names, titles, paths or thread ids', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const fake = fakeEngine('picture')
+  const data = path.join(fake.dir, 'data')
+  const options = { engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: data, t3Db: null }
+  const svc = createService(options)
+  let next = null
+  try {
+    const thread = 'thread-secret-4711'
+    svc.grant(thread, [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], { clipboardWrite: true })
+    const run = (name, args) => svc.runTool(thread, name, args)
+    assert.ok(!(await run('screenshot', {})).isError)
+    await run('computer_batch', { actions: [{ action: 'left_click', coordinate: [10, 10] }, { action: 'key', text: 'ctrl+s' }, { action: 'wait', duration: 0.05 }] })
+    await run('write_clipboard', { text: 'CLIPBOARD-SECRET' })
+    assert.ok((await run('open_application', { app: 'SecretApp' })).isError)
+    await run('computer_batch', { actions: [{ action: 'SECRET-ACTION' }] })
+    await run('SECRET-TOOL', {})
+    await run('__proto__', {})
+    await run('left_click', { coordinate: ['SECRET-COORDINATE', 1] })
+    // The fake engine presses Esc in the middle of typing.
+    assert.ok((await run('type', { text: 'TYPED-SECRET password' })).isError)
+    await svc.metricsWritten()
+
+    const file = path.join(data, 'metrics.jsonl')
+    const content = fs.readFileSync(file, 'utf8')
+    for (const secret of ['SECRET', 'secret', 'password', 'ditor', 'C:/', 'thread', 'ctrl', '4711', fake.dir]) assert.ok(!content.includes(secret), secret)
+    const lines = readLines(file)
+    assert.deepEqual(lines.map(l => [l.tool, l.take, l.error]), [
+      ['screenshot', 1, null],
+      ['computer_batch', 1, null],
+      ['write_clipboard', 1, null],
+      ['open_application', 1, 'not-granted'],
+      ['computer_batch', 1, 'input'],
+      ['left_click', 1, 'input'],
+      ['type', 1, 'stopped'],
+    ])
+    assert.deepEqual(lines[1].steps, ['left_click', 'key', 'wait'])
+    assert.ok(lines[1].waitMs >= 30 && lines[1].pauseMs === 0, JSON.stringify(lines[1]))
+    assert.ok(lines[0].engineMs > 0 && lines[0].engineMs <= lines[0].ms)
+    assert.equal(lines[0].imageBytes, 300)
+    assert.ok(lines[0].imagePixels > 0 && lines[2].imagePixels === undefined)
+    for (const line of lines) {
+      const known = ['at', 'take', 'tool', 'steps', 'ms', 'engineMs', 'waitMs', 'pauseMs', 'imageBytes', 'imagePixels', 'error']
+      assert.deepEqual(Object.keys(line).filter(k => !known.includes(k)), [])
+    }
+
+    // The next start goes on with the takeover numbers.
+    next = createService(options)
+    next.grant('thread-b', [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], {})
+    await next.runTool('thread-b', 'screenshot', {})
+    await next.metricsWritten()
+    assert.equal(readLines(file).at(-1).take, 2)
+  } finally {
+    // Hand the screen back first: a service that still holds it starts the engine again to restore the desktop.
+    await next?.release('test')
+    svc.stopEngine()
+    next?.stopEngine()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})
+
+test('metrics: a file that cannot be written never gets in the way of computer use', async () => {
+  const { createService } = await import('../features/computer-use/service.mjs')
+  const fake = fakeEngine()
+  const data = path.join(fake.dir, 'data')
+  // A folder where the file should be: every read and write fails, like a locked file.
+  fs.mkdirSync(path.join(data, 'metrics.jsonl'), { recursive: true })
+  const svc = createService({ engineExe: () => fake.exe, spawnEngine: fake.spawnEngine, enabled: () => true, dataDir: data, t3Db: null })
+  try {
+    svc.grant('thread-a', [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }], {})
+    for (let i = 0; i < 3; i++) assert.ok(!(await svc.runTool('thread-a', 'screenshot', {})).isError)
+    await svc.metricsWritten()
+  } finally {
+    await svc.release('test')
+    svc.stopEngine()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+  }
+})
+
+test('metrics: the file never grows beyond its limit; the newest lines stay', async () => {
+  const { createMetrics, MAX_BYTES } = await import('../features/computer-use/metrics.mjs')
+  assert.ok(MAX_BYTES <= 1024 * 1024)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-metrics-'))
+  try {
+    const file = path.join(dir, 'metrics.jsonl')
+    const metrics = createMetrics({ file, maxBytes: 600 })
+    for (let take = 1; take <= 100; take++) {
+      metrics.record({ take, tool: 'screenshot' })
+      await metrics.flush()
+      assert.ok(fs.statSync(file).size <= 600, String(take))
+    }
+    const lines = readLines(file)
+    assert.equal(lines.at(-1).take, 100)
+    assert.ok(lines.length > 5)
+    lines.forEach((line, i) => assert.equal(line.take, 100 - lines.length + 1 + i))
+    assert.equal(createMetrics({ file, maxBytes: 600 }).lastTake, 100)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('metrics: the evaluation reads a sample file and compares two periods', async () => {
+  const tool = path.join(HERE, '..', '..', 'tools', 'computer-use-timing.mjs')
+  const sample = path.join(HERE, 'fixtures', 'computer-use-metrics.jsonl')
+  const { analyze, parseLines, parsePeriod } = await import('../../tools/computer-use-timing.mjs')
+  const calls = parseLines(fs.readFileSync(sample, 'utf8'))
+  assert.equal(calls.length, 6, 'the half line is left out')
+  const early = analyze(calls, parsePeriod('..2026-12-04'))
+  assert.equal(early.rounds, 4)
+  assert.equal(early.takes, 1)
+  assert.equal(early.thinkingMs, 3000 + 4000 + 4000)
+  assert.equal(early.waitMs, 4000)
+  assert.equal(early.totalMs, 11_000 + 6000)
+  assert.equal(early.handsPerRound, 3 / 4)
+  assert.equal(early.lookingRounds, 2)
+  assert.deepEqual(early.errors, { 'screen-changed': 1 })
+  assert.equal(analyze(calls, parsePeriod('2026-12-12..')).rounds, 2)
+
+  const output = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [tool, sample, '--a', '..2026-12-04', '--b', '2026-12-12..'])
+    let out = ''
+    child.stdout.on('data', chunk => (out += chunk))
+    child.on('error', reject)
+    child.on('exit', code => (code ? reject(new Error(`exit ${code}`)) : resolve(out)))
+  })
+  assert.match(output, /Rounds +4 +2\n/)
+  assert.match(output, /Looking-only rounds +2 \(50 %\)/)
+  // Older figures do not say how large the pictures were: left open instead of counted as nothing.
+  assert.match(output, /Pictures per round +not measured +not measured\n/)
+  assert.equal(analyze([...calls, { ...calls[0], at: '2026-12-13T00:00:00Z', imagePixels: 1456 * 819 }, { ...calls[0], at: '2026-12-13T00:00:01Z', imageBytes: 0 }], parsePeriod('2026-12-13..')).pixelsPerRound, (1456 * 819) / 2)
+})
+
+// ---- other plugins' hooks ----
+
+test("Token Optimizer's hooks leave Computer Use alone and still see other MCP tools; its copy has a new version", () => {
+  const plugin = path.join(HERE, '..', 'features', 'token-optimizer', 'plugin')
+  const read = file => JSON.parse(fs.readFileSync(path.join(plugin, file), 'utf8'))
+  const { hooks } = read('hooks/hooks.json')
+  // As Claude names them: the plugin "void-computer" with its server "computer".
+  const extension = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'extension.mjs'), 'utf8')
+  assert.match(extension, /^const PLUGIN = 'void-computer'$/m)
+  assert.match(extension, /^const SERVER = 'computer'$/m)
+  const own = [...fs.readFileSync(MCP, 'utf8').matchAll(/\bname: '([a-z_]+)',\s+(?:\/\/.*\s+)?description:/g)].map(m => `mcp__plugin_void-computer_computer__${m[1]}`)
+  for (const name of ['screenshot', 'computer_batch', 'request_access', 'type']) assert.ok(own.includes(`mcp__plugin_void-computer_computer__${name}`), name)
+  // Claude Code reads a matcher with such characters as a regular expression.
+  const matching = (event, tool) => hooks[event].filter(h => h.matcher && new RegExp(h.matcher).test(tool))
+  for (const event of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) {
+    for (const tool of own) assert.equal(matching(event, tool).length, 0, `${event} ${tool}`)
+  }
+  for (const event of ['PreToolUse', 'PostToolUse']) {
+    for (const tool of ['mcp__void-code__preview_open', 'mcp__plugin_other_server__screenshot', 'mcp__github__get_issue']) assert.equal(matching(event, tool).length, 1, `${event} ${tool}`)
+  }
+  assert.equal(matching('PostToolUse', 'Bash').length, 1)
+
+  // Without a new version neither Void Code copies the folder again nor the Claude CLI updates the plugin. Numbers
+  // only: the hooks find their version folder by Number.Number.Number.
+  const version = read('.claude-plugin/plugin.json').version
+  assert.equal(read('VENDOR.json').version, version)
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  assert.ok(version.localeCompare('5.13.78', 'en', { numeric: true }) > 0, version)
 })

@@ -1,0 +1,14 @@
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
+index 7254c85503a175245aefa2dedabb1b016d1a4117..422101e70a43433800456f08610fce697e6356e3 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
+@@ -366,7 +366,8 @@ it.effect("a restart does not resend an interval run with an accepted receipt",
+   Effect.gen(function* () {
+     const { launches, row } = yield* restartAfterInterruptedRun(true, "interval");
+     assert.deepEqual(launches, []);
+-    assert.isNotNull(row?.next_run_at);
++    // The next run stays on the hourly cadence of the slot that was due.
++    assert.equal(row?.next_run_at, "2026-09-09T13:00:00.000Z");
+   }),
+ );
+ 

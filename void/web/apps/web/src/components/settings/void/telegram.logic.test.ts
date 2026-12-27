@@ -70,7 +70,7 @@ const state = (over: Partial<TelegramState> = {}): TelegramState => ({
 describe("telegramStatus", () => {
   const on = { switchOn: true, unreachable: false };
 
-  it("says connected with the gold dot and offers the test only when the switch is on and paired", () => {
+  it("says connected with the green dot and offers the test only when the switch is on and paired", () => {
     expect(telegramStatus(state(), on)).toEqual({
       kind: "connected",
       shape: "dot",

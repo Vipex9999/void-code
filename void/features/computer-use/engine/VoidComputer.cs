@@ -8,7 +8,10 @@
 //
 // Built on the user's machine with the C# compiler that ships with Windows (.NET Framework 4, C# 5):
 //   csc /target:exe /platform:anycpu /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll
-//       /r:System.Drawing.dll /r:Microsoft.CSharp.dll /out:VoidComputer.exe VoidComputer.cs
+//       /r:System.Drawing.dll /r:Microsoft.CSharp.dll /lib:<.NET folder>\WPF /r:UIAutomationClient.dll
+//       /r:UIAutomationTypes.dll /r:UIAutomationProvider.dll /r:WindowsBase.dll /out:VoidComputer.exe
+//       VoidComputer.cs Settle.cs Pictures.cs Elements.cs UiaElements.cs
+// (windows.mjs does it.)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -61,6 +64,7 @@ namespace VoidCode.ComputerUse
         [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
         [DllImport("user32.dll")] public static extern short VkKeyScanW(char ch);
         [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint mapType);
@@ -116,6 +120,12 @@ namespace VoidCode.ComputerUse
         [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        [StructLayout(LayoutKind.Sequential)] public struct MOUSEHOOK { public POINT pt; public int mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+        public delegate IntPtr HookProc(int code, IntPtr what, IntPtr info);
+        [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int kind, HookProc proc, IntPtr module, uint thread);
+        [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
+        [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr what, IntPtr info);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
         public const uint WM_QUIT = 0x12, WM_HOTKEY = 0x312, WM_APP = 0x8000, MOD_NOREPEAT = 0x4000;
 
         public const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
@@ -124,6 +134,9 @@ namespace VoidCode.ComputerUse
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
         public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
         public const int SW_SHOWMINNOACTIVE = 7, SW_RESTORE = 9, SW_SHOWNOACTIVATE = 4, SW_SHOW = 5;
+
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p, uint flags);
+        [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
 
         // App icons as the shell draws them (classic programs and Store apps alike).
         [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx; public int cy; }
@@ -144,13 +157,12 @@ namespace VoidCode.ComputerUse
         public int x, y, w, h; public bool minimized, maximized; public int z;
     }
 
-    static class Program
+    static partial class Program
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         static readonly object CaptureLock = new object();
-        // The last full-resolution screenshot of each display, to check that the target of a click still
-        // looks as the model saw it.
-        static readonly Dictionary<int, Bitmap> LastCapture = new Dictionary<int, Bitmap>();
+        // What the model has been given of each display, in full resolution: before a click its target must still look so.
+        static readonly Dictionary<int, KnownPicture> Known = new Dictionary<int, KnownPicture>();
         static readonly Dictionary<long, Native.WINDOWPLACEMENT> Hidden = new Dictionary<long, Native.WINDOWPLACEMENT>();
         static readonly Dictionary<int, string> ExeCache = new Dictionary<int, string>();
         static bool selfElevated;
@@ -165,7 +177,10 @@ namespace VoidCode.ComputerUse
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
             stdout.AutoFlush = true;
-            Emit(new Dictionary<string, object> { { "ready", true }, { "pid", Process.GetCurrentProcess().Id }, { "elevated", selfElevated } });
+            // What this engine can do (contract: client.mjs).
+            Emit(Obj("ready", true, "protocol", 2, "platform", "win32", "scope", "screen",
+                "can", Obj("elements", true, "settle", true, "hideOthers", true, "userInput", false, "clipboard", true, "background", false),
+                "pid", Process.GetCurrentProcess().Id, "elevated", selfElevated));
             string line;
             while ((line = stdin.ReadLine()) != null)
             {
@@ -233,6 +248,7 @@ namespace VoidCode.ComputerUse
         static void Arm(bool on)
         {
             if (on) stopRequested = false;
+            if (on) WarmElements();
             if (on && hotkeyThread == null)
             {
                 var started = new ManualResetEvent(false);
@@ -316,6 +332,19 @@ namespace VoidCode.ComputerUse
                 foreach (var item in (System.Collections.IEnumerable)v) list.Add(Convert.ToInt64(item, System.Globalization.CultureInfo.InvariantCulture));
             return list;
         }
+        // [[x, y, width, height], ...]
+        static List<Rectangle> Rectangles(Dictionary<string, object> r, string key)
+        {
+            var list = new List<Rectangle>();
+            object v;
+            if (!r.TryGetValue(key, out v) || !(v is System.Collections.IEnumerable)) return list;
+            foreach (var item in (System.Collections.IEnumerable)v)
+            {
+                var n = Longs(new Dictionary<string, object> { { "n", item } }, "n");
+                if (n.Count == 4) list.Add(new Rectangle((int)n[0], (int)n[1], (int)n[2], (int)n[3]));
+            }
+            return list;
+        }
         static Dictionary<string, object> Obj(params object[] kv)
         {
             var d = new Dictionary<string, object>();
@@ -332,11 +361,15 @@ namespace VoidCode.ComputerUse
                 case "arm": Arm(Bool(r, "on")); return Obj("armed", hotkeyThread != null);
                 case "screens": return Obj("screens", Screens());
                 case "capture": return Capture(r);
+                case "give": return Give(r);
                 case "zoom": return Zoom(r);
                 case "patch": return Patch(r);
+                case "settle": return Settle(r);
+                case "elements": return Elements(r);
+                case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
                 case "move": MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
-                case "click": Click(r); return Obj();
+                case "click": return Click(r);
                 case "button": Button(Str(r, "button", "left"), Str(r, "action", "down")); return Obj();
                 case "drag": Drag(r); return Obj();
                 case "scroll": Scroll(r); return Obj();
@@ -370,9 +403,22 @@ namespace VoidCode.ComputerUse
             for (int i = 0; i < all.Length; i++)
             {
                 var b = all[i].Bounds;
-                list.Add(Obj("index", i, "name", all[i].DeviceName, "primary", all[i].Primary, "x", b.X, "y", b.Y, "w", b.Width, "h", b.Height));
+                list.Add(Obj("index", i, "name", all[i].DeviceName, "primary", all[i].Primary, "scale", ScaleOf(b), "x", b.X, "y", b.Y, "w", b.Width, "h", b.Height));
             }
             return list;
+        }
+
+        // How much larger than 96 dpi a display draws (1.5 = 150 %).
+        static double ScaleOf(Rectangle bounds)
+        {
+            try
+            {
+                var monitor = Native.MonitorFromPoint(new Native.POINT { X = bounds.X + bounds.Width / 2, Y = bounds.Y + bounds.Height / 2 }, 2);
+                uint x, y;
+                if (Native.GetDpiForMonitor(monitor, 0, out x, out y) == 0 && x > 0) return x / 96.0;
+            }
+            catch { }
+            return 1;
         }
 
         static Rectangle ScreenBounds(int index)
@@ -420,15 +466,68 @@ namespace VoidCode.ComputerUse
             int index = Int(r, "display", 0);
             var area = ScreenBounds(index);
             int w = Int(r, "width", area.Width), h = Int(r, "height", area.Height);
-            int quality = Int(r, "quality", 75);
             lock (CaptureLock)
             {
+                // Only whether it works: no model gets it, so it changes nothing here.
+                if (Bool(r, "test"))
+                    using (var look = Grab(area)) return Obj("data", Encode(look, w, h, r), "width", w, "height", h);
+                var known = KnownOf(index);
+                known.Seen(Int(r, "seen", 0));
                 var full = Grab(area);
-                Bitmap old;
-                if (LastCapture.TryGetValue(index, out old)) old.Dispose();
-                LastCapture[index] = full;
-                using (var small = Scale(full, w, h))
-                    return Obj("data", Jpeg(small, quality), "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+                int hold = Int(r, "hold", 0);
+                var changed = hold > 0 && Bool(r, "changes") ? known.Compare(hold, full, Int(r, "after", 0)) : null;
+                if (changed != null)
+                {
+                    var regions = new List<object>();
+                    foreach (var region in changed) regions.Add(new[] { area.X + region.X, area.Y + region.Y, region.Width, region.Height });
+                    return Obj("changed", regions, "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+                }
+                if (hold > 0) known.Hold(hold, full);
+                else known.Take(full);
+                return Obj("data", Encode(full, w, h, r), "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+            }
+        }
+
+        static KnownPicture KnownOf(int index)
+        {
+            KnownPicture known;
+            if (!Known.TryGetValue(index, out known)) Known[index] = known = new KnownPicture();
+            return known;
+        }
+
+        static string Encode(Bitmap picture, int w, int h, Dictionary<string, object> r)
+        {
+            using (var small = Scale(picture, w, h)) return Jpeg(small, Int(r, "quality", 75));
+        }
+
+        // What the model gets of the picture `capture` just compared: parts, each [x, y, w, h] on the screen and then the
+        // size it is drawn in, or without any all of it.
+        static Dictionary<string, object> Give(Dictionary<string, object> r)
+        {
+            int index = Int(r, "display", 0);
+            var area = ScreenBounds(index);
+            var areas = new List<Rectangle>();
+            var sizes = new List<Size>();
+            object named;
+            if (r.TryGetValue("parts", out named) && named is System.Collections.IEnumerable)
+                foreach (var part in (System.Collections.IEnumerable)named)
+                {
+                    var n = Longs(new Dictionary<string, object> { { "n", part } }, "n");
+                    if (n.Count != 6 || n[4] < 1 || n[5] < 1) throw new Exception("a part is [x, y, w, h, width, height]");
+                    areas.Add(new Rectangle((int)n[0] - area.X, (int)n[1] - area.Y, (int)n[2], (int)n[3]));
+                    sizes.Add(new Size((int)n[4], (int)n[5]));
+                }
+            if (areas.Count == 0) sizes.Add(new Size(Int(r, "width", area.Width), Int(r, "height", area.Height)));
+            lock (CaptureLock)
+            {
+                var parts = KnownOf(index).Give(Int(r, "hold", 0), areas);
+                try
+                {
+                    var pictures = new List<object>();
+                    for (int i = 0; i < parts.Count; i++) pictures.Add(Encode(parts[i], sizes[i].Width, sizes[i].Height, r));
+                    return Obj("pictures", pictures);
+                }
+                finally { foreach (var part in parts) part.Dispose(); }
             }
         }
 
@@ -443,40 +542,106 @@ namespace VoidCode.ComputerUse
                 return Obj("data", Jpeg(scaled, Int(r, "quality", 80)), "width", scaled.Width, "height", scaled.Height);
         }
 
-        // Compares a 9×9 patch around a point (physical pixels) with the last screenshot of its display.
+        // Compares a 9×9 patch around a point (physical pixels) with what the model has seen of the display.
         static Dictionary<string, object> Patch(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), index = Int(r, "display", 0);
-            Bitmap last;
             lock (CaptureLock)
             {
-                if (!LastCapture.TryGetValue(index, out last)) return Obj("known", false);
+                var known = KnownOf(index);
+                known.Seen(Int(r, "seen", 0));
                 var area = ScreenBounds(index);
-                int lx = x - area.X - 4, ly = y - area.Y - 4;
-                if (lx < 0 || ly < 0 || lx + 9 > last.Width || ly + 9 > last.Height) return Obj("known", false);
-                using (var now = Grab(new Rectangle(x - 4, y - 4, 9, 9)))
+                var spot = known.Around(x - area.X, y - area.Y);
+                if (spot.IsEmpty) return Obj("known", false);
+                using (var now = Grab(new Rectangle(area.X + spot.X, area.Y + spot.Y, spot.Width, spot.Height)))
                 {
-                    long diff = 0;
-                    for (int i = 0; i < 9; i++)
-                        for (int j = 0; j < 9; j++)
-                        {
-                            var a = last.GetPixel(lx + i, ly + j);
-                            var b = now.GetPixel(i, j);
-                            diff += Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
-                        }
-                    // Average change per channel; JPEG noise and cursor blink stay far below the limit.
-                    double average = diff / (81.0 * 3);
+                    // JPEG noise and cursor blink stay far below the limit.
+                    double average = known.Difference(spot, now);
                     return Obj("known", true, "same", average < 24, "difference", Math.Round(average, 1));
                 }
             }
         }
 
+        // ---- waiting until the screen is quiet ----
+        // Settle.cs decides; here is what it looks at: the windows of the app in front (its menus and dialogs are
+        // windows of their own), or with "whole" the display. "ignore" are parts of the screen, "ignoreWindows" windows
+        // that are left out: Void Code's own marks move all the time when pictures show them. Esc ends it.
+
+        static Dictionary<string, object> Settle(Dictionary<string, object> r)
+        {
+            ThrowIfStopped();
+            var display = ScreenBounds(Int(r, "display", 0));
+            bool whole = Bool(r, "whole");
+            var ignore = Rectangles(r, "ignore");
+            var ignoreWindows = new HashSet<long>(Longs(r, "ignoreWindows"));
+            var pixels = new int[display.Width * display.Height];
+            var clock = Stopwatch.StartNew();
+            using (var shot = new Bitmap(display.Width, display.Height, PixelFormat.Format32bppRgb))
+            {
+                var result = Settling.Run(
+                    () => LookAt(display, whole, ignore, ignoreWindows, shot, pixels),
+                    () => clock.ElapsedMilliseconds,
+                    ms => { PauseUnlessStopped(ms); ThrowIfStopped(); },
+                    Int(r, "firstMs", 250), Int(r, "quietMs", 120), Math.Min(10000, Int(r, "timeoutMs", 2000)), 40);
+                var regions = new List<object>();
+                foreach (var region in result.Regions) regions.Add(new[] { display.X + region.X, display.Y + region.Y, region.Width, region.Height });
+                return Obj("changed", result.Changed, "settled", result.Settled, "ms", clock.ElapsedMilliseconds, "regions", regions);
+            }
+        }
+
+        static ScreenLook LookAt(Rectangle display, bool whole, List<Rectangle> ignore, HashSet<long> ignoreWindows, Bitmap shot, int[] pixels)
+        {
+            var windows = new Dictionary<long, Rectangle>();
+            var ignored = new List<Rectangle>();
+            Func<Rectangle, Rectangle> onDisplay = part =>
+            {
+                part.Intersect(display);
+                part.Offset(-display.X, -display.Y);
+                return part.Width > 0 && part.Height > 0 ? part : Rectangle.Empty;
+            };
+            foreach (var part in ignore) ignored.Add(onDisplay(part));
+
+            var front = Native.GetForegroundWindow();
+            uint frontPid;
+            Native.GetWindowThreadProcessId(front, out frontPid);
+            // A Store app's window belongs to its frame, its menus to the app.
+            var path = frontPid != 0 ? ExePath((int)frontPid) : null;
+            int appPid = path != null ? AppPid(front, (int)frontPid, Path.GetFileName(path)) : (int)frontPid;
+            Native.EnumWindows((hwnd, l) =>
+            {
+                if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
+                uint pid;
+                Native.GetWindowThreadProcessId(hwnd, out pid);
+                bool own = ignoreWindows.Contains(hwnd.ToInt64());
+                if (!own && (whole || pid == 0 || (pid != frontPid && pid != appPid))) return true;
+                if (Cloaked(hwnd)) return true;
+                var part = onDisplay(FrameOf(hwnd));
+                if (part.IsEmpty) return true;
+                if (own) ignored.Add(part);
+                else windows[hwnd.ToInt64()] = part;
+                return true;
+            }, IntPtr.Zero);
+
+            var area = Settling.Area(windows, display.Size);
+            using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(display.X + area.X, display.Y + area.Y, area.X, area.Y, area.Size, CopyPixelOperation.SourceCopy);
+            var data = shot.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                for (int y = 0; y < area.Height; y++) Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), pixels, y * area.Width, area.Width);
+            }
+            finally { shot.UnlockBits(data); }
+            return Settling.Shrink(pixels, area, display.Size, windows, ignored);
+        }
+
         // ---- mouse ----
+
+        // Goes along with every event of the mouse this engine sends, so that MouseHook knows its own: "vo" and the process.
+        static readonly IntPtr OwnMouse = new IntPtr(0x766F0000 | (Process.GetCurrentProcess().Id & 0xFFFF));
 
         static Native.INPUT MouseInput(uint flags, int dx, int dy, int data)
         {
             var i = new Native.INPUT { type = Native.INPUT_MOUSE };
-            i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags };
+            i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags, dwExtraInfo = OwnMouse };
             return i;
         }
 
@@ -512,26 +677,231 @@ namespace VoidCode.ComputerUse
         static void Button(string button, string action)
         {
             var f = ButtonFlags(button);
+            if (action != "up") ThrowIfStopped();
+            ownDown = action != "up";
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
-        static void Click(Dictionary<string, object> r)
+        const int TakesClickMs = 1000, RestsMs = 150;
+        const int Astray = 3; // pixels the pointer may be beside the point
+
+        /// Nothing was pressed: "window" when another one than the one that was meant (hwnd) is at the point now, "busy" when
+        /// its app does not take the click, "late" when it does again after a while (what is at the point may have changed since
+        /// it was checked), "user" when the user pressed a button of the mouse just then, "moved" when something keeps taking
+        /// the pointer away. No reason when it was pressed. user: where the pointer is again, when the user moved it meanwhile:
+        /// put back here and not by the service, because the hand goes on moving until its answer has come.
+        static Dictionary<string, object> Click(Dictionary<string, object> r)
+        {
+            var user = new UserPointer(Pointer());
+            string not = ClickFor(user, r);
+            // Also when keys were held with the click: they are up again by now, and the user's click goes on without them.
+            if (not == "user") UntilLetGo();
+            user.Saw(Pointer());
+            // An app may still ask where the pointer is when it gets the press.
+            if (not == null && user.Moved) Thread.Sleep(10);
+            if (UserHolds()) user.Stay(Pointer());
+            else
+            {
+                user.Saw(Pointer());
+                if (user.Moved) ToUser(user.Back());
+            }
+            return Obj("pressed", not == null, "reason", not, "heldMs", user.HeldMs, "user", user.Moved ? Obj("x", user.At.X, "y", user.At.Y) : null);
+        }
+
+        /// Windows keeps the pointer on the screens by itself.
+        static void ToUser(Point at) { Native.SetCursorPos(at.X, at.Y); }
+
+        static string ClickFor(UserPointer user, Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
+            ThrowIfStopped();
+            // In the middle of a drag, or of a click of the user's own.
+            if (UserHolds()) return "user";
+            user.Put(new Point(x, y), Pointer());
             MoveTo(x, y);
             Thread.Sleep(15);
+            long meant = Convert.ToInt64(Num(r, "hwnd", 0));
+            bool rests;
+            string not = meant != 0 && mods.Length > 0 ? InTheWay(meant, x, y, out rests) : null;
+            if (not != null) return not;
             if (mods.Length > 0) KeysDown(mods);
             try
             {
                 var f = ButtonFlags(Str(r, "button", "left"));
-                for (int i = 0; i < count; i++)
+                if ((not = PressOn(user, meant, x, y, f)) != null) return not;
+                for (int i = 1; i < count; i++)
                 {
-                    Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
-                    if (i + 1 < count) Thread.Sleep(45);
+                    Thread.Sleep(45);
+                    ThrowIfStopped();
+                    // What the first press opened there does not get the second one.
+                    if (meant != 0 && !InFront(meant, x, y)) break;
+                    for (int tries = 0; tries < 3; tries++)
+                    {
+                        var look = Press(user, x, y, f, at => Near(at, x, y) && (meant == 0 || InFront(meant, x, y)) && Near(Pointer(), x, y), again: true);
+                        if (!look.Held || look.Theirs) break;
+                    }
                 }
             }
             finally { if (mods.Length > 0) KeysUp(mods); }
+            return null;
+        }
+
+        static Point Pointer() { Native.POINT p; return Native.GetCursorPos(out p) ? new Point(p.X, p.Y) : Point.Empty; }
+
+        /// Puts the pointer there; false when it is there already.
+        static bool Borrow(UserPointer user, int x, int y)
+        {
+            var now = Pointer();
+            if (Near(now, x, y)) return false;
+            user.Put(new Point(x, y), now);
+            MoveTo(x, y);
+            return true;
+        }
+
+        // The model holds a button itself (left_mouse_down).
+        static bool ownDown;
+
+        /// The user has a button of the mouse down.
+        static bool UserHolds()
+        {
+            if (ownDown) return false;
+            foreach (int button in new[] { 1, 2, 4, 5, 6 }) if (Native.GetAsyncKeyState(button) < 0) return true;
+            return false;
+        }
+
+        static void UntilLetGo()
+        {
+            for (var clock = Stopwatch.StartNew(); UserHolds() && clock.ElapsedMilliseconds < TakesClickMs; Thread.Sleep(10)) ThrowIfStopped();
+        }
+
+        /// Why a click meant for a window would not get there, looked at last of all: a dialog can have opened there since the
+        /// click was checked. A busy app keeps the click and gives it to whatever is there when it gets to it, and while it
+        /// builds a dialog it still answers, so it has to rest as well. Some never do (videos, games): those only answer.
+        static string InTheWay(long hwnd, int x, int y, out bool rests)
+        {
+            rests = false;
+            var clock = Stopwatch.StartNew();
+            bool waited = false;
+            while (!Listens(hwnd))
+            {
+                ThrowIfStopped();
+                if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
+                waited = true;
+                Thread.Sleep(20);
+            }
+            if (waited) return "late";
+            uint thread = ThreadOf(hwnd);
+            for (clock.Restart(); !(rests = !Busy.Now(thread)) && clock.ElapsedMilliseconds < RestsMs; ) Thread.Sleep(1);
+            if (!Listens(hwnd)) return "busy";
+            return InFront(hwnd, x, y) ? null : "window";
+        }
+
+        /// Presses and lets go when nothing is in the way. Windows can take many milliseconds to accept a press, enough for a
+        /// dialog to open. It shows every press to a mouse hook right before it hands it over: that is where the last look
+        /// belongs, and there the press can still be taken back. While an app is waited for the user's mouse is free.
+        static string PressOn(UserPointer user, long hwnd, int x, int y, uint[] button)
+        {
+            uint thread = hwnd == 0 ? 0 : ThreadOf(hwnd);
+            string why = "window"; // something there comes and goes
+            for (int again = 0; ; again++)
+            {
+                ThrowIfStopped();
+                if (Borrow(user, x, y)) Thread.Sleep(15);
+                bool rests = false;
+                var not = hwnd == 0 ? null : InTheWay(hwnd, x, y, out rests);
+                if (not != null) return not;
+                if (again >= 10) return why;
+                // An app that is at work each time (a video, a game) gets its press while it works.
+                bool resting = rests && again < 5, astray = false;
+                // Where the pointer is comes last: Windows takes the place that it has after this look, and that takes a while.
+                var look = Press(user, x, y, button, at => Near(at, x, y) && !(resting && Busy.Now(thread)) && (hwnd == 0 || InFront(hwnd, x, y)) && !(astray = !Near(Pointer(), x, y)));
+                if (!look.Held) return null;
+                if (look.Theirs) return "user";
+                why = astray || look.Missed ? "moved" : "window";
+            }
+        }
+
+        const int StaysMs = 30;
+
+        /// One press and its letting go, while the user's mouse is held still (LastLook). A pointer that had to be put back has
+        /// to stay for a moment: the app notices it, and it shows whether a program takes it away again without a mouse
+        /// (SetCursorPos), which no hook can hold back. Then nothing is pressed. again: right after the press before.
+        static LastLook Press(UserPointer user, int x, int y, uint[] button, Func<Point, bool> free, bool again = false)
+        {
+            var clock = Stopwatch.StartNew();
+            var look = new LastLook(free, user, () => clock.ElapsedMilliseconds, ToUser);
+            using (new MouseHook(look))
+            {
+                // From here on the hook sees every button; this one went down before.
+                if (UserHolds()) look.GiveWay();
+                else if (Borrow(user, x, y) && !again && !Stays(x, y)) look.Miss();
+                else
+                {
+                    try { Send(MouseInput(button[0], 0, 0, 0), MouseInput(button[1], 0, 0, 0)); }
+                    catch (Exception) { if (!look.Held) throw; }
+                    finally { look.Release(); }
+                }
+            }
+            user.HeldMs = Math.Max(user.HeldMs, look.HeldMs);
+            return look;
+        }
+
+        static bool Stays(int x, int y) { Thread.Sleep(StaysMs); return Near(Pointer(), x, y); }
+
+        /// Whether the window has that spot and takes clicks: while it shows a dialog of its own, it does not.
+        static bool InFront(long hwnd, int x, int y) { return RootAt(x, y).ToInt64() == hwnd && UiaSource.Enabled(hwnd); }
+
+        static bool Near(Point at, int x, int y) { return Math.Abs(at.X - x) <= Astray && Math.Abs(at.Y - y) <= Astray; }
+
+        /// Asks look about every mouse event for as long as it exists; Windows takes it away with this process, however that
+        /// ends. It asks on the thread that wanted it, which has to take messages meanwhile: on the one that presses, a press
+        /// once got through without an answer.
+        class MouseHook : IDisposable
+        {
+            readonly LastLook look;
+            readonly Native.HookProc proc; // kept: Windows calls it, and nothing else would hold it
+            readonly ManualResetEvent ready = new ManualResetEvent(false);
+            readonly Thread thread;
+            uint id;
+
+            public MouseHook(LastLook look)
+            {
+                this.look = look;
+                proc = Asked;
+                thread = new Thread(Run) { IsBackground = true, Name = "mouse-hook", Priority = ThreadPriority.Highest };
+                thread.Start();
+                ready.WaitOne();
+            }
+
+            void Run()
+            {
+                Native.MSG msg;
+                Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, 0); // creates the queue that WM_QUIT goes to
+                id = Native.GetCurrentThreadId();
+                var hook = Native.SetWindowsHookEx(14 /* WH_MOUSE_LL */, proc, Native.GetModuleHandle(null), 0);
+                ready.Set();
+                while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
+                if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+            }
+
+            IntPtr Asked(int code, IntPtr what, IntPtr info)
+            {
+                bool taken = false;
+                try
+                {
+                    if (code >= 0)
+                    {
+                        var e = (Native.MOUSEHOOK)Marshal.PtrToStructure(info, typeof(Native.MOUSEHOOK));
+                        // The first bit of the flags says that a program sent it.
+                        taken = look.Takes(what.ToInt64(), (e.flags & 1) != 0 && e.dwExtraInfo == OwnMouse, new Point(e.pt.X, e.pt.Y), Pointer());
+                    }
+                }
+                catch (Exception) { } // an error here would end the whole engine
+                return taken ? new IntPtr(1) : Native.CallNextHookEx(IntPtr.Zero, code, what, info);
+            }
+
+            public void Dispose() { Native.PostThreadMessage(id, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero); thread.Join(); ready.Dispose(); }
         }
 
         static void Drag(Dictionary<string, object> r)
@@ -569,6 +939,7 @@ namespace VoidCode.ComputerUse
                 int sign = dir == "up" || dir == "right" ? 1 : -1;
                 for (int i = 0; i < amount; i++)
                 {
+                    ThrowIfStopped();
                     Send(MouseInput(horizontal ? Native.MOUSEEVENTF_HWHEEL : Native.MOUSEEVENTF_WHEEL, 0, 0, sign * 120));
                     Thread.Sleep(8);
                 }
@@ -798,6 +1169,14 @@ namespace VoidCode.ComputerUse
             return found;
         }
 
+        // Where a window is, without its invisible borders.
+        static Rectangle FrameOf(IntPtr hwnd)
+        {
+            Native.RECT rect;
+            if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf(typeof(Native.RECT))) != 0) Native.GetWindowRect(hwnd, out rect);
+            return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        }
+
         static WindowInfo Info(IntPtr hwnd, int z)
         {
             if (hwnd == IntPtr.Zero) return null;
@@ -811,12 +1190,11 @@ namespace VoidCode.ComputerUse
                 var appPath = ExePath(appPid);
                 if (appPath != null) { path = appPath; exe = Path.GetFileName(appPath); }
             }
-            Native.RECT rect;
-            if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf(typeof(Native.RECT))) != 0) Native.GetWindowRect(hwnd, out rect);
+            var frame = FrameOf(hwnd);
             return new WindowInfo
             {
                 hwnd = hwnd.ToInt64(), pid = appPid, exe = exe, path = path, title = Text(hwnd), cls = ClassOf(hwnd),
-                x = rect.Left, y = rect.Top, w = rect.Right - rect.Left, h = rect.Bottom - rect.Top,
+                x = frame.X, y = frame.Y, w = frame.Width, h = frame.Height,
                 minimized = Native.IsIconic(hwnd), maximized = Native.IsZoomed(hwnd), z = z,
             };
         }
@@ -881,6 +1259,14 @@ namespace VoidCode.ComputerUse
             return root != IntPtr.Zero ? root : h;
         }
 
+        /// Changes how a window is shown. With the first window a program shows, Windows does what the program itself was
+        /// started with instead; the engine is started without a window, so its first call would make the window vanish.
+        static void Show(IntPtr hwnd, int how)
+        {
+            Native.ShowWindow(hwnd, how);
+            if (!Native.IsWindowVisible(hwnd)) Native.ShowWindow(hwnd, how);
+        }
+
         static List<object> HideWindows(List<long> hwnds)
         {
             var done = new List<object>();
@@ -892,7 +1278,7 @@ namespace VoidCode.ComputerUse
                 if (!Native.GetWindowPlacement(hwnd, ref wp)) continue;
                 if (Native.IsIconic(hwnd)) continue; // already out of the way; leave it as it is
                 Hidden[value] = wp;
-                Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
+                Show(hwnd, Native.SW_SHOWMINNOACTIVE);
                 done.Add(value);
             }
             return done;
@@ -907,7 +1293,7 @@ namespace VoidCode.ComputerUse
             {
                 var hwnd = new IntPtr(value);
                 if (!Native.IsWindow(hwnd) || Native.IsIconic(hwnd) || Hidden.ContainsKey(value)) continue;
-                Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
+                Show(hwnd, Native.SW_SHOWMINNOACTIVE);
                 done.Add(value);
             }
             return done;
@@ -931,8 +1317,9 @@ namespace VoidCode.ComputerUse
                     wp.showCmd = wp.showCmd == 3 ? 3 : Native.SW_SHOWNOACTIVATE;
                     wp.flags = 0;
                     Native.SetWindowPlacement(hwnd, ref wp);
+                    if (!Native.IsWindowVisible(hwnd)) Show(hwnd, wp.showCmd);
                 }
-                else Native.ShowWindow(hwnd, Native.SW_SHOWNOACTIVATE);
+                else Show(hwnd, Native.SW_SHOWNOACTIVATE);
                 done.Add(value);
             }
             return done;
@@ -941,7 +1328,7 @@ namespace VoidCode.ComputerUse
         static bool Activate(IntPtr hwnd)
         {
             if (!Native.IsWindow(hwnd)) return false;
-            if (Native.IsIconic(hwnd)) Native.ShowWindow(hwnd, Native.SW_RESTORE);
+            if (Native.IsIconic(hwnd)) Show(hwnd, Native.SW_RESTORE);
             var fg = Native.GetForegroundWindow();
             uint fgPid;
             uint fgThread = Native.GetWindowThreadProcessId(fg, out fgPid);
@@ -951,7 +1338,7 @@ namespace VoidCode.ComputerUse
             try
             {
                 Native.BringWindowToTop(hwnd);
-                Native.ShowWindow(hwnd, Native.SW_SHOW);
+                if (!Native.IsWindowVisible(hwnd)) Show(hwnd, Native.SW_SHOW);
                 if (!Native.SetForegroundWindow(hwnd))
                 {
                     // A lone Alt press makes this process "the one with input", which unlocks SetForegroundWindow.

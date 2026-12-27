@@ -1,0 +1,42 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 7bb6d87067dad953934c5f976dc41e97b81e2d23..f8ab0c650617c39272cc887d67c48f4b318d82ef 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -12874,10 +12874,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             if (
+               message.type === "user" &&
+               message.parent_tool_use_id == null &&
+-              claudeToolResultBlocksFromUserMessage(message).length > 0 &&
+-              heldTurnNotificationsByNativeThread.get(liveQuery.nativeThreadId)?.turn === context
++              claudeToolResultBlocksFromUserMessage(message).length > 0
+             ) {
+-              heldTurnNotificationsByNativeThread.delete(liveQuery.nativeThreadId);
++              if (
++                heldTurnNotificationsByNativeThread.get(liveQuery.nativeThreadId)?.turn === context
++              ) {
++                heldTurnNotificationsByNativeThread.delete(liveQuery.nativeThreadId);
++              }
++              // A wake's tool call can start before this turn's prompt reaches Claude and return after.
++              // Its result joins the buffered call, or the wake's run would replay the call as failed.
++              const resultIds = new Set(
++                claudeToolResultBlocksFromUserMessage(message).map((block) => block.tool_use_id),
++              );
++              const buffered = (yield* Ref.get(wakeBuffers)).get(liveQuery.nativeThreadId);
++              if (
++                !bufferedWakeSources.has(message) &&
++                buffered?.messages.some((entry) =>
++                  claudeToolUseBlocksFromAssistantMessage(entry).some((toolUse) =>
++                    resultIds.has(toolUse.id),
++                  ),
++                )
++              ) {
++                yield* bufferWakeMessage({
++                  nativeThreadId: liveQuery.nativeThreadId,
++                  source: liveQuery.query,
++                  message,
++                });
++                return;
++              }
+             }
+             const lifecycle = claudePromptLifecycle(message);
+             if (

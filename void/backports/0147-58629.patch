@@ -1,0 +1,13 @@
+diff --git a/apps/web/src/lib/workspaceFocus.ts b/apps/web/src/lib/workspaceFocus.ts
+index 80025ba577ad487ef97c1b56d110256123de49e7..6d31ef6d02793515e161fe4af8a2292504ead119 100644
+--- a/apps/web/src/lib/workspaceFocus.ts
++++ b/apps/web/src/lib/workspaceFocus.ts
+@@ -313,6 +313,8 @@ export function createWorkspaceFocusController(doc: Document) {
+     const lostTop = lost.getBoundingClientRect().top;
+     requestAnimationFrame(() => {
+       if (
++        // A requested area is still loading. Focus parked elsewhere would read as the user's choice.
++        pending ||
+         doc.activeElement !== doc.body ||
+         !doc.hasFocus() ||
+         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.

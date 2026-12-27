@@ -1,0 +1,29 @@
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts
+index a76b6962c1d8e401f0cf9a2b27b6510dc2730c75..8fef246964b44daad103f5386a9d1e79a91d2bce 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts
+@@ -66,20 +66,14 @@ describe("KeybindingsSettings.logic", () => {
+     ).toBe("mod+shift+k");
+   });
+ 
+-  it("waits for a key when only a modifier, a bare dead key or an AltGr dead key is pressed", () => {
++  it("keeps recording after a modifier, a bare dead key or AltGr text input", () => {
+     const released = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
++    const altGraph = { ...released, getModifierState: (key: string) => key === "AltGraph" };
+     for (const { platform, ...pressed } of [
+       { ...released, key: "Meta", code: "MetaLeft", metaKey: true, platform: "MacIntel" },
+       { ...released, key: "Dead", code: "KeyE", platform: "MacIntel" },
+-      {
+-        ...released,
+-        key: "Dead",
+-        code: "KeyE",
+-        ctrlKey: true,
+-        altKey: true,
+-        getModifierState: (key: string) => key === "AltGraph",
+-        platform: "Win32",
+-      },
++      { ...altGraph, key: "Dead", code: "KeyE", ctrlKey: true, altKey: true, platform: "Win32" },
++      { ...altGraph, key: "@", code: "KeyQ", ctrlKey: true, altKey: true, platform: "Win32" },
+     ]) {
+       expect(keybindingFromKeyboardEvent(pressed, platform)).toBeNull();
+       expect(keybindingFromKeyboardEvent(pressed, platform, { layoutCharacter: true })).toBeNull();

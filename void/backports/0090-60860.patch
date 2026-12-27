@@ -1,0 +1,55 @@
+diff --git a/apps/server/src/provider/Drivers/ClaudeSkills.ts b/apps/server/src/provider/Drivers/ClaudeSkills.ts
+index 5fc0a0de59ff847c405e687829b213cb14ae6e81..d52944756747dab56e0ba3514cc4d015df8495e7 100644
+--- a/apps/server/src/provider/Drivers/ClaudeSkills.ts
++++ b/apps/server/src/provider/Drivers/ClaudeSkills.ts
+@@ -14,7 +14,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+ 
+ import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
+ import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
+-import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
++import { quoteColonPlainScalars, quoteSpecialValues } from "./skillFrontmatter.ts";
+ 
+ type ClaudeSkillScope = "user" | "project";
+ 
+@@ -76,7 +76,11 @@ function parseSkillFrontmatter(contents: string): SkillFrontmatter {
+     try {
+       parsed = parseYamlDocument(repaired);
+     } catch {
+-      return { kind: "malformed" };
++      try {
++        parsed = parseYamlDocument(quoteSpecialValues(repaired));
++      } catch {
++        return { kind: "malformed" };
++      }
+     }
+   }
+   if (typeof parsed !== "object" || parsed === null) {
+diff --git a/apps/server/src/provider/Drivers/skillFrontmatter.ts b/apps/server/src/provider/Drivers/skillFrontmatter.ts
+index 038c0d7a3c01d5f96537c72a122d814e59c6e429..7896797d3278273cf53fc903d74e980150117a66 100644
+--- a/apps/server/src/provider/Drivers/skillFrontmatter.ts
++++ b/apps/server/src/provider/Drivers/skillFrontmatter.ts
+@@ -21,3 +21,24 @@ export function quoteColonPlainScalars(frontmatter: string): string {
+     },
+   );
+ }
++
++/**
++ * Quotes single-line `key: value` values with YAML special characters that Claude Code accepts.
++ * Leaves comments, tags, anchors, aliases, block headers, quotes, and indented lines untouched.
++ */
++export function quoteSpecialValues(frontmatter: string): string {
++  return frontmatter.replace(
++    /^([a-zA-Z_-]+:[ \t]+)(\S[^\r\n]*)/gm,
++    (line, prefix: string, value: string) => {
++      const trimmed = value.trimEnd();
++      const isBlock = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/.test(trimmed);
++      const isQuoted = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[ \t]+#.*)?$/.test(trimmed);
++      if (isBlock || isQuoted || /^(?:#|(?:!!?\S*|[&*]\S+)(?:\s|$))/.test(trimmed)) return line;
++      const commentIndex = trimmed.search(/[ \t]#/);
++      const scalar =
++        commentIndex === -1 ? trimmed : trimmed.slice(0, commentIndex).replace(/[ \t]+$/, "");
++      if (!/[{}[\]*&#!|>%@`]|:[ \t]/.test(scalar)) return line;
++      return `${prefix}${JSON.stringify(scalar)}${trimmed.slice(scalar.length)}`;
++    },
++  );
++}

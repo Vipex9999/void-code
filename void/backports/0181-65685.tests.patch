@@ -1,0 +1,17 @@
+diff --git a/apps/server/src/preview/ServerBrowserPage.test.ts b/apps/server/src/preview/ServerBrowserPage.test.ts
+index e6633e947fbe00bd83f5578e9a6c4313a26c5cb2..3101751b98fba6725727290b1fd1651cf72a4054 100644
+--- a/apps/server/src/preview/ServerBrowserPage.test.ts
++++ b/apps/server/src/preview/ServerBrowserPage.test.ts
+@@ -435,6 +435,12 @@ describe("server browser element refs", () => {
+     ).resolves.toEqual({ selected: ["b", "late"] });
+   });
+ 
++  it("waits for text shown inside an iframe", async () => {
++    await page.setContent('<iframe srcdoc="<p>Hello</p>"></iframe>');
++    await page.frameLocator("iframe").getByText("Hello").waitFor();
++    await ServerBrowserPage.waitFor(page, { text: "Hello", timeoutMs: 1_000 });
++  });
++
+   it("evaluates top-level await and returns the last expression's value", async () => {
+     await page.setContent("<title>Ready</title>");
+     const result = await ServerBrowserPage.evaluate(

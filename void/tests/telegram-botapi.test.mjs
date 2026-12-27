@@ -29,6 +29,15 @@ after(async () => {
   await fake.close()
   fs.rmSync(tmp, { recursive: true, force: true })
 })
+/** Once the fake has a call of this method and works on it: on a slow machine that takes longer than any fixed pause. */
+const arrived = method => until(() => fake.callsOf(method).length, `${method} at the fake`)
+async function until(what, name) {
+  const end = Date.now() + 10_000
+  while (!what()) {
+    assert.ok(Date.now() < end, `waited 10 s for ${name}`)
+    await new Promise(r => setTimeout(r, 5))
+  }
+}
 beforeEach(() => {
   fake.reset()
   logLines = []
@@ -442,7 +451,7 @@ test('fake: a long poll answers as soon as an update arrives, and empty after th
 test('fake: a second getUpdates terminates the waiting one with 409; a webhook blocks getUpdates with 409', async () => {
   const other = createBotApi({ token: fake.token, baseUrl: fake.baseUrl })
   const firstPoll = api.call('getUpdates', { timeout: 30 })
-  await new Promise(r => setTimeout(r, 50))
+  await arrived('getUpdates')
   const secondPoll = other.call('getUpdates', { timeout: 1 })
   const err = await rejectsKind(firstPoll, 'conflict', { code: 409 })
   assert.match(err.description, /terminated by other getUpdates request/)
@@ -459,10 +468,10 @@ test('fake: a second getUpdates terminates the waiting one with 409; a webhook b
 test('fake: a long poll whose client went away does not count as a second poller', async () => {
   const ctl = new AbortController()
   const gone = api.call('getUpdates', { timeout: 30 }, { signal: ctl.signal })
-  await new Promise(r => setTimeout(r, 50))
+  await arrived('getUpdates')
   ctl.abort()
   await gone.catch(() => {})
-  await new Promise(r => setTimeout(r, 30))
+  await until(() => !fake.poll, 'the fake to see that the client is gone')
   fake.pushMessage({ chatId: 1, text: 'x' })
   assert.equal((await api.call('getUpdates', { timeout: 1 })).length, 1)
 })
@@ -639,7 +648,7 @@ test('fake: a call is only seen once its params are read, so no test finds an em
 test('fake: a request still in flight when reset() runs neither changes the new state nor wakes a later waitForCall', async () => {
   fake.inject({ method: 'sendMessage', delayMs: 150 })
   const stale = api.call('sendMessage', { chat_id: 1, text: 'from the last test' }).catch(e => e)
-  await new Promise(r => setTimeout(r, 30))
+  await arrived('sendMessage')
   fake.reset()
   const late = fake.waitForCall('sendMessage', { timeoutMs: 400 }).then(() => 'woken', () => 'quiet')
   const err = await stale

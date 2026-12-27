@@ -1,0 +1,72 @@
+diff --git a/apps/server/src/vcs/GitVcsDriver.ts b/apps/server/src/vcs/GitVcsDriver.ts
+index d657fc7839d612db97d1d45bbe97dac73ea397d8..299e1c3ca958510e70d63c43016859d7c550486d 100644
+--- a/apps/server/src/vcs/GitVcsDriver.ts
++++ b/apps/server/src/vcs/GitVcsDriver.ts
+@@ -777,7 +777,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+     const result = yield* gitCommand(vcsProcess, operation, cwd, args, {
+       env: { LC_ALL: "C" },
+       allowNonZeroExit: true,
+-      timeoutMs: 5_000,
+       maxOutputBytes,
+     }).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
+     if (result === null) return null;
+diff --git a/apps/server/src/vcs/GitVcsDriverCore.ts b/apps/server/src/vcs/GitVcsDriverCore.ts
+index e9ded6de10ba9d9d9f090bea47370be41e67ea52..c2152f6c36acda78aaef797cd9e6d55aca157f29 100644
+--- a/apps/server/src/vcs/GitVcsDriverCore.ts
++++ b/apps/server/src/vcs/GitVcsDriverCore.ts
+@@ -2532,7 +2532,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+       cwd,
+       ["rev-parse", "--git-common-dir"],
+       {
+-        timeoutMs: 5_000,
+         allowNonZeroExit: true,
+       },
+     );
+@@ -2568,7 +2567,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+       cwd,
+       ["rev-parse", "--show-toplevel"],
+       {
+-        timeoutMs: 5_000,
+         allowNonZeroExit: true,
+       },
+     );
+@@ -2590,11 +2588,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+   const resolveRepositoryPathsUncached = Effect.fn("resolveRepositoryPathsUncached")(function* (
+     cwd: string,
+   ) {
++    // Git startup can take several seconds under load, especially on managed Windows hosts.
+     const layout = yield* executeGitWithStableDiagnostics(
+       "GitVcsDriver.resolveRepositoryPaths.layout",
+       cwd,
+       ["rev-parse", "--git-common-dir", "--show-toplevel"],
+-      { timeoutMs: 5_000, allowNonZeroExit: true },
++      { allowNonZeroExit: true },
+     );
+     // --show-toplevel fails outside a work tree (a bare repository), and a newline in either
+     // path splits the output further; both fall back to separate reads.
+@@ -8894,12 +8893,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
+     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
+     // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
+-    const prefix = yield* executeGit(
+-      "GitVcsDriver.createWorktree.checkRoot",
+-      input.cwd,
+-      ["rev-parse", "--show-prefix"],
+-      { timeoutMs: 5_000 },
+-    );
++    const prefix = yield* executeGit("GitVcsDriver.createWorktree.checkRoot", input.cwd, [
++      "rev-parse",
++      "--show-prefix",
++    ]);
+     // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
+     if (
+       prefix.stdout.trim() !== "" &&
+@@ -8907,7 +8904,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+         "GitVcsDriver.createWorktree.checkTracked",
+         input.cwd,
+         ["rev-parse", "--verify", "--quiet", "HEAD:./"],
+-        { timeoutMs: 5_000, allowNonZeroExit: true },
++        { allowNonZeroExit: true },
+       )).exitCode !== 0
+     ) {
+       const repositoryRoot = yield* readWorktreeRoot(input.cwd);

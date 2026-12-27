@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UPSTREAM_TEAM } from './text-rules.mjs'
-import { VOID_GROUP, VOID_PAGES, VOID_SEARCH as VOID_SEARCH_ITEMS } from './settings-pages.mjs'
+import { applySettings } from './settings-source.mjs'
 import { applyFolders } from './folders-source.mjs'
 import { applyIdentity, checkIdentity } from './identity-source.mjs'
 import { applyNames } from './names-source.mjs'
@@ -143,11 +143,11 @@ edit(notifier,
 
 // On Windows a Claude CLI that cannot be started (the auto-updater just swapped claude.exe, say) reports only "error",
 // never "exit". T3 Code waited for "exit" before it cleaned up, sat out a 10-second timeout and turned the failure
-// into a defect. Such an "error" now counts as the end. (The adapter listens for "error" already, so this changes
-// nothing for errors of a running child.)
+// into a defect. Backport 0189 ends that wait; here the CLI also counts as exited, so nothing is cleaned up after a
+// process that never was. (The adapter listens for "error" already, so this changes nothing for a running child.)
 edit(adapter,
-  ['        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n        });',
-    '        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else {\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n            // A child that never started has no pid and emits only "error".\n            child.once("error", () => {\n              if ("pid" in child && child.pid !== undefined) return;\n              processExited = true;\n              resolve();\n            });\n          }\n        });'])
+  ['          child.once("error", () => cliPid() === undefined && resolve());\n',
+    '          child.once("error", () => {\n            if (cliPid() !== undefined) return;\n            processExited = true;\n            resolve();\n          });\n'])
 
 // The task list ("Tasks 1/6" above the composer). T3 Code draws Claude's TaskCreate/TaskUpdate and TodoWrite as one,
 // but since Claude Code 2.1.268 the SDK gives those tools only to older models (Opus 4.7, Sonnet 4.6, Haiku 4.5 and
@@ -236,32 +236,10 @@ edit(adapter,
   ['"T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks."',
     `"${brand.name} could not confirm Claude bypass permissions here, so Full access is running with approval checks."`])
 
-// Settings → group "Void Code" below T3 Code's "Agents" (V7): the extensions overview, one page per extension, and
-// About Void Code, all our own pages (void/web). Search finds each page, the extensions also by name. The pages talk
-// to void/extensions/host.mjs and act on this computer only, so they show no scope menu (V6).
-const extensionNames = fs.readdirSync(path.join(HERE, 'features'), { withFileTypes: true })
-  .filter(e => e.isDirectory())
-  .map(e => JSON.parse(fs.readFileSync(path.join(HERE, 'features', e.name, 'feature.json'), 'utf8')).name)
-const VOID_SEARCH = VOID_SEARCH_ITEMS.map(item => item.id === 'extensions' ? { ...item, terms: [...item.terms, ...extensionNames] } : item)
-// Written the way T3 Code's formatter wants it (100 columns): the terms on one line while they fit.
-const voidSearchTerms = terms => {
-  const line = `    searchTerms: [${terms.map(t => `msg(${JSON.stringify(t)})`).join(', ')}],`
-  return line.length <= 100 ? `${line}\n` : `    searchTerms: [\n${terms.map(t => `      msg(${JSON.stringify(t)}),\n`).join('')}    ],\n`
-}
-const voidSearchItem = item => `  {\n    id: ${JSON.stringify(item.id)},\n    title: msg(${JSON.stringify(item.title)}),\n    to: "/settings/${item.page}",\n${voidSearchTerms(item.terms)}  },\n`
-edit('apps/web/src/components/settings/settingsSearch.ts',
-  ['  | "/settings/labs"\n', `${VOID_PAGES.map(({ path: p }) => `  | "/settings/${p}"\n`).join('')}  | "/settings/labs"\n`],
-  ['  "/settings/labs": msg("Labs"),', `${VOID_PAGES.map(({ path: p, label }) => `  "/settings/${p}": msg(${JSON.stringify(label)}),\n`).join('')}  "/settings/labs": msg("Labs"),`],
-  ['      "/settings/scheduled-tasks",\n    ],\n  },\n',
-    `      "/settings/scheduled-tasks",\n    ],\n  },\n  {\n    heading: msg(${JSON.stringify(VOID_GROUP)}),\n    paths: [\n${VOID_PAGES.map(({ path: p }) => `      "/settings/${p}",\n`).join('')}    ],\n  },\n`],
-  // Exported up to T3 Code 0.1.13, module-private since 0.1.14.
-  ['SETTINGS_SEARCH_ITEMS = [\n', `SETTINGS_SEARCH_ITEMS = [\n${VOID_SEARCH.map(voidSearchItem).join('')}`],
-  ['  "/settings/labs": null,', `${VOID_PAGES.map(({ path: p }) => `  "/settings/${p}": null,\n`).join('')}  "/settings/labs": null,`])
-edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
-  ['  FlaskConicalIcon,\n', '  FlaskConicalIcon,\n  GaugeIcon,\n  MousePointerIcon,\n  PuzzleIcon,\n  SendIcon,\n'],
-  ['  "/settings/labs": FlaskConicalIcon,', `${VOID_PAGES.map(({ path: p, icon }) => `  "/settings/${p}": ${icon},\n`).join('')}  "/settings/labs": FlaskConicalIcon,`])
-edit('apps/web/src/components/settings/SettingsScopeSentence.tsx',
-  ['  "/settings/open-source-licenses",\n]);', `  "/settings/open-source-licenses",\n  // Void Code's pages act on this computer only.\n${VOID_PAGES.map(({ path: p }) => `  "/settings/${p}",\n`).join('')}]);`])
+// Settings: the group "Void Code", its pages and search entries, and the filter behind views made of several of
+// T3 Code's pages (void/settings-source.mjs).
+applySettings(edit)
+
 // The Void Code design gets a gold inner ring in its two orbs (V10); the blue ring that marks the choice stays.
 edit('apps/web/src/components/settings/ThemePreviewCircles.tsx',
   ['                <ThemePreviewCircle colors={preview.colors} mode={mode} />\n',
@@ -339,6 +317,23 @@ edit('apps/web/src/components/Sidebar.tsx',
     'import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";\nimport { voidEnvironmentLabels } from "./void/voidEnvironmentLabels";\n'],
   ['  const environmentLabelById = new Map(\n    environments.map((environment) => [environment.environmentId, environment.label] as const),\n  );\n',
     '  const environmentLabelById = voidEnvironmentLabels(environments);\n'])
+// T3 Code's own test of the cards knows one computer and its name on every card. Here a second one is connected, so
+// the heights it expects stay true; two cases more hold a single computer, where the line without the name folds and
+// the height a card reserves off screen has to fold with it.
+edit('apps/web/src/components/Sidebar.browser.test.tsx',
+  ['    // Threads on two machines show the environment; the long thread lives on the second one.\n',
+    '    {\n      name: "one computer, its name not shown",\n      layout: {},\n      heights: [64, 64, 82, 64, 64],\n      oneComputer: true,\n    },\n'
+    + '    {\n      name: "one computer, a line for its name only",\n      layout: {\n        top: ["projectIcon", "projectName", "spacer", "time"],\n        middle: ["title"],\n        bottom: ["environment:wide"],\n'
+    + '        hidden: ["branch", "terminals", "subagents", "pullRequest", "issues", "agents"],\n      },\n      heights: [64, 64, 64, 64, 64],\n      oneComputer: true,\n    },\n'
+    + '    // Threads on two machines show the environment; the long thread lives on the second one.\n'],
+  ['    const environments = "environments" in row ? row.environments : 1;\n',
+    '    const environments = "environments" in row ? row.environments : 1;\n    const oneComputer = "oneComputer" in row;\n'],
+  ['      ...(environments === 2 ? [{ environmentId: remoteId, label: remoteLabel }] : []),\n',
+    '      ...(oneComputer ? [] : [{ environmentId: remoteId, label: remoteLabel }]),\n'],
+  ['      // The environment shows wherever the layout places it, as on main, even with one machine.\n',
+    '      // The environment shows wherever the layout places it, unless there is only one.\n'],
+  ['      expect(showsEnvironment, `${state}: environment shown`).toBe(placesEnvironment);\n',
+    '      expect(showsEnvironment, `${state}: environment shown`).toBe(\n        placesEnvironment && !oneComputer,\n      );\n'])
 
 // Z5: Void Code sends no product usage data. T3 Code's sending stays off in its server, and neither a setting nor
 // T3CODE_TELEMETRY_ENABLED turns it on. Tested in void/web/apps/server/src/telemetry/VoidTelemetryDefault.test.ts.

@@ -1322,6 +1322,11 @@ function createStore(db, { clock, randomInt }) {
     })
   }
 
+  /** The newest edit that brought a changed request to its card (notifier), whatever became of it; null without one. */
+  function latestCardEdit(requestId) {
+    return get('outbox', 'SELECT * FROM outbox WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1', `edit:${Number(requestId)}`)
+  }
+
   function countOutbox(state = 'queued') {
     const states = asArray(state)
     return Number(stmt(`SELECT count(*) AS n FROM outbox WHERE state IN (${marks(states.length)})`).get(...states).n)
@@ -1571,6 +1576,8 @@ function createStore(db, { clock, randomInt }) {
         events: n('DELETE FROM events WHERE at < ?', at - RETENTION.events),
         thread_link: purgeExpiredHandles(at),
       }
+      // Which cards showed something else (lib/asked.mjs) matters only as long as the request is there.
+      n(`DELETE FROM kv WHERE key GLOB 'telegram:asked:*' AND CAST(substr(key, 16) AS INTEGER) NOT IN (SELECT id FROM request)`)
       // A chatty loop must not grow the file without bound between cleanups: keep the newest rows.
       out.events += n('DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)', RETENTION.eventsMaxRows)
       return out
@@ -1665,6 +1672,7 @@ function createStore(db, { clock, randomInt }) {
     failOutbox,
     cancelOutbox,
     recoverOutbox,
+    latestCardEdit,
     countOutbox,
     // route_feedback
     recordRoute,

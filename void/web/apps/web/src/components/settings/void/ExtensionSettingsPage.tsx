@@ -1,7 +1,8 @@
-// Void Code: one extension's own page in the settings group "Void Code" (V7): Computer Use, Telegram Remote, Token
-// Optimizer. Always there. While the extension is off it shows what it is for, the switch and the setup; once on,
-// its settings follow (Telegram Remote brings its own panel).
+// Void Code: the settings page of one feature: Computer Use, Telegram Remote, Token Optimizer. Built from T3 Code's
+// sections and rows like every other page: first the switch, then the feature's settings while it is on, then the setup
+// with what takes the feature out again. Telegram Remote brings its own settings (TelegramSettingsPanel).
 import { useGT, useLocale } from "gt-react";
+import type { ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { Button } from "../../ui/button";
@@ -14,21 +15,13 @@ import {
   ActionRow,
   extensionIcon,
   ExtensionSwitch,
-  InnerRow,
   OptionRow,
   panelOf,
+  SetupRow,
   useExtensionSetup,
   useExtensionsUnavailable,
-  useStatusLine,
 } from "./extensionParts";
-import {
-  extensionBusy,
-  extensionStatus,
-  hostText,
-  rowActions,
-  type ExtensionPageId,
-  type ExtensionView,
-} from "./extensions.logic";
+import { hostText, rowActions, type ExtensionPageId, type ExtensionView } from "./extensions.logic";
 import { useExtensions, type ExtensionsHandle } from "./useExtensions";
 
 // The name the page has before the host answers; the host's own name wins once it is there.
@@ -38,166 +31,189 @@ const PAGE_NAMES: Readonly<Record<ExtensionPageId, string>> = {
   "token-optimizer": "Token Optimizer",
 };
 
-export function ExtensionSettingsPage({ id }: { readonly id: ExtensionPageId }) {
+export function ExtensionSettingsPage({
+  id,
+  desktop = isElectron,
+}: {
+  readonly id: ExtensionPageId;
+  /** The features run only in the desktop app: their host is a service on this computer. */
+  readonly desktop?: boolean;
+}) {
   const gt = useGT();
-  const handle = useExtensions(isElectron);
+  const handle = useExtensions(desktop);
   const setup = useExtensionSetup(handle);
-  const unavailable = useExtensionsUnavailable(handle);
   const extension = handle.extensions?.find((candidate) => candidate.id === id) ?? null;
   const name = extension?.name ?? PAGE_NAMES[id];
+  const unavailable = useExtensionsUnavailable(handle, name, desktop);
+
+  /** The page's first section. The search finds the page under the same id. */
+  const main = (rows: ReactNode) => (
+    <VoidSection
+      id={id}
+      title={name}
+      icon={
+        extension ? <VoidIcon icon={extensionIcon(extension)} on={extension.enabled} /> : undefined
+      }
+    >
+      {rows}
+    </VoidSection>
+  );
 
   return (
     <SettingsPageContainer>
-      <VoidSection
-        id={`extension-${id}`}
-        title={name}
-        icon={
-          extension ? (
-            <VoidIcon icon={extensionIcon(extension)} on={extension.enabled} />
-          ) : undefined
-        }
-      >
-        {unavailable !== undefined ? (
+      {unavailable !== undefined ? (
+        main(
           <SettingsUnavailableGroup message={unavailable}>
             <SettingsRow
               title={name}
               control={
-                isElectron ? (
-                  <Button size="xs" variant="outline" onClick={() => void handle.refresh()}>
+                desktop ? (
+                  <Button size="sm" variant="outline" onClick={() => void handle.refresh()}>
                     {gt`Try again`}
                   </Button>
                 ) : null
               }
             />
-          </SettingsUnavailableGroup>
-        ) : handle.extensions === null ? (
+          </SettingsUnavailableGroup>,
+        )
+      ) : handle.extensions === null ? (
+        main(
           <SettingsRow
             title={name}
             status={
               <span className="flex items-center gap-1.5">
                 <Spinner size="xs" tone="muted" />
-                {gt`Checking extensions…`}
+                {gt`Checking…`}
               </span>
             }
-          />
-        ) : extension === null ? (
+          />,
+        )
+      ) : extension === null ? (
+        main(
           <SettingsRow
             title={name}
             description={gt`This version of Void Code comes without ${{ name }}.`}
-          />
-        ) : (
-          <ExtensionRows
-            extension={extension}
-            handle={handle}
-            wizardOpen={setup.wizardId === extension.id}
-            onOpenSetup={(kind) => setup.openSetup(extension.id, kind)}
-          />
-        )}
-      </VoidSection>
+          />,
+        )
+      ) : (
+        <FeatureSettings
+          extension={extension}
+          handle={handle}
+          main={main}
+          wizardOpen={setup.wizardId === extension.id}
+          onOpenSetup={(kind) => setup.openSetup(extension.id, kind)}
+        />
+      )}
       {setup.dialog}
     </SettingsPageContainer>
   );
 }
 
-function ExtensionRows({
+function FeatureSettings({
   extension,
   handle,
+  main,
   wizardOpen,
   onOpenSetup,
 }: {
   extension: ExtensionView;
   handle: ExtensionsHandle;
+  main: (rows: ReactNode) => ReactNode;
   wizardOpen: boolean;
   onOpenSetup: (kind?: string) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const status = extensionStatus(extension);
-  const statusLine = useStatusLine(extension);
-  const busy = extensionBusy(extension);
-  const panel = extension.loadError ? null : panelOf(extension);
-  const needsSetup = status.kind === "setup" || status.kind === "failed";
+  const { name, loadError } = extension;
+  const panel = loadError ? null : panelOf(extension);
+  const actions = rowActions(extension);
 
-  return (
+  const switchRow = (
     <SettingsRow
       data-void-extension-page={extension.id}
-      title={hostText(extension.summary ?? extension.description, locale)}
-      description={extension.summary ? hostText(extension.description, locale) : undefined}
-      status={
-        busy ? (
-          <span className="flex items-center gap-1.5">
-            <Spinner size="xs" tone="muted" />
-            {statusLine}
-          </span>
-        ) : (
-          statusLine
-        )
-      }
+      title={name}
+      description={hostText(extension.summary ?? extension.description, locale)}
+      status={loadError ? gt`Couldn't load ${{ name }}: ${{ error: loadError }}` : undefined}
       control={
-        <>
-          {needsSetup && !extension.loadError ? (
-            <Button
-              size="xs"
-              variant="outline"
-              data-void-open-setup={extension.id}
-              onClick={() => onOpenSetup()}
-            >
-              {busy ? gt`Show progress` : gt`Set up`}
-            </Button>
-          ) : null}
-          <ExtensionSwitch
+        <ExtensionSwitch
+          extension={extension}
+          handle={handle}
+          wizardOpen={wizardOpen}
+          onOpenSetup={() => onOpenSetup()}
+        />
+      }
+    />
+  );
+
+  // A feature that did not load has nothing to set up; its line above says why.
+  const setupSection = (offeredAbove = false) =>
+    loadError && extension.builtIn ? null : (
+      <VoidSection title={gt`Setup`}>
+        {loadError ? null : (
+          <SetupRow
             extension={extension}
-            handle={handle}
-            wizardOpen={wizardOpen}
+            offeredAbove={offeredAbove}
             onOpenSetup={() => onOpenSetup()}
           />
-        </>
-      }
-    >
-      <div className="mt-3 mb-2 divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70 bg-background/40">
-        {extension.enabled ? (
-          panel ? (
-            <panel.Settings extension={extension} handle={handle} onOpenSetup={onOpenSetup} />
-          ) : (
-            <>
-              {(extension.options ?? []).map((option) => (
-                <OptionRow key={option.id} extension={extension} option={option} handle={handle} />
-              ))}
-              {rowActions(extension)
-                .filter((action) => action.kind !== "danger")
-                .map((action) => (
-                  <ActionRow
-                    key={action.id}
-                    extension={extension}
-                    action={action}
-                    handle={handle}
-                  />
-                ))}
-            </>
-          )
-        ) : null}
-        <InnerRow
-          title={gt`Setup`}
-          description={
-            // What is missing stands once, in the row above.
-            status.kind === "ready"
-              ? gt`Everything is in place.`
-              : gt`What ${{ name: extension.name }} needs on this computer.`
+        )}
+        {extension.builtIn ? null : <AboutRow extension={extension} />}
+        {actions
+          .filter((action) => action.kind === "danger")
+          .map((action) => (
+            <ActionRow key={action.id} extension={extension} action={action} handle={handle} />
+          ))}
+      </VoidSection>
+    );
+
+  return (
+    <>
+      {extension.enabled && panel ? (
+        <panel.Settings
+          extension={extension}
+          handle={handle}
+          onOpenSetup={onOpenSetup}
+          main={(rows) =>
+            main(
+              <>
+                {switchRow}
+                {rows}
+              </>,
+            )
           }
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              data-void-open-setup-details={extension.id}
-              onClick={() => onOpenSetup()}
-            >
-              {gt`Details`}
-            </Button>
-          }
+          setup={setupSection}
         />
-        <AboutRow extension={extension} handle={handle} />
-      </div>
-    </SettingsRow>
+      ) : (
+        <>
+          {main(
+            <>
+              {switchRow}
+              {extension.enabled ? (
+                <>
+                  {(extension.options ?? []).map((option) => (
+                    <OptionRow
+                      key={option.id}
+                      extension={extension}
+                      option={option}
+                      handle={handle}
+                    />
+                  ))}
+                  {actions
+                    .filter((action) => action.kind !== "danger")
+                    .map((action) => (
+                      <ActionRow
+                        key={action.id}
+                        extension={extension}
+                        action={action}
+                        handle={handle}
+                      />
+                    ))}
+                </>
+              ) : null}
+            </>,
+          )}
+          {setupSection()}
+        </>
+      )}
+    </>
   );
 }

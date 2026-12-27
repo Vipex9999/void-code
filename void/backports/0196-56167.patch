@@ -1,0 +1,94 @@
+diff --git a/apps/server/src/git/GitManager.ts b/apps/server/src/git/GitManager.ts
+index be1e5dc858f42cf9f3309494a2602c6eec03621d..d178486c64ffd0b9410ea31a58b169136021b44c 100644
+--- a/apps/server/src/git/GitManager.ts
++++ b/apps/server/src/git/GitManager.ts
+@@ -1607,6 +1607,7 @@ export const make = Effect.gen(function* () {
+       hasPrimaryRemote: details.hasOriginRemote,
+       isDefaultRef: details.isDefaultBranch,
+       refName: details.branch,
++      ...(details.headSha ? { headSha: details.headSha } : {}),
+       hasWorkingTreeChanges: details.hasWorkingTreeChanges,
+       workingTree: details.workingTree,
+       ...(details.branchChanges ? { branchChanges: details.branchChanges } : {}),
+diff --git a/apps/server/src/vcs/GitVcsDriver.ts b/apps/server/src/vcs/GitVcsDriver.ts
+index 98aa2ae9683280dd8c04ea97d67dcbf737fdeeee..3097c8e5b13bcbb46d68605a0decc16df8688bbc 100644
+--- a/apps/server/src/vcs/GitVcsDriver.ts
++++ b/apps/server/src/vcs/GitVcsDriver.ts
+@@ -102,6 +102,7 @@ export interface GitStatusDetails {
+   hasOriginRemote: boolean;
+   isDefaultBranch: boolean;
+   branch: string | null;
++  headSha?: string;
+   upstreamRef: string | null;
+   hasWorkingTreeChanges: boolean;
+   workingTree: VcsStatusResult["workingTree"];
+diff --git a/apps/server/src/vcs/GitVcsDriverCore.ts b/apps/server/src/vcs/GitVcsDriverCore.ts
+index a1949ec17a8d15d07868a5b9f1739af3b2c84e64..97abdf1c320eddf90fb0727a326e6d19cc621c43 100644
+--- a/apps/server/src/vcs/GitVcsDriverCore.ts
++++ b/apps/server/src/vcs/GitVcsDriverCore.ts
+@@ -4464,6 +4464,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+       hasOriginRemote: hasPrimaryRemote,
+       isDefaultBranch,
+       branch: refName,
++      ...(headOid ? { headSha: headOid } : {}),
+       upstreamRef,
+       hasWorkingTreeChanges,
+       workingTree: {
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index ca34406c1f2e02474d509f73dfae115b206b1a9e..9da00f99a390212166f0b9036bf3f622ff96f4ad 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -2033,10 +2033,11 @@ export default function ChatView(props: ChatViewProps) {
+     ),
+     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
+   };
+-  // A checkout changes files without a workspace mutation, so Files also keys on Git's branch.
+-  const filesRefName = gitStatusQuery.data?.refName ?? null;
++  // A checkout, reset or pull changes files without a workspace mutation, so Files also keys on
++  // Git's HEAD commit, or on its branch from a server that does not send the commit.
++  const filesHead = gitStatusQuery.data?.headSha ?? gitStatusQuery.data?.refName ?? null;
+   const filesMutationId =
+-    filesRefName === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesRefName}`;
++    filesHead === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesHead}`;
+   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+   const backgroundThread = use(BackgroundThreadContext);
+   const ownerDocument = view.document;
+diff --git a/apps/web/src/state/vcs.ts b/apps/web/src/state/vcs.ts
+index d086bd6d7f9e2509de0101be8ba377f5f91277d4..ec786d05b4f6f10bb3f6fad8511d527290ff782e 100644
+--- a/apps/web/src/state/vcs.ts
++++ b/apps/web/src/state/vcs.ts
+@@ -33,8 +33,8 @@ export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvir
+   Atom.map(status, (result) => {
+     const data = AsyncResult.getOrElse(result, () => null);
+     if (data === null) return null;
+-    const { isRepo, refName, hasWorkingTreeChanges, pr } = data;
+-    return { isRepo, refName, hasWorkingTreeChanges, pr };
++    const { isRepo, refName, headSha, hasWorkingTreeChanges, pr } = data;
++    return { isRepo, refName, headSha, hasWorkingTreeChanges, pr };
+   }).pipe(Atom.withEquality(Equal.equals)),
+ );
+ export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);
+diff --git a/packages/contracts/src/git.ts b/packages/contracts/src/git.ts
+index 11dcc129910ad9473b524055ab9ce207d63d7ac0..cd5bd873f53f1a4c977bdb938c8972964ae8513b 100644
+--- a/packages/contracts/src/git.ts
++++ b/packages/contracts/src/git.ts
+@@ -232,6 +232,7 @@ const VcsStatusLocalShape = {
+   hasPrimaryRemote: Schema.Boolean,
+   isDefaultRef: Schema.Boolean,
+   refName: Schema.NullOr(GitRefName),
++  headSha: Schema.optional(TrimmedNonEmptyString),
+   hasWorkingTreeChanges: Schema.Boolean,
+   workingTree: Schema.Struct({
+     // Absolute worktree root on the environment that every files[].path is
+diff --git a/packages/shared/src/git.ts b/packages/shared/src/git.ts
+index cf5984dc138b01c44c6185b441949c16069d9658..1da76c58baf318093e92473f8f929db156a43662 100644
+--- a/packages/shared/src/git.ts
++++ b/packages/shared/src/git.ts
+@@ -429,6 +429,7 @@ function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
+     hasPrimaryRemote: status.hasPrimaryRemote,
+     isDefaultRef: status.isDefaultRef,
+     refName: status.refName,
++    ...(status.headSha ? { headSha: status.headSha } : {}),
+     hasWorkingTreeChanges: status.hasWorkingTreeChanges,
+     workingTree: status.workingTree,
+     ...(status.branchChanges ? { branchChanges: status.branchChanges } : {}),

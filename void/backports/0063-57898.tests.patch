@@ -1,0 +1,62 @@
+diff --git a/apps/server/src/orchestration-v2/ThreadDeletion.test.ts b/apps/server/src/orchestration-v2/ThreadDeletion.test.ts
+index 7b6efbd8258351594fc66035f06f01eba9e6bded..975b82179e8775d37d2e6d94fccb6bbfd2aaa803 100644
+--- a/apps/server/src/orchestration-v2/ThreadDeletion.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadDeletion.test.ts
+@@ -12,6 +12,7 @@ import {
+   ProviderInstanceId,
+   ProviderSessionId,
+   ProviderThreadId,
++  ProviderTurnId,
+   RunAttemptId,
+   RunId,
+   RuntimeRequestId,
+@@ -307,3 +308,37 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
+     );
+   }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+ );
++
++it.effect("ends the running provider turn of a run it cancels", () =>
++  Effect.gen(function* () {
++    const base = makeProjection();
++    const runningRun = base.runs.find((run) => run.status === "running")!;
++    const projection: OrchestrationV2ThreadProjection = {
++      ...base,
++      providerTurns: [
++        {
++          id: ProviderTurnId.make("provider-turn:delete-plan:running"),
++          providerThreadId,
++          nodeId: runningRun.rootNodeId!,
++          runAttemptId: runningRun.activeAttemptId,
++          nativeTurnRef: null,
++          ordinal: 1,
++          status: "running",
++          startedAt: createdAt,
++          completedAt: null,
++        },
++      ],
++    };
++    const plan = yield* planThreadDeletion({
++      command,
++      projection,
++      attachmentIds: [],
++      now: deletedAt,
++      idAllocator: yield* IdAllocator.IdAllocatorV2,
++    });
++    const deleted = plan.events.reduce(applyToProjection, projection);
++    const providerTurn = deleted.providerTurns[0]!;
++    assert.notEqual(providerTurn.status, "running");
++    assert.deepEqual(providerTurn.completedAt, deletedAt);
++  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
++);
+diff --git a/apps/server/src/project/ProjectService.deletion.test.ts b/apps/server/src/project/ProjectService.deletion.test.ts
+index b0e769041a1de0fb942e740987d07c73c01b85c7..111c16c785a092dd87344c18c8b18f79749c409d 100644
+--- a/apps/server/src/project/ProjectService.deletion.test.ts
++++ b/apps/server/src/project/ProjectService.deletion.test.ts
+@@ -437,6 +437,7 @@ it.effect("deletes a project without force once its imported threads were delete
+           "runs",
+           "attempts",
+           "nodes",
++          "providerTurns",
+           "runtimeRequests",
+           "subagents",
+           "providerSessions",

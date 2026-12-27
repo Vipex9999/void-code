@@ -1,0 +1,83 @@
+diff --git a/apps/server/src/orchestration-v2/ContextHandoffService.test.ts b/apps/server/src/orchestration-v2/ContextHandoffService.test.ts
+index 95fe3fd6e90b32e13f4a2a74ae6f01692c07bbcb..5f44b9812d72c22ae23fef66ec38d0a3296da0a1 100644
+--- a/apps/server/src/orchestration-v2/ContextHandoffService.test.ts
++++ b/apps/server/src/orchestration-v2/ContextHandoffService.test.ts
+@@ -276,6 +276,7 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
+     };
+     const items = yield* ContextHandoffService.readInheritedHandoffItems(
+       {
++        getHandoffItems: () => Effect.succeed([]),
+         getForkSourceRunIds: () => Effect.succeed([]),
+         getThreadRecords: (missing) =>
+           Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId: missing })),
+@@ -380,6 +381,12 @@ const readClearFork = Effect.fn(function* (
+       Effect.succeed(
+         threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
+       ),
++    getHandoffItems: (threadId: ThreadId) =>
++      Effect.succeed(
++        threadId === clearAncestorId
++          ? [clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1)]
++          : sourceItems,
++      ),
+     getThreadRecords: (threadId: ThreadId) =>
+       Effect.succeed(
+         (threadId === clearAncestorId
+@@ -387,15 +394,11 @@ const readClearFork = Effect.fn(function* (
+               thread: clearThread(clearAncestorId, null),
+               runs: [clearRun(clearAncestorRunId, clearAncestorId, 1)],
+               attempts: [],
+-              turnItems: [
+-                clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1),
+-              ],
+             }
+           : {
+               thread: sourceThread,
+               runs: sourceRuns,
+               attempts: [],
+-              turnItems: sourceItems,
+             }) as never,
+       ),
+   };
+diff --git a/apps/server/src/orchestration-v2/TurnStartReads.test.ts b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
+index c26e625e543c754a90fd077587a02b67520f7e75..1904340a95340c99bbf89491eb207229c6133178 100644
+--- a/apps/server/src/orchestration-v2/TurnStartReads.test.ts
++++ b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
+@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
+ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as Layer from "effect/Layer";
+ import * as SqlClient from "effect/sql/SqlClient";
++import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
+ import * as SqlitePersistence from "../persistence/Sqlite.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+ 
+@@ -183,7 +184,7 @@ it.effect.each(["sqlite"] as const)(
+         updatedAt: now,
+         type: "command_execution" as const,
+         input: "echo history",
+-        output: "historical result",
++        output: "old output\n".repeat(10_000) + "historical result",
+       };
+       yield* store.apply({
+         id: EventId.make("item-event"),
+@@ -286,8 +287,18 @@ it.effect.each(["sqlite"] as const)(
+       assert.equal(context.messages.find((m) => m.id === messageId)?.text, "Continue");
+       assert.isTrue(context.hasConversation);
+       assert.deepEqual(context.turnItems, []);
+-      assert.deepEqual(yield* store.getTurnStartHistory(threadId), [item]);
+-      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [item]);
++      const [history] = yield* store.getTurnStartHistory(threadId);
++      assert.ok(history?.type === "command_execution" && history.output !== undefined);
++      assert.isBelow(history.output.length, 3_000);
++      assert.deepEqual(limitCommandOutput(history), limitCommandOutput(item));
++      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [history]);
++      assert.deepEqual((yield* store.getProviderSwitchHistory(threadId))[0], history);
++      assert.equal(
++        yield* store.sumTurnStartHistory(threadId, (row) =>
++          row.type === "command_execution" ? (row.output?.length ?? 0) : 0,
++        ),
++        item.output.length,
++      );
+       assert.deepEqual(yield* store.getTurnStartHistory(threadId, [runId]), []);
+       assert.deepEqual(yield* store.getTurnStartHistory(threadId, []), []);
+       const resultId = TurnItemId.make("interrupt-result");

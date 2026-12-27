@@ -10,7 +10,7 @@ import http from 'node:http'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { servicePort } from '../../extensions/ports.mjs'
+import { servicePort, waitForPort } from '../../extensions/ports.mjs'
 
 const PORT = servicePort('bar')
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -43,7 +43,7 @@ async function loadService() {
   return service.mod
 }
 
-export function startBridge({ enabled = () => true, port = PORT } = {}) {
+export function startBridge({ enabled = () => true, port = PORT, retryMs } = {}) {
   const server = http.createServer(async (req, res) => {
     if (!loopbackHost(req.headers.host)) return res.writeHead(403).end()
     const origin = allowedOrigin(req.headers.origin)
@@ -79,9 +79,8 @@ export function startBridge({ enabled = () => true, port = PORT } = {}) {
     }
   })
   server.quotaAsked = false
-  // Another T3 Code server already holds the port: that one answers, this one stays quiet.
-  server.on('error', () => {})
+  // Another Void Code server already holds the port: that one answers, this one stays quiet and takes over after it.
   server.listen(port, '127.0.0.1')
   server.unref()
-  return server
+  return waitForPort(server, port, { retryMs })
 }

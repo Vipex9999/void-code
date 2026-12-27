@@ -1,0 +1,106 @@
+diff --git a/apps/desktop/src/app/DesktopState.ts b/apps/desktop/src/app/DesktopState.ts
+index 71ec687056e3e40f06b53143468365da6db47d19..01726942463bec0cb514782f2d751750b723d4d1 100644
+--- a/apps/desktop/src/app/DesktopState.ts
++++ b/apps/desktop/src/app/DesktopState.ts
+@@ -22,6 +22,8 @@ export class DesktopState extends Context.Service<
+     readonly canInstallUpdates: Ref.Ref<boolean>;
+     /** True only while keepRunningInTray is on and a tray icon exists. */
+     readonly closeToTray: Ref.Ref<boolean>;
++    /** Runs after a closed window went to the tray; the tray says there, once, that the app goes on. */
++    readonly onHiddenToTray: Ref.Ref<Effect.Effect<void>>;
+     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
+     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
+   }
+@@ -32,6 +34,7 @@ const make = Effect.all({
+   quitting: Ref.make(false),
+   canInstallUpdates: Ref.make(false),
+   closeToTray: Ref.make(false),
++  onHiddenToTray: Ref.make<Effect.Effect<void>>(Effect.void),
+   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
+   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
+ });
+diff --git a/apps/desktop/src/window/DesktopTray.ts b/apps/desktop/src/window/DesktopTray.ts
+index 28437fafbbbfe593930f31cbc8ab12f3c48d71f9..39992f01cedca41adb4d5adf7d20750e178c8253 100644
+--- a/apps/desktop/src/window/DesktopTray.ts
++++ b/apps/desktop/src/window/DesktopTray.ts
+@@ -1,5 +1,6 @@
+ import * as Context from "effect/Context";
+ import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
+ import * as Ref from "effect/Ref";
+@@ -28,9 +29,13 @@ export class DesktopTray extends Context.Service<
+ 
+ const { logWarning } = makeComponentLogger("desktop-tray");
+ 
++/** Exists once this home was told that a closed window leaves the app running. */
++export const TRAY_NOTICE_FILE_NAME = "tray-notice-shown";
++
+ /** @public */
+ export const make = Effect.gen(function* () {
+   const environment = yield* DesktopEnvironment.DesktopEnvironment;
++  const fileSystem = yield* FileSystem.FileSystem;
+   const assets = yield* DesktopAssets.DesktopAssets;
+   const state = yield* DesktopState.DesktopState;
+   const desktopWindow = yield* DesktopWindow.DesktopWindow;
+@@ -80,10 +85,37 @@ export const make = Effect.gen(function* () {
+     previous?.destroy();
+   });
+ 
++  const noticePath = environment.path.join(environment.stateDir, TRAY_NOTICE_FILE_NAME);
++  let noticeShown = false;
++  // A window that disappears looks like an app that ended, so the first time the tray icon says otherwise.
++  const showNoticeOnce = Effect.gen(function* () {
++    if (tray === null || noticeShown) return;
++    noticeShown = true;
++    if (yield* fileSystem.exists(noticePath)) return;
++    tray.displayBalloon({
++      iconType: "info",
++      title: environment.displayName,
++      content: m(
++        msg(
++          "Still running, so your agents keep working. Click this icon to open the window, right-click it to quit. You can change this in Settings → General → Basics.",
++        ),
++      ),
++      noSound: true,
++    });
++    yield* fileSystem.writeFileString(noticePath, "");
++  }).pipe(
++    Effect.catchCause((cause) => logWarning("failed to show the tray notice", { cause })),
++    Effect.withSpan("desktop.tray.notice"),
++  );
++
+   yield* Effect.addFinalizer(() =>
+     Effect.sync(() => {
+       unsubscribeLocaleChange();
+-    }).pipe(Effect.andThen(Ref.set(state.closeToTray, false)), Effect.andThen(destroyTray)),
++    }).pipe(
++      Effect.andThen(Ref.set(state.closeToTray, false)),
++      Effect.andThen(Ref.set(state.onHiddenToTray, Effect.void)),
++      Effect.andThen(destroyTray),
++    ),
+   );
+ 
+   const applyEnabled = Effect.gen(function* () {
+@@ -101,6 +133,8 @@ export const make = Effect.gen(function* () {
+     tray.setToolTip(environment.displayName);
+     applyContextMenu(tray);
+     tray.on("click", activate);
++    tray.on("balloon-click", activate);
++    yield* Ref.set(state.onHiddenToTray, showNoticeOnce);
+     yield* Ref.set(state.closeToTray, true);
+   }).pipe(
+     Effect.catchCause((cause) =>
+diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
+index 29cd52adb17ff61eb3e685f0d7d0367d3662a848..75dd35fa082d644075a457cff1d447b98c80e97a 100644
+--- a/apps/desktop/src/window/DesktopWindow.ts
++++ b/apps/desktop/src/window/DesktopWindow.ts
+@@ -1034,6 +1034,7 @@ export const make = Effect.gen(function* () {
+       if (sessionEnding || !runSync(shouldHideOnClose)) return;
+       event.preventDefault();
+       window.hide();
++      runFork(Ref.get(desktopState.onHiddenToTray).pipe(Effect.flatten));
+     });
+ 
+     if (environment.platform === "darwin") {

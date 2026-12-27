@@ -1,4 +1,4 @@
-// Void Code: moving projects and No project threads out of the data folder (Settings → Worktrees → Project
+// Void Code: moving projects and No project threads out of the data folder (Settings → Projects & Git → Folders & worktrees → Project
 // folders). A dry run lists what would move; a real run moves it and says what happened to each folder.
 import * as Schema from "effect/Schema";
 

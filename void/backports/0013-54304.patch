@@ -1,0 +1,229 @@
+diff --git a/apps/server/src/git/GitWorkflowService.ts b/apps/server/src/git/GitWorkflowService.ts
+index dd59bf1617b400c7dbc31533a532aa7a145fa593..71a55aaef36d1f9a43ed268d5c8b4095572f973a 100644
+--- a/apps/server/src/git/GitWorkflowService.ts
++++ b/apps/server/src/git/GitWorkflowService.ts
+@@ -20,7 +20,6 @@ import {
+   type GitPreparePullRequestThreadResult,
+   type GitPullRequestRefInput,
+   type VcsPullResult,
+-  type VcsRemoveWorktreeInput,
+   type GitResolvePullRequestResult,
+   type GitRunStackedActionInput,
+   type GitRunStackedActionResult,
+@@ -147,9 +146,7 @@ export class GitWorkflowService extends Context.Service<
+       cwd: string,
+       remoteName: string,
+     ) => Effect.Effect<string | null, GitCommandError>;
+-    readonly removeWorktree: (
+-      input: VcsRemoveWorktreeInput,
+-    ) => Effect.Effect<void, GitCommandError>;
++    readonly removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"];
+     readonly pruneWorktrees: (input: {
+       readonly cwd: string;
+     }) => Effect.Effect<void, GitCommandError>;
+diff --git a/apps/server/src/storageCleanup.ts b/apps/server/src/storageCleanup.ts
+index f088d1ffb4524de3899bb1fc47d883db4e0305bf..b5f007294e1887f8ddcb357203780320330b5aa4 100644
+--- a/apps/server/src/storageCleanup.ts
++++ b/apps/server/src/storageCleanup.ts
+@@ -66,7 +66,11 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
+ import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
+ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+ import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+-import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
++import {
++  isLinkedWorktree,
++  removeLinkedWorktree,
++  WORKTREE_REMOVE_TIMEOUT_MS,
++} from "./vcs/worktreeRemoval.ts";
+ import * as TaskFolders from "./workspace/TaskFolders.ts";
+ import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+@@ -1223,22 +1227,21 @@ const make = Effect.gen(function* () {
+   );
+ 
+   const cleanupGit = Effect.fn("StorageCleanup.cleanupGit")(function* (
++    args: ReadonlyArray<string>,
+     cwd: string,
+-    args: string[],
+-    command: string,
+   ) {
+     const result = yield* git.execute({
+       operation: "StorageCleanup.cleanupGit",
+       cwd,
+       args,
+       allowNonZeroExit: true,
+-      timeoutMs: 300_000,
++      timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+       appendTruncationMarker: true,
+     });
+     if (result.exitCode !== 0)
+       return yield* new GitCommandError({
+         operation: "StorageCleanup.cleanupGit",
+-        command,
++        command: "git worktree remove",
+         cwd,
+         detail: result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
+       });
+@@ -1481,11 +1484,10 @@ const make = Effect.gen(function* () {
+           return { keep: submodules.reason, force: submodules.force, bytes };
+         const force =
+           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
+-        if (phase === "remove" && rules.worktreeKeepWhen === "tracked-changes" && !force)
+-          yield* cleanupGit(checkoutPath, ["clean", "-ffdx", "-q"], "git clean");
+         return {
+           keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
+           force,
++          allowUntracked: rules.worktreeKeepWhen === "tracked-changes",
+           bytes,
+         };
+       },
+@@ -2205,9 +2207,6 @@ const make = Effect.gen(function* () {
+               if (changes !== null) return keep(changes);
+             }
+             const repository = yield* worktreeRepository(worktreePath);
+-            // Forced removal already discards local files; do not widen its final-check window.
+-            if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
+-              yield* cleanupGit(worktreePath, ["clean", "-ffdx", "-q"], "git clean");
+             const adminDir = yield* worktreeAdminDir(worktreePath);
+             yield* removeLinkedWorktree({
+               operation: "StorageCleanup.cleanupGit",
+@@ -2215,8 +2214,9 @@ const make = Effect.gen(function* () {
+               worktreePath,
+               // Git requires force for submodules; recursive checks above cannot make removal atomic.
+               force: submodules.force,
++              allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
+               execute: git.execute,
+-              run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
++              run: cleanupGit,
+             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
+             yield* gitManager.invalidateStatus(project.workspaceRoot);
+diff --git a/apps/server/src/vcs/GitVcsDriver.ts b/apps/server/src/vcs/GitVcsDriver.ts
+index 8f4d6f54bd1e5961e8326ef72897daa281b9ec8f..a2ab32b97d57738f8c74d1a531b88a41b4ffc2d6 100644
+--- a/apps/server/src/vcs/GitVcsDriver.ts
++++ b/apps/server/src/vcs/GitVcsDriver.ts
+@@ -586,7 +586,7 @@ export class GitVcsDriver extends Context.Service<
+       input: GitWriteConfigValueInput,
+     ) => Effect.Effect<void, GitCommandError>;
+     readonly removeWorktree: (
+-      input: VcsRemoveWorktreeInput,
++      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+     ) => Effect.Effect<void, GitCommandError>;
+     readonly pruneWorktrees: (input: {
+       readonly cwd: string;
+diff --git a/apps/server/src/vcs/GitVcsDriverCore.ts b/apps/server/src/vcs/GitVcsDriverCore.ts
+index 1a5fcf9ef626827456248d1c300d429c4db33fd2..e9ded6de10ba9d9d9f090bea47370be41e67ea52 100644
+--- a/apps/server/src/vcs/GitVcsDriverCore.ts
++++ b/apps/server/src/vcs/GitVcsDriverCore.ts
+@@ -9718,6 +9718,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+       cwd: input.cwd,
+       worktreePath: target,
+       force: input.force === true,
++      allowUntracked: input.allowUntracked === true,
+       execute,
+       run: (args, cwd) =>
+         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
+diff --git a/apps/server/src/vcs/worktreeRemoval.ts b/apps/server/src/vcs/worktreeRemoval.ts
+index 02f54104f615eb7b6860d62676f9613a1c7c49cb..35d1cc01ca3ce87187df2ad8b703758e4b5bb505 100644
+--- a/apps/server/src/vcs/worktreeRemoval.ts
++++ b/apps/server/src/vcs/worktreeRemoval.ts
+@@ -106,6 +106,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
+   readonly cwd: string;
+   readonly worktreePath: string;
+   readonly force: boolean;
++  readonly allowUntracked?: boolean;
+   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
+   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
+ }) {
+@@ -116,9 +117,6 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
+     .realPath(input.worktreePath)
+     .pipe(Effect.orElseSucceed(() => input.worktreePath));
+   const gitFile = path.join(worktreePath, ".git");
+-  // Git refuses to remove a worktree with untracked files unless forced, but
+-  // its check honors `status.showUntrackedFiles=no` and would delete them.
+-  const statusConfig = ["-c", "status.showUntrackedFiles=normal"];
+   // Git's own refusals, worded the way it prints them.
+   const refuse = (message: string, cause?: unknown) =>
+     new GitCommandError({
+@@ -159,7 +157,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
+   if (!linked) {
+     return yield* input.run(
+       [
+-        ...statusConfig,
++        // Git's own check honors status.showUntrackedFiles=no and would delete untracked files.
++        "-c",
++        "status.showUntrackedFiles=normal",
+         "worktree",
+         "remove",
+         ...(input.force ? ["--force"] : []),
+@@ -275,10 +275,10 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
+       operation: input.operation,
+       cwd: worktreePath,
+       args: [
+-        ...statusConfig,
+         "status",
+         "--porcelain",
+-        "--untracked-files=normal",
++        // Leave untracked files for the removal worker so a refusal or rollback keeps them.
++        input.allowUntracked ? "--untracked-files=no" : "--untracked-files=normal",
+         "--ignore-submodules=none",
+       ],
+       maxOutputBytes: STATUS_CHECK_MAX_BYTES,
+diff --git a/apps/server/src/workspace/TaskFolders.ts b/apps/server/src/workspace/TaskFolders.ts
+index beef505887a0def2232861964199d809b6cfd157..c0fe95a565e5704ee4cecc747577950eabfeba85 100644
+--- a/apps/server/src/workspace/TaskFolders.ts
++++ b/apps/server/src/workspace/TaskFolders.ts
+@@ -224,7 +224,11 @@ export class TaskFolders extends Context.Service<
+       readonly inspect?: (
+         checkout: TaskFolderCheckout,
+         phase: "teardown" | "remove",
+-      ) => Effect.Effect<{ readonly keep: string | null; readonly force: boolean }>;
++      ) => Effect.Effect<{
++        readonly keep: string | null;
++        readonly force: boolean;
++        readonly allowUntracked?: boolean;
++      }>;
+     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
+     /**
+      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
+@@ -993,11 +997,13 @@ const make = Effect.gen(function* () {
+     checkout: TaskFolderCheckout,
+     force: boolean,
+     deleteBranch: string | undefined,
++    allowUntracked = false,
+   ) {
+     yield* git.removeWorktree({
+       cwd: checkout.repositoryPath,
+       path: checkout.worktreePath,
+       force,
++      allowUntracked,
+     });
+     if (deleteBranch !== undefined) {
+       yield* git
+@@ -1022,7 +1028,8 @@ const make = Effect.gen(function* () {
+     const kept: Array<{ path: string; reason: string }> = [];
+     let remaining = taskFolder.repositories;
+     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
+-      input.inspect?.(checkout, phase) ?? Effect.succeed({ keep: null, force: input.force });
++      input.inspect?.(checkout, phase) ??
++      Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
+     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
+     // every checkout may go: the command cannot be told which ones to keep.
+     const layout = laidOut
+@@ -1072,7 +1079,7 @@ const make = Effect.gen(function* () {
+         }
+         return true;
+       }
+-      const { keep, force } = yield* inspect(checkout, "remove");
++      const { keep, force, allowUntracked } = yield* inspect(checkout, "remove");
+       if (keep !== null) {
+         kept.push({ path: checkout.worktreePath, reason: keep });
+         return false;
+@@ -1081,6 +1088,7 @@ const make = Effect.gen(function* () {
+         checkout,
+         force,
+         keepBranchIn.has(checkout.repositoryPath) ? undefined : input.deleteBranch,
++        allowUntracked,
+       ).pipe(
+         Effect.as(true),
+         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),

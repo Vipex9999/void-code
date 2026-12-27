@@ -1,0 +1,205 @@
+// Skills & Plugins, as the settings page talks to it. Runs inside the extension host (host.mjs), always, without a
+// switch of its own: it only manages what is there. Examples of every answer:
+// void/web/apps/web/src/components/settings/void/skills/fixtures/skills.json
+//
+// GET  /v1/skills               everything (library.mjs); asked for the first time, the counting of uses starts
+// GET  /v1/skills/item?id=…     one skill with its text, files and history
+// POST /v1/skills/switch        { ids, on }: skills and plugins; one result each
+// POST /v1/skills/share         { id, on }: whether Claude and Antigravity get a skill of the library
+// POST /v1/skills/save          { id, markdown, baseHash }; 409 "changed" when the file is no longer the one that was read,
+//                               413 "too-long" for a request over 1 MB (host.mjs)
+// POST /v1/skills/undo          { changeId }
+// POST /v1/skills/archive       { id }
+// POST /v1/skills/open-folder   { id }, or { changeId } for one that was put away
+// GET  /v1/skills/setup         what could be taken over, with a suggestion for each
+// POST /v1/skills/setup         { choices: [{ id, action, keep? }] }: adopt, keep, off or hide; followed through "operation"
+// POST /v1/skills/setup/later | undo
+//
+// Ids are only looked up among what was found, so no path ever comes in. An unknown one is a 404, anything that cannot
+// be done now a 409 with a code; the window has the words.
+import { spawn as nodeSpawn } from 'node:child_process'
+import path from 'node:path'
+import { createAntigravity } from './antigravity.mjs'
+import { createChanges } from './change.mjs'
+import { createClaude } from './claude.mjs'
+import { createEditor } from './edit.mjs'
+import { defaultPlaces, readItem, readLibrary } from './library.mjs'
+import { SkillsError, codeOf, createStore } from './state.mjs'
+import { createUsage } from './usage.mjs'
+
+// The page asks every few seconds, and far more often while skills are being taken over.
+const FRESH_MS = 10_000
+const STATUS = { 'unknown-id': 404, 'bad-request': 400, failed: 500 }
+
+/** Opens a folder in the file manager. */
+export function openFolder(folder, { platform = process.platform, spawn = nodeSpawn } = {}) {
+  return new Promise((resolve, reject) => {
+    // Explorer takes a comma for the next argument, so the path is quoted by hand; a path cannot hold a quote.
+    const child =
+      platform === 'win32'
+        ? spawn('explorer.exe', [`"${folder}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
+        : spawn(platform === 'darwin' ? 'open' : 'xdg-open', [folder], { detached: true, stdio: 'ignore' })
+    child.once('error', () => reject(new SkillsError('no-file-manager')))
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+}
+
+export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS } = {}) {
+  usage ??= createUsage({ projects: path.join(places.claude, 'projects'), file: path.join(places.data, 'usage.json') })
+  store ??= createStore({ dir: places.data })
+  claude ??= createClaude({ store, places })
+  antigravity ??= createAntigravity({ store, places })
+
+  const scan = async () => readLibrary({ places, env, usage: await usage.counts() })
+  const changes = createChanges({ store, places, claude, antigravity, scan })
+  const editor = createEditor({ store, changes })
+
+  // Looking at everything takes a moment, so the answer is kept for a few seconds: until something changes here, and
+  // no longer when the uses were counted anew. Changes made elsewhere show after those seconds.
+  let kept = null
+  let reading = null
+  let generation = 0
+  const forget = () => {
+    generation++
+    kept = null
+    reading = null
+  }
+  async function library() {
+    // In the middle of taking over, the list from before does; what happens is in `operation`.
+    if (kept && changes.running()) return kept.result
+    const countedAt = (await usage.counts())?.at ?? null
+    if (kept && Date.now() - kept.at < freshMs && kept.countedAt === countedAt) return kept.result
+    if (!reading) {
+      const mine = generation
+      const run = store.queue(async () => {
+        let result = await scan()
+        // An ended run left something, or a file was held open when a change was taken back.
+        if (!changes.running() && (result.view.setup.state === 'running' || result.view.problems.some(problem => problem.code === 'change-unfinished'))) {
+          await changes.tidy()
+          result = await scan()
+        }
+        if (mine === generation) kept = { at: Date.now(), countedAt: result.view.usageAt, result }
+        return result
+      })
+      reading = run
+      const done = () => {
+        if (reading === run) reading = null
+      }
+      run.then(done, done)
+    }
+    return reading
+  }
+
+  async function view() {
+    // Nobody waits for the counting; the numbers come with a later answer.
+    void usage.refresh()
+    const { view } = await library()
+    const problems = [...view.problems]
+    // Without this the page would say "being counted" for ever.
+    if (usage.failed) problems.push({ source: 'usage', name: 'usage.json', code: 'usage-failed' })
+    if (changes.connectProblem) problems.push({ source: 'antigravity', name: 'skills.json', code: 'not-connected' })
+    return { ...view, operation: changes.operation, problems }
+  }
+
+  async function item(id) {
+    const { found } = await library()
+    if (!found.has(id) || found.get(id).prefix !== undefined) throw new SkillsError('unknown-id')
+    // Read now, also when the list is a few seconds old: the text is what is going to be edited.
+    return store.queue(async () => {
+      const { view, found } = await scan()
+      const skill = view.skills.find(entry => entry.id === id)
+      if (!skill) throw new SkillsError('unknown-id')
+      const read = await readItem(found.get(id))
+      return { ok: true, skill, ...read, history: await editor.history(id, skill.editable ? read.hash : null) }
+    })
+  }
+
+  /** Runs a change; whatever came of it, the next answer is read anew. */
+  async function changing(work) {
+    try {
+      return await work()
+    } finally {
+      forget()
+    }
+  }
+  const following = operation => {
+    // Once it is through, the list from before is no longer true.
+    operation?.finished.then(forget)
+    return { ok: true, operation }
+  }
+
+  const need = (...conditions) => {
+    if (!conditions.every(Boolean)) throw new SkillsError('bad-request')
+  }
+  const isText = value => typeof value === 'string'
+
+  const routes = {
+    'GET ': () => view(),
+    'GET item': (_, query) => item(query.get('id')),
+    'GET setup': () => changes.setupView(),
+    'POST switch': ({ ids, on }) => {
+      need(Array.isArray(ids), ids?.length > 0, ids?.length <= 1000, ids?.every?.(isText), typeof on === 'boolean')
+      return changing(async () => ({ ok: true, results: await changes.switch(ids, on) }))
+    },
+    'POST share': ({ id, on }) => {
+      need(isText(id), typeof on === 'boolean')
+      return changing(async () => (await changes.share(id, on), { ok: true }))
+    },
+    'POST save': ({ id, markdown, baseHash }) => {
+      need(isText(id), isText(markdown), isText(baseHash))
+      return changing(async () => ({ ok: true, ...(await editor.save(id, markdown, baseHash)) }))
+    },
+    'POST undo': ({ changeId }) => {
+      need(isText(changeId))
+      return changing(async () => ({ ok: true, ...(await editor.undo(changeId)) }))
+    },
+    'POST archive': ({ id }) => {
+      need(isText(id))
+      return changing(async () => ({ ok: true, ...(await editor.archive(id)) }))
+    },
+    'POST open-folder': async ({ id, changeId }) => {
+      const { found, archived } = await library()
+      const entry = isText(id) ? found.get(id) : null
+      const folder = entry ? (entry.real ?? entry.folder) : archived.get(changeId)
+      if (!folder) throw new SkillsError('unknown-id')
+      await open(folder)
+      return { ok: true }
+    },
+    'POST setup': ({ choices }) => {
+      need(Array.isArray(choices), choices?.length <= 5000)
+      return changing(async () => following(await changes.setup(choices)))
+    },
+    'POST setup/later': () => changing(async () => (await changes.later(), { ok: true })),
+    'POST setup/undo': () => changing(async () => following(await changes.undoSetup())),
+  }
+
+  return {
+    /** [status, payload] for a request the extension host passes on, or null when it is not ours. */
+    async handle(method, parts, body, query = new URLSearchParams()) {
+      if (parts[0] !== 'v1' || parts[1] !== 'skills') return null
+      const name = parts.slice(2).join('/')
+      const route = Object.hasOwn(routes, `${method} ${name}`) ? routes[`${method} ${name}`] : null
+      if (!route) return Object.keys(routes).some(key => key.slice(key.indexOf(' ') + 1) === name) ? [405, { ok: false, error: 'method' }] : [404, { ok: false, error: 'not-found' }]
+      try {
+        return [200, await route(typeof body === 'object' && body !== null ? body : {}, query)]
+      } catch (error) {
+        const code = codeOf(error)
+        if (code === 'failed') console.error(`[void] skills ${method} ${name}:`, error)
+        return [STATUS[code] ?? 409, { ok: false, error: code }]
+      }
+    },
+    /** Once this server is the one that answers: takes back what an ended run left. Nothing else is touched. */
+    async start() {
+      try {
+        await changes.start()
+      } catch (error) {
+        console.error('[void] skills:', error)
+      }
+      forget()
+    },
+    stop: () => usage.stop(),
+  }
+}

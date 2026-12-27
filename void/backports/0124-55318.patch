@@ -1,0 +1,18 @@
+diff --git a/apps/web/src/components/sidebar/SidebarDraftBlock.tsx b/apps/web/src/components/sidebar/SidebarDraftBlock.tsx
+index c4b360f09fe8f2cfda5a787934f18c96287e76a0..a6400b70fb4dbeac31641b57f49099fdf32d069a 100644
+--- a/apps/web/src/components/sidebar/SidebarDraftBlock.tsx
++++ b/apps/web/src/components/sidebar/SidebarDraftBlock.tsx
+@@ -360,7 +360,12 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
+   const draftsByThreadKey = useComposerDraftStore(
+     useShallow((store) =>
+       Object.fromEntries(
+-        props.draftIds.map((draftId) => [draftId, store.draftsByThreadKey[draftId]] as const),
++        // The open draft shows its frozen composer, so its keystrokes need no render here.
++        props.draftIds.flatMap((draftId) =>
++          draftId === props.routeDraftId && props.routeDraftComposer !== null
++            ? []
++            : [[draftId, store.draftsByThreadKey[draftId]] as const],
++        ),
+       ),
+     ),
+   );

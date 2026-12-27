@@ -1,0 +1,24 @@
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 80141f188935a42af2de4551d2691ed39268ef35..e6030ba7e5cbc7ad0d7bb6edb9ed197bbeea7187 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -2033,6 +2033,10 @@ export default function ChatView(props: ChatViewProps) {
+     ),
+     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
+   };
++  // A checkout changes files without a workspace mutation, so Files also keys on Git's branch.
++  const filesRefName = gitStatusQuery.data?.refName ?? null;
++  const filesMutationId =
++    filesRefName === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesRefName}`;
+   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+   const backgroundThread = use(BackgroundThreadContext);
+   const ownerDocument = view.document;
+@@ -3891,7 +3895,7 @@ export default function ChatView(props: ChatViewProps) {
+       composerDraftTarget={composerDraftTarget}
+       keybindings={keybindings}
+       previewScripts={activeProject ? activeProjectScripts : undefined}
+-      workspaceMutationId={workspaceMutationId}
++      workspaceMutationId={filesMutationId}
+       workspaceRevision={workspaceRevision.revision}
+       getShortcutContext={getShortcutContextStable}
+       onSendAnnotation={sendPreviewAnnotationStable}

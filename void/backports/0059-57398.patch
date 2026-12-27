@@ -1,0 +1,42 @@
+diff --git a/apps/server/src/mcpApps/McpAppModelContext.ts b/apps/server/src/mcpApps/McpAppModelContext.ts
+index 721f8c63b5b198c0e728607e0cafc37632e35cc0..0ebcdaf2b2bfbbfd532d775cd6b28d9bc5ebee0e 100644
+--- a/apps/server/src/mcpApps/McpAppModelContext.ts
++++ b/apps/server/src/mcpApps/McpAppModelContext.ts
+@@ -94,14 +94,14 @@ export const layer = Layer.effect(
+ 
+     const forThread = Effect.fn("McpAppModelContext.forThread")(function* (threadId: ThreadId) {
+       // Match by id across fork lineage; later source rollbacks leave the fork's copy intact,
+-      // while a started non-scheduled /clear (freshContext) run on this thread clears older notes.
++      // while a started, not rolled back, non-scheduled /clear (freshContext) run on this thread clears older notes.
+       return yield* sql<McpAppModelContextEntry>`
+         WITH boundary AS (
+           SELECT COALESCE(MAX(b.ordinal), 0) AS min_ordinal
+           FROM orchestration_v2_projection_runs AS b
+           WHERE b.thread_id = ${threadId}
+             AND json_extract(b.payload_json, '$.freshContext') = 1
+-            AND b.status <> 'queued'
++            AND b.status NOT IN ('queued', 'rolled_back')
+             AND NOT (
+               b.status = 'cancelled'
+               AND json_extract(b.payload_json, '$.startedAt') IS NULL
+diff --git a/apps/server/src/orchestration-v2/contextBoundary.ts b/apps/server/src/orchestration-v2/contextBoundary.ts
+index 492e3dcca606d46d2221b82c0efb9ddc8b747f3d..4d38f83553db2d050e6210003f6152313537cefa 100644
+--- a/apps/server/src/orchestration-v2/contextBoundary.ts
++++ b/apps/server/src/orchestration-v2/contextBoundary.ts
+@@ -33,7 +33,7 @@ export function scheduledRunTaskId(
+   return prompt?.type === "user_message" ? prompt.scheduledTaskId : undefined;
+ }
+ 
+-/** Ordinal of the latest started fresh-context run. Runs before it never reach a provider again. */
++/** Ordinal of the latest started, not rolled back, fresh-context run. Runs before it never reach a provider again. */
+ export function contextBoundaryOrdinal(
+   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+ ): number {
+@@ -42,6 +42,7 @@ export function contextBoundaryOrdinal(
+     if (
+       run.freshContext === true &&
+       run.status !== "queued" &&
++      run.status !== "rolled_back" &&
+       !cancelledBeforeStart(run) &&
+       run.ordinal > boundary &&
+       !isScheduledFreshRun(run, projection.turnItems)

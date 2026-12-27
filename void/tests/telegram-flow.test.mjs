@@ -118,6 +118,28 @@ test('an image card is drawn at send time; without a picture its text card goes 
   assert.deepEqual(refused.calls.map(c => c.method), ['sendPhoto', 'sendMessage'])
 })
 
+test('an approval does not wait for a picture that is being drawn', async t => {
+  const drawing = []
+  const { outbox, calls, events } = rig(t, { renderImage: spec => new Promise(resolve => drawing.push({ spec, resolve })) })
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  const photo = n => ({ chatId: CHAT, kind: 'done', dedupeKey: 'done:t:r', payload: { method: 'sendPhoto', params: { caption: `c${n}` }, image: { kind: 'done', n }, fallback: { method: 'sendMessage', params: { text: `t${n}` } } } })
+  outbox.enqueue(photo(1))
+  await until(() => drawing.length === 1, 'the drawing')
+  outbox.enqueue({ chatId: CHAT, kind: 'card', payload: { text: 'Freigabe' } })
+  await until(() => events.sent.length === 1, 'the approval')
+  assert.deepEqual(calls.map(c => c.params.text), ['Freigabe'])
+  // A newer version takes the row's place meanwhile: its own picture goes out, not the one half done.
+  outbox.enqueue(photo(2))
+  await until(() => drawing.length === 2, 'the second drawing')
+  drawing[0].resolve(new Uint8Array([1]))
+  drawing[1].resolve(png)
+  await until(() => events.sent.length === 2, 'the picture')
+  await sleep(20)
+  assert.deepEqual(calls.map(c => c.method), ['sendMessage', 'sendPhoto'])
+  assert.equal(calls[1].params.caption, 'c2')
+  assert.deepEqual([...calls[1].files.photo.data], [...png])
+})
+
 test('an answer quotes the message it answers', () => {
   const msg = { text: 'x', parse_mode: 'HTML' }
   assert.deepEqual(quoting(msg, 77).reply_parameters, { message_id: 77, allow_sending_without_reply: true })

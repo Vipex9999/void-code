@@ -1,0 +1,49 @@
+diff --git a/apps/web/src/components/chat/MarkdownTable.tsx b/apps/web/src/components/chat/MarkdownTable.tsx
+index 6c65038053ecea5b8b38566fbaa733c03889106c..2c581755369ae54882202b29dbfce568c62ddf28 100644
+--- a/apps/web/src/components/chat/MarkdownTable.tsx
++++ b/apps/web/src/components/chat/MarkdownTable.tsx
+@@ -72,7 +72,12 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
+ 
+   return (
+     <div ref={containerRef} className="chat-markdown-table-container">
+-      <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
++      <ScrollArea
++        radius="none"
++        chainVerticalScroll
++        scrollFade="horizontal"
++        className="w-full max-w-full"
++      >
+         <table {...props}>{children}</table>
+       </ScrollArea>
+       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
+diff --git a/apps/web/src/components/ui/scroll-area.tsx b/apps/web/src/components/ui/scroll-area.tsx
+index 0a015f247da544676949cfc57893d65c2f2c5e70..ad26e3d6bf4eaf1fdd1d4b6257ac9fcb11a61b49 100644
+--- a/apps/web/src/components/ui/scroll-area.tsx
++++ b/apps/web/src/components/ui/scroll-area.tsx
+@@ -33,7 +33,11 @@ function ScrollArea({
+   focusRing = true,
+   ...props
+ }: ScrollAreaPrimitive.Root.Props & {
+-  scrollFade?: boolean;
++  /**
++   * "horizontal" is for content that only overflows sideways and can be very tall: it uses one
++   * gradient, because Chromium rasterizes the four-sided mask slowly at some subpixel heights.
++   */
++  scrollFade?: boolean | "horizontal";
+   scrollFadePadding?: boolean;
+   scrollbarGutter?: boolean;
+   hideScrollbars?: boolean;
+@@ -68,8 +72,11 @@ function ScrollArea({
+           focusRing &&
+             "transition-shadow focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+           chainVerticalScroll && "overscroll-y-auto",
+-          scrollFade &&
+-            "mask-t-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-start)))] mask-b-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-end)))] mask-l-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-start)))] mask-r-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end)))] focus-visible:mask-none [--fade-size:1.5rem]",
++          scrollFade && "focus-visible:mask-none [--fade-size:1.5rem]",
++          scrollFade === true &&
++            "mask-t-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-start)))] mask-b-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-end)))] mask-l-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-start)))] mask-r-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end)))]",
++          scrollFade === "horizontal" &&
++            "mask-[linear-gradient(to_right,transparent,black_min(var(--fade-size),var(--scroll-area-overflow-x-start)),black_calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end))),transparent)] mask-no-repeat",
+           scrollFade && scrollFadePadding && "scroll-p-[var(--fade-size)]",
+           scrollFade && !scrollFadePadding && "has-focus-visible:mask-none",
+           scrollbarGutter && "scrollbar-gutter-stable",

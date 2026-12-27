@@ -309,21 +309,25 @@ jobs:
           grep -rlZ 'T3 Code' packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts apps/server/src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts apps/server/src/cli apps/server/src/cloud packages/provider-*/src --include='*.test.ts' --exclude='[vV]oid*' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts)
-          # Project folders (Settings → Worktrees): where new projects and No project threads go, the move button.
+          # Project folders (Settings → Projects → New projects and threads): where new projects and No project threads go, the move button.
           vp test run packages/shared/src/path.test.ts packages/contracts/src/orchestrationV2.test.ts
           (cd apps/server && vp test run src/project/ManagedProjectFolders.test.ts)
           (cd apps/server && vp test run src/orchestration-v2/runtimeLayer.test.ts)
           # The two folders of our own run whole, so a new test there needs no change here.
-          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/chat/voidComputerCard.test.ts src/components/chat/MessagesTimeline.logic.test.ts src/components/chat/ProviderStatusBanner.test.ts src/components/settings/providerStatus.test.ts src/components/void/ src/components/settings/void/)
+          (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/settingsScopeNavigation.test.ts src/components/chat/voidComputerCard.test.ts src/components/chat/MessagesTimeline.logic.test.ts src/components/chat/ProviderStatusBanner.test.ts src/components/settings/providerStatus.test.ts src/components/void/ src/components/settings/void/)
+          # T3 Code's hints that name a way through the settings: rename-texts.mjs moves them to our menu, in the code and
+          # in the tests that quote them.
+          vp test run packages/client-runtime/src/voice-input/environment.test.ts
+          (cd apps/server && vp test run src/textGeneration/TextGenerators.test.ts src/mcp/McpDeviceToolkit.test.ts)
           # Usage data: Void Code sends none, whatever the environment says (Z5). T3 Code's own AnalyticsService tests
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
+          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/settings-pages.test.mjs ../overlay/void/tests/settings-menu.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
           # Void Code's own identity (home folder, move, links, registrations, installer), Telegram Remote, Computer Use,
-          # skills and the settings: also on Windows, job windows-tests. New test files of these parts are picked up by
-          # their names, and a part without tests yet does not stop the others.
+          # skills and the settings. New test files of these parts are picked up by their names, and a part without tests
+          # yet does not stop the others. Job windows-tests runs every test file on Windows too.
           shopt -s nullglob
-          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs)
+          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs ../overlay/void/tests/native-probes.test.mjs)
           shopt -u nullglob
           T3_CHECKOUT="$PWD" node --test "${own[@]}"
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
@@ -333,17 +337,25 @@ jobs:
           (cd packages/shared && vp test run src/voidLinks.test.ts src/voidMcpToolNames.test.ts)
           vp test run packages/provider-acp packages/provider-core packages/provider-cursor packages/provider-muse packages/provider-opencode packages/provider-pi scripts/build-desktop-artifact.test.ts scripts/dev-runner.test.ts
           (cd apps/server && vp test run src/cli/app.test.ts src/cli/browser.test.ts src/cli/install.test.ts src/cli/policy.test.ts src/cli/thread.test.ts src/cli/update.test.ts src/cli/config.test.ts src/cli/doctor.test.ts src/cli/invocation.test.ts src/cli/pair.test.ts src/cli/up.test.ts src/cloud/VoidReleases.test.ts src/cloud/CliTokenManager.test.ts src/cloud/HostEnrollment.test.ts src/cloud/bootService.test.ts src/cloud/selfUpdate.test.ts src/serviceLauncher.test.ts src/serverRuntimeState.test.ts src/feedback src/terminal/Manager.test.ts src/preview/ServerBrowserStream.test.ts src/preview/PreviewBrowser.test.ts src/provider/CodexManagedRuntime.test.ts src/orchestration-v2/voidToolNames.test.ts src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRecovery.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts)
+          # Skills & Plugins and the pages made of parts once more in a real browser, which is fetched the way T3 Code's own checks do it: system packages
+          # only when one is missing, so a busy package manager cannot stop the build.
+          node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then node apps/web/node_modules/playwright/cli.js install-deps chromium; fi
+          (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/settings/LinkEnvironmentDialog.browser.test.tsx src/components/Sidebar.browser.test.tsx)
           # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
           # of the sed, which would also change a log line its test waits for.
           (cd apps/server && vp test run src/orchestration-v2/Adapters/AcpAdapterV2.test.ts -t '^(?!.*projects ACP v2 fidelity updates into first-class orchestration items)')
           (cd apps/server && vp test run src/orchestration-v2/Adapters/CodexAdapterV2.test.ts -t '^(?!.*refuses to open a session on a Codex version marked broken)')
-          # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules. Since T3 Code
-          # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows.
+          # The settings pages of our own and the Computer Use card follow T3 Code's own lint and format rules. Since T3 Code
+          # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows. Never before
+          # the web tests above: they write the route table, without which links to our own pages count as wrong types.
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
-          $LINT apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
+          $LINT apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
           # The T3 Code files our anchors change (format stays T3 Code's: an inserted line may be longer than its width).
-          $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/settings/settingsLayout.tsx apps/web/src/components/settings/AdvancedSettings.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/components/settings/WorktreesSettings.tsx
-          vp fmt --check apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
+          $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/settingsSearch.test.ts apps/web/src/routes/_chat.settings.general.tsx apps/web/src/routes/_chat.settings.appearance.tsx apps/web/src/routes/_chat.settings.chat.tsx apps/web/src/routes/_chat.settings.threads.tsx apps/web/src/routes/_chat.settings.worktrees.tsx apps/web/src/routes/_chat.settings.access.tsx apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx apps/web/src/components/settings/SettingsBreadcrumb.tsx apps/web/src/components/CommandPaletteSettingsItems.tsx apps/web/src/routes/_chat.settings.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/settings/LabsSettingsPanel.tsx apps/web/src/components/settings/settingsLayout.tsx apps/web/src/components/settings/AdvancedSettings.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/components/settings/WorktreesSettings.tsx
+          vp fmt --check apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
       - name: Build
         working-directory: src
         run: |
@@ -352,7 +364,7 @@ jobs:
           # "New in Void Code": the texts under "next" belong to this version from now on.
           node ../overlay/tools/whats-new.mjs stamp ../overlay/void/whats-new.json "$VERSION" "$TAG"
           node ../overlay/void/apply-dist.mjs .
-      - name: Typecheck the web app (with Settings → Extensions; the build wrote its route)
+      - name: Typecheck the web app (with Void Code's own settings pages; the build wrote its route)
         working-directory: src
         # T3 Code 0.1.16 dropped the web app's own "typecheck" script; its types are checked with the whole
         # workspace through the Effect build of the checker, as T3 Code's own CI does.
@@ -372,6 +384,15 @@ jobs:
           node apps/server/scripts/cli.ts build-exe
           node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --resource-monitor-dir "$RUNNER_TEMP/monitor" --output-dir "$RUNNER_TEMP/cli"
           node scripts/smoke-cli-archive.ts --archive "$RUNNER_TEMP/cli/t3-$VERSION-linux-x64.tar.gz" --expect-version "$VERSION"
+          # Which Node the finished command line runs on, said by the program itself: it loads this file before its own
+          # code. The Windows app runs on the Node inside Electron (tools/native-windows.mjs asks that one).
+          mkdir -p "$RUNNER_TEMP/cli-node"
+          tar -xzf "$RUNNER_TEMP/cli/t3-$VERSION-linux-x64.tar.gz" -C "$RUNNER_TEMP/cli-node"
+          echo 'process.stdout.write(process.versions.node); process.exit(0)' > "$RUNNER_TEMP/cli-node/ask.cjs"
+          said="$(NODE_OPTIONS="--require $RUNNER_TEMP/cli-node/ask.cjs" "$(find "$RUNNER_TEMP/cli-node" -name t3 -type f -perm -u+x -print -quit)" --version)"
+          wanted="$(jq -r .watch.node ../overlay/void/backports/backports.json)"
+          echo "The command line for WSL and Linux runs on Node $said (wanted: $wanted)." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$said" = "$wanted"
       - uses: actions/download-artifact@v8
         with:
           name: monitor-win
@@ -533,6 +554,14 @@ jobs:
           path: smoke-out/screens
           retention-days: 90
           if-no-files-found: ignore
+      # Every row of every settings page: what a later change to the menu is held against (tools/compare-settings.mjs).
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: settings-rows-${{ matrix.lang }}
+          path: smoke-out/settings-rows.json
+          retention-days: 90
+          if-no-files-found: ignore
       # Information only: a picture that changed never fails the build.
       - name: Compare the pictures with the last release
         if: always()
@@ -557,31 +586,29 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-  # The parts of Void Code that move files, links and registry entries or talk to Windows, on the system they are
-  # written for. Only in temporary folders and without the real mouse; the installed app has its own tests below.
+  # Void Code's own tests once more on the system the app runs on: files, links, registry entries, locked files and
+  # programs behave differently there. Only in temporary folders and without the real mouse; the installed app has its
+  # own tests below.
   windows-tests:
     name: Tests on Windows
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: windows-2025
-    timeout-minutes: 20
+    # The skills' take-over cut off at every single step takes minutes on its own.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with: { node-version: 24 }
-      - name: Move, home folder, registrations, installer, Telegram Remote, Computer Use, skills, settings
+      - name: Void Code's own tests
         shell: bash
-        run: |
-          shopt -s nullglob
-          # The patterns are filled in here, so a part without tests yet does not stop the others.
-          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/void-home.test.mjs void/tests/installer.test.mjs void/tests/isolat*.test.mjs void/tests/names.test.mjs void/tests/ports.test.mjs void/tests/telegram-*.test.mjs void/tests/computer-use*.test.mjs void/tests/skills*.test.mjs void/tests/compare-settings*.test.mjs)
-          printf '%s\n' "${tests[@]}"
-          node --test "${tests[@]}"
+        run: node --test void/tests/*.test.mjs
 
   # The installed app on a machine of its own: updates from earlier versions (up to 0.1.16-void.8 Void Code had T3
-  # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, and what goes wrong on the way.
+  # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, what goes wrong on the way,
+  # and what only a real Windows shows (tools/native-windows.mjs: notification area, clipboard, terminal, checkpoints).
   # The two pinned releases stay for good: "Take down the releases" below ends at v0.1.15-void.5, and
   # void/tests/installer.test.mjs fails if that ever reaches them.
   update:
@@ -601,6 +628,7 @@ jobs:
           - { id: setup-faults, name: Faults of the setup, void: v0.1.16-void.8, run: faults, args: setup }
           - { id: move-killed-1, name: Move killed at every step (1/2), void: v0.1.16-void.8, run: faults, args: 1/2 }
           - { id: move-killed-2, name: Move killed at every step (2/2), void: v0.1.16-void.8, run: faults, args: 2/2 }
+          - { id: native, name: What only a real Windows shows, run: native }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -650,6 +678,7 @@ jobs:
               node tools/update-test-windows.mjs earlier/*.exe installer "$seed" "$out" "$VERSION" official/*.exe ;;
             beside) node tools/beside-t3-windows.mjs official/*.exe "$ours" "$seed" "$out" $ARGS ;;
             faults) node tools/move-faults-windows.mjs earlier/*.exe "$ours" "$seed" "$out" "$ARGS" ;;
+            native) node tools/native-windows.mjs "$ours" "$seed" "$out" ;;
             *) echo "Unknown test: $RUN" >&2; exit 1 ;;
           esac
       - uses: actions/upload-artifact@v7
@@ -663,7 +692,8 @@ jobs:
   publish:
     name: Publish
     needs: [check, build, windows-tests, smoke, update]
-    if: needs.check.outputs.build == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
+    if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

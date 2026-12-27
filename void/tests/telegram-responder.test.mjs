@@ -349,7 +349,7 @@ describe('buttons on request cards', () => {
     assert.equal(req.resolved_by, 'telegram')
     const edit = h.outbox.last('editMessageText')
     assert.equal(edit.params.message_id, q.card_message_id)
-    assert.match(edit.params.text, /Beantwortet: „Nur inaktive, älter als 30 Tage“ · Telegram/)
+    assert.match(edit.params.text, /^✓ <b>Thread t-k7<\/b>\nBeantwortet: „Nur inaktive, älter als 30 Tage“ · \d\d:\d\d\n\n/)
     assert.equal(edit.params.reply_markup, undefined, 'the closed card has no buttons left')
     assert.equal(h.outbox.of('answerCallbackQuery').length, 1, 'exactly one callback answer')
 
@@ -399,6 +399,27 @@ describe('buttons on request cards', () => {
     }
   })
 
+  test('a cut approval shown again (tap in /threads) still offers "Mehr zeigen", and never "Erlauben"', async () => {
+    const h = setup()
+    const link = h.thread('t-q4')
+    const command = `echo ${'x'.repeat(2500)} ende`
+    // As the notifier leaves it: the card was cut, so the request is marked; the texts had no secrets.
+    h.approval('t-q4', { redacted: true, steps_json: { requestKind: 'command', command, supportsFeedback: true, redacted: false } })
+    await h.send(h.say('/threads'))
+    await h.send(h.tap(h.outbox.last('sendMessage').mid, CB.overview, 'ov', `h${link.handle}`))
+    const choices = msg => msg.params.reply_markup.inline_keyboard.flat().map(b => decodeCallback(b.callback_data).choice)
+    const card = h.outbox.last('sendMessage')
+    assert.deepEqual(choices(card), ['decline', 'more', 'stop'])
+    assert.match(card.params.text, /Zu lang/)
+    const { out } = await h.send(h.tap(card.mid, CB.approval, h.store.listOpenRequests()[0].id, 'more'))
+    assert.equal(out.action, 'details')
+    const [details, after] = h.outbox.of('sendMessage').slice(-2)
+    assert.match(details.params.text, / ende<\/pre>/)
+    assert.deepEqual(choices(after), ['decline', 'stop'])
+    assert.match(after.params.text, /Erlauben geht hier nur am PC\./)
+    assert.doesNotMatch(after.params.text, /Geheimnisse/)
+  })
+
   test('"decline" on a request that only offers cancel sends cancel', async () => {
     const h = setup()
     h.thread('t-q4')
@@ -442,7 +463,7 @@ describe('buttons on request cards', () => {
     let res = await h.send(h.tap(q.card_message_id, CB.question, q.id, '0:o1'))
     assert.equal(res.out.action, 'step')
     assert.equal(h.t3.dispatched.length, 0, 'nothing goes to T3 before the last step')
-    assert.match(h.outbox.last('editMessageText').params.text, /fragt · 2 von 2/)
+    assert.match(h.outbox.last('editMessageText').params.text, /^❓ <b>Thread t-k7<\/b> · 2 von 2\n/)
     // A late tap on step 0's card is recognised as stale.
     res = await h.send(h.tap(q.card_message_id, CB.question, q.id, '0:o3'))
     assert.equal(res.out.action, 'stale')
@@ -853,7 +874,7 @@ describe('messages into threads', () => {
     const { out } = await h.send(h.say(`#${k7.handle} hunter2`))
     assert.equal(out.action, 'secret_at_pc')
     assert.equal(h.t3.dispatched.length, 0)
-    assert.match(h.outbox.last('sendMessage').params.text, /Geheimnis – bitte in Void Code eingeben/)
+    assert.match(h.outbox.last('sendMessage').params.text, /Geheimnis\. Bitte gib es am PC ein/)
   })
 
   test('media: saved files arrive as paths; an untranscribed voice note says why', async () => {
@@ -1068,8 +1089,8 @@ describe('commands', () => {
     const { out } = await h.send(h.say('/threads'))
     assert.deepEqual([out.waiting, out.running], [1, 1])
     const msg = h.outbox.last('sendMessage')
-    assert.match(msg.params.text, /Wartet auf dich \(1\)/)
-    assert.match(msg.params.text, /Login-Refactor/)
+    assert.equal(msg.params.text, '<b>1 wartet auf dich</b> · 1 arbeitet')
+    assert.deepEqual(msg.params.reply_markup.inline_keyboard.map(row => row.map(b => b.text)), [['🟠 Login-Refactor · Frage'], ['🟠 API-Docs · Webshop']])
     const data = msg.params.reply_markup.inline_keyboard.flat().map(b => decodeCallback(b.callback_data).choice)
     assert.deepEqual(data, [`h${k7.handle}`, `h${p2.handle}`])
     assert.equal(h.store.getSent(OWNER, msg.mid).kind, 'overview')
@@ -1087,6 +1108,30 @@ describe('commands', () => {
     const reply = await h.send(h.say('weiter so', { replyTo: prompt.mid }))
     assert.equal(reply.r.level, '3')
     assert.equal(h.t3.of('message.dispatch')[0].threadId, 't-p2')
+  })
+
+  test('/threads: a thread that needs a secret waits for the user too; its button says so and never opens a prompt for it', async () => {
+    const h = setup()
+    const k7 = h.thread('t-k7', { title_cache: 'Login-Refactor' }, { status: 'waiting', user_only_pending: true })
+    const p2 = h.thread('t-p2', { title_cache: 'API-Docs' }, { status: 'waiting', user_only_pending: true })
+    const secret = h.openRequest('t-k7', { source: 'secret', kind: 'secret', t3_request_id: 'item-1' })
+    const q = h.question('t-p2')
+    h.openRequest('t-p2', { source: 'secret', kind: 'secret', t3_request_id: 'item-2' })
+    const { out } = await h.send(h.say('/threads'))
+    assert.deepEqual([out.waiting, out.running], [2, 0])
+    const msg = h.outbox.last('sendMessage')
+    assert.equal(msg.params.text, '<b>2 warten auf dich</b>')
+    assert.deepEqual(msg.params.reply_markup.inline_keyboard.flat().map(b => b.text).sort(), ['🟠 API-Docs · Frage', '🟠 Login-Refactor · Geheimnis'], 'what can be answered here goes first')
+    const tap = await h.send(h.tap(msg.mid, CB.overview, 'ov', `h${k7.handle}`))
+    assert.deepEqual([tap.out.action, tap.out.requestId], ['card', Number(secret.id)])
+    const notice = h.outbox.last('sendMessage')
+    assert.match(notice.params.text, /Geheimnis\. Bitte gib es am PC ein/)
+    assert.equal(notice.params.reply_markup, undefined, 'no prompt that asks for it here')
+    const answered = await h.send(h.say('hunter2', { replyTo: notice.mid }))
+    assert.equal(answered.out.action, 'secret_at_pc')
+    assert.equal(h.t3.dispatched.length, 0)
+    const other = await h.send(h.tap(msg.mid, CB.overview, 'ov', `h${p2.handle}`))
+    assert.equal(other.out.requestId, Number(q.id))
   })
 
   test('[⇄ Wechseln] on the pinned line lists threads; a pick makes it the one written to, and the list goes', async () => {
@@ -1113,19 +1158,19 @@ describe('commands', () => {
     assert.equal(h.store.getPendingInput(next.out.pendingInputId).target_thread, 't-k7')
   })
 
-  test('/status answers from local data', async () => {
+  test('/status answers from local data and counts like /threads', async () => {
     const h = setup()
-    h.thread('t-k7', {}, { status: 'running' })
+    h.thread('t-k7', {}, { status: 'waiting' })
+    h.thread('t-p2', {}, { status: 'running' })
+    h.thread('t-gone', {}, { status: 'running', archived: true })
     h.question('t-k7')
+    h.question('t-gone')
     h.store.kvSet(KV.muted, NOW + 30 * MIN)
     await h.send(h.say('/status'))
     const text = h.outbox.texts().at(-1)
-    assert.match(text, /Status · Werkbank/)
-    assert.match(text, /Void Code: verbunden/)
-    assert.match(text, /1 offene Anfrage/)
-    assert.match(text, /1 Thread arbeitet/)
-    assert.match(text, /Stumm bis/)
-    assert.match(text, /Ruhezeit: 22:00–07:00/)
+    assert.match(text, /^<b>Verbunden<\/b> · du bist weg\n1 wartet · 1 arbeitet\nRuhezeit 22:00–07:00\nStumm bis /)
+    await h.send(h.say('/threads'))
+    assert.equal(h.outbox.texts().at(-1), '<b>1 wartet auf dich</b> · 1 arbeitet')
     assert.equal(h.t3.dispatched.length, 0)
   })
 
@@ -1225,7 +1270,7 @@ describe('against the fake T3 and the fake Bot API', () => {
     const cmd = fake.record.commands.find(c => c.type === 'runtime-request.respond')
     assert.deepEqual([cmd.requestId, cmd.decision, cmd.commandId], ['req-9', 'accept', `tg:${BOT}.cb:${update.callback_query.id}`])
     await drain()
-    assert.match(bot.message(OWNER, card).text, /Erlaubt · Telegram/)
+    assert.match(bot.message(OWNER, card).text, /^✓ Migration v3\nErlaubt · \d\d:\d\d\n/)
     assert.equal(bot.message(OWNER, card).reply_markup, undefined)
     assert.ok(bot.callbackAnswer(update.callback_query.id), 'the callback query was answered')
   })

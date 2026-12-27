@@ -49,6 +49,7 @@ const windows = new Map() // display id -> BrowserWindow
 let active = false
 let german = false
 
+// marks.mjs knows how much room the frame, the bar and the cursor with its label take; keep it in step with this page.
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><title>${TITLE}</title><style>
 :root{--gold:${GOLD};--gold-soft:color-mix(in srgb,var(--gold) 35%,transparent)}
 @property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
@@ -183,7 +184,7 @@ function label(e) {
 }
 
 // The frame and the small chat window are left out of every screen capture, so the model sees the screen without
-// them. "Show when sharing the screen" (Settings → Extensions) lets screen sharing and recordings show them; the
+// them. "Show when sharing the screen" (Settings → Agents → Computer Use) lets screen sharing and recordings show them; the
 // model then sees them too.
 let hiddenFromCapture = true
 
@@ -220,7 +221,7 @@ function deliver(win, event) {
   win.webContents.executeJavaScript(`window.voidOverlay(${JSON.stringify({ ...event, texts: texts() })})`, false).catch(() => {})
 }
 
-// "Keep the chat in view" (Settings → Extensions): Void Code's own window becomes a small window at the top right
+// "Keep the chat in view" (Settings → Agents → Computer Use): Void Code's own window becomes a small window at the top right
 // instead of being hidden, stays on top and is left out of screenshots; afterwards it goes back exactly as it was.
 let compacted = null
 const COMPACT = { width: 440, height: 760, margin: 16 }

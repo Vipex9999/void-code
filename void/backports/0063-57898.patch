@@ -1,0 +1,96 @@
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 40e442a322c45bc6f4ccffd292904926d6957c50..0ef92fafef2acd63d3419a337538ee9ad37f8f0d 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -17945,7 +17945,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+           const projection = yield* projectionStore
+             .getThreadRecords(
+               deletion.threadId,
+-              ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
++              [
++                "runs",
++                "attempts",
++                "nodes",
++                "providerTurns",
++                "runtimeRequests",
++                "subagents",
++                "providerSessions",
++              ],
+               // The plan cancels only active runs' work, so finished runs' history stays unread.
+               { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
+             )
+diff --git a/apps/server/src/orchestration-v2/ThreadDeletion.ts b/apps/server/src/orchestration-v2/ThreadDeletion.ts
+index 6e8dbf7b30592542f6d8fe4ed9600fdaff417c2b..97ce97383e84f0da9719c5dfb91e145fc18deaa5 100644
+--- a/apps/server/src/orchestration-v2/ThreadDeletion.ts
++++ b/apps/server/src/orchestration-v2/ThreadDeletion.ts
+@@ -18,7 +18,14 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
+   readonly command: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;
+   readonly projection: Pick<
+     OrchestrationV2ThreadProjection,
+-    "thread" | "runs" | "attempts" | "nodes" | "runtimeRequests" | "subagents" | "providerSessions"
++    | "thread"
++    | "runs"
++    | "attempts"
++    | "nodes"
++    | "providerTurns"
++    | "runtimeRequests"
++    | "subagents"
++    | "providerSessions"
+   >;
+   readonly attachmentIds: ReadonlyArray<string>;
+   readonly now: DateTime.Utc;
+@@ -110,6 +117,33 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
+       payload: { ...node, status: "cancelled", completedAt: now },
+     });
+   }
++  const activeRunByAttemptId = new Map(
++    projection.attempts.flatMap((attempt) => {
++      const run = activeRunById.get(attempt.runId);
++      return run === undefined ? [] : [[attempt.id, run] as const];
++    }),
++  );
++  for (const providerTurn of projection.providerTurns) {
++    const run =
++      providerTurn.runAttemptId === null
++        ? undefined
++        : activeRunByAttemptId.get(providerTurn.runAttemptId);
++    if (
++      run === undefined ||
++      (providerTurn.status !== "pending" && providerTurn.status !== "running")
++    ) {
++      continue;
++    }
++    yield* emitEvent({
++      type: "provider-turn.updated",
++      threadId: command.threadId,
++      runId: run.id,
++      nodeId: providerTurn.nodeId,
++      providerInstanceId: run.providerInstanceId,
++      occurredAt: now,
++      payload: { ...providerTurn, status: "cancelled", completedAt: now },
++    });
++  }
+   for (const request of projection.runtimeRequests.filter(
+     (request) => request.status === "pending",
+   )) {
+diff --git a/apps/server/src/project/ProjectService.ts b/apps/server/src/project/ProjectService.ts
+index 8125540338f65f1748ca86f437ef0e256fbe37d9..c9ae8f66632cd1095d1c0000e3703cdcad4526e6 100644
+--- a/apps/server/src/project/ProjectService.ts
++++ b/apps/server/src/project/ProjectService.ts
+@@ -825,7 +825,15 @@ export const make = Effect.gen(function* () {
+     yield* legacyImporter.ensureTranscript(threadId);
+     const projection = yield* threadProjections.getThreadRecords(
+       threadId,
+-      ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
++      [
++        "runs",
++        "attempts",
++        "nodes",
++        "providerTurns",
++        "runtimeRequests",
++        "subagents",
++        "providerSessions",
++      ],
+       // The plan cancels only active runs' work, so finished runs' history stays unread.
+       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
+     );

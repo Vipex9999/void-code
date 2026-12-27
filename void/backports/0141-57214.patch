@@ -1,0 +1,118 @@
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 6e548c21520a2e77f0e032dd95415e56a5fb583b..b135015f473df50483979bf6b472bf2b71978bdc 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -318,7 +318,10 @@ import {
+ } from "@t3tools/client-runtime/providerSkills";
+ import { useMediaQuery } from "../../hooks/useMediaQuery";
+ import { Kbd } from "../ui/kbd";
+-import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
++import {
++  useHasSoftwareKeyboard,
++  useSoftwareKeyboardOpen,
++} from "../../hooks/useSoftwareKeyboardOpen";
+ import { useStableCallback } from "../../hooks/useStableCallback";
+ import { usePanelAnimationSettings } from "../../panelAnimations";
+ import { readHostEnvironmentId } from "../../state/primaryEnvironment";
+@@ -1314,6 +1317,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+   const isMobileViewport = useMediaQuery("max-sm");
+   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
++  const hasSoftwareKeyboard = useHasSoftwareKeyboard();
+   const [isComposerFocused, setIsComposerFocused] = useState(false);
+   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
+   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
+@@ -2865,6 +2869,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+         keybindings,
+         context: getShortcutContext(event.target),
+         isSoftwareKeyboardOpen,
++        hasSoftwareKeyboard,
+         isDraftThread: routeKind === "draft",
+         isRunning: phase === "running" || phase === "connecting",
+         sendShortcut: settings.sendShortcut,
+@@ -3029,6 +3034,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       canSteer,
+       followUpBehavior,
+       isSoftwareKeyboardOpen,
++      hasSoftwareKeyboard,
+       isLiteralPendingAnswer,
+       readPromptHistory,
+       canRecallPromptHistory,
+diff --git a/apps/web/src/components/chat/composerCommandKey.ts b/apps/web/src/components/chat/composerCommandKey.ts
+index df01f11a1c872d036bbd08410cf6f24f509f23e0..7f4e0f7aa0c14e7dc4a82372da0b509357c482c5 100644
+--- a/apps/web/src/components/chat/composerCommandKey.ts
++++ b/apps/web/src/components/chat/composerCommandKey.ts
+@@ -43,6 +43,7 @@ export function composerCommandKeyHandler(input: {
+   readonly canSteer: boolean;
+   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
+   readonly isSoftwareKeyboardOpen: boolean;
++  readonly hasSoftwareKeyboard: boolean;
+   readonly isLiteralPendingAnswer: boolean;
+   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
+   readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
+@@ -101,6 +102,7 @@ export function composerCommandKeyHandler(input: {
+     canSteer,
+     followUpBehavior,
+     isSoftwareKeyboardOpen,
++    hasSoftwareKeyboard,
+     isLiteralPendingAnswer,
+     readPromptHistory,
+     canRecallPromptHistory,
+@@ -234,6 +236,7 @@ export function composerCommandKeyHandler(input: {
+       keybindings,
+       context: () => getShortcutContext(event.target),
+       isSoftwareKeyboardOpen,
++      hasSoftwareKeyboard,
+       isDraftThread: routeKind === "draft",
+       isRunning: phase === "running" || phase === "connecting",
+       sendShortcut,
+diff --git a/apps/web/src/composer-logic.ts b/apps/web/src/composer-logic.ts
+index 946a14eccb04bdf9d3e7c3842137c407fdb2f9d9..56a7670d4fb627d58b2cb6d783d216008280466c 100644
+--- a/apps/web/src/composer-logic.ts
++++ b/apps/web/src/composer-logic.ts
+@@ -72,6 +72,8 @@ export function composerSubmissionIntentForKey(input: {
+   context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
+   platform?: string;
+   isSoftwareKeyboardOpen: boolean;
++  /** Whether the client can show a software keyboard at all, open or not. */
++  hasSoftwareKeyboard: boolean;
+   isDraftThread: boolean;
+   isRunning?: boolean;
+   sendShortcut?: ClientSettings["sendShortcut"];
+@@ -81,7 +83,9 @@ export function composerSubmissionIntentForKey(input: {
+   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
+   // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
+   // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
+-  const isSoftwareKeyboardEnter = input.isSoftwareKeyboardOpen || event.code === "";
++  // Dictation and macro tools on a computer inject Enter with an empty `code` too, and theirs sends.
++  const isSoftwareKeyboardEnter =
++    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
+   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
+     return null;
+   const command = resolveShortcutCommand(event, input.keybindings, {
+diff --git a/apps/web/src/hooks/useSoftwareKeyboardOpen.ts b/apps/web/src/hooks/useSoftwareKeyboardOpen.ts
+index 8d9c3ebeb7be98f6d4de7c8ddce77f783b1f234c..79f3759a141c079074cedc661ae462e0f92928ed 100644
+--- a/apps/web/src/hooks/useSoftwareKeyboardOpen.ts
++++ b/apps/web/src/hooks/useSoftwareKeyboardOpen.ts
+@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
+ 
+ import { isElectron } from "../env";
+ import { createSoftwareKeyboardStore } from "../lib/softwareKeyboard";
++import { useMediaQuery } from "./useMediaQuery";
+ 
+ const store = createSoftwareKeyboardStore(
+   typeof window === "undefined" ? undefined : window,
+@@ -15,3 +16,13 @@ function getServerSnapshot() {
+ export function useSoftwareKeyboardOpen() {
+   return useSyncExternalStore(store.subscribe, store.getSnapshot, getServerSnapshot);
+ }
++
++/**
++ * Whether this client types on a software keyboard: a touch-first browser, never the desktop app.
++ * A desktop browser's primary pointer stays fine on a touchscreen laptop, and Android's stays
++ * coarse in desktop-site mode.
++ */
++export function useHasSoftwareKeyboard() {
++  const isTouchFirst = useMediaQuery({ pointer: "coarse" });
++  return isTouchFirst && !isElectron;
++}

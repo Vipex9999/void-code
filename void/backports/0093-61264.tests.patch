@@ -1,0 +1,40 @@
+diff --git a/apps/server/src/preview/ServerBrowser.test.ts b/apps/server/src/preview/ServerBrowser.test.ts
+index 89079fe29774aac6a95998003dd31f7ddafb6762..bd237f20ed81c72270b85ce4ae4ae58cfaf80d95 100644
+--- a/apps/server/src/preview/ServerBrowser.test.ts
++++ b/apps/server/src/preview/ServerBrowser.test.ts
+@@ -3094,6 +3094,35 @@ it.effect.each([false])(
+     ).pipe(Effect.provide(layer)),
+ );
+ 
++it.effect("a saved download keeps its file extension so clients can open its path", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const { browser, broker, tabId } = yield* ready;
++      const page = contexts[0]!.page;
++      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
++      yield* viewer.input({ type: "takeControl" });
++      yield* Queue.clear(viewer.output);
++      page.emit("download", {
++        failure: async () => null,
++        delete: async () => {},
++        saveAs: (path: string) => NodeFSP.writeFile(path, "%PDF-1.4"),
++        suggestedFilename: () => "document.pdf",
++        url: () => "https://example.test/document.pdf",
++      });
++      let offered = yield* Queue.take(viewer.output);
++      while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
++      const status = yield* broker.invoke<PreviewAutomationStatus>({
++        scope,
++        tabId,
++        operation: "status",
++        input: {},
++      });
++      const saved = status.downloads?.find((entry) => entry.fileName === "document.pdf");
++      expect(saved?.path).toMatch(/\.pdf$/);
++    }),
++  ).pipe(Effect.provide(layer)),
++);
++
+ it.effect("a tab showing a data: page reports its URL without the content", () =>
+   Effect.scoped(
+     Effect.gen(function* () {

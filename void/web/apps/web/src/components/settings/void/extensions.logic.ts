@@ -1,4 +1,4 @@
-// Void Code: what Settings → Extensions shows, from what the extension host (void/extensions/host.mjs) reports.
+// Void Code: what the settings page of an extension shows, from what the extension host (void/extensions/host.mjs) reports.
 // Pure functions; the page and the setup dialog only render their results.
 
 /** Texts from the extension host come in English and German; other languages read the English. */
@@ -61,7 +61,7 @@ export interface ExtensionView {
   readonly options?: readonly ExtensionOption[];
   /** Its own settings panel in the window (feature.json "panel", e.g. "telegram"). Older hosts leave it out. */
   readonly panel?: string | null;
-  /** One sentence on what it is for, for the overview (feature.json "summary"). Older hosts leave it out. */
+  /** One sentence on what it is for, below its name and next to its switch (feature.json "summary"). Older hosts leave it out. */
   readonly summary?: HostText | null;
   /** A Lucide symbol name (feature.json "icon"). Older hosts leave it out. */
   readonly icon?: string | null;
@@ -138,8 +138,8 @@ export function canRunSetup(extension: ExtensionView): boolean {
 }
 
 /**
- * V7: the extensions with a page of their own in the settings group "Void Code", by id. The pages are always there;
- * the overview opens them. Another extension keeps its row on the overview only.
+ * The settings page of each extension, by id. The pages are always there (void/tests/settings-pages.test.mjs: every
+ * extension has one).
  */
 export const EXTENSION_PAGES = {
   "computer-use": "/settings/computer-use",
@@ -154,10 +154,21 @@ export function extensionPagePath(id: string): ExtensionPagePath | null {
   return Object.hasOwn(EXTENSION_PAGES, id) ? EXTENSION_PAGES[id as ExtensionPageId] : null;
 }
 
-/** What an overview row says under the name (I3): nothing while everything is in place, else what is missing. */
-export function overviewNeed(
-  extension: ExtensionView,
-): Exclude<ExtensionStatus, { kind: "ready" }> | null {
-  const status = extensionStatus(extension);
-  return status.kind === "ready" ? null : status;
+/** What the settings menu says about something one switches on: "needs-you" is on, but does not work. */
+export type SwitchState = "off" | "on" | "needs-you";
+
+/** The state of an extension's switch. While its setup runs, the state from before stands. */
+export function switchState(extension: ExtensionView, before?: SwitchState): SwitchState {
+  if (!extension.enabled) return "off";
+  switch (extensionStatus(extension).kind) {
+    case "working":
+      return before === "needs-you" ? "needs-you" : "on";
+    case "unavailable":
+    case "failed":
+    case "setup":
+      return "needs-you";
+    case "warning":
+    case "ready":
+      return "on";
+  }
 }

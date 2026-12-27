@@ -4,7 +4,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import registrations from './registrations.cjs'
+import { note } from './log.mjs'
 
 const absoluteEnv = name => (process.env[name] && path.isAbsolute(process.env[name]) ? process.env[name] : null)
 
@@ -42,45 +44,230 @@ export function writeJson(file, value) {
   fs.renameSync(tmp, file)
 }
 
+/** Waits of run(), changed only by the tests. */
+export const runTimings = {
+  // A program that has ended while something it left behind still holds its output: how long that has to stay silent.
+  leftoverMs: 5_000,
+  // After the time limit: how long ending the programs may take before run() returns without waiting for it.
+  endMs: 5_000,
+  // After that long a program gets a line in host.log, so a hang can be told from a crash afterwards.
+  noteMs: 10_000,
+}
+
+const watching = new AsyncLocalStorage()
+
+/**
+ * Runs `work` and also says how many programs it started with run() went over their time limit: then a program that
+ * "is missing" may just have been too slow. Resolves to { value, timedOut }.
+ */
+export async function watchPrograms(work) {
+  const seen = { timedOut: 0 }
+  const value = await watching.run(seen, work)
+  return { value, timedOut: seen.timedOut }
+}
+
+/** A program for the log: its name and what it was asked to do, without paths or longer texts. */
+const forLog = (command, args) => [path.basename(command), ...args.map(String).filter(arg => arg.length <= 40 && !/[\\/]/.test(arg)).slice(0, 4)].join(' ')
+
 /**
  * Runs a program without a shell and collects its output. Never throws: a missing program is
  * `{ code: null, missing: true }`. `onLine` sees each output line as it arrives.
+ *
+ * It always comes back. "close" alone is not enough for that: it only comes once nobody holds the output any more, and
+ * that can be a program the started one started itself (behind a .cmd, for example). So after timeoutMs the program and
+ * all it started are ended and the answer is `{ code: null, timedOut: true }`; and when a program has ended but something
+ * it left running keeps the output open, its result counts after a short silence, and what it left goes on.
  */
 export function run(command, args = [], { cwd, env, timeoutMs = 120_000, onLine } = {}) {
+  const watch = watching.getStore()
   return new Promise(resolve => {
     // npm puts .cmd wrappers on PATH; Node only starts those through cmd.exe.
     const viaCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)
+    const startedAt = Date.now()
     let child
     try {
       child = viaCmd
         ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', cmdLine(command, args)], { cwd, env: { ...process.env, ...env }, windowsHide: true, windowsVerbatimArguments: true })
         : spawn(command, args, { cwd, env: { ...process.env, ...env }, windowsHide: true })
     } catch (error) {
-      resolve({ code: null, missing: true, stdout: '', stderr: String(error?.message ?? error) })
+      resolve({ code: null, missing: true, timedOut: false, stdout: '', stderr: String(error?.message ?? error) })
       return
     }
     let stdout = ''
     let stderr = ''
     let pending = ''
+    let settled = false
+    let ended = null // { code } once the program itself has ended
+    let timedOut = false
+    let noted = false
+    let leftover = null
+    const say = what => note(`${forLog(command, args)} (pid ${child.pid}): ${what}`)
+    const seconds = () => `${Math.round((Date.now() - startedAt) / 1000)} s`
+
+    const finish = result => {
+      if (settled) return
+      settled = true
+      for (const timer of [limit, slow, leftover]) clearTimeout(timer)
+      if (onLine && pending.trim()) onLine(pending)
+      if (noted) say(`${timedOut ? 'given up' : `ended with ${result.code}`} after ${seconds()}`)
+      resolve({ missing: false, timedOut, stdout, stderr, ...result })
+    }
     const feed = chunk => {
-      if (!onLine) return
+      // Still quiet after its end? Counted anew from here.
+      if (ended && !timedOut) waitForLeftover()
+      if (!onLine || settled) return
       pending += chunk
       const lines = pending.split(/\r?\n/)
       pending = lines.pop() ?? ''
       for (const line of lines) if (line.trim()) onLine(line)
     }
-    child.stdout.on('data', d => { stdout += d; feed(String(d)) })
-    child.stderr.on('data', d => { stderr += d; feed(String(d)) })
-    const timer = setTimeout(() => child.kill(), timeoutMs)
+    const waitForLeftover = () => {
+      clearTimeout(leftover)
+      if (settled) return
+      leftover = setTimeout(() => {
+        // A server that was busy (or a PC that slept) comes here late, before it has read what waits in the pipe: once
+        // around for that. New output starts the wait again, and "close" may come after all.
+        leftover = setTimeout(leaveIt, 50)
+      }, runTimings.leftoverMs)
+    }
+    const leaveIt = () => {
+      noted = true
+      say('something it left running holds its output')
+      finish({ code: ended.code })
+      // Read on and thrown away: what was left running may still write, and must not keep this server alive.
+      for (const stream of [child.stdout, child.stderr]) stream.unref?.()
+    }
+    child.stdout.on('data', d => {
+      if (!settled) stdout += d
+      feed(String(d))
+    })
+    child.stderr.on('data', d => {
+      if (!settled) stderr += d
+      feed(String(d))
+    })
+    const slow = setTimeout(() => {
+      noted = true
+      say(`still running after ${seconds()}`)
+    }, runTimings.noteMs)
+    const giveUp = async () => {
+      // It ended itself: only its output is not quiet yet, or never will be.
+      if (ended) {
+        limit = setTimeout(leaveIt, runTimings.leftoverMs)
+        return
+      }
+      timedOut = noted = true
+      if (watch) watch.timedOut++
+      say(`no answer within ${seconds()}, being ended`)
+      await Promise.race([endTree(child), new Promise(done => setTimeout(done, runTimings.endMs))])
+      finish({ code: null, stderr: stderr || `no answer within ${Math.round(timeoutMs / 1000)} s` })
+      for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.destroy()
+      child.unref()
+    }
+    // Here too: a server that was busy first hears whether the program has ended meanwhile.
+    let limit = setTimeout(() => {
+      limit = setTimeout(giveUp, 50)
+    }, timeoutMs)
     child.on('error', error => {
-      clearTimeout(timer)
-      resolve({ code: null, missing: error?.code === 'ENOENT', stdout, stderr: stderr || String(error?.message ?? error) })
+      // Also when it could not be ended; then the time limit goes on.
+      if (child.pid === undefined) finish({ code: null, missing: error?.code === 'ENOENT', stderr: stderr || String(error?.message ?? error) })
+    })
+    child.on('exit', code => {
+      ended = { code }
+      if (!timedOut) waitForLeftover()
     })
     child.on('close', code => {
-      clearTimeout(timer)
-      if (onLine && pending.trim()) onLine(pending)
-      resolve({ code, missing: false, stdout, stderr })
+      if (!timedOut) finish({ code })
     })
+  })
+}
+
+// The program and everything below it, by process id. A process keeps the number of a parent that ended long ago, and
+// Windows gives numbers out again; so only what is younger than its parent is one of ours. `taskkill /T` does not look at
+// that and could end a program of the user's. The program itself was there at NOW, so it is not a later one that got its
+// number. Nothing is ended by its number alone: Stop-Ours opens the process, compares when it started with the list, and
+// ends what it holds. As long as it is held, Windows gives its number to nobody else, so the later rounds can trust it; one
+// that could not be opened counts for the list it is in only. Parents first: a .cmd whose program ends goes on with its
+// next line.
+const END_TREE = `
+$now = [DateTimeOffset]::FromUnixTimeMilliseconds(NOW).LocalDateTime
+$held = New-Object System.Collections.ArrayList
+function Stop-Ours($p) {
+  try {
+    $process = [Diagnostics.Process]::GetProcessById($p.ProcessId)
+    if ($process.Handle -and [Math]::Abs(($process.StartTime - $p.CreationDate).TotalMilliseconds) -lt 5) {
+      [void]$held.Add($process)
+      $kept[[string]$p.ProcessId] = $p.CreationDate
+      $process.Kill()
+    }
+  } catch {}
+}
+$kept = @{}
+for ($i = 0; $i -lt 3; $i++) {
+  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate)
+  $own = $kept.Clone()
+  if ($i -eq 0) { foreach ($p in $all) { if ($p.ProcessId -eq ROOT -and $p.CreationDate -le $now) { $own[[string]$p.ProcessId] = $p.CreationDate; Stop-Ours $p } } }
+  $found = $false
+  do {
+    $more = $false
+    foreach ($p in $all) {
+      $parent = [string]$p.ParentProcessId
+      if ($own.ContainsKey($parent) -and -not $own.ContainsKey([string]$p.ProcessId) -and $p.CreationDate -ge $own[$parent]) {
+        $own[[string]$p.ProcessId] = $p.CreationDate
+        Stop-Ours $p
+        $more = $found = $true
+      }
+    }
+  } while ($more)
+  if (-not $found) { break }
+}`
+
+const alive = child => child.pid !== undefined && child.exitCode === null && child.signalCode === null
+
+/** Ends a child of ours that still runs, on Windows with everything it started. Resolves when that is done; never throws. */
+export function endTree(child) {
+  return new Promise(resolve => {
+    // Once it has ended, its number can belong to somebody else.
+    if (!alive(child)) return resolve()
+    if (process.platform !== 'win32') {
+      child.kill()
+      const hard = setTimeout(() => {
+        if (alive(child)) child.kill('SIGKILL')
+        resolve()
+      }, 2_000)
+      child.once('exit', () => {
+        clearTimeout(hard)
+        resolve()
+      })
+      return
+    }
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(limit)
+      // PowerShell blocked or too slow: at least the program itself.
+      if (alive(child)) child.kill()
+      resolve()
+    }
+    const limit = setTimeout(() => {
+      try {
+        helper?.kill()
+      } catch {}
+      finish()
+    }, 30_000)
+    limit.unref()
+    let helper
+    try {
+      const windows = process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'
+      // Without a PSModulePath of PowerShell 7, whose modules this one cannot load.
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'))
+      const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', END_TREE.replace('ROOT', String(child.pid)).replace('NOW', String(Date.now()))]
+      helper = spawn(path.join(windows, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args, { env, stdio: 'ignore', windowsHide: true })
+      helper.once('error', finish)
+      helper.once('exit', finish)
+    } catch {
+      finish()
+    }
   })
 }
 

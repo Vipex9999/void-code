@@ -324,8 +324,8 @@ describe('speechText: an answer as one reads it out', () => {
 
   test('code blocks and tables are named once, not read', () => {
     const md = 'Vorher:\n```js\nconst a = 1\n```\nNachher:\n~~~\nb\n~~~\n| A | B |\n|---|---|\n| 1 | 2 |\nEnde'
-    assert.equal(speechText(md), 'Vorher: Code steht im Text. Nachher: Die Tabelle steht im Text. Ende.')
-    assert.equal(speechText('```\nx\n```\n| a |', { lang: 'en' }), 'The code is in the text. The table is in the text.')
+    assert.equal(speechText(md), 'Vorher: Code steht im Text. Nachher: Die Tabelle steht in der Nachricht. Ende.')
+    assert.equal(speechText('```\nx\n```\n| a |', { lang: 'en' }), 'The code is in the text. The table is in the message.')
   })
 
   test('long answers end at a sentence and say where the rest is', () => {

@@ -1,7 +1,7 @@
 // Void Code: texts in T3 Code's own settings (apply-source.mjs, identity-source.mjs).
 import { useGT } from "gt-react";
 
-/** Settings → Worktrees, the branch prefix: Void Code's default is void/. */
+/** Settings → Projects & Git → Folders & worktrees, the branch prefix: Void Code's default is void/. */
 export function VoidBranchPrefixHint() {
   const gt = useGT();
   return gt`For example, void or void/ produces void/add-search. Leave empty for no prefix.`;

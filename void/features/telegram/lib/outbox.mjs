@@ -27,7 +27,7 @@
 // - Sent messages are recorded in sent_msg (kind, excerpt, topic_id, thread/request, part_group, loud) in the same
 //   transaction that marks the row sent, so routing (router level 3) can resolve replies to them.
 //
-// Payloads stored in outbox.payload_json: { method, params, file?, record? }. chat_id (and message_thread_id for
+// Payloads stored in outbox.payload_json: { method, params, file?, record?, asked? }. chat_id (and message_thread_id for
 // sends into a topic) are added at send time from the row, so a row cannot address a different chat than its
 // chat_id column says.
 import crypto from 'node:crypto'
@@ -163,6 +163,7 @@ function autoKey(send, chatId) {
  * @property {string} [threadId]
  * @property {number} [requestId]
  * @property {number} [notBefore]  ms; not sent earlier ("Immer" mode: cards wait 45 s)
+ * @property {string} [asked]  what a request card asks for (lib/asked.mjs); kept in the row, not sent
  * @property {{ kind?: string, excerpt?: string, partGroup?: string } | false} [record]  sent_msg recording;
  *   false = do not record. Edits are recorded only when record is given (to refresh kind/excerpt).
  *
@@ -208,6 +209,12 @@ export function createOutbox({
   let pumping = false
   let again = false
   let mainBusy = false
+  /**
+   * The picture of the row that is next, drawn before its turn to send: an approval that comes meanwhile goes first.
+   * png: undefined while it is being drawn, null when there is none.
+   * @type {{ id: number, spec: string, png?: Uint8Array|null }|null}
+   */
+  let drawn = null
   let fastInFlight = 0
   /** @type {Set<AbortController>} */
   const inFlight = new Set()
@@ -281,6 +288,7 @@ export function createOutbox({
           payload_json: {
             method: send.method, params: send.params, ...(send.file ? { file: send.file } : {}), record,
             ...(send.image ? { image: send.image } : {}), ...(send.fallback ? { fallback: send.fallback } : {}),
+            ...(entry.asked ? { asked: entry.asked } : {}),
           },
           loud,
           priority,
@@ -391,13 +399,26 @@ export function createOutbox({
       }
       row = best
     }
+    if (row.payload_json?.image) {
+      const spec = JSON.stringify(row.payload_json.image)
+      if (drawn?.id !== row.id || drawn.spec !== spec) {
+        const mine = (drawn = { id: row.id, spec, png: undefined })
+        void drawImage(row.payload_json.image).then(png => {
+          mine.png = png
+          if (drawn === mine) pump()
+        })
+      }
+      if (drawn.png === undefined) return settleIdle(true)
+    }
     const claimed = store.claimOutbox(row.id)
     if (!claimed) {
       again = true
       return
     }
+    const png = claimed.payload_json?.image && drawn?.id === claimed.id ? drawn.png : null
+    if (claimed.payload_json?.image) drawn = null
     mainBusy = true
-    track(dispatch(claimed, false).finally(() => {
+    track(dispatch(claimed, false, png).finally(() => {
       mainBusy = false
       lastCallAt.set(claimed.chat_id, now())
       pump()
@@ -423,8 +444,9 @@ export function createOutbox({
    * Sends one claimed row and settles it. Never throws.
    * @param {object} row  claimed (state 'sending')
    * @param {boolean} fast
+   * @param {Uint8Array|null} [png]  its picture, when it has one
    */
-  async function dispatch(claimed, fast) {
+  async function dispatch(claimed, fast, png = null) {
     let row = claimed
     const payload = row.payload_json
     try {
@@ -468,8 +490,7 @@ export function createOutbox({
         record = alt.record ?? record
       }
       if (payload.image) {
-        // An image card is drawn only now, so a queued card never holds a picture of an old state.
-        const png = await drawImage(payload.image)
+        // An image card is drawn only when it is next (step()), so a queued card never holds a picture of an old state.
         if (png) files = { [payload.image.field ?? 'photo']: { data: png, filename: 'karte.png', contentType: 'image/png' } }
         else if (alt) useFallback('no picture')
         else throw new TelegramError({ kind: 'bad_request', method, description: 'image could not be drawn', local: true })
@@ -482,8 +503,9 @@ export function createOutbox({
           outcome = await callWithFallbacks(row, method, params, files, ctl.signal)
         } catch (err) {
           // A form Telegram refused for certain (a reaction the chat does not allow, a picture it cannot take) has
-          // a plain alternative: send that rather than nothing.
-          if (!alt || method === alt.method || !(err instanceof TelegramError) || err.kind !== 'bad_request') throw err
+          // a plain alternative: send that rather than nothing. An edit that changes nothing or has no message left
+          // needs none.
+          if (!alt || method === alt.method || !(err instanceof TelegramError) || err.kind !== 'bad_request' || isNotModified(err) || isMessageGone(err)) throw err
           useFallback(err.description || 'refused')
           outcome = await callWithFallbacks(row, method, params, files, ctl.signal)
         }
@@ -808,6 +830,22 @@ export function createOutbox({
     editText(chatId, messageId, card, opts = {}) {
       const { disable_notification, ...rest } = card ?? {}
       return enqueue({ kind: 'final', ...opts, chatId, payload: { method: 'editMessageText', params: { ...rest, message_id: messageId } } })
+    },
+
+    /**
+     * editText() for a message that may be a picture: Telegram edits a picture's caption with a call of its own and
+     * refuses the other one for certain, so the wrong guess costs one call and nothing is shown twice.
+     * @param {number} chatId @param {number} messageId
+     * @param {{ text: string, parse_mode?: string, reply_markup?: object }} card
+     * @param {Partial<OutboxEntry>} [opts]
+     */
+    editCard(chatId, messageId, card, opts = {}) {
+      const { text, disable_notification, ...rest } = card ?? {}
+      const params = { ...rest, message_id: messageId }
+      return enqueue({
+        kind: 'final', ...opts, chatId,
+        payload: { method: 'editMessageCaption', params: { ...params, caption: text }, fallback: { method: 'editMessageText', params: { ...params, text } } },
+      })
     },
 
     /** Look at the queue now (after a store change made elsewhere, or after resume from sleep). */

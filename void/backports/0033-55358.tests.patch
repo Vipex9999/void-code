@@ -1,0 +1,85 @@
+diff --git a/apps/server/src/preview/PortScanner.test.ts b/apps/server/src/preview/PortScanner.test.ts
+index 5cd8a09c34bb2907731f99315cca6d94b663f15d..d787c3fc02815c8ba9f1b76e44bfaebb2507d8ba 100644
+--- a/apps/server/src/preview/PortScanner.test.ts
++++ b/apps/server/src/preview/PortScanner.test.ts
+@@ -13,6 +13,7 @@ import { expect, vi } from "vite-plus/test";
+ import { FetchHttpClient } from "effect/http";
+ 
+ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
++import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
+ import * as ProcessRunner from "../processRunner.ts";
+ import * as PortScanner from "./PortScanner.ts";
+ 
+@@ -1044,6 +1045,10 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
+       reused = true;
+       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(false);
+       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+-    }).pipe(Effect.scoped, Effect.provide(layer));
++    }).pipe(
++      Effect.scoped,
++      Effect.provide(layer),
++      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
++    );
+   },
+ );
+diff --git a/apps/server/src/process/windowsProcessEnvironment.test.ts b/apps/server/src/process/windowsProcessEnvironment.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f01b11ccff5fb653e4f73de50d489e2729f703c5
+--- /dev/null
++++ b/apps/server/src/process/windowsProcessEnvironment.test.ts
+@@ -0,0 +1,55 @@
++// oxlint-disable effecttsgo/node-builtin-import -- spawns a real child process on Windows to verify native PEB reads.
++import * as NodeChildProcess from "node:child_process";
++
++import { assert, it } from "@effect/vitest";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Effect from "effect/Effect";
++
++import * as WindowsProcessEnvironment from "./windowsProcessEnvironment.ts";
++
++const nativeHost =
++  HostProcess.Platform.defaultValue() === "win32" &&
++  ["x64", "arm64"].includes(HostProcess.Architecture.defaultValue());
++
++it.live.skipIf(!nativeHost)("reads process environments through FFI without PowerShell", () =>
++  Effect.gen(function* () {
++    const marker = "t3-peb-native-test-marker";
++    const child = yield* Effect.acquireRelease(
++      Effect.sync(() =>
++        NodeChildProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", marker], {
++          stdio: "ignore",
++          env: {
++            ...process.env,
++            T3CODE_AGENT_THREAD_ID: "thread-native-ffi-1",
++            T3CODE_EMPTY_TEST_VAR: "",
++          },
++        }),
++      ),
++      (proc) => Effect.sync(() => proc.kill()),
++    );
++    const pid = child.pid!;
++    const runner = {
++      run: () => Effect.die(new Error("native FFI is available; PowerShell must not run")),
++    };
++
++    const found = yield* WindowsProcessEnvironment.queryWindowsProcessEnvironments(
++      runner,
++      process.env,
++      [pid, process.pid, 999_999_999],
++      "t3code_agent_thread_id",
++    );
++    const childRow = found?.get(pid);
++    assert.strictEqual(childRow?.parentPid, process.pid);
++    assert.strictEqual(childRow?.value, "thread-native-ffi-1");
++    assert.include(childRow?.commandLine, marker);
++    assert.isFalse(found?.has(999_999_999));
++
++    const empty = yield* WindowsProcessEnvironment.queryWindowsProcessEnvironments(
++      runner,
++      process.env,
++      [pid],
++      "T3CODE_EMPTY_TEST_VAR",
++    );
++    assert.strictEqual(empty?.get(pid)?.value, "");
++  }).pipe(Effect.scoped),
++);

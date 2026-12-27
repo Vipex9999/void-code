@@ -11,6 +11,8 @@
 //     command T3 REJECTED is remembered by T3 as rejected, so a deliberate second attempt gets a new suffix.
 //   * A request that closed while the user was typing or during the 5 s hold is never answered: the user is asked
 //     first (plan 5.2 fixed rule). The same holds for answers that T3 refuses because the PC was faster.
+//   * A yes counts only for what the answered card showed (lib/asked.mjs). When the request changed since, nothing is
+//     allowed and the user gets the card as it is now. Declining and stopping always work.
 //   * "First answer wins": a request is claimed (open → claiming, compare-and-set) before it is answered.
 //   * A running thread gets the message steered in only when its provider can steer a live turn; otherwise it is
 //     queued (K13). T3's own "steer" would interrupt and restart providers that cannot steer (ACP), which is not
@@ -27,12 +29,15 @@ import { routeToThread, pendingStep, HOLD_MS, CAPTURE_TTL_MS, PARK_TTL_MS, PARK_
 import {
   questionCard, approvalCard, planCard, approvalDetails, closedCard, receiptPending, receiptDecision, receiptDelivered,
   receiptSure, receiptFinal, picker as pickerCard, closedElsewhereAsk, forceReplyPrompt, editedNotice, notice, secretNotice,
-  fullAnswer, parseQuestionChoice, encodeCallback, escapeHtml, threadLabel, excerpt as makeExcerpt, formatDuration, CB,
+  fullAnswer, parseQuestionChoice, encodeCallback, escapeHtml, threadLabel, excerpt as makeExcerpt, formatDuration, CB, TEXT_LIMIT,
 } from './render.mjs'
 import { t, resolveLang, format, quote } from './texts.mjs'
 import { commands as t3commands, telegramCommandId, respondFailureReason } from './t3client.mjs'
 import { PRIORITY, REQUEST_STATES } from './store.mjs'
 import { createRequests, CLOSABLE_STATES } from './requests.mjs'
+import { shownAnswer } from './redact.mjs'
+import { storeCardInputs } from './notifier.mjs'
+import { askedOf, answersWith, hasChanged, isOlder, noteEarlierEdits, readStamp, stampCard } from './asked.mjs'
 
 
 // ---- small texts this module needs that texts.mjs does not have yet ------------------------------------------------
@@ -48,12 +53,14 @@ export const RESPONDER_TEXTS = Object.freeze({
     'b.sendAfter': 'Danach senden',
     'toast.done': 'Erledigt.',
     'toast.stale': 'Diese Karte ist nicht mehr aktuell.',
+    'x.changed': 'Nichts freigegeben: Die Anfrage hat sich geändert. Lies sie bitte noch einmal.',
+    'x.changedAnswer': 'Nichts gesendet: Die Frage hat sich geändert. Lies sie bitte noch einmal.',
     'toast.closed': 'Schon erledigt.',
     'toast.tooLate': 'Zu spät – der Agent hat die Nachricht schon.',
     'toast.minSelect': 'Bitte mindestens {n} auswählen.',
     'toast.noNote': 'Eine Notiz geht hier nicht – bitte am PC entscheiden.',
     'toast.atPc': 'Bitte am PC entscheiden.',
-    'toast.offline': 'Void Code ist gerade nicht erreichbar – versuch es gleich noch einmal.',
+    'toast.offline': 'Der PC ist gerade nicht erreichbar. Versuch es gleich noch einmal.',
     'toast.notPhase1': 'Das kommt mit einem späteren Update.',
     'm.emptyAfterTag': 'Nach dem Kürzel fehlt der Text.',
     'ag.forwarded': '[Weitergeleitet von {from}]',
@@ -68,12 +75,14 @@ export const RESPONDER_TEXTS = Object.freeze({
     'b.sendAfter': 'Send afterwards',
     'toast.done': 'Done.',
     'toast.stale': 'This card is out of date.',
+    'x.changed': 'Nothing was allowed: the request has changed. Please read it again.',
+    'x.changedAnswer': 'Nothing was sent: the question has changed. Please read it again.',
     'toast.closed': 'Already done.',
     'toast.tooLate': 'Too late – the agent already has the message.',
     'toast.minSelect': 'Please pick at least {n}.',
     'toast.noNote': 'A note is not possible here – please decide on the PC.',
     'toast.atPc': 'Please decide on the PC.',
-    'toast.offline': 'Void Code cannot be reached right now – try again in a moment.',
+    'toast.offline': 'The PC cannot be reached right now. Try again in a moment.',
     'toast.notPhase1': 'That comes with a later update.',
     'm.emptyAfterTag': 'The text after the tag is missing.',
     'ag.forwarded': '[Forwarded from {from}]',
@@ -113,6 +122,8 @@ export const LOCKED_NOTICE_MS = 60_000
 
 const LIVE_RUN = new Set(['preparing', 'starting', 'running', 'waiting'])
 const OPEN_STATES = REQUEST_STATES.open
+/** A changed card that went out less than this ago may still show its old buttons for a moment. */
+const EDIT_SHOWS_MS = 10_000
 const TRANSIENT = new Set(['offline', 'disconnected', 'timeout', 'stopped', 'no-access', 'defect', 'interrupted', 'protocol', 'cli'])
 
 const noop = () => {}
@@ -315,6 +326,7 @@ export function threadRef(link, threadId) {
  * @property {number|null} [requestId]
  * @property {{kind:string, thread_id?:string|null, request_id?:number|null, excerpt?:string|null, loud?:boolean}|null} [record]
  * @property {{table:'pending_input'|'request', id:number, field:string}|null} [link]
+ * @property {string|null} [asked]  what a request card asks for (lib/asked.mjs)
  */
 
 /**
@@ -330,6 +342,7 @@ export function storeOutbox(store) {
       if (item.file) payload.file = item.file
       if (item.image) payload.image = item.image
       if (item.fallback) payload.fallback = item.fallback
+      if (item.asked) payload.asked = item.asked
       if (item.record) payload.record = { kind: item.record.kind, ...(item.record.excerpt != null ? { excerpt: item.record.excerpt } : {}) }
       return store.enqueue({
         chat_id: item.chatId,
@@ -385,6 +398,7 @@ export function outboxSink(outbox) {
         dedupeKey: item.link ? linkKey(item.link) : item.dedupeKey ?? undefined,
         threadId: item.threadId ?? rec?.thread_id ?? undefined,
         requestId: item.requestId ?? rec?.request_id ?? undefined,
+        ...(item.asked ? { asked: item.asked } : {}),
         // Without a record the outbox records sends by their kind and leaves edits alone, which is what we want.
         ...(rec ? { record: { kind: rec.kind, ...(rec.excerpt != null ? { excerpt: rec.excerpt } : {}) } } : {}),
       })
@@ -429,11 +443,11 @@ export function createSender(outbox, say = noop) {
     }
   }
 
-  function sendMsg(chatId, msg, { kind = 'info', priority = PRIORITY.info, replyTo = null, threadId = null, requestId = null, record = null, link = null, dedupeKey = null, topicId = null } = {}) {
+  function sendMsg(chatId, msg, { kind = 'info', priority = PRIORITY.info, replyTo = null, threadId = null, requestId = null, record = null, link = null, dedupeKey = null, topicId = null, asked = null } = {}) {
     const params = { text: msg.text, parse_mode: msg.parse_mode ?? 'HTML', disable_notification: msg.disable_notification !== false }
     if (msg.reply_markup) params.reply_markup = msg.reply_markup
     if (replyTo) params.reply_parameters = { message_id: replyTo, allow_sending_without_reply: true }
-    return enqueue({ chatId, topicId, kind, priority, loud: !params.disable_notification, method: 'sendMessage', params, dedupeKey, threadId, requestId, record, link })
+    return enqueue({ chatId, topicId, kind, priority, loud: !params.disable_notification, method: 'sendMessage', params, dedupeKey, threadId, requestId, record, link, ...(asked ? { asked } : {}) })
   }
 
   function editMsg(chatId, messageId, msg, { kind = 'edit', priority = PRIORITY.receipt, threadId = null, requestId = null } = {}) {
@@ -516,6 +530,8 @@ export function contextOf(update, fallbackChatId = null) {
  * @param {{ handle(target:any, ctx:Ctx, extra?:object): Promise<any>, stop?(threadId:string, ctx:Ctx, base:string): Promise<any> }} [deps.commands]
  * @param {{ reshow?(request:any, o:object): any, details?(request:any, o:object): any }} [deps.cards]
  * @param {'flat'|'topic'} [deps.view]
+ * @param {(threadId: string) => 'full'|'summary'|'hint'} [deps.detail]  how much of a thread's text may leave the PC
+ * @param {(threadId: string) => boolean} [deps.fullAccess]  the thread runs in full-access mode
  * @param {string|(() => string|undefined)} [deps.timeZone]
  * @param {ReturnType<typeof createRequests>} [deps.requests]  the request lifecycle shared with the notifier
  */
@@ -709,7 +725,8 @@ export function createResponder(deps) {
     const owner = store.getOwner()
     const chatId = owner?.chat_id
     if (!chatId) return
-    const msg = closedCard({ lang: lang(), thread: refOf(req.thread_id), state, answer, via, at: now(), timeZone: zone(), view })
+    const shown = shownAnswer(parseJson(req.steps_json, null), answer) ?? undefined
+    const msg = closedCard({ lang: lang(), thread: refOf(req.thread_id), state, answer: shown, via, at: now(), timeZone: zone(), view })
     if (req.card_message_id) editMsg(chatId, req.card_message_id, msg, { priority: PRIORITY.card, threadId: req.thread_id, requestId: Number(req.id) })
     else {
       try { store.cancelOutbox({ request_id: Number(req.id) }) } catch {}
@@ -831,7 +848,7 @@ export function createResponder(deps) {
       lang: lang(), thread: refOf(req.thread_id), cardId: String(req.id), questions: state.questions, step,
       answers: labels, selected: state.selected[step] ?? [], view, loud: false,
     })
-    editMsg(chatId, req.card_message_id, msg, { priority: PRIORITY.card, threadId: req.thread_id, requestId: Number(req.id) })
+    editMsg(chatId, req.card_message_id, isOlder(store, req.id, req.card_message_id) ? stampCard(msg, askedOf(req)) : msg, { priority: PRIORITY.card, threadId: req.thread_id, requestId: Number(req.id) })
   }
 
   /**
@@ -938,6 +955,9 @@ export function createResponder(deps) {
   }
 
   async function acceptPlan(req, ctx, { base, pendingRow = null, contents = null } = {}) {
+    const plan = await planNow(req)
+    if (plan.error) return onRespondFailure(req, plan.error, ctx, failedReceipt(req.thread_id, pendingRow, ctx))
+    if (plan.changed) return changedAnswer(plan.changed, ctx, pendingRow)
     if (!claim(req)) return notOpen(req, ctx, contents)
     const planId = String(req.t3_request_id ?? '')
     if (!planId) {
@@ -992,7 +1012,7 @@ export function createResponder(deps) {
   function armCapture(ctx, { req = null, threadId, mode, purpose }) {
     const chatId = ctx.chatId
     for (const old of store.listPendingInputs({ chatId, kind: 'capture' })) store.transitionPendingInput(old.id, 'active', 'cancelled')
-    const p = addPending({ kind: 'capture', chat_id: chatId, request_id: req ? Number(req.id) : null, target_thread: threadId, expires_at: now() + CAPTURE_TTL_MS }, { mode })
+    const p = addPending({ kind: 'capture', chat_id: chatId, request_id: req ? Number(req.id) : null, target_thread: threadId, expires_at: now() + CAPTURE_TTL_MS }, { mode, ...(req && mode === 'answer' ? { asked: askedOf(req) } : {}) })
     sendMsg(chatId, forceReplyPrompt({ lang: lang(), thread: refOf(threadId), purpose }), {
       kind: 'force_reply', priority: PRIORITY.receipt, threadId,
       record: { kind: 'force_reply', thread_id: threadId, request_id: req ? Number(req.id) : null, loud: false },
@@ -1087,7 +1107,16 @@ export function createResponder(deps) {
     return { action: 'stale' }
   }
 
+  /** 'hint' keeps the content on the PC, also when a card is shown again. */
+  function detailOf(req) {
+    try { return deps.detail?.(req.thread_id) } catch { return 'hint' }
+  }
+
   async function showDetails(req, ctx) {
+    if (detailOf(req) === 'hint') {
+      toast(ctx, rt(lang(), 'toast.atPc'))
+      return { action: 'refused', requestId: Number(req.id) }
+    }
     toast(ctx)
     if (deps.cards?.details) {
       await deps.cards.details(req, { chatId: ctx.chatId })
@@ -1098,7 +1127,7 @@ export function createResponder(deps) {
     const cls = requestClass(toRouterRequest(req))
     const sends = cls === 'plan'
       ? fullAnswer({ lang: lang(), thread, markdown: String(d.markdown ?? ''), view, kind: 'plan' })
-      : approvalDetails({ lang: lang(), thread, view, command: d.command, prompt: d.prompt, files: d.files, cwd: d.cwd })
+      : approvalDetails({ lang: lang(), thread, view, command: d.command, prompt: d.prompt, files: d.files, cwd: d.cwd, reason: d.reason, appName: d.appName })
     for (const s of sends) {
       enqueue({ chatId: ctx.chatId, kind: 'info', priority: PRIORITY.info, method: s.method, params: s.params, file: s.file, threadId: req.thread_id, record: { kind: 'info', thread_id: req.thread_id, loud: false } })
     }
@@ -1107,7 +1136,7 @@ export function createResponder(deps) {
   }
 
   /** Sends a request card (again). The default renderer reads what the notifier stored in steps_json. */
-  function sendCard(req, chatId, { repeat = false, shownInFull = false, replyTo = null } = {}) {
+  function sendCard(req, chatId, { repeat = false, shownInFull = false, replyTo = null, hint = null } = {}) {
     const thread = refOf(req.thread_id)
     const cls = requestClass(toRouterRequest(req))
     let msg
@@ -1116,7 +1145,7 @@ export function createResponder(deps) {
       const step = req.step_index ?? 0
       msg = questionCard({ lang: lang(), thread, cardId: String(req.id), questions: state.questions, step, answers: state.questions.map((q, i) => answerLabels([q], [state.answers[i]])[0]), selected: state.selected[step] ?? [], view })
     } else if (cls === 'plan') {
-      msg = planCard({ lang: lang(), thread, cardId: String(req.id), markdown: String(approvalDetailsOf(req).markdown ?? ''), view })
+      msg = planCard({ lang: lang(), thread, cardId: String(req.id), markdown: String(approvalDetailsOf(req).markdown ?? ''), detail: detailOf(req), view })
     } else if (cls === 'secret') {
       msg = secretNotice({ lang: lang(), thread })
     } else {
@@ -1124,15 +1153,108 @@ export function createResponder(deps) {
       msg = approvalCard({
         lang: lang(), thread, cardId: String(req.id), requestKind: d.requestKind ?? req.kind, command: d.command, cwd: d.cwd,
         reason: d.reason, prompt: d.prompt, files: d.files, appName: d.appName, options: allowed(req).map(decision => ({ decision })),
-        supportsFeedback: d.supportsFeedback !== false, redacted: !!Number(req.redacted) || req.redacted === true || d.redacted === true,
-        detail: d.detail, fullAccess: d.fullAccess, shownInFull, repeat, view,
+        // The request's own flag also stands for a cut card: it still forbids Allow, but says nothing about secrets.
+        supportsFeedback: d.supportsFeedback !== false, redacted: d.redacted === true, pcOnly: !!Number(req.redacted),
+        detail: detailOf(req), fullAccess: deps.fullAccess?.(req.thread_id) === true, shownInFull, repeat, view,
       })
     }
+    if (hint) msg = withHint(chatId, msg, hint, req)
     return sendMsg(chatId, msg, {
-      kind: 'card', priority: PRIORITY.card, replyTo, threadId: req.thread_id, requestId: Number(req.id),
+      kind: 'card', priority: PRIORITY.card, replyTo, threadId: req.thread_id, requestId: Number(req.id), asked: askedOf(req),
       record: { kind: 'card', thread_id: req.thread_id, request_id: Number(req.id), loud: msg.disable_notification === false },
       link: { table: 'request', id: Number(req.id), field: 'card_message_id' },
     })
+  }
+
+  /** What happened, above the card; before it when a long card leaves no room. */
+  function withHint(chatId, msg, hint, req) {
+    const line = `⚠ ${escapeHtml(hint)}`
+    const text = `${line}\n\n${msg.text}`
+    if (text.length <= TEXT_LIMIT) return { ...msg, text }
+    sendMsg(chatId, { text: line, parse_mode: 'HTML', disable_notification: true }, { kind: 'receipt', priority: PRIORITY.card, threadId: req.thread_id })
+    return msg
+  }
+
+  // ---- an answer counts only for what the card showed (lib/asked.mjs) ----
+
+  /** Whether applying this choice gives something away: Allow, accepting a plan, an answer to a question. */
+  function isAnswer(choice) {
+    if (choice?.type === 'button') return answersWith(choice.cardKind, readStamp(choice.value).choice)
+    if (choice?.type === 'decision') return choice.decision === 'accept'
+    return ['plan_accept', 'option', 'options', 'text'].includes(choice?.type)
+  }
+
+  /**
+   * What the user's answer is for: the tag of the request's content now, or null when what they read was something
+   * else (or nobody can say).
+   * @param {{ choice: object, pendingInputId?: any }} target
+   */
+  function readAsked(req, target, ctx) {
+    const asked = askedOf(req)
+    const { choice } = target
+    if (choice?.type === 'button') {
+      const { tag } = readStamp(choice.value)
+      return (tag !== null ? tag === asked : !isOlder(store, req.id, ctx.cardMid)) ? asked : null
+    }
+    if (target.pendingInputId) {
+      // "✏️ Eigene Antwort": the question that was on the card when it was tapped.
+      const armed = dataOf(store.getPendingInput(Number(target.pendingInputId))).asked
+      if (armed) return armed === asked ? asked : null
+    }
+    if (!hasChanged(store, req.id)) return asked
+    const msg = ctx.update?.message ?? ctx.update?.edited_message
+    const mid = msg?.reply_to_message?.message_id
+    if (Number.isSafeInteger(mid) && (mid === req.card_message_id || (store.getSent(ctx.chatId, mid)?.kind === 'card' && store.getSent(ctx.chatId, mid).request_id === Number(req.id)))) {
+      return isOlder(store, req.id, mid) ? null : asked
+    }
+    // Allowing always takes a reply to the card (router, K6). A question may also be answered by just writing: that
+    // counts once its new card is out and the text came after it.
+    if (choice?.type === 'decision' || choice?.type === 'plan_accept') return null
+    return req.card_message_id && !isOlder(store, req.id, req.card_message_id) && ctx.messageId > req.card_message_id ? asked : null
+  }
+
+  /** The card under the tap is being brought up to date anyway: its changed text is queued or just went out. */
+  function cardFollows(req, ctx) {
+    if (!ctx.callbackId || ctx.cardMid !== req.card_message_id) return false
+    const edit = store.latestCardEdit(req.id)
+    if (!edit || edit.payload_json?.asked !== askedOf(req)) return false
+    return ['queued', 'sending'].includes(edit.state) || (edit.state === 'sent' && now() - edit.updated_at < EDIT_SHOWS_MS)
+  }
+
+  /** The answer was for something else: nothing goes out, and the user gets the card as it is now. */
+  function changedAnswer(req, ctx, row = null) {
+    const chatId = ctx.chatId ?? row?.chat_id
+    if (row) {
+      const won = store.transitionPendingInput(Number(row.id), ['active', 'committed', 'picked', 'failed'], 'discarded')
+      if (won) receiptFor({ ...won, receipt_mid: row.receipt_mid ?? won.receipt_mid }, receiptFinal({ lang: lang(), state: 'discarded', thread: refOf(req.thread_id) }))
+    }
+    const hint = rt(lang(), requestClass(toRouterRequest(req)) === 'question' ? 'x.changedAnswer' : 'x.changed')
+    const follows = cardFollows(req, ctx)
+    toast(ctx, hint, { alert: true })
+    if (!follows && chatId && req.state === 'open') sendCard(req, chatId, { replyTo: row ? dataOf(row).firstMessageId ?? null : ctx.messageId, hint })
+    event('tg.answer.changed', req.thread_id, { request: Number(req.id) })
+    return { action: 'changed', requestId: Number(req.id) }
+  }
+
+  /**
+   * A plan can still be written while its card is on the phone (T3 streams it under the same id), and the watcher
+   * reads it again only when the thread's state moves. So the plan is looked up once more before it is accepted.
+   * @returns {Promise<{ changed?: object, error?: object }>} changed: the request as it is now; error: T3 cannot be
+   *   reached, so nobody can say
+   */
+  async function planNow(req) {
+    const asked = askedOf(req)
+    let plans = null
+    try {
+      plans = (await t3.getThreadProjection?.(req.thread_id, ['plans']))?.plans
+    } catch (error) {
+      const code = error?.code ?? 'other'
+      if (TRANSIENT.has(code)) return { error: { ok: false, error, code, transient: true, reason: respondFailureReason(error) } }
+    }
+    const plan = (Array.isArray(plans) ? plans : []).find(p => p?.kind === 'proposed_plan' && String(p.id) === String(req.t3_request_id))
+    let fresh = getRequest(req.id)
+    if (typeof plan?.markdown === 'string') fresh = storeCardInputs(store, fresh, { cls: 'plan', markdown: plan.markdown })
+    return askedOf(fresh) === asked ? {} : { changed: fresh }
   }
 
   /** Applies a 'request' target now. `contents` are the user's messages (empty for a tap). */
@@ -1146,18 +1268,22 @@ export function createResponder(deps) {
     return result
   }
 
-  async function applyRequestNow(target, ctx, { base, contents = [], pendingRow = null } = {}) {
+  async function applyRequestNow(target, ctx, { base, contents = [], pendingRow = null, asked } = {}) {
     const req = getRequest(target.requestId)
     if (!req) {
       toast(ctx, rt(lang(), 'toast.stale'))
       return { action: 'stale' }
     }
+    const answer = isAnswer(target.choice)
+    // A held answer brings what it was for (`asked`); a direct one is for what its message showed.
+    const read = !answer ? null : asked !== undefined ? asked : readAsked(req, target, ctx)
     if (target.pendingInputId) {
       // The ForceReply answer used its capture.
       store.transitionPendingInput(Number(target.pendingInputId), 'active', 'used')
     }
     if (req.state !== 'open' || (req.expires_at != null && req.expires_at <= now())) return notOpen(req, ctx, contents)
-    const choice = target.choice ?? {}
+    if (answer && read !== askedOf(req)) return changedAnswer(req, ctx, pendingRow)
+    const choice = target.choice?.type === 'button' ? { ...target.choice, value: readStamp(target.choice.value).choice } : target.choice ?? {}
     const merged = mergeContents(contents)
     switch (choice.type) {
       case 'button':
@@ -1170,6 +1296,8 @@ export function createResponder(deps) {
         const { files } = await saveFiles(contents, req.thread_id)
         const text = composeAgentText({ lang: lang(), contents, files, hint: false })
         if (!text.trim()) return { action: 'empty' }
+        const after = getRequest(req.id)
+        if (askedOf(after) !== read) return changedAnswer(after, ctx, pendingRow)
         return answerStep(req, choice.stepIndex, { text }, ctx, { base, pendingRow, contents })
       }
       case 'decision':
@@ -1252,6 +1380,8 @@ export function createResponder(deps) {
     const target = routeResult.target
     const content = routeResult.content
     const decision = target.choice?.type === 'decision' || target.choice?.type === 'plan_accept'
+    const req = target.kind === 'request' && isAnswer(target.choice) ? getRequest(target.requestId) : null
+    const asked = req ? readAsked(req, target, ctx) : null
     // A ForceReply answer that waits 5 s (older card) has used its capture already. Its mode ("✏️ Eigene Antwort":
     // always free text) is kept, so an edit during the hold is routed the same way.
     let captureMode = null
@@ -1259,6 +1389,8 @@ export function createResponder(deps) {
       captureMode = dataOf(store.getPendingInput(Number(target.pendingInputId))).mode ?? null
       store.transitionPendingInput(Number(target.pendingInputId), 'active', 'used')
     }
+    // Already the wrong card: no countdown for an answer that cannot count.
+    if (req?.state === 'open' && !asked) return changedAnswer(req, ctx)
     const commitAt = now() + (routeResult.holdMs || HOLD_MS)
     const p = addPending({
       kind: 'hold', chat_id: ctx.chatId, request_id: target.requestId != null ? Number(target.requestId) : null,
@@ -1268,6 +1400,7 @@ export function createResponder(deps) {
       message_ids: content?.messageId ? [content.messageId] : [], target, level: routeResult.level,
       receipt: routeResult.receipt ?? null, restarted: false, firstMessageId: ctx.messageId, msgField: 'receipt_mid',
       captureMode, onCard: routeResult.level === '1' || routeResult.level === '2' || target.choice?.type === 'decision' || target.choice?.type === 'plan_accept',
+      ...(asked ? { asked } : {}),
     })
     const thread = refOf(target.threadId)
     const msg = decision
@@ -1277,6 +1410,15 @@ export function createResponder(deps) {
     armTimer(p)
     routeFeedback(ctx, routeResult, target.threadId)
     return { action: 'hold', pendingInputId: Number(p.id), commitAt }
+  }
+
+  /**
+   * What a held answer was for. A hold of 0.1.16-void.9 does not say so: an answer to a question whose content never
+   * changed goes through, a yes does not (the user gets the card again).
+   */
+  function heldFor(data, req, choice) {
+    if (data.asked !== undefined || !isAnswer(choice)) return data.asked ?? null
+    return choice.type === 'decision' || choice.type === 'plan_accept' || hasChanged(store, req.id) ? null : askedOf(req)
   }
 
   /** The hold's time is up (or a timer fired late): send what it holds, unless the target changed meanwhile. */
@@ -1329,7 +1471,7 @@ export function createResponder(deps) {
           followUp = contents.slice(1)
         }
       }
-      const result = await applyRequest({ ...target, choice, pendingInputId: undefined }, ctx, { base, contents: answerContents, pendingRow: row })
+      const result = await applyRequest({ ...target, choice, pendingInputId: undefined }, ctx, { base, contents: answerContents, pendingRow: row, asked: heldFor(data, req, choice) })
       if (followUp.length && ['answered', 'step'].includes(result.action)) {
         const sent = await sendToThread(target.threadId, followUp, { base: `${base}:more`, hint: 'queue' })
         if (!sent.ok && !sent.empty) failedReceipt(target.threadId, null, { ...ctx, messageId: followUp[0]?.messageId ?? ctx.messageId })(sent.result)
@@ -1447,7 +1589,8 @@ export function createResponder(deps) {
     }
     if (sameRequest) {
       // The timer keeps running: an edit is a correction, not a new message.
-      savePending(id, {}, { ...data, contents, target: { ...next, pendingInputId: undefined } })
+      const asked = isAnswer(next.choice) ? data.asked ?? readAsked(req, next, ctx) ?? 'changed' : undefined
+      savePending(id, {}, { ...data, contents, target: { ...next, pendingInputId: undefined }, asked })
       return { action: 'replaced', pendingInputId: id }
     }
     if (req && OPEN_STATES.includes(req.state) && next?.kind === 'reshow') {
@@ -1515,7 +1658,8 @@ export function createResponder(deps) {
       const rctx = { ...ctx, messageId: data.firstMessageId ?? null }
       if (target.kind === 'request') {
         const choice = target.choice?.type === 'text' || target.choice?.type === 'plan_revise' ? { ...target.choice, text: mergeContents(data.contents).text } : target.choice
-        const result = await applyRequest({ ...target, choice, pendingInputId: undefined }, rctx, { base, contents: data.contents ?? [], pendingRow: won })
+        const result = await applyRequest({ ...target, choice, pendingInputId: undefined }, rctx, { base, contents: data.contents ?? [], pendingRow: won, asked: heldFor(data, getRequest(target.requestId) ?? {}, choice) })
+        if (result.action === 'changed') ctx.answered = true // its words stay the answer to this tap
         if (result.action === 'decided') receiptFor(store.getPendingInput(Number(row.id)), receiptDelivered({ lang: lang(), thread: refOf(threadId), mode: 'sent' }))
         else if (['answered', 'plan_accepted', 'plan_revised'].includes(result.action)) acknowledge({ chatId: row.chat_id, pendingRow: store.getPendingInput(Number(row.id)), messageIds: bundleMessageIds(data), threadId, fallback: receiptDelivered({ lang: lang(), thread: refOf(threadId), mode: 'sent' }) })
         return result
@@ -1689,7 +1833,7 @@ export function createResponder(deps) {
     if (kindOfAsk === 'closed') {
       const req = getRequest(requestId)
       const res = parseJson(req?.resolution_json, null) ?? {}
-      const answer = Array.isArray(res.labels) ? res.labels.join(', ') : (res.note ?? undefined)
+      const answer = shownAnswer(parseJson(req?.steps_json, null), Array.isArray(res.labels) ? res.labels.join(', ') : res.note) ?? undefined
       if (reason === 'already_answered') {
         const bits = []
         if (answer) bits.push(quote(lang(), String(answer).slice(0, 24)))
@@ -1967,6 +2111,7 @@ export function createResponder(deps) {
       // before starting this one, so no dispatch of ours is in flight here. A closure T3 noted during the claim
       // closes the request; else it is open again and the watcher closes it if T3 got the answer.
       for (const r of store.listOpenRequests({ states: ['claiming'] })) release(r)
+      try { noteEarlierEdits(store) } catch (error) { say('warn', `telegram responder: cards of an earlier version: ${error?.message ?? error}`) }
       const loop = () => {
         if (stopped) return
         tickTimer = clock.setTimeout(() => {

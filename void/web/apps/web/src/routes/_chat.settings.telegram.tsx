@@ -6,7 +6,7 @@ function TelegramSettingsPage() {
   return <ExtensionSettingsPage id="telegram" />;
 }
 
-// Void Code: Settings → Void Code → one extension's own page.
+// Void Code: Settings → Connections → Telegram Remote.
 export const Route = createFileRoute("/_chat/settings/telegram")({
   component: TelegramSettingsPage,
 });

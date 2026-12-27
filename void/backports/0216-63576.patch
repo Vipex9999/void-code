@@ -1,0 +1,834 @@
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index f18797439f2e5d9c5cae0080c980b93f41f04b3c..b32da93ccef30303e872a655868ea2b60803e41d 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -1,3 +1,4 @@
++import { copyFile, removeStaleCopies } from "./methods/copyFile.ts";
+ import { startFileDrag } from "./methods/fileDrag.ts";
+ import * as Effect from "effect/Effect";
+ 
+@@ -130,6 +131,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(getLocalEnvironmentBearerToken);
+ 
+   yield* ipc.handle(startFileDrag);
++  yield* ipc.handle(copyFile);
++  yield* removeStaleCopies.pipe(Effect.forkScoped);
+   yield* ipc.handle(restartAudioService);
+   yield* ipc.handle(getClientSettings);
+   yield* ipc.handle(setClientSettings);
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index a133b3bee4105d85a2c933e607882f9034d4b6b8..4f05f2d5eaaef58a17ead504fbd5ab4ec20c5ce4 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -8,6 +8,7 @@ export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
+ export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
+ export const READ_MEDIA_CHANNEL = "desktop:read-media";
+ export const WRITE_CLIPBOARD_PNG_CHANNEL = "desktop:write-clipboard-png";
++export const COPY_FILE_CHANNEL = "desktop:copy-file";
+ export const OPEN_SYSTEM_SETTINGS_CHANNEL = "desktop:open-system-settings";
+ export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
+ export const MENU_ACTION_CHANNEL = "desktop:menu-action";
+diff --git a/apps/desktop/src/ipc/methods/copyFile.ts b/apps/desktop/src/ipc/methods/copyFile.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f5e7d586d87a7af2127eb2b69a8ff15289cc556
+--- /dev/null
++++ b/apps/desktop/src/ipc/methods/copyFile.ts
+@@ -0,0 +1,207 @@
++import { DesktopCopyFileInputSchema, DesktopCopyFileResultSchema } from "@t3tools/contracts";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Clock from "effect/Clock";
++import * as Deferred from "effect/Deferred";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Option from "effect/Option";
++import * as ChildProcess from "effect/process/ChildProcess";
++import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
++import * as Schema from "effect/Schema";
++import * as Stream from "effect/Stream";
++import * as Electron from "electron";
++
++import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
++import * as ElectronWindow from "../../electron/ElectronWindow.ts";
++import { isWaylandSession } from "../../snapShot/snapShot.ts";
++import * as IpcChannels from "../channels.ts";
++import { makeIpcMethod } from "../DesktopIpc.ts";
++import { copiedFileName, hostFileOutsideState } from "./copyFilePaths.ts";
++import { getHostEnvironmentId } from "./localEnvironment.ts";
++
++// No URL field: asset URLs carry signed tokens.
++class CopyFileError extends Schema.TaggedError<CopyFileError>()("CopyFileError", {
++  reason: Schema.Literals(["fetch-failed", "web-page", "clipboard-failed"]),
++  cause: Schema.optional(Schema.Defect()),
++}) {}
++
++const failWith = (reason: CopyFileError["reason"]) => (cause: unknown) =>
++  new CopyFileError({ reason, cause });
++
++const copiesDirectory = Effect.map(DesktopEnvironment.DesktopEnvironment, (environment) =>
++  environment.path.join(environment.stateDir, "copied-files"),
++);
++
++const listCopies = Effect.gen(function* () {
++  const fs = yield* FileSystem.FileSystem;
++  const { path } = yield* DesktopEnvironment.DesktopEnvironment;
++  const root = yield* copiesDirectory;
++  const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
++  return entries.map((entry) => path.join(root, entry));
++});
++
++/** Windows can hold a file that is still being pasted; a later copy or launch removes it. */
++const removeCopies = Effect.fn("desktop.copyFile.removeCopies")(function* (
++  copies: ReadonlyArray<string>,
++) {
++  const fs = yield* FileSystem.FileSystem;
++  yield* Effect.forEach(copies, (copy) =>
++    fs.remove(copy, { recursive: true, force: true }).pipe(Effect.ignore),
++  );
++});
++
++const windowFocused = Effect.callback<void>((resume) => {
++  if (Electron.BrowserWindow.getFocusedWindow()) return resume(Effect.void);
++  const onFocus = () => resume(Effect.void);
++  Electron.app.once("browser-window-focus", onFocus);
++  return Effect.sync(() => Electron.app.removeListener("browser-window-focus", onFocus));
++});
++
++const writeFileToClipboard = Effect.fn("desktop.copyFile.writeClipboard")(function* (file: string) {
++  const { path, platform } = yield* DesktopEnvironment.DesktopEnvironment;
++  const uri = (yield* path.toFileUrl(file)).href;
++  // Wayland compositors silently drop a clipboard write from an app without the keyboard focus.
++  if (isWaylandSession(platform, yield* HostProcess.Environment)) yield* windowFocused;
++  const item = new Electron.ClipboardItem({
++    // Electron maps this type to each platform's native "copied files" format.
++    "text/uri-list": uri,
++    // Thunar pastes files only from this one.
++    ...(platform === "linux"
++      ? {
++          'electron application/osclipboard;format="x-special/gnome-copied-files"': `copy\n${uri}`,
++        }
++      : {}),
++  });
++  yield* Effect.tryPromise({
++    try: () => Electron.clipboard.write([item]),
++    catch: failWith("clipboard-failed"),
++  });
++});
++
++const download = Effect.fn("desktop.copyFile.download")(function* (url: string, target: string) {
++  const fs = yield* FileSystem.FileSystem;
++  const window = yield* (yield* ElectronWindow.ElectronWindow).main;
++  if (Option.isNone(window) || !/^https?:$/.test(URL.parse(url)?.protocol ?? "")) {
++    return yield* new CopyFileError({ reason: "fetch-failed" });
++  }
++  // Cancelling the body alone leaves the connection of session.fetch open.
++  const request = yield* Effect.acquireRelease(
++    Effect.sync(() => new AbortController()),
++    (controller) => Effect.sync(() => controller.abort()),
++  );
++  const response = yield* Effect.tryPromise({
++    try: () =>
++      window.value.webContents.session.fetch(url, {
++        // Like an <img>, send the session's cookies.
++        credentials: "include",
++        signal: request.signal,
++      }),
++    catch: failWith("fetch-failed"),
++  });
++  if (!response.ok) return yield* new CopyFileError({ reason: "fetch-failed" });
++  // An expired link answers with a sign-in page. T3 never serves a file for download as HTML.
++  if (/^text\/html\b/i.test(response.headers.get("content-type") ?? "")) {
++    return yield* new CopyFileError({ reason: "web-page" });
++  }
++  const body = response.body;
++  const bytes = body
++    ? Stream.fromReadableStream({ evaluate: () => body, onError: failWith("fetch-failed") })
++    : Stream.empty;
++  yield* bytes.pipe(Stream.run(fs.sink(target, { flag: "wx" })));
++}, Effect.scoped);
++
++/** Marks the file as downloaded, like a browser does, so the OS and Office can warn on opening it. */
++const markDownloaded = Effect.fn("desktop.copyFile.markDownloaded")(function* (file: string) {
++  const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
++  if (platform === "win32") {
++    const fs = yield* FileSystem.FileSystem;
++    yield* fs.writeFileString(`${file}:Zone.Identifier`, "[ZoneTransfer]\r\nZoneId=3\r\n");
++  } else if (platform === "darwin") {
++    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
++    const seconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
++    const flags = `0081;${seconds.toString(16)};T3 Code;`;
++    yield* spawner.exitCode(
++      ChildProcess.make("/usr/bin/xattr", ["-w", "com.apple.quarantine", flags, file], {
++        stdin: "ignore",
++        stdout: "ignore",
++        stderr: "ignore",
++      }),
++    );
++  }
++});
++
++// The clipboard is shared, so only the most recent copy may write to it.
++let latestCopy: Deferred.Deferred<"superseded"> | null = null;
++
++export const copyFile = makeIpcMethod({
++  channel: IpcChannels.COPY_FILE_CHANNEL,
++  payload: DesktopCopyFileInputSchema,
++  result: DesktopCopyFileResultSchema,
++  handler: Effect.fn("desktop.ipc.copyFile")(function* (input) {
++    const superseded = yield* Deferred.make<"superseded">();
++    if (latestCopy) yield* Deferred.succeed(latestCopy, "superseded");
++    latestCopy = superseded;
++    const fs = yield* FileSystem.FileSystem;
++    const { path, platform, stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
++
++    const copy = Effect.gen(function* () {
++      const hostEnvironmentId = yield* getHostEnvironmentId.handler(undefined);
++      const isHost = hostEnvironmentId !== null && input.environmentId === hostEnvironmentId;
++      const hostPath = isHost ? input.path : null;
++      const original =
++        hostPath === null
++          ? null
++          : yield* Effect.promise(() => hostFileOutsideState(hostPath, stateDir));
++      let directory: string | null = null;
++      if (original !== null) {
++        yield* writeFileToClipboard(original);
++      } else {
++        const root = yield* copiesDirectory;
++        yield* fs.makeDirectory(root, { recursive: true });
++        const created = yield* fs.makeTempDirectory({ directory: root, prefix: "copy-" });
++        directory = created;
++        const target = path.join(created, copiedFileName(input.name, platform));
++        yield* download(input.url, target).pipe(
++          // Not every file system can hold the mark, and the copy is still what was asked for.
++          Effect.andThen(
++            markDownloaded(target).pipe(
++              Effect.catch((error) =>
++                Effect.logWarning("Could not mark a copied file as downloaded.", error),
++              ),
++            ),
++          ),
++          Effect.andThen(writeFileToClipboard(target)),
++          Effect.onError(() =>
++            fs.remove(created, { recursive: true, force: true }).pipe(Effect.ignore),
++          ),
++        );
++      }
++      // The clipboard now refers to this copy only, unless a newer one is already downloading.
++      if (latestCopy === superseded) {
++        yield* removeCopies((yield* listCopies).filter((copy) => copy !== directory));
++      }
++      return "copied" as const;
++    });
++    return yield* copy.pipe(
++      Effect.tapError((error) => Effect.logWarning("Could not copy a file.", error)),
++      Effect.catch((error) =>
++        Effect.succeed(error._tag === "CopyFileError" ? error.reason : ("write-failed" as const)),
++      ),
++      Effect.raceFirst(Deferred.await(superseded)),
++    );
++  }),
++});
++
++/**
++ * Removes what an earlier run left behind, unless files are still on the clipboard. Waits for
++ * focus because Wayland shows the clipboard only to the focused app.
++ */
++export const removeStaleCopies = Effect.gen(function* () {
++  yield* windowFocused;
++  const holdsFiles = yield* Effect.promise(() =>
++    Electron.clipboard.has("text/uri-list").catch(() => true),
++  );
++  // Listed before the check, so a copy that starts meanwhile is not in the list.
++  const copies = yield* listCopies;
++  if (!holdsFiles && latestCopy === null) yield* removeCopies(copies);
++}).pipe(Effect.withSpan("desktop.copyFile.removeStaleCopies"));
+diff --git a/apps/desktop/src/ipc/methods/copyFilePaths.ts b/apps/desktop/src/ipc/methods/copyFilePaths.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c6e17d5a9a66b91e337e31f0447dc867104ae198
+--- /dev/null
++++ b/apps/desktop/src/ipc/methods/copyFilePaths.ts
+@@ -0,0 +1,46 @@
++// oxlint-disable effecttsgo/node-builtin-import -- Effect's realPath keeps the requested letter case.
++import * as NodeFSP from "node:fs/promises";
++import * as NodePath from "node:path";
++
++import { isNetworkPath } from "@t3tools/shared/path";
++
++/** One path segment this OS accepts. A remote environment chose the name, so it is untrusted. */
++export function copiedFileName(name: string, platform: NodeJS.Platform): string {
++  const windows = platform === "win32";
++  // On Windows, one byte is left for the prefix below.
++  const maxBytes = windows ? 254 : 255;
++  const safe = name.replace(windows ? /[<>:"/\\|?*\p{Cc}]/gu : /[/\0]/g, "_");
++  const extension = /\.[^.]{1,32}$/.exec(safe)?.[0] ?? "";
++  const stem = Array.from(safe.slice(0, safe.length - extension.length));
++  while (Buffer.byteLength(stem.join("") + extension) > maxBytes) stem.pop();
++  let short = stem.join("") + extension;
++  if (windows) {
++    // Windows drops trailing dots and spaces, and device names stay reserved with an extension.
++    short = short
++      .replace(/[. ]+$/, "")
++      .replace(/^(?=(?:con|prn|aux|nul|(?:com|lpt)[\d¹²³]) *(?:\.|$))/i, "_");
++  }
++  return /^\.{0,2}$/.test(short) ? "file" : short;
++}
++
++/**
++ * The real path of a regular file on this computer, or null to leave the request to the
++ * environment's server. T3's own state (secrets, databases) goes there because it refuses some.
++ */
++export async function hostFileOutsideState(
++  requested: string,
++  stateDir: string,
++): Promise<string | null> {
++  // Resolving a network path makes Windows sign in to its host; the server decides on those.
++  if (!NodePath.isAbsolute(requested) || isNetworkPath(requested)) return null;
++  try {
++    const [file, state] = await Promise.all([
++      NodeFSP.realpath(requested),
++      NodeFSP.realpath(stateDir),
++    ]);
++    const isState = file.startsWith(state + NodePath.sep);
++    return !isState && (await NodeFSP.stat(file)).isFile() ? file : null;
++  } catch {
++    return null;
++  }
++}
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index e88f25884e6d1af1440a1fa5a2d3df92d96c3ff3..37bb9607bd1f8406bc656280f951e2923e46c9eb 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -286,6 +286,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
+   writeClipboardPng: (png: Uint8Array) =>
+     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
++  copyFile: (input) => ipcRenderer.invoke(IpcChannels.COPY_FILE_CHANNEL, input),
+   checkSystemPermission: (pane: string) =>
+     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+   appleSpeech: {
+diff --git a/apps/web/src/components/ChatMarkdown.tsx b/apps/web/src/components/ChatMarkdown.tsx
+index 7a8cc316f95791b0156ef7df177d01a6cc835680..aea620d4dcd8611b7b49863a9fe86368f0672433 100644
+--- a/apps/web/src/components/ChatMarkdown.tsx
++++ b/apps/web/src/components/ChatMarkdown.tsx
+@@ -113,6 +113,7 @@ import {
+ import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+ import { markdownImageGallery } from "./chat/markdownImageGallery";
+ import { type MediaActionSource } from "./media/MediaActions";
++import { useFileCopy } from "./files/useFileCopy";
+ import { useFileDownload } from "./files/useFileDownload";
+ import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
+ import {
+@@ -686,6 +687,7 @@ function useChatMarkdownState(
+   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
+   const remoteOpen = useRemoteOpenResolution(environmentId);
+   const downloadFile = useFileDownload(environmentId);
++  const copyFile = useFileCopy(environmentId);
+   const canUseShellActions =
+     canOperateHost &&
+     canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
+@@ -1181,6 +1183,15 @@ function useChatMarkdownState(
+                 )
+             : undefined
+         }
++        onCopyFile={
++          copyFile && cwd && !isAppBundle
++            ? () =>
++                copyFile(
++                  cwd,
++                  resolveHostPath().then(({ absolutePath }) => absolutePath),
++                )
++            : undefined
++        }
+         onOpenInBrowser={
+           canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
+             ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
+diff --git a/apps/web/src/components/chat/MarkdownFileLink.tsx b/apps/web/src/components/chat/MarkdownFileLink.tsx
+index 3621ac39bfd176a7147855356890cd099e1127ed..41cfd2fd92f24c1f71614ba2a89843d1ef103dae 100644
+--- a/apps/web/src/components/chat/MarkdownFileLink.tsx
++++ b/apps/web/src/components/chat/MarkdownFileLink.tsx
+@@ -60,6 +60,7 @@ interface MarkdownFileLinkProps {
+   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
+   revealLabel?: string | undefined;
+   onDownload?: (() => void) | undefined;
++  onCopyFile?: (() => void) | undefined;
+   /** A link's own label. When set, it renders as an ordinary text link instead of a chip. */
+   children?: ReactNode;
+ }
+@@ -89,6 +90,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
+   onReveal,
+   revealLabel,
+   onDownload,
++  onCopyFile,
+   resolveCopyPaths,
+   resolveDragPath,
+   children,
+@@ -276,6 +278,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
+                 { id: "download", label: gt({ context: "verb, saves a file" })`Download` },
+               ] as const)
+             : []),
++          ...(onCopyFile && !isDirectory
++            ? ([{ id: "copy-file", label: gt`Copy file` }] as const)
++            : []),
+           ...copyItems.map(({ id, label }) => ({ id, label })),
+         ] as const,
+         position,
+@@ -306,6 +311,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
+         onDownload?.();
+         return;
+       }
++      if (clicked === "copy-file") {
++        onCopyFile?.();
++        return;
++      }
+       if (clicked === "copy-relative" || clicked === "copy-full") {
+         handleCopy(
+           () =>
+@@ -486,6 +495,7 @@ function areMarkdownFileLinkPropsEqual(
+     previous.resolveDragPath === next.resolveDragPath &&
+     previous.revealLabel === next.revealLabel &&
+     previous.onDownload === next.onDownload &&
++    previous.onCopyFile === next.onCopyFile &&
+     previous.children === next.children
+   );
+ }
+diff --git a/apps/web/src/components/files/FileBrowserPanel.tsx b/apps/web/src/components/files/FileBrowserPanel.tsx
+index 0222516374e45089dfeaf8d9480c8b3eb208033f..a9f24cd55235349dd4c31e58afc7ff8db4fc6acf 100644
+--- a/apps/web/src/components/files/FileBrowserPanel.tsx
++++ b/apps/web/src/components/files/FileBrowserPanel.tsx
+@@ -47,6 +47,7 @@ import {
+ import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
+ import { loadFileAncestors } from "./loadFileAncestors";
+ import { useDirectoryEntries } from "./useDirectoryEntries";
++import { useFileCopy } from "./useFileCopy";
+ import { useFileDownload } from "./useFileDownload";
+ import { useProjectPathSearch } from "~/state/queries";
+ import type { FileTabMode } from "~/rightPanelStore";
+@@ -193,6 +194,7 @@ export default function FileBrowserPanel({
+   const composerRef = useComposerHandleContext();
+   const fileContextMenu = useFileContextMenu(environmentId);
+   const downloadFile = useFileDownload(environmentId);
++  const copyFile = useFileCopy(environmentId);
+   const {
+     entries: directoryEntries,
+     load,
+@@ -267,6 +269,9 @@ export default function FileBrowserPanel({
+             ...(downloadFile && item.kind !== "directory"
+               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
+               : []),
++            ...(copyFile && item.kind !== "directory"
++              ? [{ id: "copy-file", label: gt`Copy file` }]
++              : []),
+             { id: "copy-path", label: gt`Copy path` },
+             { id: "copy-mention", label: gt`Copy mention` },
+             { id: "add-to-chat", label: gt`Add to chat` },
+@@ -290,6 +295,10 @@ export default function FileBrowserPanel({
+           downloadFile?.(cwd, relativePath);
+           return;
+         }
++        if (clicked === "copy-file") {
++          copyFile?.(cwd, relativePath);
++          return;
++        }
+         if (clicked === "copy-path" || clicked === "copy-mention") {
+           const copyingPath = clicked === "copy-path";
+           try {
+diff --git a/apps/web/src/components/files/useFileCopy.ts b/apps/web/src/components/files/useFileCopy.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7d5618f8d04ed77d71d734d9f57b0db3a335946
+--- /dev/null
++++ b/apps/web/src/components/files/useFileCopy.ts
+@@ -0,0 +1,95 @@
++import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
++import type { DesktopCopyFileInput, EnvironmentId } from "@t3tools/contracts";
++import { fileBasename, resolveWorkspaceFilePath } from "@t3tools/shared/path";
++import { type M, msg, useMessages } from "gt-react";
++
++import { readHostEnvironmentId } from "~/state/primaryEnvironment";
++
++import { toastManager } from "../ui/toast";
++import { useFileUrl } from "./useFileUrl";
++
++/** Only the desktop app can put a file itself on the OS clipboard; a browser tab cannot. */
++export function canCopyFiles(): boolean {
++  return typeof window !== "undefined" && typeof window.desktopBridge?.copyFile === "function";
++}
++
++// Resolving a slow remote file must not overwrite a copy the user made after it.
++let latestCopy = 0;
++
++/** Copies the file and reports it in a toast, at once for a file that has to download first. */
++export async function copyFileToClipboard(
++  m: M,
++  environmentId: EnvironmentId | null,
++  source: () => Promise<Omit<DesktopCopyFileInput, "environmentId">>,
++): Promise<void> {
++  const copy = ++latestCopy;
++  let toast: string | undefined;
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  if (environmentId === null || environmentId !== readHostEnvironmentId()) {
++    toast = toastManager.add({
++      type: "loading",
++      title: m(msg("Downloading file…")),
++      description: m(msg("You can paste it when the download finishes.")),
++    });
++  } else {
++    timer = setTimeout(() => {
++      if (copy !== latestCopy) return;
++      toast = toastManager.add({ type: "loading", title: m(msg("Copying file…")) });
++    }, 300);
++  }
++  try {
++    const file = await source();
++    const result =
++      copy === latestCopy
++        ? await window.desktopBridge?.copyFile?.({ ...file, environmentId })
++        : "superseded";
++    clearTimeout(timer);
++    if (result === "superseded") {
++      if (toast !== undefined) toastManager.close(toast);
++      return;
++    }
++    if (result !== "copied") {
++      throw new Error(
++        result === "web-page"
++          ? m(msg("This link returned a web page instead of media. Open the original URL."))
++          : result === "write-failed"
++            ? m(msg("The file could not be saved on this computer. Check its free disk space."))
++            : result === "fetch-failed"
++              ? m(msg("The file could not be fetched. Check the connection and try again."))
++              : m(msg("Please try again.")),
++      );
++    }
++    toastManager.add({
++      id: toast,
++      type: "success",
++      title: m(msg("File copied")),
++      description: file.name,
++    });
++  } catch (cause) {
++    clearTimeout(timer);
++    if (copy !== latestCopy) {
++      if (toast !== undefined) toastManager.close(toast);
++      return;
++    }
++    toastManager.add({
++      id: toast,
++      type: "error",
++      title: m(msg("Could not copy file")),
++      description: errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
++    });
++  }
++}
++
++/** Null where copying cannot work, so callers hide the action. */
++export function useFileCopy(environmentId: EnvironmentId | null) {
++  const m = useMessages();
++  const fileUrl = useFileUrl(environmentId);
++  if (fileUrl === null || !canCopyFiles()) return null;
++  return (cwd: string, filePath: string | Promise<string>) =>
++    void copyFileToClipboard(m, environmentId, async () => {
++      const requested = await filePath;
++      const path = resolveWorkspaceFilePath(requested, cwd);
++      const url = await fileUrl(cwd, requested);
++      return { path, url, name: fileBasename(path) };
++    });
++}
+diff --git a/apps/web/src/components/files/useFileDownload.ts b/apps/web/src/components/files/useFileDownload.ts
+index dd0609150ae6b78ecd1a7d3a16ee3781a80badb5..0365a207bced7b3b54875dd31f2d7b12f875af8f 100644
+--- a/apps/web/src/components/files/useFileDownload.ts
++++ b/apps/web/src/components/files/useFileDownload.ts
+@@ -1,38 +1,21 @@
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+-import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
++import type { EnvironmentId } from "@t3tools/contracts";
+ import { useGT } from "gt-react";
+ 
+-import { resolveAssetUrl } from "~/assets/assetUrls";
+ import { m } from "~/i18n/messages";
+-import { assetEnvironment } from "~/state/assets";
+-import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
+-import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+ 
+ import { downloadMedia } from "../media/mediaContent";
+ import { toastManager } from "../ui/toast";
++import { useFileUrl } from "./useFileUrl";
+ 
+ export function useFileDownload(environmentId: EnvironmentId | null) {
+   const gt = useGT();
+-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+-  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+-    reportFailure: false,
+-    refresh: true,
+-  });
+-  if (!canReadFiles || environmentId === null) return null;
++  const fileUrl = useFileUrl(environmentId);
++  if (fileUrl === null) return null;
+   return (cwd: string, filePath: string | Promise<string>) =>
+     void (async () => {
+       const path = await filePath;
+-      const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
+-      if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
+-      const result = await createUrl({
+-        environmentId,
+-        input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
+-      });
+-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+-      const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+-      if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
+-      await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
++      await downloadMedia(await fileUrl(cwd, path), path.split(/[\\/]/).at(-1) || path);
+     })().catch((cause: unknown) =>
+       toastManager.add({
+         type: "error",
+diff --git a/apps/web/src/components/files/useFileUrl.ts b/apps/web/src/components/files/useFileUrl.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6634fb17ff1e475fb7d9f5566574d1ec4ef9f037
+--- /dev/null
++++ b/apps/web/src/components/files/useFileUrl.ts
+@@ -0,0 +1,32 @@
++import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
++import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
++import { useGT } from "gt-react";
++
++import { resolveAssetUrl } from "~/assets/assetUrls";
++
++import { assetEnvironment } from "~/state/assets";
++import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
++import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
++
++/** Mints a URL that serves a host file's bytes; null when this connection cannot read files. */
++export function useFileUrl(environmentId: EnvironmentId | null) {
++  const gt = useGT();
++  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
++  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
++    reportFailure: false,
++    refresh: true,
++  });
++  if (!canReadFiles || environmentId === null) return null;
++  return async (cwd: string, path: string) => {
++    const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
++    if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
++    const result = await createUrl({
++      environmentId,
++      input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
++    });
++    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
++    const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
++    if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
++    return url;
++  };
++}
+diff --git a/apps/web/src/components/media/MediaActions.tsx b/apps/web/src/components/media/MediaActions.tsx
+index 60d72cfb75c8df74e708d0d642d00efe387344cd..fca6fcd84d52a98dc7261a8be406edb619f23839 100644
+--- a/apps/web/src/components/media/MediaActions.tsx
++++ b/apps/web/src/components/media/MediaActions.tsx
+@@ -34,6 +34,7 @@ import { m } from "../../i18n/messages";
+ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+ import { stackedThreadToast, toastManager } from "../ui/toast";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { canCopyFiles, copyFileToClipboard } from "../files/useFileCopy";
+ import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+ import { focusedClipboard } from "../../threadPopoutStore";
+ 
+@@ -133,7 +134,24 @@ export function useMediaActions(source: MediaActionSource) {
+         : null;
+     return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
+   };
+-  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
++  // The desktop process fetches the file, so bytes held only by this page (blob:, data:) cannot copy.
++  const canCopyFile =
++    canCopyFiles() && (source.asset !== undefined || /^https?:/i.test(source.src ?? ""));
++  const copyFile = () =>
++    copyFileToClipboard(m, source.asset?.environmentId ?? null, async () => ({
++      path: source.reference?.kind === "file" ? source.reference.path : null,
++      url: await actionUrl(),
++      name: mediaFileName(source),
++    }));
++  return {
++    save,
++    copyImage,
++    canCopyFile,
++    copyFile,
++    readAttachmentFile,
++    canReadMedia,
++    assertCanReadMedia,
++  };
+ }
+ 
+ export function MediaActions({
+@@ -145,7 +163,8 @@ export function MediaActions({
+   children: ReactElement;
+   showTooltip?: boolean;
+ }) {
+-  const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
++  const { save, copyImage, canCopyFile, copyFile, canReadMedia, assertCanReadMedia } =
++    useMediaActions(source);
+   const [tooltipOpen, setTooltipOpen] = useState(false);
+   const menuOpen = useRef(false);
+   const reference = source.reference;
+@@ -191,6 +210,9 @@ export function MediaActions({
+           disabled: unavailable || !canCopyImage,
+         });
+       }
++      if (canCopyFile) {
++        items.push({ id: "copy-file", label: m(msg("Copy file")), disabled: unavailable });
++      }
+ 
+       const action = await api.contextMenu.show(items, position, menuSource);
+       if (!action) return;
+@@ -238,6 +260,8 @@ export function MediaActions({
+       } else if (action === "open-file") {
+         assertCanReadMedia();
+         source.onOpenFile?.();
++      } else if (action === "copy-file") {
++        void copyFile();
+       } else if (action === "save" || action === "copy-image") {
+         progressToast = toastManager.add({
+           type: "loading",
+diff --git a/apps/web/src/components/workflows/WorkflowsPage.tsx b/apps/web/src/components/workflows/WorkflowsPage.tsx
+index bd8c201a3db18a0ec978698295062c57dcdb394b..2631d4d6936b314514abc48602d98304f3c80756 100644
+--- a/apps/web/src/components/workflows/WorkflowsPage.tsx
++++ b/apps/web/src/components/workflows/WorkflowsPage.tsx
+@@ -10,6 +10,7 @@ import { isElectron } from "~/env";
+ import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
+ import { workspaceAreaProps } from "../../lib/workspaceFocus";
+ import { readLocalApi } from "../../localApi";
++import { useFileCopy } from "../files/useFileCopy";
+ import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+ import { useEnvironmentQuery } from "../../state/query";
+ import { serverEnvironment } from "../../state/server";
+@@ -40,6 +41,7 @@ import {
+ } from "./workflowPane.logic";
+ 
+ const COPY_PATH = "copy-path";
++const COPY_FILE = "copy-file";
+ 
+ // The editor brings the code view's highlighter with it, which the run list has no use for.
+ const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
+@@ -152,6 +154,7 @@ export function WorkflowsPage() {
+       : serverEnvironment.workflowDefinition({ environmentId: fileEnvironmentId, input: {} }),
+   );
+   const fileMenu = useFileContextMenu(fileEnvironmentId);
++  const copyFile = useFileCopy(fileEnvironmentId);
+   /** What a right click on the open file's name offers: its path, and the editors on that machine. */
+   const showFileMenu = (event: MouseEvent) => {
+     const api = readLocalApi();
+@@ -165,12 +168,17 @@ export function WorkflowsPage() {
+       workspaceRoot: directory,
+     };
+     void api.contextMenu
+-      .show([{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)], {
+-        x: event.clientX,
+-        y: event.clientY,
+-      })
++      .show(
++        [
++          { id: COPY_PATH, label: gt`Copy path` },
++          ...(copyFile ? [{ id: COPY_FILE, label: gt`Copy file` }] : []),
++          ...fileMenu.buildItems(target),
++        ],
++        { x: event.clientX, y: event.clientY },
++      )
+       .then((picked) => {
+         if (picked === null) return;
++        if (picked === COPY_FILE) return copyFile?.(directory, path);
+         if (picked === COPY_PATH) {
+           return void writeTextToClipboard(path).catch((error: unknown) => {
+             toastManager.add(
+diff --git a/apps/web/src/fileContextMenu.ts b/apps/web/src/fileContextMenu.ts
+index cbebbd40afcaf1d90a88f99f5d682e2d6fd49aba..124b5d36bf07b292ca113f56e2153dc89d7a37ab 100644
+--- a/apps/web/src/fileContextMenu.ts
++++ b/apps/web/src/fileContextMenu.ts
+@@ -14,6 +14,7 @@ import {
+   revealInFileExplorerLabelForKind,
+   revealInFileExplorerLabelForOs,
+ } from "~/components/preview/fileExplorerLabel";
++import { useFileCopy } from "./components/files/useFileCopy";
+ import { useEditorMenuIcons } from "./editorMenuIcons";
+ import { readLocalApi } from "./localApi";
+ import {
+@@ -146,6 +147,8 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
+   const editorFailureTitle = (editor: EditorId) =>
+     resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
+ 
++  const copyFile = useFileCopy(environmentId);
++
+   const activate = async (
+     action: FileContextMenuAction,
+     target: FileContextMenuTarget,
+@@ -207,10 +210,20 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
+       editorIcons,
+       resolve,
+     });
+-    if (items.length === 0 || api === undefined) return;
+-    const clicked = await api.contextMenu.show(items, position, source);
++    const absolutePath = resolveFileContextMenuAbsolutePath(target);
++    const canCopy = copyFile !== null && absolutePath !== null && target.isDirectory !== true;
++    const menu = [
++      ...items,
++      ...(canCopy ? [{ id: "copy-file" as const, label: resolve(msg("Copy file")) }] : []),
++    ];
++    if (menu.length === 0 || api === undefined) return;
++    const clicked = await api.contextMenu.show(menu, position, source);
+     if (clicked === null) return;
+-    await activate(clicked as FileContextMenuAction, target);
++    if (clicked === "copy-file") {
++      if (canCopy) copyFile(target.workspaceRoot ?? absolutePath, absolutePath);
++      return;
++    }
++    await activate(clicked, target);
+   };
+ 
+   return {
+diff --git a/packages/client-runtime/src/mediaActions.ts b/packages/client-runtime/src/mediaActions.ts
+index 341498d9d7285c1501bf05d06651a5974aa059a5..a24df3ef4092b5d2d097acfe9406132e9d9e9f1b 100644
+--- a/packages/client-runtime/src/mediaActions.ts
++++ b/packages/client-runtime/src/mediaActions.ts
+@@ -12,4 +12,5 @@ export type MediaActionId =
+   | "open-file"
+   | "save"
+   | "save-to-library"
+-  | "copy-image";
++  | "copy-image"
++  | "copy-file";
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index ce6a60d3057292b11e3ad9a33fd90477f06c370c..df2aa27db1fd676c39ebe4f107ccee1190772f57 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1104,6 +1104,27 @@ export const DesktopMediaReadSchema = Schema.Struct({
+ });
+ export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
+ 
++export const DesktopCopyFileInputSchema = Schema.Struct({
++  /** Where `path` is; both are null for media that is not a file of an environment. */
++  environmentId: Schema.NullOr(Schema.String),
++  path: Schema.NullOr(Schema.String),
++  /** Serves the same file, for one that is not on this computer. */
++  url: Schema.String,
++  name: Schema.String,
++});
++export type DesktopCopyFileInput = typeof DesktopCopyFileInputSchema.Type;
++
++/** `superseded`: a newer copy took over the clipboard before this one finished. */
++export const DesktopCopyFileResultSchema = Schema.Literals([
++  "copied",
++  "superseded",
++  "fetch-failed",
++  "web-page",
++  "write-failed",
++  "clipboard-failed",
++]);
++export type DesktopCopyFileResult = typeof DesktopCopyFileResultSchema.Type;
++
+ /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
+ export const DesktopAppleSpeechResultSchema = Schema.Union([
+   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
+@@ -1243,6 +1264,8 @@ export interface DesktopBridge {
+   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
+   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
+   writeClipboardPng: (png: Uint8Array) => Promise<void>;
++  /** Puts a file itself on the OS clipboard; absent in desktop versions without it. */
++  copyFile?: (input: DesktopCopyFileInput) => Promise<DesktopCopyFileResult>;
+   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
+   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
+   probeRemoteEditors: () => Promise<readonly EditorId[]>;

@@ -6,7 +6,7 @@ function ComputerUseSettingsPage() {
   return <ExtensionSettingsPage id="computer-use" />;
 }
 
-// Void Code: Settings → Void Code → one extension's own page.
+// Void Code: Settings → Agents → Computer Use.
 export const Route = createFileRoute("/_chat/settings/computer-use")({
   component: ComputerUseSettingsPage,
 });

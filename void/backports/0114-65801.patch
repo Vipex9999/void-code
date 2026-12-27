@@ -1,0 +1,78 @@
+diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
+index 9568e72dde310e0cdecdbb3196a1b4878ec998a7..61601053117ea5ad4c3894d581063250782b4a5d 100644
+--- a/apps/desktop/src/app/DesktopLifecycle.ts
++++ b/apps/desktop/src/app/DesktopLifecycle.ts
+@@ -267,11 +267,9 @@ export const make = DesktopLifecycle.of({
+       // Cancelling the following app "before-quit" event breaks that sequence,
+       // most visibly on macOS where the native updater performs the relaunch.
+       quit.phase = "allowed";
+-      // This event is synchronous and the updater's quit proceeds as soon as
+-      // the listener returns, so a forked destroyAll would race the quit
+-      // and windows could still be open when the process exits (visible on
+-      // macOS). Destroy them inline.
+-      Effect.runSyncWith(context)(
++      // The updater's quit closes the windows too and waits for them. destroyAll
++      // ends that wait when a page does not answer.
++      void runEffect(
+         electronWindow.destroyAll.pipe(
+           Effect.andThen(logLifecycleInfo("allowing updater-controlled quit")),
+           Effect.catchCause((cause) =>
+diff --git a/apps/desktop/src/electron/ElectronWindow.ts b/apps/desktop/src/electron/ElectronWindow.ts
+index f23ae498743d4bdf80eae7a0410da3a6ebac6bbc..c0c81e42dfbf9d8a3df5f0f84cbddc1d374e1609 100644
+--- a/apps/desktop/src/electron/ElectronWindow.ts
++++ b/apps/desktop/src/electron/ElectronWindow.ts
+@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import type * as Cause from "effect/Cause";
+ import * as Context from "effect/Context";
++import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+ import * as Exit from "effect/Exit";
+ import * as Layer from "effect/Layer";
+@@ -64,6 +65,9 @@ const ElectronWindowCreateOptions = Schema.Struct({
+   }),
+ });
+ 
++// Normally milliseconds. A hung page never answers, and quitting must not wait for it.
++const MAIN_WINDOW_CLOSE_TIMEOUT = Duration.seconds(1);
++
+ const ElectronWindowOperation = Schema.Literals([
+   "list-windows",
+   "get-focused-window",
+@@ -123,6 +127,7 @@ export class ElectronWindow extends Context.Service<
+     readonly prepareReveal: (window: Electron.BrowserWindow) => Effect.Effect<boolean>;
+     readonly reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>;
+     readonly sendAll: (channel: string, ...args: readonly unknown[]) => Effect.Effect<void>;
++    /** Closes the main window first, so its page can save what it still holds. */
+     readonly destroyAll: Effect.Effect<void>;
+     readonly syncAllAppearance: <E, R>(
+       sync: (
+@@ -183,6 +188,16 @@ export const make = Effect.gen(function* () {
+     return main;
+   });
+ 
++  // `destroy()` skips `beforeunload`, where the page saves pending drafts.
++  const closeMain = Effect.gen(function* () {
++    const main = yield* liveMain;
++    if (Option.isNone(main)) return;
++    yield* Effect.callback<void>((resume) => {
++      main.value.once("closed", () => resume(Effect.void));
++      main.value.close();
++    }).pipe(Effect.timeoutOption(MAIN_WINDOW_CLOSE_TIMEOUT));
++  });
++
+   const currentMainOrFirst = Effect.gen(function* () {
+     const main = yield* liveMain;
+     if (Option.isSome(main)) {
+@@ -366,7 +381,10 @@ export const make = Effect.gen(function* () {
+         }
+       }),
+     destroyAll: Effect.gen(function* () {
+-      let firstFailure: Cause.Cause<never> | undefined;
++      const closed = yield* Effect.exit(closeMain);
++      let firstFailure: Cause.Cause<never> | undefined = Exit.isFailure(closed)
++        ? closed.cause
++        : undefined;
+       for (const window of yield* listWindows) {
+         const exit = yield* Effect.exit(
+           Effect.try({

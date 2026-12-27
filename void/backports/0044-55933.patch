@@ -1,0 +1,214 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index ef89c696f11e191c42b2d4b7b6bda93451ae7719..01f83566ab5cfc7a6702e1330a57013930b2e175 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -135,6 +135,7 @@ import {
+   resolveAttachmentPathById,
+ } from "../../attachmentStore.ts";
+ import * as PortScanner from "../../preview/PortScanner.ts";
++import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
+ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
+ import { ServerConfig } from "../../config.ts";
+ import * as ServerSettings from "../../serverSettings.ts";
+@@ -1806,7 +1807,9 @@ export interface CodexAppServerClientFactoryShape {
+     readonly settings: CodexSettings;
+     readonly environment: NodeJS.ProcessEnv;
+   }) => Effect.Effect<
+-    CodexClient.CodexAppServerClient["Service"],
++    CodexClient.CodexAppServerClient["Service"] & {
++      readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
++    },
+     ProviderAdapter.ProviderAdapterOpenSessionError,
+     Scope.Scope
+   >;
+@@ -2285,9 +2288,26 @@ export const layerAppServerClientFactory: Layer.Layer<
+                 logger: protocolLogger,
+               };
+         const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
+-        return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
++        const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+           Effect.provide(context),
+         );
++        const jobPids = agentScope.windowsJobPids;
++        if (unit === undefined || jobPids === undefined) return client;
++        return {
++          ...client,
++          windowsShellThreads: Effect.gen(function* () {
++            const binding = yield* WindowsProcessEnvironment.NativeBinding;
++            if (binding === null) return [];
++            // MCP servers also inherit T3CODE_THREAD_ID. Codex stamps CODEX_THREAD_ID on its shells.
++            const processes = WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
++              binding,
++              jobPids(unit),
++              "CODEX_THREAD_ID",
++            );
++            if (!processes) return [];
++            return [...processes.values()].flatMap(({ value }) => (value ? [value] : []));
++          }),
++        };
+       }),
+     });
+   }),
+@@ -9440,11 +9460,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+             for (const state of imageTurns.values()) {
+               if (state.running.size > 0 || state.saved.size > 0) return true;
+             }
+-            for (const subagent of (yield* Ref.get(subagentThreads)).values()) {
++            const registeredSubagents = yield* Ref.get(subagentThreads);
++            for (const subagent of registeredSubagents.values()) {
+               if (subagent.task.status === "running") {
+                 return true;
+               }
+             }
++            // Start-Process can finish while its worker still belongs to the app-server's kill job.
++            if (client.windowsShellThreads !== undefined) {
++              const threads = yield* client.windowsShellThreads;
++              return threads.some(
++                (id) => appThreadByNativeThread.has(id) || registeredSubagents.has(id),
++              );
++            }
+             return false;
+           }),
+           // Untraced: the run's event stream calls this once per provider event.
+diff --git a/apps/server/src/process/agentScope.ts b/apps/server/src/process/agentScope.ts
+index a7ee12f115e427cfd087936af2f6b4f35036b23e..a0e33234add17c2d5791c6d3eb695637f794bc3a 100644
+--- a/apps/server/src/process/agentScope.ts
++++ b/apps/server/src/process/agentScope.ts
+@@ -20,7 +20,7 @@ import * as Semaphore from "effect/Semaphore";
+ import * as ServerConfig from "../config.ts";
+ import * as ProcessRunner from "../processRunner.ts";
+ import * as ProviderProcesses from "./providerProcesses.ts";
+-import { windowsKillJob } from "./windowsJob.ts";
++import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
+ 
+ const AGENT_SLICE = "app-t3code-agents.slice";
+ // Owns every agent slice and competes with the server's unit or scope under app.slice.
+@@ -106,22 +106,23 @@ const unitName = (name: string, suffix: string) =>
+ 
+ // A job is created only once the agent runs, so a unit that is never held costs nothing.
+ function makeWindows(): AgentScopeShape {
+-  const endJobByUnit = new Map<string, () => void>();
++  const jobs = new Map<string, WindowsKillJob>();
+   return {
+     ...AgentScope.defaultValue(),
+     wrap: ({ command, args, name }) =>
+       Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
+     hold: (unit, pid) =>
+       Effect.sync(() => {
+-        if (endJobByUnit.has(unit)) return;
+-        const endJob = windowsKillJob(pid);
+-        if (endJob !== undefined) endJobByUnit.set(unit, endJob);
++        if (jobs.has(unit)) return;
++        const job = windowsKillJob(pid);
++        if (job !== undefined) jobs.set(unit, job);
+       }),
++    windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
+     stop: (unit) =>
+       Effect.sync(() => {
+-        const endJob = endJobByUnit.get(unit);
+-        endJobByUnit.delete(unit);
+-        endJob?.();
++        const job = jobs.get(unit);
++        jobs.delete(unit);
++        job?.stop();
+       }),
+   };
+ }
+diff --git a/apps/server/src/process/windowsJob.ts b/apps/server/src/process/windowsJob.ts
+index c7b5ee6d8c71671ae19a006a39aacdbc66641a6b..db1b8d7c7992d73b15de1c13323be14f99d515a8 100644
+--- a/apps/server/src/process/windowsJob.ts
++++ b/apps/server/src/process/windowsJob.ts
+@@ -95,6 +95,31 @@ const parentByPid = () => {
+ const assign = (job: bigint, process: bigint) =>
+   call("AssignProcessToJobObject", [job, process], false) !== 0;
+ 
++// JobObjectBasicProcessIdList has two DWORD counts followed by pointer-sized process IDs.
++const jobPids = (job: bigint) => {
++  const { DataType, load } = loadFfi();
++  let capacity = 64;
++  while (capacity <= 65536) {
++    const buffer = Buffer.alloc(8 + capacity * 8);
++    const ok = load({
++      library: KERNEL32,
++      funcName: "QueryInformationJobObject",
++      retType: DataType.I32,
++      paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U32, DataType.BigInt],
++      paramsValue: [job, 3, buffer, buffer.length, 0n],
++    });
++    const assigned = buffer.readUInt32LE(0);
++    const count = buffer.readUInt32LE(4);
++    if (assigned > capacity) {
++      capacity = assigned;
++      continue;
++    }
++    if (ok === 0 || count > capacity) break;
++    return Array.from({ length: count }, (_, i) => Number(buffer.readBigUInt64LE(8 + i * 8)));
++  }
++  return [];
++};
++
+ /**
+  * A launcher such as cmd.exe for a `.cmd` shim can start the real agent before it joins the job,
+  * so its descendants that already run join too. Only processes created after the root count: a
+@@ -125,10 +150,15 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
+ /**
+  * Puts a running process and what it has started so far in a new job object. What they start
+  * later joins the job and stays in it after its launching shell exits, so ending the job also
+- * ends background work no tree kill reaches. Returns that ending, or undefined when the process
+- * could not be put in a job.
++ * ends background work no tree kill reaches. Undefined when the process could not be put in a job.
+  */
+-export function windowsKillJob(pid: number): (() => void) | undefined {
++export interface WindowsKillJob {
++  readonly stop: () => void;
++  /** Processes in the job now, or none once it has been stopped. */
++  readonly pids: () => ReadonlyArray<number>;
++}
++
++export function windowsKillJob(pid: number): WindowsKillJob | undefined {
+   try {
+     const job = call("CreateJobObjectW", [0n, 0n], true) as bigint;
+     if (job === 0n) return undefined;
+@@ -146,7 +176,7 @@ export function windowsKillJob(pid: number): (() => void) | undefined {
+       } catch {}
+     }
+     let ended = false;
+-    return () => {
++    const stop = () => {
+       if (ended) return;
+       ended = true;
+       try {
+@@ -154,6 +184,7 @@ export function windowsKillJob(pid: number): (() => void) | undefined {
+         call("CloseHandle", [job], false);
+       } catch {}
+     };
++    return { stop, pids: () => (ended ? [] : jobPids(job)) };
+   } catch {
+     return undefined;
+   }
+diff --git a/apps/server/src/process/windowsProcessEnvironment.ts b/apps/server/src/process/windowsProcessEnvironment.ts
+index 1c988b1dffb650d5cfe7d6cb50ee38075ef386f2..a46d49f26c69b656ffaec9cb706c539f85d25f87 100644
+--- a/apps/server/src/process/windowsProcessEnvironment.ts
++++ b/apps/server/src/process/windowsProcessEnvironment.ts
+@@ -45,7 +45,7 @@ export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
+ );
+ 
+ /** Reads `pids` directly from each 64-bit process PEB via FFI; returns null if FFI cannot run. */
+-const readNativeWindowsProcessEnvironments = (
++export const readNativeWindowsProcessEnvironments = (
+   loaded: typeof import("ffi-rs"),
+   pids: ReadonlyArray<number>,
+   variable: string,
+diff --git a/packages/shared/src/AgentScope.ts b/packages/shared/src/AgentScope.ts
+index 2bf9e86e58cae29af6b6b38e65332b1d39f2b857..ec03087b3b1869d272932557b747deef0961e88b 100644
+--- a/packages/shared/src/AgentScope.ts
++++ b/packages/shared/src/AgentScope.ts
+@@ -28,6 +28,8 @@ export interface AgentScopeShape {
+    * Elsewhere the scope already holds the agent.
+    */
+   readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
++  /** Windows only: the processes in the unit's job, including workers whose shell has exited. */
++  readonly windowsJobPids?: (unit: string) => ReadonlyArray<number>;
+   /**
+    * SIGKILLs every process in the thread's own scope, which works even while
+    * the kernel throttles them. Shared scopes serve other threads and are never

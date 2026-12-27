@@ -9,8 +9,8 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { leftoverServerNames, renameTests } from './names-source.mjs'
 import {
-  leftoverCommand, leftoverT3, mapTranslated, phraseRules, renameCommandInProse, renameCommandsInSource, renameOwnText,
-  renameRestOfT3, renameSourceLine, renameText, renameTranslation,
+  leftoverCommand, leftoverFormal, leftoverT3, leftoverWay, mapTranslated, phraseRules, renameCommandInProse, renameCommandsInSource,
+  renameFormalGerman, renameLinkedPage, renameOwnText, renameRestOfT3, renameSourceLine, renameText, renameTranslation, renameWays, renameWaysInSource,
 } from './text-rules.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -19,11 +19,11 @@ const { name, updateRepository } = JSON.parse(fs.readFileSync(path.join(HERE, 'b
 // "T3 Code", a fixed list of phrases such as "T3 thread" or "T3-Server", and the `t3` command (void/text-rules.mjs).
 const used = new Set()
 const rename = s => renameText(s, name, used)
-const deep = (v, fn) => typeof v === 'string' ? fn(v) : Array.isArray(v) ? v.map(x => deep(x, fn)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x, fn)])) : v
+const deep = (v, fn, node = n => n) => typeof v === 'string' ? fn(v) : Array.isArray(v) ? v.map(x => deep(x, fn, node)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(node(v)).map(([k, x]) => [k, deep(x, fn, node)])) : v
 // A catalog entry in any language; its English says what `t3` means in it.
 const translated = (v, english, rest = false) => {
   const en = JSON.stringify(english)
-  return deep(v, s => { const t = renameTranslation(s, en, name, used); return rest ? renameRestOfT3(t, en, name) : t })
+  return deep(v, s => { const t = renameTranslation(s, en, name, used); return rest ? renameRestOfT3(t, en, name) : renameWays(t) }, rest ? undefined : renameLinkedPage)
 }
 const json = f => JSON.parse(fs.readFileSync(f, 'utf8'))
 const APPS = {
@@ -50,8 +50,9 @@ const before = Object.fromEntries(Object.keys(APPS).map(a => [a, generate(a)]))
 
 // The renderer's own files: everything but comments. Elsewhere only text inside msg()/gt(), because the rest
 // are markers, legacy folder names and agent prompts that must keep working.
-const files = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(path.join(dir, e.name))
-  : /\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : [])
+const sources = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? sources(path.join(dir, e.name))
+  : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : [])
+const files = dir => sources(dir).filter(f => !/\.test\.tsx?$/.test(f))
 let touched = 0
 for (const [dir, whole] of [['apps/web/src', true], ['apps/desktop/src', false], ['packages/client-runtime/src', false], ['packages/shared/src', false]]) {
   for (const f of files(path.join(ROOT, dir))) {
@@ -121,6 +122,18 @@ for (const dir of serverDirs.filter(d => fs.existsSync(path.join(ROOT, d)))) {
     if (next !== text) { fs.writeFileSync(f, next); serverTouched++ }
   }
 }
+const problems = []
+// Hints that lead into the settings: in every source file and in the tests that expect them (void/text-rules.mjs).
+let ways = 0
+for (const f of [...serverDirs, 'apps/web/src'].map(d => path.join(ROOT, d)).filter(d => fs.existsSync(d)).flatMap(sources)) {
+  const text = fs.readFileSync(f, 'utf8')
+  const next = renameWaysInSource(text)
+  if (next !== text) { fs.writeFileSync(f, next); ways++ }
+  if (/\.test\.tsx?$/.test(f)) continue
+  // Whole, because a hint can run over two lines; the first one found is enough.
+  const way = leftoverWay(next.split('\n').filter(line => !/^\s*(?:\/\/|\*|\/\*)/.test(line)).join('\n'))
+  if (way) problems.push(`${path.relative(ROOT, f)}: a way through T3 Code's settings, not ours: ${way}`)
+}
 // T3 Code's own test of the agent note expects the note as the server now writes it.
 {
   const p = path.join(ROOT, 'packages/contracts/src/orchestrationV2.test.ts')
@@ -133,7 +146,6 @@ for (const f of ['apps/web/index.html', 'apps/web/public/manifest.webmanifest'])
   fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replaceAll('T3 Code (Beta)', name).replaceAll('T3 Code', name))
 }
 
-const problems = []
 let moved = 0
 for (const app of Object.keys(APPS)) {
   const old = before[app]
@@ -155,12 +167,20 @@ for (const app of Object.keys(APPS)) {
   const dir = path.join(ROOT, app, 'src/i18n/translations')
   for (const file of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const cat = json(path.join(dir, file))
-    const next = file === 'en.json' ? now : Object.fromEntries(Object.keys(now).filter(k => map[k] && cat[map[k]] !== undefined).map(k => [k, translated(cat[map[k]], old[map[k]], file !== 'de.json')]))
+    const german = file === 'de.json' ? v => deep(v, renameFormalGerman) : v => v
+    const next = file === 'en.json' ? now : Object.fromEntries(Object.keys(now).filter(k => map[k] && cat[map[k]] !== undefined).map(k => [k, german(translated(cat[map[k]], old[map[k]], file !== 'de.json'))]))
     // Only texts the source still had count: an anchor that replaces one of T3 Code's texts (apply-source) drops its
     // translation before renaming starts, and that is no loss.
     const had = Object.keys(cat).filter(k => old[k] !== undefined).length
     if (file !== 'en.json' && Object.keys(next).length !== had) problems.push(`${app}/${file}: ${had} translations before, ${Object.keys(next).length} now`)
     fs.writeFileSync(path.join(dir, file), JSON.stringify(next, null, 2) + '\n')
+    if (file === 'en.json' || file === 'de.json') deep(Object.values(next), s => {
+      const way = leftoverWay(s)
+      if (way) problems.push(`${app}/${file}: a way through T3 Code's settings, not ours: ${way}`)
+      // No reason to stop a build: a new rule in void/text-rules.mjs puts it right.
+      if (file === 'de.json' && leftoverFormal(s)) console.log(`${app}/${file} says Sie instead of du: ${s}`)
+      return s
+    })
   }
 }
 // A new T3 Code version may register its MCP server in one more place than void/names-source.mjs knows.
@@ -168,4 +188,4 @@ for (const line of leftoverServerNames(ROOT)) problems.push(`our MCP server stil
 // A phrase T3 Code no longer uses costs nothing; say so, so the list can shrink.
 for (const [pattern] of phraseRules(name)) if (!used.has(pattern.source)) console.log(`Rename rule /${pattern.source}/ matched nothing; T3 Code may have reworded it.`)
 if (problems.length) { console.error(problems.slice(0, 40).join('\n')); throw new Error(`${problems.length} problems renaming texts`) }
-console.log(`Void Code: ${touched} source files renamed, ${moved} texts moved to their new keys, nothing lost; ${serverTouched} server and package files renamed.`)
+console.log(`Void Code: ${touched} source files renamed, ${moved} texts moved to their new keys, nothing lost; ${serverTouched} server and package files renamed; ${ways} files with ways through the settings.`)

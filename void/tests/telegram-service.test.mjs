@@ -18,6 +18,7 @@ import {
 import { openStore } from '../features/telegram/lib/store.mjs'
 import { createT3Client } from '../features/telegram/lib/t3client.mjs'
 import { decodeCallback, CB } from '../features/telegram/lib/render.mjs'
+import { createImageRenderer } from '../features/telegram/lib/imagecards.mjs'
 import { createPairing } from '../features/telegram/lib/pairing.mjs'
 import { startFakeBotApi } from './fixtures/telegram/fake-bot-api.mjs'
 import { createFakeT3, sampleThread, sampleProject } from './fixtures/telegram/fake-t3.mjs'
@@ -491,7 +492,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await until(() => h.fake.record.commands.find(c => c.type === 'message.dispatch'), { what: 'the voice note at T3' })
     const said = iso(Date.now())
     h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', activityRunStartedAt: said, latestUserMessageAt: said }))
-    await pause(300)
+    await until(() => h.svc._engine.watcher.thread('thread-1')?.status === 'running', { what: 'the watcher sees the run' })
     h.fake.setProjection('thread-1', { messages: [{ id: 'msg-a', role: 'assistant', runId: 'run-1', text: 'Erledigt: **alle 38 Tests** sind grün.', createdAt: iso(Date.now()) }] })
     h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'completed', latestRunId: 'run-1', activeRunId: null, latestRunCompletedAt: iso(Date.now()), latestUserMessageAt: said }))
     const sent = await until(() => bot.callsOf('sendVoice')[0], { what: 'the spoken answer', timeoutMs: 10_000 })
@@ -590,6 +591,121 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await until(() => bot.sent(OWNER).some(m => /Wieder da/.test(m.text ?? '')), { what: 'the back-again line', timeoutMs: 10_000 })
   })
 
+  test('/threads and /status say what finished today; the overview turns into "Offline seit", as picture and as text', async t => {
+    const at = iso(Date.now())
+    const threads = [
+      sampleThread({ id: 'thread-1', title: 'Läuft gerade', status: 'running', latestRunId: 'run-1', activeRunId: 'run-1' }),
+      sampleThread({ id: 'thread-2', title: 'Heute', status: 'completed', latestRunCompletedAt: at }),
+      sampleThread({ id: 'thread-3', title: 'Fehler', status: 'failed', latestRunCompletedAt: at }),
+      sampleThread({ id: 'thread-4', title: 'Alt', status: 'completed', latestRunCompletedAt: iso(Date.now() - 3 * 86_400_000) }),
+    ]
+    const drawn = createImageRenderer().available()
+    for (const imageCards of [true, false]) {
+      const h = await harness(t, { paired: true, threads })
+      h.fake.setProjection('thread-1', { runs: [{ id: 'run-1', ordinal: 1 }], plans: [{ kind: 'todo_list', runId: 'run-1', steps: [{ id: 'a', text: 'Eins', status: 'completed' }, { id: 'b', text: 'Zwei', status: 'running' }] }] })
+      h.fake.setConfig({ providers: [{ instanceId: 'codex', driver: 'codex', enabled: true, installed: true, models: [], usageLimits: { checkedAt: at, windows: [{ id: 'primary', kind: 'session', label: 'Session', usedPercent: 12, windowDurationMins: 300, resetsAt: iso(Date.now() + 3_600_000) }] } }] })
+      await h.api('POST', '/v1/telegram/settings', { body: { imageCards, quiet: { enabled: true, from: '00:00', to: '23:59' } } })
+      await h.turnOn()
+      await until(() => h.svc._engine.watcher?.threads().length === threads.length, { what: 'the threads from T3' })
+      const ask = async text => {
+        const n = bot.sent(OWNER).length
+        bot.pushMessage({ chatId: OWNER, fromId: OWNER, text })
+        return until(() => bot.sent(OWNER).slice(n).find(m => /^<b>(1 arbeitet|Verbunden)/.test(m.text ?? '')), { what: text })
+      }
+      const list = await ask('/threads')
+      const pictured = imageCards && drawn
+      assert.equal(list.method, pictured ? 'sendPhoto' : 'sendMessage')
+      // A form field has its line breaks as CRLF; Telegram drops the CR.
+      assert.equal(list.text.replaceAll('\r', ''), '<b>1 arbeitet</b>\nHeute fertig: 1 · Ruhezeit bis 23:59')
+      assert.match(list.reply_markup.inline_keyboard[0][0].text, pictured ? /^\S+ Läuft gerade$/ : /^\S+ Läuft gerade · 1 von 2 fertig$/)
+      const status = await ask('/status')
+      assert.equal(status.method, pictured ? 'sendPhoto' : 'sendMessage')
+      assert.match(status.text.replaceAll('\r', ''), pictured ? /^<b>Verbunden<\/b>.*\n1 arbeitet · 1 heute fertig\nRuhezeit bis 23:59$/ : /\nRuhezeit bis 23:59\nCodex: 5 Std\. 12 % \(neu .+\)$/)
+      await h.presence({ event: 'quit' })
+      const off = await until(() => bot.sent(OWNER).find(m => m.message_id === list.message_id && /Offline seit \d\d:\d\d/.test(m.text)), { what: 'the offline overview' })
+      assert.equal(off.reply_markup, null)
+      await h.close()
+    }
+  })
+
+  test('a finished run: its numbers from T3 as a picture; refused by Telegram or on quitting, all of it as a text', async t => {
+    const h = await harness(t, { paired: true, threads: [sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'idle' })] })
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false }, mode: 'always' } })
+    const checkedAt = iso(Date.now())
+    h.fake.setConfig({ providers: [{ instanceId: 'claudeAgent', driver: 'claudeAgent', enabled: true, installed: true, models: [], usageLimits: { checkedAt, windows: [
+      { id: 'five_hour', kind: 'session', label: 'Session', usedPercent: 62, windowDurationMins: 300, resetsAt: iso(Date.now() + 3_600_000) },
+      { id: 'seven_day', kind: 'weekly', label: 'Weekly', usedPercent: 84, windowDurationMins: 10_080, resetsAt: iso(Date.now() + 2 * 86_400_000) },
+    ] } }] })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    await until(() => h.svc._engine.watcher?.thread('thread-1'), { what: 'the watcher knows the thread' })
+    const finish = async (runId, checkpointId) => {
+      const from = Date.now() - 12 * 60_000
+      h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'running', latestRunId: runId, activeRunId: runId, activityRunStartedAt: iso(from) }))
+      await until(() => h.svc._engine.watcher.thread('thread-1')?.runId === runId, { what: 'the run' })
+      h.fake.setProjection('thread-1', {
+        thread: { id: 'thread-1', activeProviderThreadId: 'p' }, providerThreads: [{ id: 'p', contextUsage: { usedTokens: 82_000, maxTokens: 200_000 } }],
+        runs: [{ id: runId, ordinal: 1, status: 'completed', checkpointId }],
+        checkpoints: [{ id: 'cp', scopeId: 's', runId, ordinalWithinScope: 1, status: 'ready', files: ['a.ts', 'b.ts', 'c.ts'].map(p => ({ path: p, additions: 4, deletions: 1 })) }],
+        messages: [{ id: `msg-${runId}`, role: 'assistant', runId, text: `Antwort ${runId}.`, createdAt: iso(Date.now()) }],
+      })
+      h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'completed', latestRunId: runId, activeRunId: null, latestRunCompletedAt: iso(Date.now()) }))
+    }
+    const said = (method, runId) => bot.callsOf(method).find(c => (c.params.text ?? c.params.caption ?? '').includes(`Antwort ${runId}`))
+    const whole = /^✅ <b>Login-Refactor<\/b>\nAntwort run-\d\.\n3 Dateien geändert \(\+12 −3\)\n\d\d:\d\d bis \d\d:\d\d · Kontext 41 % · 5 Std\. 62 %\nWochenlimit 84 %, neu \S+ \d\d:\d\d\n\n🟠 Claude/
+    const drawn = createImageRenderer().available()
+
+    await finish('run-1', 'cp')
+    if (drawn) {
+      const photo = await until(() => said('sendPhoto', 'run-1'), { what: 'the picture', timeoutMs: 15_000 })
+      // A form field has its line breaks as CRLF; Telegram drops the CR.
+      assert.match(photo.params.caption.replaceAll('\r', ''), /^✅ <b>Login-Refactor<\/b>\nAntwort run-1\.\n\n🟠 Claude/)
+      assert.equal(photo.files.photo.contentType, 'image/png')
+      assert.equal(said('sendMessage', 'run-1'), undefined)
+      bot.failNext('sendPhoto', 400, 'Bad Request: IMAGE_PROCESS_FAILED')
+      await finish('run-2', 'cp')
+    }
+    const run = drawn ? 'run-2' : 'run-1'
+    assert.match((await until(() => said('sendMessage', run), { what: 'the text instead', timeoutMs: 15_000 })).params.text, whole)
+
+    // The PC goes while T3 still counts: the card does not wait for the files any longer.
+    await finish('run-3', null)
+    await until(() => h.svc._engine.notifier.pending(), { what: 'the card waiting for its files' })
+    assert.equal(said('sendMessage', 'run-3'), undefined)
+    await h.presence({ event: 'quit' })
+    const last = await until(() => said('sendMessage', 'run-3'), { what: 'the card on quitting', timeoutMs: 1_500 })
+    assert.doesNotMatch(last.params.text, /Datei/)
+  })
+
+  test('text that stays on the PC also stays there when /threads shows the card again, and "Ganze Antwort" follows it too', async t => {
+    const h = await harness(t, { paired: true, threads: [{ ...waitingThread('thread-1', { id: 'a-1', kind: 'command' }), runtimeMode: 'full-access' }] })
+    h.fake.setProjection('thread-1', approvalProjection('a-1'))
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false }, imageCards: false, detail: 'hint' } })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card', timeoutMs: 10_000 })
+    // The pinned line has an overview button too: ⇄ Wechseln.
+    const isThread = d => d?.kind === CB.overview && /^h/.test(d.choice)
+    bot.pushMessage({ chatId: OWNER, fromId: OWNER, text: '/threads' })
+    const list = await until(() => bot.sent(OWNER).find(m => buttonOf(m, isThread)), { what: 'the overview' })
+    const tapThread = () => {
+      const n = cardsOfKind(CB.approval).length
+      bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: list.message_id, data: buttonOf(list, isThread).callback_data })
+      return until(() => cardsOfKind(CB.approval)[n], { what: 'the card shown again' })
+    }
+    const hint = await tapThread()
+    assert.match(hint.text, /am PC entscheiden/)
+    assert.ok(!sentTexts().some(s => /db:migrate/.test(s)), 'the command never left the PC')
+    await h.api('POST', '/v1/telegram/settings', { body: { detail: 'full' } })
+    const full = await tapThread()
+    assert.match(full.text, /db:migrate/)
+    assert.match(full.text, /Vollzugriff/, 'the warning is on every card, not only the first')
+    // The whole answer reads the same setting.
+    h.fake.setProjection('thread-1', { messages: [{ id: 'msg-a', role: 'assistant', runId: 'run-1', text: 'Die ganze Antwort', createdAt: iso(Date.now()) }] })
+    bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: full.message_id, data: `v1|${CB.finished}|${h.svc._store.getThreadLink('thread-1').handle}|full` })
+    await until(() => sentTexts().some(s => /Die ganze Antwort/.test(s)), { what: 'the whole answer' })
+  })
+
   test('a crash between saving an update and handling it: handled exactly once after the restart', async t => {
     const { home, fake, services } = await sharedHome(t)
     fake.setSnapshot({ threads: [waitingThread('thread-1', { id: 'a-1', kind: 'command' })], projects: [sampleProject()] })
@@ -634,6 +750,27 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     const req = store.listRequests({}).find(r => r.t3_request_id === 'a-1')
     assert.equal(req.card_message_id, card.message_id)
     assert.equal(req.state, 'open')
+  })
+
+  test('a plan that went on after its card: a tap on the old card implements nothing, the plan comes back as it is now', async t => {
+    const plan = markdown => ({ plans: [{ kind: 'proposed_plan', id: 'plan-1', threadId: 'thread-1', runId: 'run-1', status: 'active', markdown }] })
+    const h = await harness(t, { paired: true, threads: [sampleThread({ id: 'thread-1', title: 'Thread thread-1', hasActionableProposedPlan: true })] })
+    h.fake.setProjection('thread-1', plan('1. Backup anlegen'))
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    const card = await until(() => cardsOfKind(CB.plan)[0], { what: 'the plan card', timeoutMs: 10_000 })
+    const accept = msg => bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: msg.message_id, data: buttonOf(msg, d => /^accept/.test(d?.choice)).callback_data })
+    // T3 writes on under the same plan id and tells nobody.
+    h.fake.setProjection('thread-1', plan('1. Backup anlegen\n2. Tabelle sessions löschen'))
+    const old = accept(card)
+    const again = await until(() => cardsOfKind(CB.plan).find(m => m.message_id !== card.message_id), { what: 'the plan as it is now' })
+    assert.match(again.text, /Nichts freigegeben[^]*Tabelle sessions löschen/)
+    assert.match((await until(() => bot.callbackAnswer(old.callback_query.id), { what: 'the old tap answered' })).text, /hat sich geändert/)
+    assert.deepEqual(h.fake.record.commands.filter(c => c.type === 'message.dispatch' || /interaction-mode/.test(c.type)), [], 'nothing was implemented')
+    accept(again)
+    const sent = await until(() => h.fake.record.commands.find(c => c.sourcePlanRef), { what: 'the plan implemented at T3' })
+    assert.equal(sent.sourcePlanRef.planId, 'plan-1')
   })
 
   test('a test copy never polls the real bot; a fake Bot API on this machine is allowed', () => {

@@ -1,0 +1,46 @@
+diff --git a/apps/web/src/components/chat/composerCommandKey.test.ts b/apps/web/src/components/chat/composerCommandKey.test.ts
+index 6eb6bb2714efa8d6d4d717915fc4269d5fb04473..6e3135aad5338d392a73992b8664805da16e092d 100644
+--- a/apps/web/src/components/chat/composerCommandKey.test.ts
++++ b/apps/web/src/components/chat/composerCommandKey.test.ts
+@@ -24,6 +24,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
+     canSteer: true,
+     followUpBehavior: "queue",
+     isSoftwareKeyboardOpen: false,
++    hasSoftwareKeyboard: false,
+     isLiteralPendingAnswer: false,
+     readPromptHistory: () => ({ entries: [], earlier: null }),
+     canRecallPromptHistory: () => false,
+diff --git a/apps/web/src/composer-logic.test.ts b/apps/web/src/composer-logic.test.ts
+index 4a764b5a673bfad058ffcc63e39f195fc094e152..ed929861f09d7a2812e72df1c1cd4887ebb78eda 100644
+--- a/apps/web/src/composer-logic.test.ts
++++ b/apps/web/src/composer-logic.test.ts
+@@ -44,6 +44,7 @@ describe("composerSubmissionIntentForKey", () => {
+     context: {},
+     platform: "Linux",
+     isSoftwareKeyboardOpen: false,
++    hasSoftwareKeyboard: false,
+     isDraftThread: false,
+   };
+   const enter = {
+@@ -170,7 +171,7 @@ describe("composerSubmissionIntentForKey", () => {
+ 
+   it.each([
+     { isSoftwareKeyboardOpen: true },
+-    { event: { ...enter, code: "" } },
++    { hasSoftwareKeyboard: true, event: { ...enter, code: "" } },
+     { event: { ...enter, isComposing: true } },
+     { event: { ...enter, keyCode: 229 } },
+     { event: { ...enter, repeat: true } },
+@@ -178,6 +179,12 @@ describe("composerSubmissionIntentForKey", () => {
+     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
+   });
+ 
++  it("submits an Enter that a dictation or macro tool injects with an empty code", () => {
++    expect(composerSubmissionIntentForKey({ ...input, event: { ...enter, code: "" } })).toBe(
++      "foreground",
++    );
++  });
++
+   it("falls through Ctrl+Enter to foreground submit when no queued message intercepted it", () => {
+     const cases = [
+       ["MacIntel", { composerEmpty: false }, "enter", "hello", { ctrlKey: true }, "foreground"],

@@ -1,0 +1,729 @@
+diff --git a/apps/server/src/workspace/WorkspaceFileSystem.ts b/apps/server/src/workspace/WorkspaceFileSystem.ts
+index 54b1bc3688a4c77b0591d7812a7603e80fd78733..e06aabc4d2391f8a9bb38c6ef8d416d3f4ae7059 100644
+--- a/apps/server/src/workspace/WorkspaceFileSystem.ts
++++ b/apps/server/src/workspace/WorkspaceFileSystem.ts
+@@ -12,7 +12,9 @@ import type {
+   ProjectWriteFileResult,
+ } from "@t3tools/contracts";
+ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
++import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as KeyedLock from "@t3tools/shared/KeyedLock";
+ import { isNetworkPath } from "@t3tools/shared/path";
+ import * as Context from "effect/Context";
+ import * as Effect from "effect/Effect";
+@@ -32,6 +34,8 @@ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
+ import { toHostDrivePath } from "./hostDrivePath.ts";
+ 
+ const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
++// A file that was opened below the read limit can grow past it while somebody types.
++const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
+ // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
+ // libuv pool thread until the OS answers; no timeout or interruption frees it. Two lanes leave half of
+ // the default four-thread pool to the rest of the server.
+@@ -119,6 +123,19 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
+   }
+ }
+ 
++export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
++  "WorkspaceFileChangedError",
++  {
++    workspaceRoot: Schema.String,
++    relativePath: Schema.String,
++    resolvedPath: Schema.String,
++  },
++) {
++  override get message(): string {
++    return `Workspace file '${this.relativePath}' in '${this.workspaceRoot}' changed on disk and was not written: ${this.resolvedPath}`;
++  }
++}
++
+ export const WorkspaceFileSystemError = Schema.Union([
+   WorkspaceFileSystemOperationError,
+   WorkspaceFilePathEscapeError,
+@@ -146,6 +163,7 @@ export class WorkspaceFileSystem extends Context.Service<
+     ) => Effect.Effect<
+       ProjectWriteFileResult,
+       | WorkspaceFileSystemError
++      | WorkspaceFileChangedError
+       | WorkspacePaths.WorkspacePathOutsideRootError
+       | KnownWorkspaces.UnknownWorkspaceError
+     >;
+@@ -413,10 +431,11 @@ export const make = Effect.gen(function* () {
+     };
+   });
+ 
+-  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
+-    "WorkspaceFileSystem.readFile",
+-  )(function* (input) {
+-    const target = yield* resolveReadTarget(input);
++  const readTarget = Effect.fn("WorkspaceFileSystem.readTarget")(function* (
++    input: ProjectReadFileInput,
++    target: Effect.Success<ReturnType<typeof resolveReadTarget>>,
++    maxBytes: number,
++  ) {
+     const absentResult = {
+       relativePath: target.relativePath,
+       contents: "",
+@@ -480,7 +499,7 @@ export const make = Effect.gen(function* () {
+             });
+           }
+ 
+-          const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
++          const bytesToRead = Math.min(stat.size, maxBytes);
+           const buffer = Buffer.alloc(bytesToRead);
+           let offset = 0;
+           while (offset < bytesToRead) {
+@@ -500,7 +519,7 @@ export const make = Effect.gen(function* () {
+             offset += bytesRead;
+           }
+           const fileBytes = buffer.subarray(0, offset);
+-          const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
++          const truncated = stat.size > maxBytes;
+           const binaryFileError = () =>
+             new WorkspaceBinaryFileError({
+               workspaceRoot: input.cwd,
+@@ -556,6 +575,13 @@ export const make = Effect.gen(function* () {
+     );
+   });
+ 
++  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
++    "WorkspaceFileSystem.readFile",
++  )(function* (input) {
++    const target = yield* resolveReadTarget(input);
++    return yield* readTarget(input, target, PROJECT_READ_FILE_MAX_BYTES);
++  });
++
+   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
+   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
+     input: ProjectWriteFileInput,
+@@ -638,11 +664,10 @@ export const make = Effect.gen(function* () {
+     return { relativePath: target.relativePath, realTargetPath };
+   });
+ 
+-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+-    "WorkspaceFileSystem.writeFile",
+-  )(function* (input) {
+-    yield* knownWorkspaces.assertContains(input.cwd);
+-    const target = yield* resolveWriteTarget(input);
++  const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
++    input: ProjectWriteFileInput,
++    target: { readonly relativePath: string; readonly realTargetPath: string },
++  ) {
+     const realTargetPath = target.realTargetPath;
+     const replacesFile = yield* fileSystem
+       .exists(realTargetPath)
+@@ -654,6 +679,31 @@ export const make = Effect.gen(function* () {
+       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
+     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+ 
++    if (input.ifRevisions !== undefined) {
++      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
++      const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
++      const expected = yield* readTarget(
++        { ...input, allowMissing: true },
++        { ...target, outsideRoot: false },
++        SAVE_COMPARE_MAX_BYTES,
++      ).pipe(
++        Effect.map(
++          (disk: ProjectReadFileResult) =>
++            disk.exists !== false &&
++            !disk.truncated &&
++            accepted.includes(fileContentRevision(disk.contents)),
++        ),
++        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
++      );
++      if (!expected) {
++        return yield* new WorkspaceFileChangedError({
++          workspaceRoot: input.cwd,
++          relativePath: input.relativePath,
++          resolvedPath: realTargetPath,
++        });
++      }
++    }
++
+     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+       Effect.mapError(
+         (cause) =>
+@@ -686,7 +736,8 @@ export const make = Effect.gen(function* () {
+           operation: "write-file",
+           cause,
+         }),
+-    });
++      // An interrupted write goes on in the OS, so the lock is kept until it is done.
++    }).pipe(Effect.uninterruptible);
+     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
+     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
+     // workspace, and the save would wait for it.
+@@ -696,6 +747,27 @@ export const make = Effect.gen(function* () {
+     return { relativePath: target.relativePath };
+   });
+ 
++  // One at a time per file: two saves made from the same text must not both replace it.
++  const writeLocks = yield* KeyedLock.make<string>();
++  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
++    "WorkspaceFileSystem.writeFile",
++  )(function* (input) {
++    yield* knownWorkspaces.assertContains(input.cwd);
++    const target = yield* resolveWriteTarget(input);
++    const save = writeLocks.withLock(target.realTargetPath, writeTarget(input, target));
++    // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
++    // write starts, its interrupt still stops the save.
++    return yield* Effect.uninterruptibleMask((restore) =>
++      Effect.forkDetach(save).pipe(
++        Effect.flatMap((fiber) =>
++          restore(Fiber.join(fiber)).pipe(
++            Effect.onInterrupt(() => Effect.forkDetach(Fiber.interrupt(fiber))),
++          ),
++        ),
++      ),
++    );
++  });
++
+   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+ });
+ 
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 75f56d0010e1f845c60007f540b24b881308c551..9032f6d52ad58fdfebc785cc7144bb96c7479017 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -1163,6 +1163,7 @@ function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntries
+ function projectFileFailureContext(
+   error:
+     | WorkspaceFileSystem.WorkspaceFileSystemError
++    | WorkspaceFileSystem.WorkspaceFileChangedError
+     | WorkspacePaths.WorkspacePathOutsideRootError
+     | KnownWorkspaces.UnknownWorkspaceError,
+ ): {
+@@ -1193,6 +1194,8 @@ function projectFileFailureContext(
+       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
+     case "WorkspaceBinaryFileError":
+       return { failure: "binary_file", resolvedPath: error.resolvedPath };
++    case "WorkspaceFileChangedError":
++      return { failure: "changed_on_disk", resolvedPath: error.resolvedPath };
+     default:
+       return unexpectedCompatibilityError(error);
+   }
+diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
+index 0b97f4eeee5fcc9f5c83a8b1c17469c6100446fe..c417f771ca43e7f4cf280a304b9d8ca916b2398f 100644
+--- a/apps/web/src/components/files/FilePreviewPanel.tsx
++++ b/apps/web/src/components/files/FilePreviewPanel.tsx
+@@ -13,6 +13,7 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+ import { m, type MessageResolver } from "~/i18n/messages";
+ import { useFormattingLocale } from "~/i18n/I18nProvider";
+ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
++import { Button } from "~/components/ui/button";
+ import { Spinner } from "~/components/ui/spinner";
+ import {
+   type AssetResource,
+@@ -162,7 +163,12 @@ import {
+   workspaceAssetResource,
+ } from "./filePreviewMode";
+ import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
++import {
++  changeFileSaveSession,
++  dropFileDraft,
++  saveOverChangedFile,
++  useFileSaveSession,
++} from "./fileSaveSessions";
+ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+ import {
+   getOptimisticProjectFileQueryData,
+@@ -1068,7 +1074,7 @@ function EditableFileSurface({
+     const nextContents = atBaseline ? externalFile.contents : file.contents;
+     if (nextContents === getProjectFileContents(environmentId, cwd, relativePath)) return;
+     setEditedContents(nextContents);
+-    setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
++    setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
+     changeFileSaveSession(saveTarget, nextContents);
+     if (!nextLineAnnotations) return;
+     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+@@ -1423,7 +1429,7 @@ function RenderedMarkdownSurface({
+           getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+         const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
+         if (nextContents === currentContents) return;
+-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
++        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, currentContents);
+         changeFileSaveSession(saveTarget, nextContents);
+       };
+ 
+@@ -2011,6 +2017,38 @@ function FilePreviewPanelContent({
+           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
+         </div>
+       ) : null}
++      {relativePath && file.changedOnDisk ? (
++        <div
++          role="status"
++          className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs"
++        >
++          <span className="min-w-48 flex-1 text-muted-foreground">
++            <T>The file changed on disk while you were editing. Saving replaces that change.</T>
++          </span>
++          <Button
++            size="xs"
++            variant="outline"
++            disabled={!canWriteFiles || file.isOverwriting}
++            onClick={() =>
++              saveOverChangedFile({ environmentId, cwd, relativePath }, handlePendingChange)
++            }
++          >
++            <T>Save</T>
++          </Button>
++          <Button
++            size="xs"
++            variant="outline"
++            disabled={file.isOverwriting}
++            onClick={() => {
++              dropFileDraft({ environmentId, cwd, relativePath });
++              handlePendingChange(relativePath, false);
++              file.refresh();
++            }}
++          >
++            <T>Load the file and drop my changes</T>
++          </Button>
++        </div>
++      ) : null}
+       {previewPath &&
+       attachment === undefined &&
+       !isMedia &&
+diff --git a/apps/web/src/components/files/fileContentRevision.ts b/apps/web/src/components/files/fileContentRevision.ts
+index 99137f9459f81bd2c336e9619d33af2844cbbb3d..6a5151f1ca669c40cc2497675ac480ec60a553fb 100644
+--- a/apps/web/src/components/files/fileContentRevision.ts
++++ b/apps/web/src/components/files/fileContentRevision.ts
+@@ -1,9 +1,4 @@
+-import { sha256 } from "@noble/hashes/sha2.js";
+-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+-
+-function fileContentRevision(contents: string): string {
+-  return `${contents.length}:${bytesToHex(sha256(utf8ToBytes(contents)))}`;
+-}
++import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+ 
+ export function projectFileCacheKey(cwd: string, relativePath: string, contents: string): string {
+   return `${cwd}:${relativePath}:${fileContentRevision(contents)}`;
+diff --git a/apps/web/src/components/files/fileSaveCoordinator.ts b/apps/web/src/components/files/fileSaveCoordinator.ts
+index e30e06d0748c576bfdc43aa834f3d5c0825fd8b4..618f4b847df054b476572c80449afc2acb090629 100644
+--- a/apps/web/src/components/files/fileSaveCoordinator.ts
++++ b/apps/web/src/components/files/fileSaveCoordinator.ts
+@@ -51,6 +51,13 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
+     void this.persistLatest();
+   }
+ 
++  /** Forgets the draft, so no later flush writes it. */
++  discard(): void {
++    this.clearTimer();
++    this.confirmedRevision = this.latestRevision;
++    this.options.onPendingChange(false);
++  }
++
+   dispose(): void {
+     this.disposed = true;
+     this.clearTimer();
+@@ -81,9 +88,12 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
+ 
+     this.saving = true;
+     const contents = this.latestContents;
+-    const revision = this.latestRevision;
++    const sentRevision = this.latestRevision;
+     const result = await this.options.persist(contents);
+     const succeeded = result._tag === "Success";
++    // An undo back to the text that was just saved leaves nothing to send.
++    const revision =
++      succeeded && contents === this.latestContents ? this.latestRevision : sentRevision;
+     let confirmed = false;
+     if (succeeded) {
+       this.confirmedRevision = revision;
+diff --git a/apps/web/src/components/files/fileSaveSessions.ts b/apps/web/src/components/files/fileSaveSessions.ts
+index 7449ff4c929d9a84046fdcb2c351c669510ae5af..bb38f2db55e7725c4ee2ec2e110898631e60d99e 100644
+--- a/apps/web/src/components/files/fileSaveSessions.ts
++++ b/apps/web/src/components/files/fileSaveSessions.ts
+@@ -1,11 +1,19 @@
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
++import {
++  AuthFilesystemWriteScope,
++  type EnvironmentId,
++  ProjectWriteFileError,
++} from "@t3tools/contracts";
+ import {
+   type AtomCommandResult,
+   isAtomCommandInterrupted,
++  isAtomCommandOutcomeUnknown,
+   runAtomCommand,
+   squashAtomCommandFailure,
+ } from "@t3tools/client-runtime/state/runtime";
++import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
++import * as Schema from "effect/Schema";
++import { AsyncResult } from "effect/reactivity";
+ import { msg } from "gt-react";
+ import { useEffect } from "react";
+ 
+@@ -18,8 +26,12 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/sta
+ 
+ import { FileSaveCoordinator } from "./fileSaveCoordinator";
+ import {
++  clearProjectFileQueryData,
+   confirmProjectFileQueryData,
+-  getUnsavedProjectFileQueryData,
++  getProjectFileQueryAtom,
++  getUnsavedProjectFile,
++  isAnyFileChangedOnDisk,
++  updateUnsavedProjectFile,
+ } from "./projectFilesQueryState";
+ 
+ export interface FileSaveTarget {
+@@ -100,6 +112,8 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
+       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
+       onFailed: (result) => {
+         if (visibleFailures.has(key)) return;
++        // An open panel asks which text to keep. A closed one cannot, so that failure shows here.
++        if (session.leases > 0 && isChangedOnDisk(result)) return;
+         const dismiss = deps.reportFailure(target, result, () => {
+           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
+         });
+@@ -164,16 +178,45 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
+       const session = sessions.get(fileSaveKey(target));
+       if (session && session.leases > 0) session.coordinator.change(contents);
+     },
++    /** Saves the file's unsaved draft at once, also when no surface holds the file open. */
++    save(target: FileSaveTarget, onPendingChange: FilePendingListener): void {
++      const release = acquire(target, onPendingChange);
++      const session = sessions.get(fileSaveKey(target));
++      if (session) {
++        recover(target, session.coordinator);
++        session.coordinator.flush();
++      }
++      release();
++    },
++    /** Forgets the file's unsaved draft and its visible failure. */
++    discard(target: FileSaveTarget): void {
++      const key = fileSaveKey(target);
++      sessions.get(key)?.coordinator.discard();
++      visibleFailures.get(key)?.();
++      visibleFailures.delete(key);
++    },
+   };
+ }
+ 
++const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
++
++function isChangedOnDisk(result: AtomCommandResult<unknown, unknown>): boolean {
++  if (result._tag === "Success") return false;
++  const error = squashAtomCommandFailure(result);
++  return isProjectWriteFileError(error) && error.failure === "changed_on_disk";
++}
++
+ function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
+   return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
+ }
+ 
+ const fileSaveSessions = createFileSaveSessions({
+   debounceMs: 500,
+-  canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
++  canPersist: ({ environmentId, cwd, relativePath }) => {
++    if (!readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) return false;
++    const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
++    return !unsaved?.changedOnDisk || unsaved.replaces === null;
++  },
+   subscribeWritable: ({ environmentId }, onWritable) => {
+     const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+     // A dropped connection keeps the stale grant while waiting, and reconnecting
+@@ -187,16 +230,43 @@ const fileSaveSessions = createFileSaveSessions({
+       writable = next;
+     });
+   },
+-  persist: ({ environmentId, cwd, relativePath }, contents) =>
+-    runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
++  persist: async ({ environmentId, cwd, relativePath }, contents) => {
++    const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
++    // Without a draft there is nothing to save, and nothing that says what a save may replace.
++    if (unsaved === null) return AsyncResult.success(undefined);
++    const { replaces } = unsaved;
++    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+       environmentId,
+-      input: { cwd, relativePath, contents },
+-    }),
++      input: {
++        cwd,
++        relativePath,
++        contents,
++        ...(replaces === null ? {} : { ifRevisions: replaces }),
++      },
++    });
++    if (result._tag === "Success") return result;
++    if (replaces === null) {
++      // The person's decision covers one save, so the question is open again.
++      updateUnsavedProjectFile(environmentId, cwd, relativePath, { replaces: [] });
++    } else if (isChangedOnDisk(result)) {
++      updateUnsavedProjectFile(environmentId, cwd, relativePath, { changedOnDisk: true });
++      appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
++    } else if (isAtomCommandInterrupted(result) || isAtomCommandOutcomeUnknown(result)) {
++      // The save may have arrived without an answer, and must not look like somebody else's change.
++      updateUnsavedProjectFile(environmentId, cwd, relativePath, {
++        replaces: [...replaces, fileContentRevision(contents)],
++      });
++    }
++    return result;
++  },
+   confirm: ({ environmentId, cwd, relativePath }, contents) =>
+     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+-  reportFailure: (_target, result, onDismissed) => {
+-    const reason =
+-      result._tag === "Failure" && !isAtomCommandInterrupted(result)
++  reportFailure: ({ relativePath }, result, onDismissed) => {
++    const reason = isChangedOnDisk(result)
++      ? m(
++          msg`${{ path: relativePath }} changed on disk while you were editing. Open it again to choose which version to keep.`,
++        )
++      : result._tag === "Failure" && !isAtomCommandInterrupted(result)
+         ? thrownErrorMessage(squashAtomCommandFailure(result), m)
+         : null;
+     const toastId = toastManager.add({
+@@ -208,7 +278,7 @@ const fileSaveSessions = createFileSaveSessions({
+     return () => toastManager.close(toastId);
+   },
+   readUnsaved: ({ environmentId, cwd, relativePath }) =>
+-    getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
++    getUnsavedProjectFile(environmentId, cwd, relativePath)?.data.contents ?? null,
+ });
+ 
+ /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
+@@ -226,3 +296,28 @@ export function useFileSaveSession(
+ export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
+   fileSaveSessions.change(target, contents);
+ }
++
++/** The person decided that their text wins, whatever the file holds by now. The question stays until the answer. */
++export function saveOverChangedFile(
++  target: FileSaveTarget,
++  onPendingChange: FilePendingListener,
++): void {
++  updateUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath, {
++    replaces: null,
++  });
++  fileSaveSessions.save(target, onPendingChange);
++}
++
++/** The person takes the text on disk, and their own is dropped. */
++export function dropFileDraft(target: FileSaveTarget): void {
++  fileSaveSessions.discard(target);
++  clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
++}
++
++// A reload drops a draft that waits for the person's choice. Not on desktop, where a prevented
++// unload keeps the window open without a word.
++if (typeof window !== "undefined" && window.desktopBridge === undefined) {
++  window.addEventListener?.("beforeunload", (event) => {
++    if (isAnyFileChangedOnDisk()) event.preventDefault();
++  });
++}
+diff --git a/apps/web/src/components/files/projectFilesQueryState.ts b/apps/web/src/components/files/projectFilesQueryState.ts
+index e67055f85d11b2193c4ece7a9e402ccf3e4462a4..8ee0be5344f669151eeefbf3e34eb44204fd2077 100644
+--- a/apps/web/src/components/files/projectFilesQueryState.ts
++++ b/apps/web/src/components/files/projectFilesQueryState.ts
+@@ -17,8 +17,10 @@ import { m, type MessageResolver } from "~/i18n/messages";
+ import { appAtomRegistry } from "~/rpc/atomRegistry";
+ import { useFilesystemReadAccess } from "~/state/filesystem";
+ import { projectEnvironment } from "~/state/projects";
++import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
+ import { useProjectPathSearch } from "~/state/queries";
+ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
++import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+ 
+ const EMPTY_PROJECT_FILE_PATH = "";
+ const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
+@@ -55,6 +57,10 @@ interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult>
+   readonly readError: ProjectReadFileError | null;
+   readonly isNotFile: boolean;
+   readonly isFile: boolean;
++  /** A save was refused, because the file has another text on disk. */
++  readonly changedOnDisk: boolean;
++  /** The person decided to save over that text, and the save has no answer yet. */
++  readonly isOverwriting: boolean;
+ }
+ 
+ function getProjectEntriesQueryAtom(
+@@ -83,18 +89,23 @@ export function getProjectFileQueryAtom(
+   });
+ }
+ 
++/** `shown` is the text that the edit was made in, which is what its save may replace on disk. */
+ export function setProjectFileQueryData(
+   environmentId: EnvironmentId,
+   cwd: string,
+   relativePath: string,
+   contents: string,
++  shown: string,
+ ): void {
+   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
++  const previous = appAtomRegistry.get(atom);
+   if (!unsavedFileMounts.has(atom)) {
+     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
+   }
+   appAtomRegistry.set(atom, {
+-    saved: false,
++    ...(previous?.saved === false
++      ? previous
++      : { saved: false, replaces: [fileContentRevision(shown)], changedOnDisk: false }),
+     data: {
+       relativePath,
+       contents,
+@@ -124,15 +135,38 @@ export function getProjectFileContents(
+   return data?.exists === false ? undefined : data?.contents;
+ }
+ 
+-export function getUnsavedProjectFileQueryData(
++type UnsavedProjectFile = OptimisticProjectFile & { readonly saved: false };
++
++export function getUnsavedProjectFile(
+   environmentId: EnvironmentId,
+   cwd: string,
+   relativePath: string,
+-): ProjectReadFileResult | null {
++): UnsavedProjectFile | null {
+   const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
+-  return !optimistic?.saved ? (optimistic?.data ?? null) : null;
++  return optimistic?.saved === false ? optimistic : null;
++}
++
++export function updateUnsavedProjectFile(
++  environmentId: EnvironmentId,
++  cwd: string,
++  relativePath: string,
++  update: Partial<Pick<UnsavedProjectFile, "replaces" | "changedOnDisk">>,
++): void {
++  const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
++  if (unsaved === null) return;
++  appAtomRegistry.set(optimisticFileAtom(environmentId, cwd, relativePath), {
++    ...unsaved,
++    ...update,
++  });
+ }
+ 
++/** Whether a draft waits until the person chooses between it and the file on disk. */
++export const isAnyFileChangedOnDisk = (): boolean =>
++  [...unsavedFileMounts.keys()].some((atom) => {
++    const file = appAtomRegistry.get(atom);
++    return file?.saved === false && file.changedOnDisk;
++  });
++
+ export function confirmProjectFileQueryData(
+   environmentId: EnvironmentId,
+   cwd: string,
+@@ -141,11 +175,21 @@ export function confirmProjectFileQueryData(
+ ): boolean {
+   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+   const optimisticFile = appAtomRegistry.get(atom);
+-  if (optimisticFile?.data.contents !== contents) return false;
++  if (optimisticFile?.data.contents !== contents) {
++    // A newer draft now replaces what this save left on disk.
++    if (optimisticFile?.saved === false) {
++      appAtomRegistry.set(atom, {
++        ...optimisticFile,
++        replaces: [fileContentRevision(contents)],
++        changedOnDisk: false,
++      });
++    }
++    return false;
++  }
+ 
+   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
+   appAtomRegistry.set(atom, {
+-    ...optimisticFile,
++    data: optimisticFile.data,
+     saved: true,
+     confirmingQuery: queryAtom,
+   });
+@@ -272,7 +316,7 @@ export function useProjectFileQuery(
+     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
+   );
+   const optimisticFile =
+-    relativePath === null || (readError !== null && optimisticResult?.saved)
++    !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
+       ? null
+       : optimisticResult;
+   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
+@@ -292,6 +336,8 @@ export function useProjectFileQuery(
+     readError,
+     isNotFile,
+     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
++    changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
++    isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
+     refresh,
+   };
+ }
+diff --git a/packages/client-runtime/src/state/projectCommands.ts b/packages/client-runtime/src/state/projectCommands.ts
+index e032efba2ad1d42cfa36b409198dbe73fdc07cba..1f4a3bbe14f3d2d971604616484aaa06e01033c9 100644
+--- a/packages/client-runtime/src/state/projectCommands.ts
++++ b/packages/client-runtime/src/state/projectCommands.ts
+@@ -42,7 +42,16 @@ export type {
+ export type OptimisticProjectFile = {
+   readonly data: ProjectReadFileResult;
+ } & (
+-  | { readonly saved: false }
++  | {
++      readonly saved: false;
++      /**
++       * Revisions of the texts a save may replace: what the person saw before the edit, and what a
++       * save that got no answer may have left. Null is the person's decision to replace anything.
++       */
++      readonly replaces: ReadonlyArray<string> | null;
++      /** The file has another text on disk, so only a save that the person decided on goes out. */
++      readonly changedOnDisk: boolean;
++    }
+   | {
+       readonly saved: true;
+       /** Only this query's next successful answer can replace the saved contents. */
+diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
+index c93c6a83384a061e05775d42e3762dec6ff0161a..fca4d4c1295edf6e6cc1c590ca8ffd05808cf1a5 100644
+--- a/packages/contracts/src/project.ts
++++ b/packages/contracts/src/project.ts
+@@ -502,6 +502,8 @@ export const ProjectFileFailure = Schema.Literals([
+   "resolved_path_outside_root",
+   "path_not_file",
+   "binary_file",
++  // Only for a write that names `ifRevisions`.
++  "changed_on_disk",
+   "operation_failed",
+ ]);
+ export type ProjectFileFailure = typeof ProjectFileFailure.Type;
+@@ -558,6 +560,10 @@ export const ProjectWriteFileInput = Schema.Struct({
+   cwd: TrimmedNonEmptyString,
+   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+   contents: Schema.String,
++  // `fileContentRevision` of each text this write may replace. A file with any other text than these
++  // and `contents`, or a deleted one, stays as it is and the write fails with `changed_on_disk`.
++  // Omitted, it replaces what is there.
++  ifRevisions: Schema.optional(Schema.Array(Schema.String)),
+ });
+ export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
+ 
+diff --git a/packages/shared/package.json b/packages/shared/package.json
+index 426c7cf071aa4da7752e57ef9599e63bd51a34d5..79fb9b6e93d6284a6a40471c83285030007fe15c 100644
+--- a/packages/shared/package.json
++++ b/packages/shared/package.json
+@@ -276,6 +276,10 @@
+       "types": "./src/telemetryId.ts",
+       "import": "./src/telemetryId.ts"
+     },
++    "./fileContentRevision": {
++      "types": "./src/fileContentRevision.ts",
++      "import": "./src/fileContentRevision.ts"
++    },
+     "./relayAuth": {
+       "types": "./src/relayAuth.ts",
+       "import": "./src/relayAuth.ts"
+diff --git a/packages/shared/src/fileContentRevision.ts b/packages/shared/src/fileContentRevision.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..faccf2a83a76e6f6944268fc614fba3fd6f4246f
+--- /dev/null
++++ b/packages/shared/src/fileContentRevision.ts
+@@ -0,0 +1,7 @@
++import { sha256 } from "@noble/hashes/sha2.js";
++import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
++
++/** Names a file's text. Not `crypto.subtle`: a browser on a plain-http remote origin has none. */
++export function fileContentRevision(contents: string): string {
++  return `${contents.length}:${bytesToHex(sha256(utf8ToBytes(contents)))}`;
++}

@@ -1,0 +1,213 @@
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
+index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0912e87b2 100644
+--- a/apps/server/src/orchestration-v2/ProjectionStore.ts
++++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
+@@ -117,6 +117,7 @@ import * as SqlClient from "effect/sql/SqlClient";
+ import type * as Statement from "effect/sql/Statement";
+ 
+ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
++import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+ import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+ import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+@@ -280,6 +281,8 @@ export type ProjectionSettlementCandidate = Pick<
+   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
+     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
+     readonly latestResumingMessageAt: DateTime.Utc | null;
++    /** The latest run is a completed scheduled task run with no reply. Not on the wire. */
++    readonly latestRunQuiet?: boolean;
+   };
+ 
+ const epochMillis = (value: DateTime.Utc | null | undefined) =>
+@@ -1597,6 +1600,7 @@ type SettlementThreadRow = Pick<
+   | "latest_run_completed_at"
+   | "latest_user_message_at"
+ > & {
++  readonly latest_run_quiet_tools_json: string | null;
+   readonly latest_resuming_message_at: string | null;
+ };
+ 
+@@ -2448,6 +2452,28 @@ function isBackgroundWakeRunForShell(
+   );
+ }
+ 
++/** A tool call that showed the user a message or page, which counts as the run's reply. */
++function isToolReply(item: { readonly toolName: string | null; readonly output?: unknown }) {
++  return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
++}
++
++const decodeQuietRunTools = Schema.decodeEffect(
++  Schema.fromJsonString(
++    Schema.Array(Schema.Struct({ toolName: Schema.NullOr(Schema.String), output: Schema.Unknown })),
++  ),
++);
++
++/** Finishes the SQL quiet check: a candidate run stays quiet unless a tool replied. */
++const quietRunFromToolsJson = (json: string | null) =>
++  json === null
++    ? Effect.succeed(false)
++    : json === "[]"
++      ? Effect.succeed(true)
++      : decodeQuietRunTools(json).pipe(
++          Effect.map((tools) => !tools.some(isToolReply)),
++          Effect.orElseSucceed(() => false),
++        );
++
+ function isInterruptibleRunForShell(run: OrchestrationV2ThreadProjection["runs"][number]): boolean {
+   return run.status === "preparing" || run.status === "starting" || run.status === "running";
+ }
+@@ -10642,15 +10668,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+           ),
+         );
+ 
+-    // Mirror idleCompactionOf, including JavaScript trim whitespace.
++    // A message's text trimmed of JavaScript trim whitespace.
++    const trimmedMessageText = (alias: string) =>
++      sql`trim(json_extract(${sql.literal(`${alias}.payload_json`)}, '$.text'),
++        char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
++          8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
++      )`;
++    // Mirror idleCompactionOf.
+     const isIdleCompactionMessage = (alias: string) => {
+       const payload = sql.literal(`${alias}.payload_json`);
+       return sql`(
+         ${sql.literal(`${alias}.role`)} = 'user'
+-        AND lower(trim(json_extract(${payload}, '$.text'),
+-          char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
+-            8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
+-        )) = ${IDLE_COMPACTION_TEXT}
++        AND lower(${trimmedMessageText(alias)}) = ${IDLE_COMPACTION_TEXT}
+         AND coalesce(json_array_length(${payload}, '$.attachments'), 0) = 0
+         AND (
+           json_extract(${payload}, '$.idleCompaction') IS NOT NULL
+@@ -10727,6 +10756,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+       )`;
+     };
+ 
++    // A scheduled task run that completed and said nothing: no text, attachment, steer, output,
++    // sent message or rendered page. NULL when the run is not a quiet candidate, else a JSON array
++    // of its possible tool replies, which quietRunFromToolsJson checks.
++    const quietShellRunTools = (alias: string) => {
++      const run = sql.literal(alias);
++      return sql`CASE
++        WHEN NOT (
++          ${run}.status = 'completed'
++          AND json_extract(${run}.payload_json, '$.output') IS NULL
++          AND EXISTS (
++            SELECT 1 FROM orchestration_v2_projection_messages prompt
++            WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
++              AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
++          )
++        ) THEN NULL
++        WHEN EXISTS (
++          SELECT 1 FROM orchestration_v2_projection_messages said
++          WHERE said.run_id = ${run}.run_id
++            AND said.message_id <> json_extract(${run}.payload_json, '$.userMessageId')
++            AND (
++              ${trimmedMessageText("said")} <> ''
++              OR coalesce(json_array_length(said.payload_json, '$.attachments'), 0) > 0
++            )
++        ) THEN NULL
++        ELSE (
++          SELECT json_group_array(json_object(
++            'toolName', json_extract(shown.payload_json, '$.toolName'),
++            'output', json(shown.payload_json -> '$.output')
++          ))
++          FROM orchestration_v2_projection_turn_items shown
++          WHERE shown.run_id = ${run}.run_id
++            AND shown.inline_work_output = 1
++            AND shown.type = 'dynamic_tool'
++            AND shown.status = 'completed'
++            AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%')
++        )
++      END`;
++    };
++
+     // Mirrors threadShellFromProjection: a provider-native subagent's live runless root turn.
+     const runlessWorkShellColumn = (column: "status" | "started_at") => {
+       const value = sql.literal(`n.${column}`);
+@@ -11263,6 +11331,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+               r.requested_at AS latest_run_requested_at,
+               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
+               r.completed_at AS latest_run_completed_at,
++              ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
+               (
+                 SELECT message.updated_at
+                 FROM orchestration_v2_projection_messages message
+@@ -11403,6 +11472,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+                     row.latest_run_completed_at === null
+                       ? null
+                       : DateTime.makeUnsafe(row.latest_run_completed_at),
++                  latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
+                   latestUserMessageAt:
+                     row.latest_user_message_at === null
+                       ? null
+diff --git a/apps/server/src/orchestration-v2/ThreadSettlementService.ts b/apps/server/src/orchestration-v2/ThreadSettlementService.ts
+index 6399e87f35caaa2600f4a4e886fa4dd9c5075c66..390d3542b60321af94ed1cbfefbaef7ba8f3a342 100644
+--- a/apps/server/src/orchestration-v2/ThreadSettlementService.ts
++++ b/apps/server/src/orchestration-v2/ThreadSettlementService.ts
+@@ -10,6 +10,7 @@ import {
+   CommandId,
+   isDelegatedAppThread,
+   isOrchestrationV2WorkActive,
++  type RunId,
+   type ThreadId,
+   type ThreadPullRequestSnapshot,
+   type OrchestrationV2DomainEvent,
+@@ -359,11 +360,20 @@ export const make = Effect.gen(function* () {
+   // Repeated thread.settled retains settledAt; run the action only once per settlement.
+   const settleActionRunAt = new Map<ThreadId, number>();
+   const noPullRequestRechecks = makeNoPullRequestRechecks();
++  // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
++  // its thread then or never, so a guard lifted later or a restart does not settle it.
++  const completedRunIds = new Map<ThreadId, RunId>();
+ 
+   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
+     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
+     threadId?: ThreadId,
+   ) {
++    // Consume before any yield; a completion that arrives during this sweep queues a rerun.
++    const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
++    if (threadId !== undefined) completedRunIds.delete(threadId);
++    const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
++      isDelegatedAppThread(thread) ||
++      (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
+     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
+     if (mergedPullRequest !== null) yield* pauseQuietReads();
+     const settings = yield* settingsService.getSettings;
+@@ -379,14 +389,14 @@ export const make = Effect.gen(function* () {
+     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
+     const candidates = threads.filter(
+       (thread) =>
+-        (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
++        (automaticSettlementEnabled || settlesWithoutTimer(thread)) &&
+         isAutoSettlementCandidate(thread, nowMs),
+     );
+ 
+     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
+     const settleThread = Effect.fnUntraced(
+       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
+-        if (isDelegatedAppThread(thread)) {
++        if (settlesWithoutTimer(thread)) {
+           if (isSnoozed(thread, nowMs)) return null;
+           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+           // The store returns a subagent once its parent is done, or once its own run ended and
+@@ -445,7 +455,7 @@ export const make = Effect.gen(function* () {
+     const lookupCandidates = (yield* Effect.forEach(
+       candidates,
+       (thread) => {
+-        if (isDelegatedAppThread(thread)) return settleThread(thread, null);
++        if (settlesWithoutTimer(thread)) return settleThread(thread, null);
+         const projectSettings = resolveProjectSettings(settings, thread.projectId).settings;
+         // Skip no-op decisions; actual settlement still reads fresh settings before dispatch.
+         const settledAt = resolveAutoSettlementAt({
+@@ -971,6 +981,9 @@ export const make = Effect.gen(function* () {
+           ? enqueueThread(event.threadId)
+           : Effect.void;
+       case "run.updated":
++        if (event.payload.status === "completed") {
++          completedRunIds.set(event.threadId, event.payload.id);
++        }
+         return ["completed", "interrupted", "failed", "cancelled", "rolled_back"].includes(
+           event.payload.status,
+         )

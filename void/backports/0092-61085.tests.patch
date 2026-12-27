@@ -1,0 +1,69 @@
+diff --git a/apps/server/src/orchestration-v2/ThreadForkService.test.ts b/apps/server/src/orchestration-v2/ThreadForkService.test.ts
+index bf38b289d5fd5de3f82b3a829e5aca1c81de3969..ca6739dc4de2b772954e1d7dd2a46cff569f8c50 100644
+--- a/apps/server/src/orchestration-v2/ThreadForkService.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadForkService.test.ts
+@@ -1,7 +1,9 @@
+ import { assert, it } from "@effect/vitest";
+ import {
++  CommandId,
+   ContextTransferId,
+   EnvironmentId,
++  GitRefName,
+   MessageId,
+   type ModelSelection,
+   type OrchestrationV2AppThread,
+@@ -197,6 +199,54 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
+   }),
+ );
+ 
++it.effect("does not carry the source's rollback, limit recovery, move or title job state", () =>
++  Effect.gen(function* () {
++    const sourceRun = makeSourceRun("completed");
++    const sourceThread: OrchestrationV2AppThread = {
++      ...makeSourceThread(),
++      rollbackRequestId: CommandId.make("command:source-rollback"),
++      rollbackFailure: {
++        requestId: CommandId.make("command:source-rollback-failed"),
++        message: "Rollback failed",
++      },
++      rollbackUnrestored: {
++        requestId: CommandId.make("command:source-rollback-unrestored"),
++        repositories: ["repo-a"],
++      },
++      limitRecovery: {
++        runId: sourceRunId,
++        resetAt: "2026-07-25T09:00:00.000Z",
++        autoResume: true,
++      },
++      movedSubagentBranches: [GitRefName.make("subagent/source-branch")],
++      unsettledAt: sourceCreatedAt,
++      lastTitleRegeneration: {
++        requestId: CommandId.make("command:source-title"),
++        completedAt: snoozedAt,
++        status: "renamed",
++      },
++    };
++    const result = yield* planFork(sourceRun, {
++      ...makeSourceProjection(sourceRun),
++      thread: sourceThread,
++    });
++
++    const sourceOnlyFields = [
++      "rollbackRequestId",
++      "rollbackFailure",
++      "rollbackUnrestored",
++      "limitRecovery",
++      "movedSubagentBranches",
++      "unsettledAt",
++      "lastTitleRegeneration",
++    ] as const;
++    assert.deepEqual(
++      sourceOnlyFields.filter((field) => result.targetThread[field] != null),
++      [],
++    );
++  }),
++);
++
+ it.effect("rejects in-progress and rolled-back fork sources", () =>
+   Effect.gen(function* () {
+     for (const status of ["running", "rolled_back"] as const) {

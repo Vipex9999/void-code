@@ -1,0 +1,26 @@
+diff --git a/apps/server/src/orchestration-v2/TurnStartReads.test.ts b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
+index 1904340a95340c99bbf89491eb207229c6133178..18f5991c4452ab07c04b425d27f21fcb5ed2db47 100644
+--- a/apps/server/src/orchestration-v2/TurnStartReads.test.ts
++++ b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
+@@ -486,6 +486,21 @@ it.effect.each(["sqlite"] as const)(
+           ],
+         },
+       });
++      const largeInputId = TurnItemId.make("large-command-input");
++      yield* store.apply({
++        id: EventId.make("large-command-input-event"),
++        type: "turn-item.updated",
++        threadId,
++        runId: oldRunId,
++        occurredAt: now,
++        payload: { ...item, id: largeInputId, input: "x".repeat(100_000), output: "ok" },
++      });
++      const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
++      const largeInput = switchItems.find((entry) => entry.id === largeInputId);
++      assert.ok(
++        largeInput && !("skipped" in largeInput) && largeInput.type === "command_execution",
++      );
++      assert.isBelow(largeInput.input.length, 10_000);
+       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
+         "answer-document",
+         "answer-image",

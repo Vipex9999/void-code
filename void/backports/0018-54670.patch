@@ -1,0 +1,387 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index f8400c546707ef8e86c3a1ac6712fe3042860186..ef89c696f11e191c42b2d4b7b6bda93451ae7719 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -1,3 +1,8 @@
++import {
++  recordCodexSteers,
++  type CodexSteerState,
++  type CodexSteerUpdate,
++} from "./CodexSteerReceipts.ts";
+ import { pipe } from "effect/Function";
+ import * as DocumentText from "../../provider/DocumentText.ts";
+ import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
+@@ -1554,18 +1559,8 @@ function failureResetAt(
+   );
+ }
+ 
+-type CodexSteerUpdate = Extract<
+-  ProviderAdapter.ProviderAdapterV2Event,
+-  { readonly type: "steer.updated" }
+->;
+-
+-interface ActiveCodexTurnContext {
++interface ActiveCodexTurnContext extends CodexSteerState {
+   promptPending?: boolean;
+-  /**
+-   * Steers Codex acknowledged but has not recorded, by the client id sent with each.
+-   * Stop can drop one after the acknowledgement, so only its user message item proves delivery.
+-   */
+-  pendingSteers?: Map<string, CodexSteerUpdate>;
+   hookStopReason?: string;
+   appliedServiceTier?: string;
+   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
+@@ -2458,6 +2453,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
+         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
+         let compactionKeepsAdditionalContext = false;
++        let supportsRestartSteerReceipts = false;
+         // Older Codex drops client developer messages during compaction but only resends additionalContext
+         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
+         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
+@@ -2547,9 +2543,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+               );
+             const version = userAgent && /\/(\S+)/u.exec(userAgent)?.[1];
+             const parsedVersion = version ? parseSemver(version) : null;
+-            if (parsedVersion)
++            if (parsedVersion) {
+               compactionKeepsAdditionalContext =
+                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
++              supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
++            }
+             const advisory =
+               version && adapterOptions.compatibility
+                 ? yield* adapterOptions.compatibility(version)
+@@ -2910,16 +2908,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+           Queue.offer(events, event).pipe(Effect.asVoid);
+ 
+-        // A steer left pending when its turn ends was never read; the orchestrator sends it next.
+         const markSteerRecorded = (
+           context: ActiveCodexTurnContext,
+           clientId: string | null | undefined,
+-        ) => {
+-          const steer = clientId == null ? undefined : context.pendingSteers?.get(clientId);
+-          if (clientId == null || steer === undefined) return Effect.void;
+-          context.pendingSteers?.delete(clientId);
+-          return emitProviderEvent({ ...steer, status: "completed", atPromptStart: true });
+-        };
++        ) =>
++          Effect.forEach(recordCodexSteers(context, clientId), emitProviderEvent, {
++            discard: true,
++          });
+ 
+         // Every Codex thread shares this session, so a phase names the one thread it describes.
+         // Once a turn opens Codex may answer without its servers, so only a thread still
+@@ -8951,7 +8946,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+             pendingTurn.hasPrompt = input.length > 0;
+             pendingTurn.startSent = true;
+             const started = yield* client
+-              .request("turn/start", { ...turnStartParams, input })
++              .request("turn/start", {
++                ...turnStartParams,
++                input,
++                // Retries and continuations resend no prompt, so they carry no steers to confirm.
++                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
++                  ? {}
++                  : { clientUserMessageId: turnInput.message.messageId }),
++              })
+               .pipe(withAppServerDeadline("turn/start"));
+             const previousTurn =
+               previousTurns.get(started.turn.id) ??
+@@ -9703,6 +9705,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+               }
+             }),
+           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
++          supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
+           startTurn: (turnInput) => {
+             const continuation =
+               turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexSteerReceipts.ts b/apps/server/src/orchestration-v2/Adapters/CodexSteerReceipts.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..02a0bbfc0b3d4f035206563ae234022c4a001e11
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/Adapters/CodexSteerReceipts.ts
+@@ -0,0 +1,45 @@
++import { ProviderDriverKind } from "@t3tools/contracts";
++import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
++
++export type CodexSteerUpdate = Extract<
++  ProviderAdapter.ProviderAdapterV2Event,
++  { readonly type: "steer.updated" }
++>;
++
++export interface CodexSteerState {
++  // Stop can drop a steer after acknowledgement. Only its recorded user message proves delivery.
++  pendingSteers?: Map<string, CodexSteerUpdate>;
++  carriedSteersRecorded?: true;
++}
++
++type Turn = Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "runId" | "message">;
++
++export function recordCodexSteers(
++  context: CodexSteerState & { readonly input: Turn; readonly subagent: unknown },
++  clientId: string | null | undefined,
++): ReadonlyArray<CodexSteerUpdate> {
++  if (clientId == null) return [];
++  const steer = context.pendingSteers?.get(clientId);
++  if (steer !== undefined) {
++    context.pendingSteers?.delete(clientId);
++    return [{ ...steer, status: "completed", atPromptStart: true }];
++  }
++  // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.
++  const { message, threadId, runId } = context.input;
++  if (
++    context.subagent !== null ||
++    context.carriedSteersRecorded ||
++    message.carriedSteerMessageIds === undefined ||
++    clientId !== message.messageId
++  )
++    return [];
++  context.carriedSteersRecorded = true;
++  return message.carriedSteerMessageIds.map((messageId) => ({
++    type: "steer.updated",
++    driver: ProviderDriverKind.make("codex"),
++    threadId,
++    runId,
++    messageId,
++    status: "completed",
++  }));
++}
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index d8e023915db53de397d0b8a1a4e97f21bb5c6d1c..edb14f0fd0b424084f11dfc6266d4b5f7c1e8959 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -8,7 +8,6 @@ import {
+   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+   findProviderHandoffAtRewindBoundary,
+   latestProviderTurnForAttempt,
+-  withMessageSenderNote,
+   type CheckpointId,
+   type MessageId,
+   type OrchestrationV2DomainEvent,
+@@ -86,6 +85,7 @@ import {
+ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
++import { restartSteerPrompt } from "./restartSteerPrompt.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+@@ -1739,24 +1739,24 @@ export const layer: Layer.Layer<
+       });
+       let effectiveHandoffs = handoffs;
+       let resumeFellBack = false;
+-      const messageText = withMessageSenderNote(
+-        providerMessage,
+-        projectComposerContextForProvider({
+-          text: providerMessage.text,
+-          records: providerMessage.context?.records ?? [],
+-        }),
+-      );
+       const slashCommand = isSlashCommandMessage(providerMessage);
+       const goalDriver =
+         session.driver === "codex" ||
+         session.driver === "claudeAgent" ||
+         session.providerSession.capabilities.turns.supportsNativeGoals === true;
+       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
++      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
++        attempt,
++        attempts: projection.attempts,
++        providerMessage,
++        manualResume,
++        supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
++      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+       // Part of the user text, so every way a turn starts carries it, after the user's own words.
+       const userText =
+         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
+-          ? messageText
+-          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
++          ? promptText
++          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
+       const noteContinuation = isRestartNoteContinuation(
+         run,
+@@ -1959,7 +1959,7 @@ export const layer: Layer.Layer<
+               tokenCap,
+               modelContextWindow,
+               userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+-              attachments: providerMessage.attachments,
++              attachments: promptAttachments,
+               providerThread: budgetProviderThread,
+               nativeContextEstimate:
+                 budgetProviderThread.contextUsage?.usedTokens === undefined
+@@ -3298,7 +3298,8 @@ export const layer: Layer.Layer<
+         message: {
+           messageId: message.id,
+           text: userText,
+-          attachments: providerMessage.attachments,
++          attachments: promptAttachments,
++          ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
+           createdBy: message.createdBy,
+           creationSource: message.creationSource,
+           ...(message.scheduledTaskId === undefined
+diff --git a/apps/server/src/orchestration-v2/restartSteerPrompt.ts b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..628e3d23ad9cb939ce4ae2a32c8c71a8fc305be0
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
+@@ -0,0 +1,76 @@
++import {
++  type OrchestrationV2ConversationMessage,
++  type OrchestrationV2RunAttempt,
++  withMessageSenderNote,
++} from "@t3tools/contracts";
++import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
++import * as Effect from "effect/Effect";
++
++import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
++import * as ProjectionStore from "./ProjectionStore.ts";
++import { isProviderCommand } from "./runOutput.ts";
++
++export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSteerPrompt")(
++  function* (input: {
++    readonly attempt: OrchestrationV2RunAttempt;
++    readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
++    readonly providerMessage: OrchestrationV2ConversationMessage;
++    readonly manualResume: boolean;
++    readonly supportsReceipts: boolean;
++  }) {
++    const { attempt, providerMessage } = input;
++    const store = yield* ProjectionStore.ProjectionStoreV2;
++    // Read after the interrupt settles so late receipts from the previous turn are visible.
++    const carriedSteers =
++      attempt.reason === "steering_restart" &&
++      input.supportsReceipts &&
++      !input.manualResume &&
++      !isSlashCommandMessage(providerMessage) &&
++      !isProviderCommand(providerMessage) &&
++      input.attempts.some(
++        (previous) =>
++          previous.runId === attempt.runId &&
++          previous.attemptOrdinal === attempt.attemptOrdinal - 1 &&
++          previous.providerInstanceId === attempt.providerInstanceId &&
++          previous.providerThreadId === attempt.providerThreadId,
++      )
++        ? (yield* store.getThreadRecords(providerMessage.threadId, ["turnItems"], {
++            turnItemTypes: ["user_message"],
++            turnItemStatuses: ["pending"],
++            turnItemRunIds: [attempt.runId],
++          })).turnItems
++            .flatMap((item) =>
++              item.type === "user_message" &&
++              item.providerThreadId === attempt.providerThreadId &&
++              item.messageId !== providerMessage.id &&
++              !item.textOmitted &&
++              !isSlashCommandMessage({ role: "user", text: item.text }) &&
++              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
++                ? [item]
++                : [],
++            )
++            .toSorted((a, b) => a.ordinal - b.ordinal)
++        : [];
++    const promptMessages = [...carriedSteers, providerMessage];
++    const promptText = promptMessages
++      .map((part, index) => {
++        const text = withMessageSenderNote(
++          part,
++          projectComposerContextForProvider({
++            text: part.text,
++            records: part.context?.records ?? [],
++          }),
++        );
++        return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
++          ? `User message:\n${text}`
++          : text;
++      })
++      .join("\n\n");
++    const promptAttachments = promptMessages.flatMap((part) => part.attachments);
++    return {
++      promptText,
++      promptAttachments,
++      carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
++    };
++  },
++);
+diff --git a/apps/server/src/orchestration-v2/story/ProviderEvents.ts b/apps/server/src/orchestration-v2/story/ProviderEvents.ts
+index 1dd51191df7414061c6efdb6c6bbe94701379c83..0a9fa7ea172def32ee15a8b33dc12849c04c555c 100644
+--- a/apps/server/src/orchestration-v2/story/ProviderEvents.ts
++++ b/apps/server/src/orchestration-v2/story/ProviderEvents.ts
+@@ -952,6 +952,20 @@ export const ProviderEvents = {
+       }),
+     ),
+ 
++  restartPromptRecorded: (threadId: ThreadId) =>
++    builder(threadId, "restart prompt recorded", (turn) =>
++      Effect.succeed({
++        events: turn.carriedSteerMessageIds.map((messageId) => ({
++          type: "steer.updated" as const,
++          driver: turn.driver,
++          threadId,
++          runId: turn.runId,
++          messageId,
++          status: "completed" as const,
++        })),
++      }),
++    ),
++
+   /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+   steerUpdated: (
+     threadId: ThreadId,
+diff --git a/apps/server/src/orchestration-v2/story/StubAdapter.ts b/apps/server/src/orchestration-v2/story/StubAdapter.ts
+index 517f15d1bdd4a1ea2cfbd52f945ff26ca7ac81d8..29cfe6852072a7929f12a581746edcf156acf7a9 100644
+--- a/apps/server/src/orchestration-v2/story/StubAdapter.ts
++++ b/apps/server/src/orchestration-v2/story/StubAdapter.ts
+@@ -1,4 +1,5 @@
+ import {
++  type MessageId,
+   type NodeId,
+   type OrchestrationV2ProviderCapabilities,
+   type OrchestrationV2ProviderThread,
+@@ -58,6 +59,7 @@ export interface StubTurn {
+   >;
+   /** The turn this one replaced on the thread, so a story can replay its late events. */
+   readonly previous: StubTurn | undefined;
++  readonly carriedSteerMessageIds: ReadonlyArray<MessageId>;
+ }
+ 
+ const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
+@@ -158,6 +160,8 @@ export const make = (input: {
+           runOrdinal: turn.runOrdinal,
+           startedAt,
+           session: events,
++          carriedSteerMessageIds:
++            "message" in turn ? (turn.message.carriedSteerMessageIds ?? []) : [],
+           previous: replaced === undefined ? undefined : { ...replaced, previous: undefined },
+         });
+       };
+@@ -178,6 +182,7 @@ export const make = (input: {
+           updatedAt: now,
+           lastError: null,
+         },
++        supportsRestartSteerReceipts: () => driver === "codex",
+         events: Stream.fromQueue(events),
+         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
+         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
+diff --git a/packages/provider-core/src/server/ProviderAdapter.ts b/packages/provider-core/src/server/ProviderAdapter.ts
+index ce8f4e3c78b3cc70dab7acb3c4027e1ca019ee48..33fe504abcca8e57547357d792a4117f40e75ccf 100644
+--- a/packages/provider-core/src/server/ProviderAdapter.ts
++++ b/packages/provider-core/src/server/ProviderAdapter.ts
+@@ -85,6 +85,8 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
+   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
+   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
+   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
++  /** Pending steers included in this prompt, in delivery order. */
++  carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
+ });
+ export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
+ 
+@@ -918,6 +920,8 @@ export interface ProviderAdapterV2SessionRuntime {
+   readonly discardPreparedCompaction?: (
+     prepared: ProviderAdapterV2PreparedCompaction,
+   ) => Effect.Effect<void>;
++  /** Whether the running provider can confirm which restart prompt it recorded. */
++  readonly supportsRestartSteerReceipts?: () => boolean;
+   readonly steerTurn: (
+     input: ProviderAdapterV2SteerInput,
+   ) => Effect.Effect<void, ProviderAdapterV2Error>;

@@ -1,0 +1,70 @@
+{
+  "apps/web": {
+    "de": {
+      "291741e84bb0c0fd": "Bildanhänge skalieren",
+      "0385e3e3daecde0e": "Angehängte Bilder an der längsten Seite auf höchstens 2000px skalieren. Deaktivieren, um die Originalgröße bis 10 MB beizubehalten; manche Anbieter lehnen sehr große Bilder in langen Threads ab. Auf diesem Gerät gespeichert.",
+      "1665f300c7036112": "Skalierung von Bildanhängen auf Standard zurücksetzen",
+      "299583213d216715": "skalieren verkleinern 2000px original volle auflösung foto screenshot upload eingabefeld"
+    },
+    "en": {
+      "291741e84bb0c0fd": "Resize image attachments",
+      "0385e3e3daecde0e": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
+      "1665f300c7036112": "Reset image attachment resizing to default",
+      "299583213d216715": "downscale scale 2000px original full resolution photo screenshot upload composer"
+    },
+    "es": {
+      "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
+      "0385e3e3daecde0e": "Escala las imágenes adjuntas a un máximo de 2000px en el lado más largo. Desactívalo para conservar las dimensiones originales hasta 10 MB; algunos proveedores rechazan imágenes muy grandes en hilos largos. Se guarda en este dispositivo.",
+      "1665f300c7036112": "Restablecer el redimensionamiento de imágenes adjuntas al valor predeterminado",
+      "299583213d216715": "redimensionar escalar reducir 2000px original resolución completa foto captura subir editor"
+    },
+    "fr": {
+      "291741e84bb0c0fd": "Redimensionner les images jointes",
+      "0385e3e3daecde0e": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils. Enregistré sur cet appareil.",
+      "1665f300c7036112": "Réinitialiser le redimensionnement des images jointes par défaut",
+      "299583213d216715": "redimensionner réduire 2000px original pleine résolution photo capture envoi éditeur"
+    },
+    "ja": {
+      "291741e84bb0c0fd": "添付画像をリサイズ",
+      "0385e3e3daecde0e": "添付画像の長辺を最大2000pxに縮小します。オフにすると最大10 MBまで元の解像度を維持しますが、長いスレッドでは一部プロバイダーが大きな画像を拒否する場合があります。このデバイスに保存されます。",
+      "1665f300c7036112": "添付画像のリサイズ設定をデフォルトに戻す",
+      "299583213d216715": "縮小 リサイズ 2000px オリジナル フル解像度 写真 スクリーンショット アップロード コンポーザー"
+    },
+    "ko": {
+      "291741e84bb0c0fd": "첨부 이미지 크기 조정",
+      "0385e3e3daecde0e": "첨부된 이미지의 긴 변을 최대 2000px로 축소합니다. 끄면 최대 10 MB까지 원본 크기를 유지하지만, 긴 스레드에서는 일부 공급자가 큰 이미지를 거부할 수 있습니다. 이 기기에 저장됩니다.",
+      "1665f300c7036112": "첨부 이미지 크기 조정을 기본값으로 재설정",
+      "299583213d216715": "축소 크기 조정 2000px 원본 전체 해상도 사진 스크린샷 업로드 입력창"
+    },
+    "pl": {
+      "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
+      "0385e3e3daecde0e": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach. Zapisane na tym urządzeniu.",
+      "1665f300c7036112": "Przywróć domyślne skalowanie załączonych obrazów",
+      "299583213d216715": "skalowanie zmniejszanie 2000px oryginał pełna rozdzielczość zdjęcie zrzut ekranu przesyłanie edytor"
+    },
+    "pt-BR": {
+      "291741e84bb0c0fd": "Redimensionar imagens anexadas",
+      "0385e3e3daecde0e": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas. Salvo neste dispositivo.",
+      "1665f300c7036112": "Redefinir o redimensionamento de imagens anexadas para o padrão",
+      "299583213d216715": "redimensionar reduzir 2000px original resolução total foto captura envio compositor"
+    },
+    "ru": {
+      "291741e84bb0c0fd": "Уменьшать прикреплённые изображения",
+      "0385e3e3daecde0e": "Масштабирует прикреплённые изображения до 2000px по длинной стороне. Выключите, чтобы сохранять исходное разрешение до 10 МБ; некоторые провайдеры отклоняют крупные изображения в длинных тредах. Сохраняется на этом устройстве.",
+      "1665f300c7036112": "Сбросить масштабирование прикреплённых изображений по умолчанию",
+      "299583213d216715": "уменьшить масштабировать 2000px оригинал полное разрешение фото скриншот загрузка поле ввода"
+    },
+    "sv": {
+      "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
+      "0385e3e3daecde0e": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar. Sparas på den här enheten.",
+      "1665f300c7036112": "Återställ storleksändring av bifogade bilder till standard",
+      "299583213d216715": "skala förminska 2000px original full upplösning foto skärmdump uppladdning redigerare"
+    },
+    "zh": {
+      "291741e84bb0c0fd": "缩放图片附件",
+      "0385e3e3daecde0e": "将附加图片的长边缩放至最多 2000px。关闭后可在 10 MB 以内保留原始尺寸；部分提供商可能会在长对话中拒绝过大的图片。仅保存在此设备上。",
+      "1665f300c7036112": "将图片附件缩放重置为默认设置",
+      "299583213d216715": "缩放 压缩 2000px 原图 原始分辨率 照片 截图 上传 输入框"
+    }
+  }
+}

@@ -22,17 +22,17 @@ import {
 import { createRequests, closedStateFor, answerSummary, cardStateFor } from '../features/telegram/lib/requests.mjs'
 import {
   createNotifier,
-  redactSecrets,
-  redactQuestions,
   involvement,
   presenceState,
   isQuietAt,
+  quietEnd,
+  doneToday,
   resolveSettings,
   DEFAULT_NOTIFIER_TIMING,
   outboxRow,
   photoRow,
 } from '../features/telegram/lib/notifier.mjs'
-import { captionLength, decodeCallback } from '../features/telegram/lib/render.mjs'
+import { decodeCallback } from '../features/telegram/lib/render.mjs'
 import { sampleThread, sampleProject } from './fixtures/telegram/fake-t3.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -112,7 +112,7 @@ function fakeT3() {
         throw Object.assign(new Error('T3 is offline'), { code: 'offline' })
       }
       const p = projections.get(threadId) ?? {}
-      return { thread: {}, runs: p.runs ?? [], runtimeRequests: p.runtimeRequests ?? [], turnItems: p.turnItems ?? [], plans: p.plans ?? [], messages: p.messages ?? [] }
+      return { thread: {}, runs: p.runs ?? [], runtimeRequests: p.runtimeRequests ?? [], turnItems: p.turnItems ?? [], plans: p.plans ?? [], messages: p.messages ?? [], checkpoints: p.checkpoints ?? [], attempts: [], providerThreads: p.providerThreads ?? [], providerTurns: [] }
     },
     emit(item) {
       for (const cb of [...shellListeners]) cb(item)
@@ -135,10 +135,10 @@ const snapshot = (threads, archived = [], projects = [sampleProject()]) => ({
 })
 const updated = (thread, location = 'active') => ({ kind: 'thread.updated', sequence: 2, location, thread })
 
-function approvalProjection(id = 'req-1', { prompt = 'npm run db:migrate -- --env=staging', options, runId = 'run-1', supportsFeedback = true } = {}) {
+function approvalProjection(id = 'req-1', { prompt = 'npm run db:migrate -- --env=staging', options, runId = 'run-1', supportsFeedback = true, reason } = {}) {
   return {
     runtimeRequests: [{ id, kind: 'command', status: 'pending', responseCapability: { type: 'live', providerSessionId: 's', supportsFeedback }, createdAt: iso(T0) }],
-    turnItems: [{ id: `item-${id}`, type: 'approval_request', requestId: id, requestKind: 'command', prompt, runId, status: 'waiting', ...(options ? { options } : {}) }],
+    turnItems: [{ id: `item-${id}`, type: 'approval_request', requestId: id, requestKind: 'command', prompt, runId, status: 'waiting', ...(reason ? { reason } : {}), ...(options ? { options } : {}) }],
   }
 }
 
@@ -150,13 +150,13 @@ function questionProjection(id = 'q-1', questions = [{ id: 'q1', header: 'Tokens
 }
 
 /** Everything wired like the service will wire it. */
-function harness({ settings = {}, timing = {}, watcherTiming = {}, memory, speak = null } = {}) {
+function harness({ settings = {}, timing = {}, watcherTiming = {}, memory, speak = null, limits = null } = {}) {
   const clock = fakeClock()
   const store = openStore(':memory:', { clock })
   const t3 = fakeT3()
   const requests = createRequests({ store, clock })
   const watcher = createWatcher({ t3, clock, memory: memory ?? createMemory(), seed: id => requests.openKeys(id), timing: { detailsDelayMs: 0, ...watcherTiming } })
-  const notifier = createNotifier({ store, requests, watcher, clock, settings: typeof settings === 'function' ? () => ({ timeZone: 'UTC', ...settings() }) : { timeZone: 'UTC', ...settings }, timing, speak })
+  const notifier = createNotifier({ store, requests, watcher, clock, settings: typeof settings === 'function' ? () => ({ timeZone: 'UTC', ...settings() }) : { timeZone: 'UTC', ...settings }, timing, speak, ...(limits ? { read: t3.getThreadProjection, limits } : {}) })
   const events = []
   watcher.on(e => events.push(e))
   watcher.on(e => notifier.handleEvent(e))
@@ -330,7 +330,7 @@ describe('watcher: events from the shell stream', { timeout: 15_000 }, () => {
     assert.equal(h.t3.calls.length, 1, 'only the thread with something pending is read')
   })
 
-  it('reports a run start and its finish with duration from the work start, the last answer and changed files', async () => {
+  it('reports a run start and its finish with duration from the work start, and the last answer', async () => {
     h.t3.emit(snapshot([sampleThread()]))
     await h.watcher.idle()
     h.t3.emit(updated(sampleThread({ status: 'preparing', latestRunId: 'run-1', activeRunId: 'run-1', latestRunRequestedAt: iso(T0) })))
@@ -338,7 +338,6 @@ describe('watcher: events from the shell stream', { timeout: 15_000 }, () => {
     await h.watcher.idle()
     h.t3.setProjection('thread-1', {
       messages: [{ role: 'assistant', runId: 'run-1', text: 'Fertig: alle 38 Tests grün.', createdAt: iso(T0 + 4 * MIN) }],
-      turnItems: [{ type: 'file_change', runId: 'run-1', fileName: 'a.ts' }, { type: 'file_change', runId: 'run-1', fileName: 'a.ts' }, { type: 'file_change', runId: 'run-1', fileName: 'b.ts' }],
     })
     h.t3.emit(updated(sampleThread({ status: 'completed', latestRunId: 'run-1', latestRunRequestedAt: iso(T0), latestRunStartedAt: iso(T0 + 1000), latestRunCompletedAt: iso(T0 + 5000 + 4 * MIN) })))
     await h.watcher.idle()
@@ -349,7 +348,6 @@ describe('watcher: events from the shell stream', { timeout: 15_000 }, () => {
     assert.equal(fin[0].outcome, 'completed')
     assert.equal(fin[0].durationMs, 4 * MIN, 'measured from activityRunStartedAt seen while live')
     assert.equal(fin[0].text, 'Fertig: alle 38 Tests grün.')
-    assert.equal(fin[0].files, null, 'turnItems were not read for this step')
   })
 
   it('reports a run that started and ended between two updates, and skips background wakes', async () => {
@@ -776,6 +774,27 @@ describe('notifier: pure rules', { timeout: 15_000 }, () => {
     assert.equal(isQuietAt(Date.UTC(2026, 11, 8, 13, 0), { enabled: true, from: '12:00', to: '14:00' }, 'UTC'), true)
   })
 
+  it('quietEnd is the next end of the quiet hours, also in the night the clocks change', () => {
+    const q = { enabled: true, from: '22:00', to: '07:00' }
+    assert.equal(quietEnd(Date.UTC(2026, 11, 8, 23, 30, 12), q, 'UTC'), Date.UTC(2026, 11, 9, 7, 0))
+    assert.equal(quietEnd(Date.UTC(2026, 11, 9, 6, 59, 59), q, 'UTC'), Date.UTC(2026, 11, 9, 7, 0))
+    assert.equal(quietEnd(Date.UTC(2026, 11, 9, 7, 0), q, 'UTC'), null)
+    assert.equal(quietEnd(Date.UTC(2026, 11, 8, 23, 30), { ...q, enabled: false }, 'UTC'), null)
+    // Berlin: 28 March 2027 goes to summer time (+2), 31 October 2027 back to +1.
+    assert.equal(quietEnd(Date.UTC(2027, 2, 27, 22, 0), q, 'Europe/Berlin'), Date.UTC(2027, 2, 28, 5, 0))
+    assert.equal(quietEnd(Date.UTC(2027, 9, 30, 21, 0), q, 'Europe/Berlin'), Date.UTC(2027, 9, 31, 6, 0))
+  })
+
+  it('doneToday counts threads whose latest run finished today on the user\'s clock', () => {
+    const at = Date.UTC(2026, 11, 8, 23, 30) // 9 December, 00:30 in Berlin
+    const done = (finishedAt, more) => ({ status: 'completed', finishedAt, ...more })
+    const threads = [done(at - MIN), done(at - 60 * MIN), done(at, { subagent: true }), done(at, { deleted: true }), done(null), done(at, { status: 'running' }), done(at, { status: 'failed' })]
+    assert.equal(doneToday(threads, at, 'Europe/Berlin'), 1)
+    assert.equal(doneToday(threads, at, 'UTC'), 2)
+    assert.equal(doneToday(undefined, at, 'UTC'), 0)
+    assert.equal(threadInfo(sampleThread({ latestRunCompletedAt: iso(at) })).finishedAt, at)
+  })
+
   it('involvement follows K9', () => {
     const info = { latestUserMessageAt: T0 }
     assert.deepEqual(involvement({ link: { last_in_at: T0 - 2000 }, info, runId: 'r', durationMs: 1000, away: false }).reasons, ['telegram'])
@@ -785,36 +804,6 @@ describe('notifier: pure rules', { timeout: 15_000 }, () => {
     assert.deepEqual(involvement({ link: null, info, runId: 'r', durationMs: 3 * MIN, away: true }).reasons, ['away_long'])
     assert.equal(involvement({ link: null, info, runId: 'r', durationMs: 3 * MIN - 1, away: true }).involved, false)
     assert.equal(involvement({ link: null, info, runId: 'r', durationMs: 10 * MIN, away: false }).involved, false)
-  })
-
-  it('redacts secrets but leaves ordinary words, types and placeholders alone', () => {
-    const cases = [
-      ['export OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456', true],
-      ['curl -H "Authorization: Bearer abcdefghijklmnop1234567890"', true],
-      ['git clone https://user:hunter2secret@github.com/x/y.git', true],
-      ['DB_PASSWORD=correct-horse-battery', true],
-      ['{"client_secret": "s3cr3t-value"}', true],
-      [`token ${['123456789', 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'].join(':')} in the url`, true],
-      ['ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ', true],
-      ['-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----', true],
-      ['AKIAIOSFODNN7EXAMPLE', true],
-      ['function login(token: string) {}', false],
-      ['password: ${DB_PASSWORD}', false],
-      ['max_tokens=1000 and tokens: 5', false],
-      ['npm run db:migrate -- --env=staging', false],
-      ['Die Suche indexiert jetzt auch Unterseiten; alle 38 Tests grün.', false],
-    ]
-    for (const [text, secret] of cases) {
-      const r = redactSecrets(text)
-      assert.equal(r.redacted, secret, text)
-      if (secret) assert.ok(r.text.includes('••••'), text)
-      else assert.equal(r.text, text)
-    }
-    assert.ok(!redactSecrets('DB_PASSWORD=correct-horse-battery').text.includes('correct-horse'))
-    assert.equal(redactSecrets('DB_PASSWORD=correct-horse-battery').text, 'DB_PASSWORD=••••')
-    const q = redactQuestions([{ question: 'Use key sk-ant-api03-abcdefghijklmnopqrstuvwx?', options: [{ label: 'yes', value: 'yes' }] }])
-    assert.equal(q.redacted, true)
-    assert.ok(!q.questions[0].question.includes('sk-ant'))
   })
 
   it('falls back to defaults for unknown settings', () => {
@@ -935,7 +924,7 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     assert.equal(card.not_before, null)
     const line = rows.find(r => r.kind === 'info')
     assert.equal(isLoud(line), false)
-    assert.match(textOf(line), /Du bist weg · 1 Thread läuft: #[A-Z0-9]{2,3} Fix the login page/)
+    assert.match(textOf(line), /^Du bist weg · 1 Thread läuft\n🟠 Fix the login page · #[A-Z0-9]{2,3}$/)
     assert.equal(h.store.getRequest(card.request_id).state, 'queued')
     // Coming back and leaving again does not send the card twice.
     h.here()
@@ -978,54 +967,16 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     const rows = h.queued().filter(r => r.kind === 'done')
     assert.equal(rows.length, 1)
     assert.ok(isLoud(rows[0]))
-    assert.match(textOf(rows[0]), /ist fertig · 4 min/)
+    assert.match(textOf(rows[0]), /^✅ <b>Fix the login page<\/b>\n/)
+    assert.match(textOf(rows[0]), /🟠 Claude · 4 min · /, 'nothing else is known of the run: no picture, the text says how long it took')
     assert.match(textOf(rows[0]), /38 Tests grün/)
     assert.equal(rows[0].priority, 3)
   })
 
-  it('C1: a done card is a picture with the text as caption and the text card as fallback; the setting turns it off', async () => {
-    h.away()
-    await startWith(sampleThread())
-    await startRun({ startedAt: T0 })
-    await h.clock.advance(4 * MIN)
-    h.away()
-    await finishRun()
-    await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchSettleMs)
-    h.notifier.tick()
-    const [row] = h.queued().filter(r => r.kind === 'done')
-    const p = row.payload_json
-    assert.equal(p.method, 'sendPhoto')
-    assert.equal(p.image.kind, 'done')
-    assert.equal(p.image.durationMs, 4 * MIN)
-    assert.equal(p.image.thread.title, sampleThread().title)
-    assert.equal(p.params.text, undefined)
-    assert.ok(captionLength(p.params.caption) <= 1024)
-    assert.equal(p.params.disable_notification, false, 'the picture rings like the card would')
-    assert.equal(p.fallback.method, 'sendMessage')
-    assert.match(p.fallback.params.text, /ist fertig · 4 min/)
-    assert.equal(p.fallback.params.disable_notification, false)
-    assert.equal(p.fallback.record.kind, 'card')
-    assert.equal(p.record.kind, 'card')
-
-    await h.watcher.stop()
-    h.notifier.stop()
-    h.store.close()
-    h = harness({ settings: { imageCards: false } })
-    h.store.setOwner(OWNER)
-    h.away()
-    await startWith(sampleThread())
-    await startRun({ startedAt: T0 })
-    await h.clock.advance(4 * MIN)
-    h.away()
-    await finishRun()
-    await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchSettleMs)
-    h.notifier.tick()
-    const [plain] = h.queued().filter(r => r.kind === 'done')
-    assert.equal(plain.payload_json.method, 'sendMessage')
-    assert.equal(plain.payload_json.image, undefined)
-  })
-
   it('C1: a run that ends with a question stays a text card (it is edited once answered)', async () => {
+    await h.watcher.stop()
+    h = harness({ limits: async () => assert.fail('nothing is read for it') })
+    h.store.setOwner(OWNER)
     h.away()
     await startWith(sampleThread())
     await startRun({ startedAt: T0 })
@@ -1037,6 +988,232 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     const [row] = h.queued().filter(r => r.kind === 'done')
     assert.equal(row.payload_json.method, 'sendMessage')
     assert.match(textOf(row), /fragt nach/)
+  })
+
+  describe('C1: a finished run waits a few seconds for its numbers', () => {
+    const LIMITS = async () => [{ checkedAt: T0, windows: [{ kind: 'hours', hours: 5, percent: 62, resetsAt: T0 + 9 * 60 * MIN }] }]
+    const counted = (runId, more = {}) => ({
+      runs: [{ id: runId, ordinal: 1, checkpointId: 'cp' }],
+      checkpoints: [{ id: 'cp', scopeId: 's', runId, ordinalWithinScope: 1, status: 'ready', files: ['a.ts', 'b.ts', 'c.ts'].map(path => ({ path, additions: 4, deletions: 1 })) }],
+      messages: [{ role: 'assistant', runId, text: 'Alle 38 Tests grün.' }],
+      ...more,
+    })
+    const uncounted = runId => ({ ...counted(runId), runs: [{ id: runId, ordinal: 1, checkpointId: null }], checkpoints: [] })
+    const doneRows = () => h.outbox().filter(r => r.kind === 'done')
+    let said
+    /** A thread the user talks to over Telegram (so nothing is batched), whose run has just ended. */
+    const ended = async ({ projection = uncounted('run-1'), settings = {}, talk = true, minutes = 4, thread = 'thread-1' } = {}) => {
+      await h.watcher.stop()
+      h.notifier.stop()
+      h.store.close()
+      said = []
+      h = harness({ settings: { voiceReplies: 'always', ...settings }, limits: LIMITS, speak: o => said.push([o.text, doneRows().map(r => r.not_before)]) })
+      h.store.setOwner(OWNER)
+      if (settings.mode === 'always') h.here()
+      else h.away()
+      await startWith(sampleThread())
+      h.store.ensureThreadLink(thread, {})
+      if (talk) h.store.updateThreadLink(thread, { last_in_at: T0, last_in_mid: 77 })
+      await startRun({ startedAt: T0 })
+      await h.clock.advance(minutes * MIN)
+      if (settings.mode === 'always') h.here()
+      else h.away()
+      await end(projection)
+    }
+    const end = async (projection, runId = 'run-1') => {
+      h.t3.setProjection('thread-1', projection)
+      h.t3.emit(updated(sampleThread({ status: 'completed', latestRunId: runId, latestRunCompletedAt: iso(h.clock.now()) })))
+      await h.watcher.idle()
+      await settle(12)
+    }
+
+    it('there at once: one card, a picture with the text as its caption and the whole text beside it', async () => {
+      await ended({ projection: counted('run-1') })
+      const [row, ...more] = doneRows()
+      assert.equal(more.length, 0)
+      const p = row.payload_json
+      assert.equal(p.method, 'sendPhoto')
+      assert.equal(row.not_before, null)
+      assert.deepEqual([p.image.kind, p.image.durationMs, p.image.files.count, p.image.meters.map(m => m.percent)], ['done', 4 * MIN, 3, [62]])
+      assert.match(p.params.caption, /^✅ <b>Fix the login page<\/b>\nAlle 38 Tests grün\.\n\n🟠 Claude · #[A-Z0-9]{2,3}$/)
+      assert.match(p.fallback.params.text, /\n3 Dateien geändert \(\+12 −3\)\n12:00 bis 12:04 · 5 Std\. 62 %\n\n🟠 Claude · 4 min · #/)
+      for (const params of [p.params, p.fallback.params]) {
+        assert.equal(params.reply_parameters.message_id, 77, 'both quote the message they answer')
+        assert.equal(params.disable_notification, false, 'the picture rings like the card would')
+      }
+      assert.equal(p.fallback.record.kind, 'card')
+      assert.equal(said.length, 1)
+      const done = h.store.listEvents().find(e => e.action === 'done_facts')
+      assert.ok(done, 'how long it took is in the log')
+    })
+
+    it('counted two seconds later: the text lies in the queue meanwhile, then the picture takes its place', async () => {
+      await ended()
+      const at = h.clock.now()
+      const [text] = doneRows()
+      assert.equal(text.payload_json.method, 'sendMessage')
+      assert.equal(text.not_before, at + DEFAULT_NOTIFIER_TIMING.factsHoldMs)
+      assert.doesNotMatch(textOf(text), /Datei|Std\./, 'no number that is not known yet')
+      assert.deepEqual(said, [], 'the voice waits for the card')
+      assert.equal(h.notifier.pending(), true, 'the PC stays awake for it')
+      h.t3.setProjection('thread-1', counted('run-1'))
+      await h.clock.advance(2_000)
+      const rows = doneRows()
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].id, text.id, 'in place, never a second card')
+      assert.equal(rows[0].payload_json.image.files.count, 3)
+      assert.equal(rows[0].not_before, null)
+      assert.equal(h.notifier.pending(), false)
+      assert.deepEqual(said, [['Alle 38 Tests grün.', [null]]], 'now the voice')
+    })
+
+    it('never counted: after four seconds the card goes without the files', async () => {
+      await ended()
+      await h.clock.advance(4_000)
+      const [row] = doneRows()
+      assert.equal(row.payload_json.method, 'sendPhoto')
+      assert.equal(row.payload_json.image.files, null)
+      assert.doesNotMatch(row.payload_json.fallback.params.text, /Datei/)
+      assert.equal(row.not_before, null)
+    })
+
+    it('a card already on its way is not sent again', async () => {
+      await ended()
+      const [row] = doneRows()
+      h.clock.set(row.not_before)
+      assert.ok(h.store.claimOutbox(row.id))
+      await h.clock.advance(1)
+      await h.clock.advance(5_000)
+      assert.equal(doneRows().length, 1)
+      assert.equal(doneRows()[0].state, 'sending')
+      assert.equal(said.length, 1, 'the voice still comes')
+    })
+
+    it('an approval overtakes the waiting card', async () => {
+      await ended()
+      h.t3.setProjection('thread-1', { ...uncounted('run-1'), ...approvalProjection('req-9', { runId: 'run-2' }) })
+      h.t3.emit(updated(sampleThread({ status: 'waiting', latestRunId: 'run-2', pendingRuntimeRequest: { id: 'req-9', kind: 'command', createdAt: iso(h.clock.now()) } })))
+      await h.watcher.idle()
+      await settle()
+      assert.equal(h.store.nextOutbox().kind, 'card')
+      const card = h.queued().find(r => r.kind === 'card')
+      assert.equal(card.payload_json.method, 'sendMessage')
+      assert.equal(card.payload_json.image, undefined, 'approvals never get a picture')
+    })
+
+    for (const event of ['suspend', 'quit', 'session-end', null]) {
+      it(`${event ?? 'the bot switched off'}: the waiting card goes at once, as a text with what is known`, async () => {
+        await ended()
+        if (event) h.notifier.reportPresence({ event })
+        else h.notifier.flush()
+        const [row, ...more] = doneRows()
+        assert.equal(more.length, 0)
+        assert.equal(row.not_before, null)
+        assert.equal(row.payload_json.method, 'sendMessage', 'no time to draw')
+        assert.match(textOf(row), /12:00 bis 12:04 · 5 Std\. 62 %/)
+        assert.equal(h.notifier.pending(), false)
+        h.t3.setProjection('thread-1', counted('run-1'))
+        await h.clock.advance(10_000)
+        assert.deepEqual(doneRows(), [row], 'nothing comes after it')
+      })
+    }
+
+    it('the service stops or crashes: the text is in the queue and due soon', async () => {
+      await ended()
+      const [row] = doneRows()
+      assert.equal(row.state, 'queued')
+      assert.match(textOf(row), /Alle 38 Tests grün/)
+      h.notifier.stop()
+      assert.equal(doneRows().length, 1)
+      assert.equal(doneRows()[0].not_before, null)
+    })
+
+    it('at the PC the 45 seconds stay; leaving during the wait drops them, not the numbers', async () => {
+      await ended({ settings: { mode: 'always' }, talk: false })
+      const grace = h.clock.now() + DEFAULT_NOTIFIER_TIMING.graceMs
+      assert.equal(doneRows()[0].not_before, grace)
+      h.t3.setProjection('thread-1', counted('run-1'))
+      await h.clock.advance(1_000)
+      assert.equal(doneRows()[0].not_before, grace)
+      assert.equal(doneRows()[0].payload_json.method, 'sendPhoto')
+
+      await ended({ settings: { mode: 'always' }, talk: false })
+      h.away()
+      assert.equal(doneRows()[0].payload_json.method, 'sendMessage', 'still waiting for its numbers')
+      h.t3.setProjection('thread-1', counted('run-1'))
+      await h.clock.advance(1_000)
+      const [row] = doneRows()
+      assert.deepEqual([row.not_before, row.payload_json.method], [null, 'sendPhoto'])
+    })
+
+    it('over the hourly cap a newer result is not replaced by the numbers of an older one', async () => {
+      await ended({ projection: counted('run-1') })
+      for (let i = 2; i <= 10; i++) {
+        await startRun({ runId: `run-${i}` })
+        await end(counted(`run-${i}`), `run-${i}`)
+      }
+      await startRun({ runId: 'run-11' })
+      await end({ ...uncounted('run-11'), messages: [{ role: 'assistant', runId: 'run-11', text: 'Elf.' }] }, 'run-11')
+      await startRun({ runId: 'run-12' })
+      await end({ ...counted('run-12'), messages: [{ role: 'assistant', runId: 'run-12', text: 'Zwölf.' }] }, 'run-12')
+      await h.clock.advance(10_000)
+      const capped = doneRows().filter(r => r.dedupe_key === 'capped:thread-1')
+      assert.equal(capped.length, 1)
+      assert.match(textOf(capped[0]), /Zwölf/)
+      assert.ok(capped[0].not_before > h.clock.now() + 30 * MIN, 'and still waits for its hour')
+    })
+
+    it('several finishes: every card is ready before the summary, which stays the newest message', async () => {
+      await ended({ talk: false, projection: uncounted('run-1') })
+      const second = sampleThread({ id: 'thread-2', title: 'Suche reparieren', status: 'running', latestRunId: 'run-2', activityRunStartedAt: iso(T0) })
+      h.t3.emit(updated(second))
+      await h.watcher.idle()
+      await startRun({ runId: 'run-3', startedAt: h.clock.now() - 5 * MIN })
+      h.away()
+      await end(uncounted('run-3'), 'run-3')
+      h.t3.setProjection('thread-2', counted('run-2'))
+      h.t3.emit(updated({ ...second, status: 'completed', latestRunCompletedAt: iso(h.clock.now()) }))
+      await h.watcher.idle()
+      await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchSettleMs)
+      h.notifier.tick()
+      const rows = h.queued().filter(r => ['done', 'info'].includes(r.kind))
+      assert.match(textOf(rows.at(-1)), /2 Threads fertig/)
+      assert.deepEqual(rows.slice(-3, -1).map(r => [r.payload_json.method, r.not_before]), [['sendPhoto', null], ['sendPhoto', null]])
+    })
+
+    it('a finish at the very end of the two minutes: the summary waits for its numbers too', async () => {
+      await ended({ talk: false, projection: uncounted('run-1') })
+      const second = sampleThread({ id: 'thread-2', title: 'Suche reparieren', status: 'running', latestRunId: 'run-2', activityRunStartedAt: iso(T0) })
+      h.t3.emit(updated(second))
+      await h.watcher.idle()
+      await startRun({ runId: 'run-3', startedAt: h.clock.now() - 5 * MIN })
+      await end(uncounted('run-3'), 'run-3')
+      await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchWindowMs)
+      h.t3.setProjection('thread-2', uncounted('run-2'))
+      h.t3.emit(updated({ ...second, status: 'completed', latestRunCompletedAt: iso(h.clock.now()) }))
+      await h.watcher.idle()
+      await settle(12)
+      const summary = () => h.queued().filter(r => r.kind === 'info' && /2 Threads fertig/.test(textOf(r)))
+      h.notifier.tick()
+      assert.equal(summary().length, 0)
+      h.t3.setProjection('thread-2', counted('run-2'))
+      await h.clock.advance(5_000)
+      h.notifier.tick()
+      assert.equal(summary().length, 1)
+      assert.ok(doneRows().every(r => r.id < summary()[0].id && r.not_before === null))
+    })
+
+    it('pictures off: the same waits, all of it in the text; text that stays on the PC reads nothing', async () => {
+      await ended({ projection: counted('run-1'), settings: { imageCards: false } })
+      const [row] = doneRows()
+      assert.equal(row.payload_json.method, 'sendMessage')
+      assert.equal(row.payload_json.image, undefined)
+      assert.match(textOf(row), /3 Dateien geändert \(\+12 −3\)\n12:00 bis 12:04 · 5 Std\. 62 %/)
+      await ended({ projection: counted('run-1'), settings: { detail: 'hint' } })
+      assert.equal(doneRows()[0].payload_json.method, 'sendMessage')
+      assert.match(textOf(doneRows()[0]), /^✅ <b>Fix the login page<\/b>\nFertig\n\n🟠 Claude · 4 min · #[A-Z0-9]+$/)
+      assert.ok(!h.t3.calls.some(c => c.fields.includes('checkpoints')))
+    })
   })
 
   it('D1/D2: a long run while away gets a live card; its finish deletes it and the done card goes out below', async () => {
@@ -1052,7 +1229,7 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     h.notifier.tick()
     const [card] = h.queued().filter(r => r.kind === 'live')
     assert.equal(card.payload_json.method, 'sendMessage')
-    assert.match(card.payload_json.params.text, /arbeitet · 4 min/)
+    assert.match(card.payload_json.params.text, /^▶ <b>Fix the login page<\/b> · 4 min/)
     assert.equal(card.loud, false)
     assert.ok(h.store.claimOutbox(card.id))
     h.store.completeOutbox(card.id, [4711])
@@ -1274,6 +1451,37 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     assert.equal(close.payload_json.params.message_id, 555)
   })
 
+  it('the answer given at the PC to a question about a password never reaches the closed card', async () => {
+    h.away()
+    const waiting = sampleThread({ title: 'Kennwort = sommer77', status: 'waiting', latestRunId: 'run-1', pendingRuntimeRequest: { id: 'q-1', kind: 'user_input', createdAt: iso(T0) } })
+    await startWith(waiting, questionProjection('q-1', [{ id: 'q1', header: 'Zugang', question: 'Wie lautet das Passwort der Datenbank?', options: [] }]))
+    const [card] = h.queued().filter(r => r.kind === 'card')
+    deliver(h, card)
+    h.t3.setProjection('thread-1', { runtimeRequests: [{ id: 'q-1', status: 'resolved', answers: { q1: 'blaueWiese' } }] })
+    h.t3.emit(updated(sampleThread({ title: 'Kennwort = sommer77', status: 'running', latestRunId: 'run-1' })))
+    await h.watcher.idle()
+    const [edit] = h.queued().filter(r => r.kind === 'edit')
+    assert.match(edit.payload_json.params.text, /Am PC beantwortet/)
+    assert.ok(!JSON.stringify(h.outbox()).match(/blaueWiese|sommer77/))
+  })
+
+  it('a done card hides a password in German text and tables, in the card, the caption and the spoken text', async () => {
+    const spoken = []
+    h.notifier.stop()
+    h = harness({ settings: { voiceReplies: 'always' }, speak: o => spoken.push(o) })
+    h.store.setOwner(OWNER)
+    h.away()
+    await startWith(sampleThread({ status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', latestRunStartedAt: iso(T0) }))
+    h.t3.setProjection('thread-1', { messages: [{ role: 'assistant', runId: 'run-1', text: 'Zugang ist angelegt.\n\n| Benutzer | Kennwort |\n|---|---|\n| max | blaueWiese |\n\nDas **Passwort** lautet: `rotesMeer`', createdAt: iso(T0 + 1000) }] })
+    await h.clock.advance(5 * MIN)
+    h.t3.emit(updated(sampleThread({ status: 'completed', latestRunId: 'run-1', activeRunId: null, latestRunStartedAt: iso(T0), latestRunCompletedAt: iso(T0 + 5 * MIN) })))
+    await h.watcher.idle()
+    const [row] = h.queued().filter(r => r.kind === 'done')
+    assert.match(textOf(row), /••••/)
+    assert.equal(spoken.length, 1)
+    assert.ok(!JSON.stringify([h.outbox(), spoken]).match(/blaueWiese|rotesMeer/))
+  })
+
   it('a redacted approval offers only "Ablehnen", and a typed "ja" is blocked through the redacted flag', async () => {
     h.away()
     await startWith(
@@ -1285,6 +1493,15 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     const choices = buttons(card).map(b => b.choice)
     assert.ok(!choices.includes('accept'))
     assert.ok(choices.includes('decline'))
+    assert.equal(h.store.getRequest(card.request_id).redacted, true)
+  })
+
+  it('an approval whose reason does not fit offers no "Erlauben", and a typed "ja" is blocked as well', async () => {
+    h.away()
+    const reason = `Zugriff auf ${'example.com '.repeat(120)}`
+    await startWith(sampleThread({ status: 'waiting', latestRunId: 'run-1', pendingRuntimeRequest: { id: 'req-1', kind: 'command', createdAt: iso(T0) } }), approvalProjection('req-1', { reason }))
+    const [card] = h.queued().filter(r => r.kind === 'card')
+    assert.deepEqual(buttons(card).map(b => b.choice).filter(c => c !== 'stop'), ['decline', 'more'])
     assert.equal(h.store.getRequest(card.request_id).redacted, true)
   })
 
@@ -1652,10 +1869,92 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     await h.watcher.idle()
     const rows = h.queued().filter(r => r.kind === 'done')
     assert.equal(rows.length, 2)
-    assert.match(textOf(rows[0]), /ist abgebrochen/)
+    assert.match(textOf(rows[0]), /^⚠ <b>Fix the login pa…<\/b> · abgebrochen\nVerbindung abgebrochen\.\n/)
     assert.ok(!textOf(rows[0]).includes('abcd1234secret'), 'error text is redacted too')
-    assert.match(textOf(rows[1]), /hat das Limit erreicht/)
+    assert.match(textOf(rows[1]), /^⏸ <b>[^<]+<\/b> · Limit\nWieder frei ca\. /)
     assert.ok(rows.every(isLoud))
+  })
+
+  // T3 goes on by itself after a limit; refused, it tries again after 2, 5 and 15 minutes, each time as a new run.
+  describe('a usage limit and the tries to go on after it', () => {
+    const HOUR = 3600_000
+    const limitRun = (id, of, at, ran = 3000) => ({ id, status: 'failed', requestedAt: iso(at - ran), startedAt: iso(at - ran), completedAt: iso(at), ...(of ? { usageLimitContinuationOfRunId: of } : {}) })
+    const runs = []
+    const limits = () => h.queued().filter(r => r.kind === 'done').map(textOf)
+    /** A run that ends at the limit `ran` ms after its start; `resetAt` is what the provider says, `retryAt` T3's own plan. */
+    async function limited(runId, { of = null, resetAt = null, retryAt = null, ran = 3000 } = {}) {
+      await startRun({ runId })
+      h.clock.advance(ran)
+      const at = h.clock.now()
+      runs.push(limitRun(runId, of, at, ran))
+      h.t3.setProjection('thread-1', { runs: [...runs] })
+      h.t3.emit(updated(sampleThread({
+        status: 'failed', latestRunId: runId, lastErrorClass: 'usage_limit', usageLimitResetAt: resetAt && iso(resetAt), latestRunCompletedAt: iso(at),
+        limitRecovery: retryAt ? { runId, resetAt: iso(retryAt), autoResume: true } : null,
+      })))
+      await h.watcher.idle()
+    }
+    beforeEach(async () => {
+      runs.length = 0
+      h.away()
+      await startWith(sampleThread())
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { follow: true })
+    })
+
+    it('brings one card, however often T3 is refused', async () => {
+      const reset = h.clock.now() + HOUR
+      await limited('r1', { resetAt: reset, retryAt: reset })
+      assert.equal(limits().length, 1)
+      h.clock.set(reset + 1000)
+      await limited('r2', { of: 'r1', resetAt: reset, retryAt: h.clock.now() + 2 * 60_000 })
+      h.clock.advance(2 * 60_000)
+      await limited('r3', { of: 'r2', resetAt: reset, retryAt: h.clock.now() + 5 * 60_000 })
+      h.clock.advance(5 * 60_000)
+      await limited('r4', { of: 'r3', resetAt: reset })
+      assert.equal(limits().length, 1, limits().join('\n---\n'))
+      const skipped = h.store.listEvents({ threadId: 'thread-1' }).filter(e => e.action === 'done_skipped')
+      assert.deepEqual(skipped.map(e => [e.detail.run, e.detail.reason]), [['r4', 'same_limit'], ['r3', 'same_limit'], ['r2', 'same_limit']])
+    })
+
+    it('brings a card for the next limit: a later reset, or a try that got to work', async () => {
+      const reset = h.clock.now() + HOUR
+      await limited('r1', { resetAt: reset, retryAt: reset })
+      h.clock.set(reset + 1000)
+      await limited('r2', { of: 'r1', resetAt: reset + 5 * HOUR })
+      assert.equal(limits().length, 2)
+      await limited('r3', { of: 'r2', ran: 20 * 60_000 })
+      assert.equal(limits().length, 3)
+      await limited('r4')
+      assert.equal(limits().length, 4, 'a run of its own, sent by the user')
+    })
+
+    it('tells of the limit once the user is away, when the first card was not sent', async () => {
+      await h.watcher.stop()
+      h.store.close()
+      h = harness({ settings: { mode: 'away' } })
+      h.store.setOwner(OWNER)
+      h.here()
+      await startWith(sampleThread())
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { follow: true })
+      const reset = h.clock.now() + HOUR
+      await limited('r1', { resetAt: reset, retryAt: reset })
+      assert.equal(limits().length, 0)
+      h.away()
+      h.clock.set(reset + 1000)
+      h.away()
+      const retry = h.clock.now() + 3000 + 2 * 60_000
+      await limited('r2', { of: 'r1', resetAt: reset, retryAt: retry })
+      assert.equal(limits().length, 1)
+      assert.ok(limits()[0].includes(new Date(retry).toISOString().slice(11, 16)), `names the next try, not the past reset: ${limits()[0]}`)
+    })
+
+    it('says no time that has passed', async () => {
+      await limited('r1', { resetAt: h.clock.now() - HOUR })
+      assert.equal(limits().length, 1)
+      assert.doesNotMatch(limits()[0], /Wieder frei/)
+    })
   })
 
   it('without an owner nothing is queued, but requests are still tracked', async () => {

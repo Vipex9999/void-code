@@ -8,8 +8,8 @@
     "de": "Lässt Claude-, Codex-, Antigravity- und Gemini-CLI-Threads deinen Bildschirm sehen und Apps mit echter Maus und Tastatur bedienen. Du gibst jede App pro Thread frei; nicht freigegebene Apps werden währenddessen ausgeblendet, ein goldener Rahmen zeigt, dass gesteuert wird, und Esc stoppt sofort."
   },
   "summary": {
-    "en": "Agents see your screen and use the apps you approve.",
-    "de": "Agenten sehen deinen Bildschirm und bedienen Apps, die du freigibst."
+    "en": "Agents see your screen and use the apps you approve. A gold frame shows that they are in control, and Esc stops them at once.",
+    "de": "Agenten sehen deinen Bildschirm und bedienen Apps, die du freigibst. Ein goldener Rahmen zeigt, dass gesteuert wird, und Esc stoppt sofort."
   },
   "icon": "mouse-pointer",
   "author": {

@@ -56,6 +56,8 @@ const MAX_REPORTED_RUNS = 32
 const LIVE = new Set(LIVE_STATUSES)
 const TERMINAL = new Set(TERMINAL_STATUSES)
 const RATE_LIMIT_CODE = /rate.?limit|usage.?limit|quota|too.?many.?requests|\b429\b/i
+// T3 continues a limited thread by itself; a try that ends this soon at the limit was only refused, it did not work.
+const REFUSED_WITHIN_MS = 2 * 60_000
 
 // ---- small pure helpers ----
 
@@ -110,6 +112,7 @@ export function threadInfo(shell, location = 'active') {
     // on every row and delegatedFrom only on delegated ones.
     subagent: shell.delegatedFrom != null || shell.lineage?.relationshipToParent === 'subagent',
     runId: str(shell.latestRunId),
+    finishedAt: toMs(shell.latestRunCompletedAt),
     pending: p && p.id ? { id: String(p.id), kind: str(p.kind), blocking: p.blocking !== false, userOnly: p.userOnly === true } : null,
     hasPlan: shell.hasActionableProposedPlan === true,
     // latestUserMessageAt moves for every user-role message, also ones an agent or an MCP tool wrote into the
@@ -130,18 +133,39 @@ export function classifyOutcome(status, shell = null) {
   if (status === 'failed') {
     const cls = shell?.lastErrorClass ?? null
     if (cls === 'usage_limit' || RATE_LIMIT_CODE.test(String(shell?.lastErrorCode ?? ''))) {
+      // The recovery may still be the one of the run before; and a reset that lies before the end of this run is the
+      // provider repeating the old one, no time to wait for (T3: usageLimitNoticeResetAt).
+      const recovery = shell?.limitRecovery ?? null
+      const own = recovery && (recovery.runId == null || recovery.runId === shell.latestRunId) ? recovery : null
+      const end = toMs(shell?.latestRunCompletedAt)
+      const ahead = value => {
+        const ms = toMs(value)
+        return ms != null && (end == null || ms > end) ? ms : null
+      }
       return {
         outcome: 'limit',
-        limit: {
-          resetAt: toMs(shell?.usageLimitResetAt) ?? toMs(shell?.limitRecovery?.resetAt),
-          autoResume: shell?.limitRecovery?.autoResume === true,
-        },
+        limit: { resetAt: ahead(shell?.usageLimitResetAt) ?? ahead(own?.resetAt), autoResume: own?.autoResume === true },
       }
     }
     return { outcome: 'failed', error: { errorClass: cls, message: str(shell?.lastError), code: str(shell?.lastErrorCode) } }
   }
   if (TERMINAL.has(status)) return { outcome: status }
   return { outcome: 'unknown' }
+}
+
+/**
+ * The runs this one only tried to continue, newest first: after a usage limit T3 goes on by itself, and when the
+ * provider still refuses, it tries again up to three times, each time as a new run that ends at the same limit. Empty
+ * for a run that is no such try, that worked for a while, or that ran into a limit with a later reset: a new limit.
+ */
+function refusedRuns(projection, runId, shell, end) {
+  const runs = new Map(arr(projection?.runs).filter(Boolean).map(r => [String(r.id), r]))
+  const run = runs.get(runId)
+  const began = toMs(run?.startedAt) ?? toMs(run?.requestedAt)
+  if (!run?.usageLimitContinuationOfRunId || (toMs(shell?.usageLimitResetAt) ?? 0) > end || (began != null && end - began > REFUSED_WITHIN_MS)) return []
+  const chain = []
+  for (let id = str(run.usageLimitContinuationOfRunId); id && !chain.includes(id) && chain.length < 10; id = str(runs.get(id)?.usageLimitContinuationOfRunId)) chain.push(id)
+  return chain
 }
 
 function normalizeQuestion(q) {
@@ -326,16 +350,6 @@ function sortByTime(list) {
     .map(e => e.x)
 }
 
-/** Distinct files a run changed (file_change turn items), or null when turnItems were not read. */
-export function countChangedFiles(projection, runId) {
-  if (!projection || !Array.isArray(projection.turnItems) || projection.__fields?.includes('turnItems') === false) return null
-  const names = new Set()
-  for (const it of projection.turnItems) {
-    if (it?.type === 'file_change' && String(it.runId) === String(runId) && it.fileName) names.add(String(it.fileName))
-  }
-  return names.size
-}
-
 function fingerprint(d) {
   const { createdAt, complete, seeded, ...rest } = d
   return JSON.stringify(rest)
@@ -410,8 +424,8 @@ export function createKvMemory(store, key = 'watch.runs') {
  * @property {number} at     epoch ms (watcher clock)
  *
  * run.finished: { runId, status, outcome: 'completed'|'failed'|'limit'|'interrupted'|'cancelled'|'rolled_back'|'unknown',
- *   startedAt, completedAt, durationMs, stopRequested, text (last answer, null when unknown), textKnown, files,
- *   error?: {errorClass, message, code}, limit?: {resetAt, autoResume}, late (finished while we were not watching) }
+ *   startedAt, completedAt, durationMs, stopRequested, text (last answer, null when unknown), textKnown,
+ *   error?: {errorClass, message, code}, limit?: {resetAt, autoResume, refused?: string[]}, late (finished while we were not watching) }
  */
 
 /**
@@ -749,7 +763,8 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     const fields = new Set()
     if (wantsRequests) for (const f of REQUEST_FIELDS) fields.add(f)
     if (finishes.some(f => f.status === 'completed' || f.vanished)) fields.add('messages')
-    if (finishes.some(f => f.vanished)) fields.add('runs')
+    // A run at its limit: `runs` says whether it only continued one that had stopped at the same limit.
+    if (finishes.some(f => f.vanished || (f.runId === info.runId && classifyOutcome(f.status, shell).outcome === 'limit'))) fields.add('runs')
     return { shell, info, shellEvents, wantsRequests, fields, ...runStep, finishes, pendingChecked: pendingStep.checked, pendingSkipped: pendingStep.skipped, pendingDueSeen: st.pendingDue }
   }
 
@@ -1024,6 +1039,7 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     const same = String(shell?.latestRunId ?? '') === f.runId
     const { outcome, error, limit } = classifyOutcome(status ?? 'unknown', same ? shell : null)
     const end = completedAt ?? at
+    const refused = limit ? refusedRuns(projection, f.runId, shell, end) : []
     // Late finishes (we were not running) and pending ones whose end we only learn now that are old news are
     // remembered, not reported.
     if ((f.late || f.pending) && at - end > T.staleFinishMs) return null
@@ -1040,9 +1056,8 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       stopRequested: same && shell?.latestRunStopRequested === true,
       text: outcome === 'completed' && textKnown ? lastAssistantText(projection, f.runId) : null,
       textKnown,
-      files: countChangedFiles(projection, f.runId),
       ...(error ? { error } : {}),
-      ...(limit ? { limit } : {}),
+      ...(limit ? { limit: refused.length ? { ...limit, refused } : limit } : {}),
       late: f.late === true,
       at,
     }

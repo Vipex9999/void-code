@@ -1,0 +1,13 @@
+diff --git a/apps/server/src/vcs/GitVcsDriver.test.ts b/apps/server/src/vcs/GitVcsDriver.test.ts
+index 2e49284f77c9d7cf9254014cc8473c5c6801b243..2d266136028a0356b0b0f7789ef9cdb938868a69 100644
+--- a/apps/server/src/vcs/GitVcsDriver.test.ts
++++ b/apps/server/src/vcs/GitVcsDriver.test.ts
+@@ -1592,6 +1592,8 @@ it.effect("restores empty checkpoints without changing paths outside the workspa
+       yield* runGit(root, ["config", "user.email", "test@test.com"]);
+       yield* runGit(root, ["config", "user.name", "Test"]);
+       if (nested) {
++        // Exercise the post-restore case check even on case-sensitive CI volumes.
++        yield* runGit(root, ["config", "core.ignoreCase", "true"]);
+         yield* fileSystem.writeFileString(path.join(root, "outside.txt"), "original\n");
+         yield* runGit(root, ["add", "."]);
+       }

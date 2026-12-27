@@ -222,7 +222,8 @@ export async function syncLimitSource({ mode, want, previous, t3Home, env = proc
       if (process.platform !== 'win32') fs.chmodSync(tmp, fileMode)
       // T3 Code saved in the meantime: read its version and change that one instead.
       if (versionOf(file).id !== read.version.id) {
-        fs.rmSync(tmp, { force: true })
+        // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+        fs.unlinkSync(tmp)
         continue
       }
       fs.renameSync(tmp, target)
@@ -230,7 +231,7 @@ export async function syncLimitSource({ mode, want, previous, t3Home, env = proc
     } catch (error) {
       lastError = error
       try {
-        fs.rmSync(tmp, { force: true })
+        fs.unlinkSync(tmp)
       } catch {}
       // Windows refuses the rename while another process has the file open (T3 Code reading it): try again,
       // about two seconds as T3 Code does. A read-only file refuses for good.

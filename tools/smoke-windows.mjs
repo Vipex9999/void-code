@@ -1,9 +1,11 @@
 // Starts a packaged Void Code on Windows against throwaway folders and checks what a user would see:
-// the seeded thread opens, the wordmark and names are ours, Settings → Extensions lists Token Optimizer and its
-// switch works, the token bar above the composer follows the switch, opens its details and fits every state in three
+// the seeded thread opens, the wordmark and names are ours, Settings has its seven areas with their tabs, the switch
+// of Token Optimizer works there, the token bar above the composer follows the switch, opens its details and fits every state in three
 // widths (<out dir>/bar), and the start screen shows the picked model's figure and limits (<out dir>/start). At the
 // end it photographs the main views in three widths into <out dir>/screens (Z2, compared by tools/compare-screens.mjs)
 // and reads their text for English left in German and German in English (Z3, tools/lib/screens.mjs).
+// On its way through all pages of Settings it notes every row (<out dir>/settings-rows.json), so that
+// tools/compare-settings.mjs can tell whether a change to the menu lost a setting.
 // VOID_UNTRANSLATED names the build's list of texts without German.
 //   node tools/smoke-windows.mjs <exe> <seed statev2.sqlite> <out dir> [de|en]
 // Nothing of the real installation is used (tools/lib/isolated-app.mjs): home, AppData and data folder are temporary,
@@ -13,8 +15,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
+import { ask } from './lib/ask.mjs'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 import { HEIGHT, VIEWS, WIDTHS, germanTexts, languageFindings, serverTexts, shotName, textMatcher } from './lib/screens.mjs'
+import { AREAS, EXTENSION_WORD, OLD_LINKS, OWN_PAGES, READ_MENU, SCOPE_SENTENCE, SETTINGS_TEXT, featureIcon, menuProblems, openLink, openTab, walkAreas } from './lib/settings-menu.mjs'
+import { OPEN_FOLDS, settledRows } from './lib/settings-rows.mjs'
 import { addTaskList } from './lib/fixture-tasks.mjs'
 import { START_PROJECTS, addStartProjects } from './lib/fixture-projects.mjs'
 
@@ -23,7 +28,7 @@ const LANG = process.argv[5] ?? 'de'
 fs.mkdirSync(outDir, { recursive: true })
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-smoke-'))
 const realBefore = realAppState()
-const { env, userdata, ports, isolatedPorts } = await isolatedEnv(root)
+const { env, voidHome, userdata, ports, isolatedPorts } = await isolatedEnv(root)
 const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`
 console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 3}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
@@ -67,20 +72,31 @@ const child = spawn(exe, ['--remote-debugging-port=0', ...PAINT_WHILE_HIDDEN], {
 let log = ''
 for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
 const until = async (what, fn, ms = 60_000) => {
+  let last = ''
   for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 400))) {
-    const v = await Promise.resolve().then(fn).catch(() => null)
+    const v = await Promise.resolve().then(fn).catch(error => { last = ` (${String(error?.message ?? error).slice(0, 200)})`; return null })
     if (v) return v
     if (child.exitCode !== null) throw new Error(`the app exited (${child.exitCode}) while ${what}`)
   }
-  throw new Error(`timeout while ${what}`)
+  throw new Error(`timeout while ${what}${last}`)
 }
+/** What one of the copy's services says, as { error } when it says nothing: each question has its time limit. */
+const service = async (url, init, ms) => {
+  try {
+    const { status, body } = await ask(url, init, ms)
+    return body ?? { error: `the answer ${status} of ${new URL(url).pathname} is no JSON` }
+  } catch (error) {
+    return { error: String(error?.message ?? error) }
+  }
+}
+const FROM_WINDOW = { headers: { Origin: 't3code://app' } }
 
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'OK  ' : 'FAIL'} ${name} ${detail}`) }
 let ws
 try {
   const port = await until('waiting for DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1])
-  const page = await until('waiting for the window', async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page' && !t.url.startsWith('devtools')))
+  const page = await until('waiting for the window', async () => (await ask(`http://127.0.0.1:${port}/json`, {}, 10_000)).body?.find(t => t.type === 'page' && !t.url.startsWith('devtools')))
   ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
   let id = 0
@@ -107,16 +123,19 @@ try {
   // Its texts may name T3 Code (what changed there), so it is closed before the check for visible "T3 Code".
   const newTitle = LANG === 'de' ? 'Neu in Void Code' : 'New in Void Code'
   const newDialog = `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(newTitle)}))`
-  const expected = await until('asking the extension host what is new', () => fetch(`${EXT}/v1/whats-new`).then(r => r.json()).then(j => (j.ok ? j : null)), 60_000).catch(() => ({}))
-  check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 120))
+  const expected = await until('asking the extension host what is new', async () => {
+    const { body } = await ask(`${EXT}/v1/whats-new`)
+    return body?.ok ? body : null
+  }, 60_000).catch(error => ({ error: String(error?.message ?? error) }))
+  check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 300))
   if (expected.entries?.length) {
     const shown = await until('waiting for "New in Void Code"', () => js(`!!${newDialog}`), 45_000).catch(() => false)
     await shot('whats-new.png')
     check('"New in Void Code" shows what this version brings', shown, expected.current)
     await js(`[...${newDialog}.querySelectorAll('button')].find(b => ['Got it', 'Verstanden'].includes(b.textContent.trim()))?.click()`)
     const closed = await until('closing "New in Void Code"', () => js(`!${newDialog}`), 10_000).catch(() => false)
-    const after = await fetch(`${EXT}/v1/whats-new`).then(r => r.json()).catch(() => ({}))
-    check('and stays closed once seen', closed && after.ok && after.entries.length === 0, JSON.stringify(after).slice(0, 120))
+    const after = await service(`${EXT}/v1/whats-new`)
+    check('and stays closed once seen', closed && after.ok && after.entries.length === 0, JSON.stringify(after).slice(0, 300))
   } else {
     console.log(`INFO "New in Void Code" has nothing to show: ${JSON.stringify(expected).slice(0, 160)}`)
   }
@@ -160,47 +179,47 @@ try {
   await shot('settings.png')
   const settingsText = await js(`document.body.innerText`) ?? ''
   {
-    // V7: the group "Void Code" with its five pages, below T3 Code's "Agents".
-    const pages = ['extensions', 'computer-use', 'telegram', 'token-optimizer', 'void-about']
-    const nav = await js(`(() => {
-      const links = ${JSON.stringify(pages)}.map(p => document.querySelector('[data-settings-section="/settings/' + p + '"]'))
-      const agents = document.querySelector('[data-settings-section="/settings/providers"]')
-      return { found: links.filter(Boolean).length, below: !!agents && links.every(l => l && (agents.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING)) }
-    })()`)
-    check('settings have the group "Void Code" with all five pages, below Agents', nav?.found === pages.length && nav?.below, JSON.stringify(nav))
+    // The menu: seven areas, each opens its first tab. Tabs that need something of the server may be missing here.
+    const seen = await walkAreas(js)
+    const problems = menuProblems(seen)
+    const tabs = seen.reduce((n, area) => n + area.tabs.length, 0)
+    check('settings have their seven areas with all their tabs', problems.length === 0 && tabs >= AREAS.flatMap(area => area.tabs).filter(tab => !tab.needs).length, problems.join(' | ') || `${tabs} tabs`)
+    // Pages for one computer only show no scope sentence, and this proves that the check below would see one.
+    await openTab(js, '/settings/threads')
+    check('a page of T3 Code says for which projects it counts', (await until('reading the scope sentence', () => js(SCOPE_SENTENCE), 10_000).catch(() => js(SCOPE_SENTENCE))) === true)
   }
-  // V6: Void Code's pages act on this computer only, so none shows T3 Code's scope sentence.
-  const scopeSentence = `/Applying settings for|Einstellungen gelten für/.test(document.querySelector('main')?.innerText ?? document.body.innerText)`
-  // Settings → Extensions: our page, in the sidebar next to Labs.
-  const extensionsLabel = LANG === 'de' ? 'Erweiterungen' : 'Extensions'
-  await js(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === ${JSON.stringify(extensionsLabel)})?.click()`)
-  const listed = await until('opening Settings → Extensions', () => js(`document.body.innerText.includes('Token Optimizer') && document.body.innerText.includes(${JSON.stringify(extensionsLabel)})`), 20_000).catch(() => false)
-  check('Settings → Extensions lists Token Optimizer', listed)
-  const hosted = await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(e => ({ error: String(e) }))
+  // Chat → Usage display: the page of Token Optimizer.
+  const usageDisplay = await openTab(js, '/settings/token-optimizer')
+  const listed = await until('opening Token Optimizer', () => js(`!!document.querySelector('[data-void-extension-page="token-optimizer"]')`), 20_000).catch(() => false)
+  check('Chat → Usage display opens Token Optimizer', listed && usageDisplay?.active === '/settings/token-optimizer', JSON.stringify(usageDisplay))
+  const hosted = await service(`${EXT}/v1/extensions`)
   // Found by id: the list is sorted by folder name, and more extensions come along.
   const byId = (list, id) => list?.extensions?.find(e => e.id === id)
   check('extension host answers', hosted.ok && byId(hosted, 'token-optimizer'), JSON.stringify(hosted).slice(0, 200))
   // Computer Use: listed and off, its service answers, and its engine builds with the C# compiler of Windows.
   const computerUse = byId(hosted, 'computer-use')
   check('Computer Use is listed and off by default', computerUse && computerUse.enabled === false && !computerUse.loadError, JSON.stringify({ loadError: computerUse?.loadError ?? null, checks: computerUse?.checks?.map(c => `${c.id}:${c.state}`) ?? null }))
-  const cuHealth = await fetch(`${CU}/v1/health`).then(r => r.json()).catch(e => ({ error: String(e) }))
+  const cuHealth = await service(`${CU}/v1/health`)
   check('Computer Use service answers', cuHealth.ok && cuHealth.enabled === false && cuHealth.active === false, JSON.stringify(cuHealth))
-  const cuView = () => fetch(`${EXT}/v1/extensions/computer-use`).then(r => r.json()).then(r => r.extension)
-  await fetch(`${EXT}/v1/extensions/computer-use/actions/build-engine`, { method: 'POST' }).catch(() => null)
+  const cuView = async () => (await ask(`${EXT}/v1/extensions/computer-use`)).body?.extension
+  const cuAsked = await service(`${EXT}/v1/extensions/computer-use/actions/build-engine`, { method: 'POST' })
   const cuBuilt = await until('building the Computer Use engine', async () => {
     const v = await cuView()
     return v?.operation?.phase && v.operation.phase !== 'running' ? v : null
-  }, 180_000).catch(() => null)
+  }, 180_000).catch(error => { console.log(`INFO ${error.message}`); return null })
   const engineCheck = cuBuilt?.checks?.find(c => c.id === 'engine')
-  check('the Computer Use engine builds on Windows', engineCheck?.state === 'ok', `${cuBuilt?.operation?.phase} ${(cuBuilt?.operation?.log ?? []).slice(-3).join(' / ')}`)
+  check('the Computer Use engine builds on Windows', engineCheck?.state === 'ok', `${cuAsked.error ?? ''} ${cuBuilt?.operation?.phase} ${(cuBuilt?.operation?.log ?? []).slice(-3).join(' / ')}`)
   const selftest = cuBuilt?.checks?.find(c => c.id === 'selftest')
-  console.log(`INFO Computer Use self-test: ${selftest?.state} ${JSON.stringify(selftest?.detail ?? null)} ${JSON.stringify(selftest?.notes ?? [])}`)
+  // The real engine starts, counts the screens, takes a picture and waits for a quiet screen (service.mjs, selfTest).
+  check('the Computer Use engine passes its self-test', selftest?.state === 'ok', `${selftest?.state} ${JSON.stringify(selftest?.detail ?? null)} ${JSON.stringify(selftest?.notes ?? [])}`)
   await new Promise(r => setTimeout(r, 1500))
-  await shot('extensions.png')
-  check('the extensions page shows no scope sentence', !(await js(scopeSentence)))
-  // V5: the symbol is grey while off and gold while on.
-  const iconState = () => js(`document.querySelector('[data-void-extension-row="token-optimizer"] [data-void-icon]')?.dataset.voidIcon ?? null`)
-  check('the symbol of an extension that is off is grey', (await iconState()) === 'off', String(await iconState()))
+  await shot('token-optimizer-off.png')
+  check('the page of Token Optimizer shows no scope sentence', (await js(SCOPE_SENTENCE)) === false)
+  // V5: the symbol is grey while off and gold while on. The golden dot at the tab says the same.
+  const iconState = () => js(featureIcon('token-optimizer'))
+  const tabMark = async path => (await js(READ_MENU))?.marks[path] ?? null
+  check('the symbol of a feature that is off is grey', (await iconState()) === 'off', String(await iconState()))
+  check('and its tab has no golden dot', (await tabMark('/settings/token-optimizer')) === null, String(await tabMark('/settings/token-optimizer')))
   // The switch: straight on when everything is in place, else the setup dialog opens.
   const turnOn = LANG === 'de' ? 'Token Optimizer einschalten' : 'Turn on Token Optimizer'
   const clickSwitch = () => js(`document.querySelector('[aria-label=${JSON.stringify(turnOn)}]')?.click()`)
@@ -209,66 +228,104 @@ try {
   // Settings is a dialog itself; the setup dialog is the one with the marker (its words may change, the marker stays).
   const setupDialog = `document.querySelector('[data-void-setup]')?.closest('[role=dialog]')`
   const dialog = await js(`!!${setupDialog}`)
-  await shot(dialog ? 'extension-setup.png' : 'extension-on.png')
+  await shot(dialog ? 'token-optimizer-setup.png' : 'token-optimizer-on.png')
   const button = (...labels) => `[...${setupDialog}.querySelectorAll('button')].find(b => ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
-  const extensionOn = async () => byId(await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(() => ({})), 'token-optimizer')?.enabled
+  const extensionOn = async () => {
+    const list = await service(`${EXT}/v1/extensions`)
+    if (list.error) console.log(`INFO ${list.error}`)
+    return byId(list, 'token-optimizer')?.enabled
+  }
   if (dialog) {
     check('the setup dialog opens', true)
     // Everything happens in this run's own home folder: Claude Code installs the plugin there, not for the user.
     await js(`${button(LANG === 'de' ? 'Alles einrichten' : 'Set up everything')}?.click()`)
     const ready = await until('setting everything up', () => js(`!!document.querySelector('[data-void-setup-ready]')`), 180_000).catch(() => false)
-    await shot('extension-ready.png')
+    await shot('token-optimizer-ready.png')
     check('"set up everything" gets every step in place', ready)
     // T3 Code already translates "Turn on" ("Aktivieren"); ours only adds what it lacks.
     // "Everything is in place" shows up while the last check still runs and every button is still disabled.
     await until('the buttons to come back', () => js(`${button('Turn on', 'Aktivieren', 'Einschalten')}?.disabled === false`), 60_000).catch(() => false)
     await js(`${button('Turn on', 'Aktivieren', 'Einschalten')}?.click()`)
-    check('"turn on" switches the extension on', await until('switching on', () => extensionOn(), 15_000).catch(() => false))
+    check('"turn on" switches Token Optimizer on', await until('switching on', () => extensionOn(), 15_000).catch(() => false))
   } else {
-    check('the switch turns the extension on', await extensionOn())
+    check('the switch turns Token Optimizer on', await extensionOn())
   }
   await new Promise(r => setTimeout(r, 1500))
-  await shot('extension-on.png')
+  await shot('token-optimizer-on.png')
   check('and gold once it is on', (await until('the symbol turning gold', async () => (await iconState()) === 'on', 10_000).catch(() => false)))
+  check('the tab gets its golden dot', (await until('the dot at the tab', async () => (await tabMark('/settings/token-optimizer')) === 'on', 10_000).catch(() => false)))
   {
     await clickSwitch()
     await new Promise(r => setTimeout(r, 2000))
-    const off = await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(() => ({}))
-    check('and off again', byId(off, 'token-optimizer')?.enabled === false)
+    const off = await service(`${EXT}/v1/extensions`)
+    check('and off again', byId(off, 'token-optimizer')?.enabled === false, off.error ?? '')
     check('and grey again', (await until('the symbol turning grey', async () => (await iconState()) === 'off', 10_000).catch(() => false)))
+    check('and the dot is gone', (await until('the dot going', async () => (await tabMark('/settings/token-optimizer')) === null, 10_000).catch(() => false)))
   }
   {
-    // V7, V6: each extension's own page, without a scope sentence.
+    // V7, V6: each feature's own page, opened through the menu.
     for (const page of ['computer-use', 'telegram', 'token-optimizer']) {
-      await js(`location.hash = '#/settings/${page}'`)
+      await openTab(js, `/settings/${page}`)
       const shown = await until(`opening the page of ${page}`, () => js(`!!document.querySelector('[data-void-extension-page="${page}"]')`), 15_000).catch(() => false)
       check(`the page of ${page} opens`, shown)
-      check(`the page of ${page} shows no scope sentence`, !(await js(scopeSentence)))
     }
+    // Skills & Plugins, under Agents: the host reads this copy's folders, which hold no skill, and the page shows both lists.
+    await openTab(js, '/settings/skills')
+    const skills = await until('opening Skills & Plugins', () => js(`(() => { const p = document.querySelector('[data-void-skills]'); const tabs = p?.querySelectorAll('[role=tab]').length; return tabs ? { tabs, state: p.querySelector('[data-void-skills-state]')?.dataset.voidSkillsState ?? null } : null })()`), 20_000).catch(() => null)
+    check('Agents → Skills & Plugins lists the skills of this computer, here none', skills?.tabs === 2 && skills.state === 'empty', JSON.stringify(skills ?? await js(`document.querySelector('[data-void-skills]')?.innerText.slice(0, 200) ?? null`)))
     // Z6, Z5: About Void Code names this version; Void Code sends no usage data, so there is no switch for it.
-    await js(`location.hash = '#/settings/void-about'`)
+    await openTab(js, '/settings/void-about')
     const about = await until('opening About Void Code', () => js(`(() => { const v = document.querySelector('[data-void-about-version]'); return v && v.dataset.voidAboutVersion ? { version: v.dataset.voidAboutVersion, usage: document.querySelector('[data-void-usage-data]')?.dataset.voidUsageData } : null })()`), 20_000).catch(() => null)
     check('About Void Code names this version', !!about && about.version === expected.current, JSON.stringify(about))
     check('About Void Code has no usage data switch', !!about && about.usage === undefined, String(about?.usage))
-    check('About Void Code shows no scope sentence', !(await js(scopeSentence)))
     await shot('void-about.png')
+    {
+      // Void Code's own pages act on this computer only, so none shows T3 Code's scope sentence; and its features are
+      // parts of the app, so none calls itself an extension.
+      const scoped = [], named = []
+      for (const page of OWN_PAGES) {
+        await openTab(js, page)
+        await new Promise(r => setTimeout(r, 1200))
+        if ((await js(SCOPE_SENTENCE)) !== false) scoped.push(page)
+        const text = await js(SETTINGS_TEXT)
+        if (!text || EXTENSION_WORD.test(text)) named.push(`${page}: ${text ? EXTENSION_WORD.exec(text)[0] : 'no text'}`)
+      }
+      check('Void Code\'s own pages show no scope sentence', scoped.length === 0, scoped.join(', '))
+      check('and none calls a feature an extension', named.length === 0, named.join(' | '))
+    }
+    {
+      // Links from before the seven areas, in bookmarks, messages and older versions.
+      const wrong = []
+      for (const [link, page] of OLD_LINKS) {
+        await js(`location.hash = '#/settings/maintenance'`)
+        await new Promise(r => setTimeout(r, 800))
+        const landed = await openLink(js, link, page)
+        if (landed !== page) wrong.push(`${link} opens ${landed}, not ${page}`)
+      }
+      check('old links lead to the right pages', wrong.length === 0, wrong.join(' | '))
+    }
     // V10: the Void Code design has its gold ring in both orbs.
     await js(`location.hash = '#/settings/appearance'`)
     const rings = await until('opening Appearance', () => js(`document.querySelectorAll('[data-void-theme-ring]').length || null`), 15_000).catch(() => 0)
     check('the Void Code design shows its gold ring in both orbs', rings === 2, String(rings))
   }
-  // The extensions overview once more: like the rest of Settings it names no T3 Code (About Void Code does, on purpose).
-  await js(`location.hash = '#/settings/extensions'`)
+  // One page of our own once more: like the rest of Settings it names no T3 Code (About Void Code does, on purpose).
+  await js(`location.hash = '#/settings/computer-use'`)
   await new Promise(r => setTimeout(r, 2500))
   const text = settingsText + String.fromCharCode(10) + (await js(`document.body.innerText`) ?? '')
   check('no visible "T3 Code"', !/T3 Code/.test(text), (text.match(/.{0,30}T3 Code.{0,30}/) ?? [''])[0])
-  const status = await fetch(`${BAR}/status`, { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(e => ({ error: String(e) }))
+  const status = await service(`${BAR}/status`, FROM_WINDOW)
   check('bar service answers', status.ok, JSON.stringify(status).slice(0, 160))
-  const pics = await fetch(`${BAR}/clawd.json`, { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(() => ({}))
-  check('pictures ship with the app', Object.keys(pics).length > 80, `${Object.keys(pics).length}`)
+  const pics = await service(`${BAR}/clawd.json`, FROM_WINDOW)
+  check('pictures ship with the app', Object.keys(pics).length > 80, pics.error ?? `${Object.keys(pics).length}`)
   check('window can read the service', await js(`fetch(${JSON.stringify(`${BAR}/status`)}).then(r => r.ok, () => false)`))
   // The switch decides whether the bar is there. This copy's own services answer here, also next to the user's app.
-  const setSwitch = on => fetch(`${EXT}/v1/extensions/token-optimizer/enabled`, { method: 'POST', body: JSON.stringify({ enabled: on }) }).then(r => r.json()).catch(() => ({}))
+  // Turning it on goes through every check again, so it may take longer than a question.
+  const setSwitch = async on => {
+    const answer = await service(`${EXT}/v1/extensions/token-optimizer/enabled`, { method: 'POST', body: JSON.stringify({ enabled: on }) }, 120_000)
+    if (answer.error) console.log(`INFO switching Token Optimizer ${on ? 'on' : 'off'}: ${answer.error}`)
+    return answer
+  }
   const barShown = () => js(`!!document.querySelector('[data-void-token-bar]')`)
   const pause = ms => new Promise(r => setTimeout(r, ms))
   const key = async (key, code, vk, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, modifiers }) }
@@ -525,7 +582,7 @@ try {
     check('the start screen follows the picked model, fits three widths and shows no bar', startProblems.length === 0, startProblems.slice(0, 8).join(' | '))
     // Switched off: no figure, no line, T3 Code's start screen.
     await setSwitch(false)
-    const plain = await until('the start screen without the extension', async () => { const h = await js(hero); return h && !h.kind && !h.limits ? h : null }, 15_000).catch(() => null)
+    const plain = await until('the start screen without Token Optimizer', async () => { const h = await js(hero); return h && !h.kind && !h.limits ? h : null }, 15_000).catch(() => null)
     for (const width of WIDTHS) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
       await pause(1000)
@@ -534,7 +591,7 @@ try {
     await cdp('Emulation.clearDeviceMetricsOverride')
     check('switched off, the start screen is T3 Code\'s', !!plain, JSON.stringify(plain))
     await setSwitch(true)
-    await until('the extension back on', async () => (await js(hero))?.kind, 15_000).catch(() => null)
+    await until('Token Optimizer back on', async () => (await js(hero))?.kind, 15_000).catch(() => null)
   }
   // The switch stays on: the pictures of the thread below show the bar as a user sees it.
   await shot('window.png')
@@ -551,11 +608,6 @@ try {
   for (const view of VIEWS) {
     const hash = view.thread ? threadHash : view.hash
     if (!hash) { skipped.push(view.id); continue }
-    if (view.nav) {
-      await js(`location.hash = '#/settings/general'`)
-      await new Promise(r => setTimeout(r, 1500))
-      if (!(await js(`!!document.querySelector('a[href$=${JSON.stringify(view.nav)}]')`))) { skipped.push(view.id); continue }
-    }
     for (const width of WIDTHS) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
       await js(`location.hash = ${JSON.stringify(hash)}`)
@@ -607,8 +659,8 @@ try {
     // The brand sweep: every page of Settings and the Welcome page, read for "T3" (T3 Code, T3 Connect, t3.codes …),
     // with placeholders, tooltips and the labels screen readers read. Findings go to <out dir>/brand.json.
     await js(`location.hash = '#/settings/general'`)
-    await until('opening Settings for the brand sweep', () => js(`document.querySelectorAll('[data-settings-section]').length || null`), 15_000).catch(() => 0)
-    const routes = await js(`[...new Set([...document.querySelectorAll('[data-settings-section]')].map(e => e.getAttribute('data-settings-section')))]`) ?? []
+    await until('opening Settings for the brand sweep', async () => (await js(READ_MENU))?.areas.length, 15_000).catch(() => 0)
+    const routes = [...new Set((await walkAreas(js)).flatMap(area => area.tabs))]
     const read = `(() => {
       const hit = s => /\\bT3\\b|t3\\.(codes|chat)/i.test(s)
       const lines = (document.body.innerText ?? '').split(String.fromCharCode(10)).map(l => l.trim()).filter(hit)
@@ -618,15 +670,33 @@ try {
       return [...new Set([...lines, ...attrs, ...links])]
     })()`
     const found = {}
+    // The inventory of Settings, read on the same way: every row of every page, the "Advanced" folds opened first.
+    const inventory = { lang: LANG, pages: {} }
+    let folds = 0
+    const takeInventory = async route => {
+      folds += await js(OPEN_FOLDS) ?? 0
+      inventory.pages[route] = await settledRows(js)
+    }
     for (const route of [...routes, '/welcome']) {
       await js(`location.hash = ${JSON.stringify('#' + route)}`)
       await new Promise(r => setTimeout(r, 2500))
       const hits = await js(read) ?? []
       if (hits.length) found[route] = hits
+      if (route !== '/welcome') await takeInventory(route)
     }
+    // Diagnostics has no entry of its own in the menu; Maintenance leads there.
+    if (!routes.includes('/settings/diagnostics')) {
+      await js(`location.hash = '#/settings/diagnostics'`)
+      await new Promise(r => setTimeout(r, 2500))
+      await takeInventory('/settings/diagnostics')
+    }
+    fs.writeFileSync(path.join(outDir, 'settings-rows.json'), JSON.stringify(inventory, null, 2))
+    // Without the keyboard shortcuts: that page alone has more rows than the check asks for.
+    const rowCount = Object.entries(inventory.pages).reduce((n, [route, page]) => route === '/settings/keybindings' ? n : n + page.rows.length, 0)
+    check('the inventory of Settings holds the rows of its pages', rowCount >= 60 && folds > 0, `${rowCount} rows besides the shortcuts on ${Object.keys(inventory.pages).length} pages, ${folds} folds opened`)
     fs.writeFileSync(path.join(outDir, 'brand.json'), JSON.stringify({ routes: [...routes, '/welcome'], found }, null, 2))
     for (const [route, hits] of Object.entries(found)) console.log(`INFO brand ${route}: ${hits.join(' | ').slice(0, 400)}`)
-    check('the brand sweep read every page of Settings', routes.length >= 10, String(routes.length))
+    check('the brand sweep read every page of Settings', routes.length >= AREAS.flatMap(area => area.tabs).filter(tab => !tab.needs).length, String(routes.length))
     // What may name T3: T3's own service (T3 Connect, T3 Chat), the file t3.json, and the licence rows that credit
     // T3 Code (About Void Code and the open-source licences); and the folders of this copy's own test projects (/tmp/t3-…).
     // Everything else says Void Code.
@@ -642,6 +712,9 @@ try {
   ws?.close()
   fs.writeFileSync(path.join(outDir, 'app.log'), log)
   if (fs.existsSync(path.join(userdata, 'logs'))) fs.cpSync(path.join(userdata, 'logs'), path.join(outDir, 'logs'), { recursive: true })
+  // What the extension host noted: what it started, what took long, which program did not answer (extensions/log.mjs).
+  const hostLog = path.join(voidHome, 'void', 'host.log')
+  if (fs.existsSync(hostLog)) fs.copyFileSync(hostLog, path.join(outDir, 'host.log'))
   // Only our own process tree, by PID; the user's running T3 Code has other PIDs.
   try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
   await new Promise(r => setTimeout(r, 2000))

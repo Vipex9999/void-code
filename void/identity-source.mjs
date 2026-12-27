@@ -571,6 +571,7 @@ function tests(edit, editAll) {
   editAll('apps/server/src/cli/up.test.ts', ['"Run `t3 pair', '"Run `void pair'], ['then run `t3 up', 'then run `void up'])
   editAll('apps/server/src/feedback/FeedbackReport.test.ts', ['"t3 thread send"', '"void thread send"'])
   editAll('apps/server/src/cli/pair.test.ts', ['?.label, "t3 pair")', '?.label, "void pair")'])
+  editAll('apps/web/src/components/settings/LinkEnvironmentDialog.browser.test.tsx', ['there, or t3 pair"', 'there, or void pair / t3 pair"'])
   editAll('apps/server/src/feedback/FeedbackService.test.ts', ['"t3 thread show"', '"void thread show"'])
   editAll('apps/server/src/preview/ServerBrowserStream.test.ts', ['"sudo npx t3 browser setup"', '"sudo void browser setup"'])
   edit('apps/server/src/serverRuntimeState.test.ts',
