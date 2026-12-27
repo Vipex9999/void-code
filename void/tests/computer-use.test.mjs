@@ -473,8 +473,8 @@ test('a click meant for a window is pressed only through the last look, and that
   assert.match(body('static string ClickFor('), /PressOn\(user, meant, x, y, f\)[\s\S]*if \(meant != 0 && !InFront\(meant, x, y\)\) break;[\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*InFront\(meant, x, y\)/)
   assert.doesNotMatch(body('static string ClickFor('), /Send\(/)
   // The app is waited for before the user's mouse is held still.
-  assert.match(body('static string PressOn('), /InTheWay\([\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[^\n]*\n\s*if \(!look\.Held\) return null;/)
-  assert.match(body('static LastLook Press('), /new LastLook\([\s\S]*using \(new MouseHook\(look\)\)[\s\S]*if \(UserHolds\(\)\) look\.GiveWay\(\);[\s\S]*Send\([\s\S]*finally \{ look\.Release\(\); \}/)
+  assert.match(body('static string PressOn('), /InTheWay\([\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[^\n]*Near\(Pointer\(\), x, y\)\)\);\n\s*if \(!look\.Held\) return null;/)
+  assert.match(body('static LastLook Press('), /new LastLook\([\s\S]*using \(new MouseHook\(look\)\)[\s\S]*if \(UserHolds\(\)\) look\.GiveWay\(\);\s*else if \(Borrow\([^\n]*!Stays\(x, y\)\) look\.Miss\(\);[\s\S]*Send\([\s\S]*finally \{ look\.Release\(\); \}/)
   assert.doesNotMatch(body('static LastLook Press('), /InTheWay|Listens|UntilLetGo/)
   // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
   assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)

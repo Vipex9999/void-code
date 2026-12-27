@@ -729,7 +729,7 @@ namespace VoidCode.ComputerUse
                     if (meant != 0 && !InFront(meant, x, y)) break;
                     for (int tries = 0; tries < 3; tries++)
                     {
-                        var look = Press(user, x, y, f, 0, at => Near(at, x, y) && (meant == 0 || InFront(meant, x, y)));
+                        var look = Press(user, x, y, f, at => Near(at, x, y) && (meant == 0 || InFront(meant, x, y)) && Near(Pointer(), x, y), again: true);
                         if (!look.Held || look.Theirs) break;
                     }
                 }
@@ -805,16 +805,20 @@ namespace VoidCode.ComputerUse
                 if (again >= 10) return why;
                 // An app that is at work each time (a video, a game) gets its press while it works.
                 bool resting = rests && again < 5, astray = false;
-                var look = Press(user, x, y, button, 15, at => !(astray = !Near(at, x, y)) && !(resting && Busy.Now(thread)) && (hwnd == 0 || InFront(hwnd, x, y)));
+                // Where the pointer is comes last: Windows takes the place that it has after this look, and that takes a while.
+                var look = Press(user, x, y, button, at => Near(at, x, y) && !(resting && Busy.Now(thread)) && (hwnd == 0 || InFront(hwnd, x, y)) && !(astray = !Near(Pointer(), x, y)));
                 if (!look.Held) return null;
                 if (look.Theirs) return "user";
-                why = astray ? "moved" : "window";
+                why = astray || look.Missed ? "moved" : "window";
             }
         }
 
-        /// One press and its letting go, while the user's mouse is held still (LastLook). hoverMs: what the app gets to notice
-        /// a pointer that had to be put back.
-        static LastLook Press(UserPointer user, int x, int y, uint[] button, int hoverMs, Func<Point, bool> free)
+        const int StaysMs = 30;
+
+        /// One press and its letting go, while the user's mouse is held still (LastLook). A pointer that had to be put back has
+        /// to stay for a moment: the app notices it, and it shows whether a program takes it away again without a mouse
+        /// (SetCursorPos), which no hook can hold back. Then nothing is pressed. again: right after the press before.
+        static LastLook Press(UserPointer user, int x, int y, uint[] button, Func<Point, bool> free, bool again = false)
         {
             var clock = Stopwatch.StartNew();
             var look = new LastLook(free, user, () => clock.ElapsedMilliseconds);
@@ -822,9 +826,9 @@ namespace VoidCode.ComputerUse
             {
                 // From here on the hook sees every button; this one went down before.
                 if (UserHolds()) look.GiveWay();
+                else if (Borrow(user, x, y) && !again && !Stays(x, y)) look.Miss();
                 else
                 {
-                    if (Borrow(user, x, y) && hoverMs > 0) { Thread.Sleep(hoverMs); Borrow(user, x, y); }
                     try { Send(MouseInput(button[0], 0, 0, 0), MouseInput(button[1], 0, 0, 0)); }
                     catch (Exception) { if (!look.Held) throw; }
                     finally { look.Release(); }
@@ -833,6 +837,8 @@ namespace VoidCode.ComputerUse
             user.HeldMs = Math.Max(user.HeldMs, look.HeldMs);
             return look;
         }
+
+        static bool Stays(int x, int y) { Thread.Sleep(StaysMs); return Near(Pointer(), x, y); }
 
         /// Whether the window has that spot and takes clicks: while it shows a dialog of its own, it does not.
         static bool InFront(long hwnd, int x, int y) { return RootAt(x, y).ToInt64() == hwnd && UiaSource.Enabled(hwnd); }

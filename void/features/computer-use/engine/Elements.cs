@@ -727,6 +727,10 @@ namespace VoidCode.ComputerUse
         /// The user has a button down: this press is not made.
         public void GiveWay() { Theirs = Held = true; }
 
+        /// Something takes the pointer away although the moves are held back: this press is not made.
+        public void Miss() { Missed = Held = true; }
+        public bool Missed { get; private set; }
+
         /// The user's mouse is free again.
         public void Release() { if (over < 0) over = clock(); }
 

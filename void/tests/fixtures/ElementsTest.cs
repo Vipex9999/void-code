@@ -642,6 +642,9 @@ namespace VoidCode.ComputerUse
                         look = new LastLook(at => true, user, () => ms);
                         look.Release();
                         Is(!look.Takes(Move, false, new Point(505, 100), spot) && look.HeldMs == 0, "let go by hand");
+                        look = new LastLook(at => true, user, () => 0);
+                        look.Miss();
+                        Is(look.Held && look.Missed && !look.Theirs, "taken away by a program");
                     } },
                 { "a button of the user's own always passes and wins: the press of the engine is taken back, the mouse is free", () =>
                     {
