@@ -59,8 +59,8 @@
         "de": "Computer Use: schneller, auch wenn du die Maus bewegst"
       },
       "text": {
-        "en": "After each action it waits only until the screen is quiet, and it goes on clicking while you move the mouse. With Claude, Token Optimizer no longer slows it down. For that, click Set up once under Chat → Usage display.",
-        "de": "Es wartet nach jeder Aktion nur noch, bis der Bildschirm ruhig ist, und klickt weiter, während du die Maus bewegst. Bei Claude bremst der Token Optimizer nicht mehr. Klick dafür unter Chat → Verbrauch einmal auf Einrichten."
+        "en": "After each action it waits only until the screen is quiet, and it goes on clicking while you move the mouse. What you click yourself meanwhile lands where your pointer is. With Claude, Token Optimizer no longer slows it down. For that, click Set up once under Chat → Usage display.",
+        "de": "Es wartet nach jeder Aktion nur noch, bis der Bildschirm ruhig ist, und klickt weiter, während du die Maus bewegst. Was du dabei selbst anklickst, landet bei deinem Zeiger. Bei Claude bremst der Token Optimizer nicht mehr. Klick dafür unter Chat → Verbrauch einmal auf Einrichten."
       }
     },
     {
