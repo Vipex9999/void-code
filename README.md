@@ -245,8 +245,11 @@ Then run `node tools/readme-features.mjs`; the build checks that the list is up 
 Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with the demo
 database; what it shows is written down in [`tools/record-tour.mjs`](tools/record-tour.mjs). `media` (optional) shows a GIF or
 animated WebP of the extension at work under its points; Computer Use's is filmed by the workflow **Computer Use
-demo** with a real Claude. Both videos are cut in [`tools/video`](tools/video) (Remotion): a list of scenes with
-times, camera moves and labels, rendered at 60 fps (`node render.mjs Tour <artifact> ../../assets/tour.webp`).
+demo** with a real Claude. The films are
+cut in [`tools/video`](tools/video) (Remotion): a list of scenes with times, camera moves, highlights and captions, see the
+top of [`Reel.jsx`](tools/video/src/Reel.jsx). `node render.mjs Tour <artifact> ../../assets/tour.webp` renders one and
+makes a small WebP of it. The Telegram film needs no recording: `telegram-cards.mjs` lets Telegram Remote's own code
+write the cards for made-up threads.
 
 ## License
 
