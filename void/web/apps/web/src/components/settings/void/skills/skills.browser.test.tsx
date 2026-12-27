@@ -270,6 +270,74 @@ describe("the details of a skill", () => {
   });
 });
 
+describe("archived skills", () => {
+  const section = page.getByRole("button", { name: "Archived (2)" });
+  const bring = page.getByRole("button", { name: "Bring back seed-catalog", exact: true });
+
+  it("wait closed below the list, and only where there are some", async () => {
+    using _host = service();
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(section).toHaveAttribute("aria-expanded", "false");
+    expect(bring.query()).toBeNull();
+    await section.click();
+    await expect.element(bring).toBeVisible();
+    await expect.element(text("seed-catalog")).toBeVisible();
+    // Nothing is ever deleted for good from here.
+    expect(page.getByRole("button", { name: /delete/i }).query()).toBeNull();
+  });
+
+  it("are not shown when there are none", async () => {
+    using _host = service({ "GET ": { ...first, archived: [] } });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("15 of 19 on")).toBeVisible();
+    expect(page.getByRole("button", { name: /^Archived/ }).query()).toBeNull();
+  });
+
+  it("stay reachable when no skill is left", async () => {
+    using _host = service({ "GET ": { ...first, skills: [] } });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(text("No skills yet")).toBeVisible();
+    await expect.element(section).toBeVisible();
+  });
+
+  it("come back on request, and open their folder", async () => {
+    using host = service();
+    host.answers["POST open-folder"] = fixtures["POST /v1/skills/open-folder"];
+    host.answers["POST undo"] = () => {
+      host.answers["GET "] = {
+        ...first,
+        archived: first.archived.filter(({ name }) => name !== "seed-catalog"),
+      };
+      return fixtures["POST /v1/skills/undo"];
+    };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await section.click();
+    await page.getByRole("button", { name: "Open folder of seed-catalog" }).click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST open-folder")[0]?.body).toEqual({ changeId: "c3" }),
+    );
+    await bring.click();
+    await expect.element(page.getByRole("button", { name: "Archived (1)" })).toBeVisible();
+    expect(host.asks("POST undo")[0]?.body).toEqual({ changeId: "c3" });
+    expect(host.toasts).toEqual([{ type: "success", title: "seed-catalog is back" }]);
+  });
+
+  it("stay listed and say why when they cannot come back", async () => {
+    using host = service();
+    host.answers["POST undo"] = { ok: false, error: "name-taken" };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await section.click();
+    await bring.click();
+    await vi.waitFor(() => expect(host.toasts).toHaveLength(1));
+    expect(host.toasts[0]).toMatchObject({
+      type: "error",
+      title: "Couldn't bring seed-catalog back",
+      description: "There is already a skill with this name in that place.",
+    });
+    await expect.element(bring).toBeEnabled();
+  });
+});
+
 describe("taking skills over", () => {
   const proposal = fixtures["GET /v1/skills/setup"];
   const started = fixtures["POST /v1/skills/setup"];

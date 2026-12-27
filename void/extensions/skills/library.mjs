@@ -9,6 +9,7 @@
 //   gemini-cli   ~/.gemini/skills
 //   opencode     ~/.config/opencode/skills
 //   and what Void Code switched off: <data>/void/skills/disabled/<folder>, listed under the place it came from
+//   and what was put away: <data>/void/skills/archive/<folder>, as ledger.jsonl beside it says, in a list of its own
 //
 // Void Code's own record (<data>/void/skills/state.json, written by state.mjs):
 //   { version: 1, setup: { state, backupAt, … }, skills: { "<id>": { off, folder, link, shared, adoptedFrom, … } } }
@@ -24,6 +25,8 @@
 //     uses is null when Claude never could, nothing is counted yet or the name is none that is counted; tokens: what name and description cost in every new Claude thread
 //   Plugin  { id, name, description, on, managed, skills, mcpServers, hooks, uses, tokens }
 //     id as the Claude CLI names it ("legal@synced"); managed: Void Code's own, switched under Extensions
+//   archived [{ name, source, at, changeId }]: put away and not brought back since, newest first; POST undo with that
+//     changeId brings one back
 //   totals  { skills, on, tokens, plugins, pluginsOn, pluginTokens }; tokens only counts what a Claude thread loads
 //   problems [{ source, name, code }]: broken-link, linked-outside, unreadable, switched-off-twice, overrides-ignored,
 //     plugin-missing, state-unreadable, change-unfinished; index.mjs adds usage-failed and not-connected
@@ -36,6 +39,7 @@ import path from 'node:path'
 import { MARKETPLACE, paths } from '../runtime.mjs'
 import { codexHome } from '../usage/codex.mjs'
 import { geminiHome } from '../usage/gemini-cli.mjs'
+import { ledgerLines } from './state.mjs'
 
 export const SOURCES = ['library', 'claude-own', 'claude-cloud', 'codex', 'antigravity', 'gemini-cli', 'opencode']
 /** The name Claude puts before every skill from claude.ai. */
@@ -415,6 +419,28 @@ async function listedSkills(marketplace, name) {
   return typeof entry?.source === 'string' && entry.source.split(/[\\/]/).every(part => part === '' || part === '.') ? list(entry.skills) : []
 }
 
+// ---- put away ----
+
+/** Skills put away (edit.mjs) and not brought back since, newest first, as far as their files are still there. */
+async function readArchive(data, pending) {
+  const lines = ledgerLines(await attempt(fs.readFile(path.join(data, 'ledger.jsonl'), 'utf8'), ''), pending)
+  const back = new Set(lines.filter(line => line.kind === 'restored').map(line => line.undoes))
+  const seen = new Set()
+  const found = []
+  for (const line of lines.toReversed()) {
+    // A folder's name is free again once its skill is back, so it belongs to the one that was put there last.
+    if (line.kind !== 'archived' || !safeName(line.folder) || seen.has(pathKey(line.folder))) continue
+    seen.add(pathKey(line.folder))
+    const id = String(line.skill)
+    const [source, name] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)]
+    if (back.has(line.id) || !SOURCES.includes(source) || !safeName(name)) continue
+    const folder = path.join(data, 'archive', line.folder)
+    const links = [line.links, line.record?.links].flatMap(some => (Array.isArray(some) ? some : []))
+    if (await attempt(fs.stat(folder), null)) found.push({ name, source, at: line.at, changeId: line.id, folder, links })
+  }
+  return found
+}
+
 // ---- everything together ----
 
 export function totalsOf(skills, plugins) {
@@ -435,9 +461,10 @@ const pick = (item, fields) => Object.fromEntries(fields.map(field => [field, it
 
 /**
  * Reads everything. `usage` counts how often Claude used something (usage.mjs, counts()), null while nothing is
- * counted. Returns { view, found }: `view` for the window, without any path; `found` maps every id to what the other
- * modules need on top: folder (where it lies), real (where that leads), linkTarget, claudeLinks (the links in Claude's
- * folder that lead to it), isOwn (a claude.ai skill the user made) and, for plugins, prefix.
+ * counted. Returns { view, found, archived }: `view` for the window, without any path; `archived` maps the changeId of
+ * every skill that was put away to its folder; `found` maps every id to what the other modules need on top: folder
+ * (where it lies), real (where that leads), linkTarget, claudeLinks (the links in Claude's folder that lead to it),
+ * isOwn (a claude.ai skill the user made) and, for plugins, prefix.
  */
 export async function readLibrary({ places = defaultPlaces(), usage = null, operation = null, env = process.env } = {}) {
   const problems = []
@@ -464,8 +491,9 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
       off.push({ source, name, folder: path.join(disabled, folder), link: false, shared })
     }
   }
-  // Where those lay, and Claude's links to them. Another program's link that leads there is not broken: it works again
-  // as soon as the skill is back.
+  const putAway = await readArchive(places.data, state?.pending?.change)
+  // Where those and the ones put away lay, and Claude's links to them. Another program's link that leads there is not
+  // broken: it works again as soon as the skill is back.
   const taken = new Set()
   const placeKey = async at => pathKey(path.join(await attempt(fs.realpath(path.dirname(at)), path.dirname(at)), path.basename(at)))
   const takenFrom = async (source, name, links) => {
@@ -474,6 +502,7 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
     for (const at of spots) taken.add(await placeKey(at))
   }
   for (const { source, name } of off) await takenFrom(source, name, record(`${source}:${name}`).links)
+  for (const { source, name, links } of putAway) await takenFrom(source, name, links)
   /** Also over further links on the way, such as one to Claude's link to the skill. */
   async function leadsToTaken(link) {
     for (let at = link, hop = 0; hop < 8; hop++) {
@@ -581,11 +610,13 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
       totals: totalsOf(skills, plugins),
       skills: skills.map(skill => pick(skill, SKILL_FIELDS)),
       plugins: plugins.map(plugin => pick(plugin, PLUGIN_FIELDS)),
+      archived: putAway.map(entry => pick(entry, ['name', 'source', 'at', 'changeId'])),
       scannedAt: Date.now(),
       usageAt: usage?.at ?? null,
       operation,
       problems,
     },
     found: new Map([...skills, ...plugins].map(item => [item.id, item])),
+    archived: new Map(putAway.map(entry => [entry.changeId, entry.folder])),
   }
 }

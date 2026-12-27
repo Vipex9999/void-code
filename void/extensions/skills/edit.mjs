@@ -75,7 +75,7 @@ export function createEditor({ store, changes }) {
     const lines = await store.ledger()
     const change = lines.find(line => line.id === changeId)
     if (!change) throw new SkillsError('unknown-id')
-    if (change.kind === 'archived') return restore(change, lines)
+    if (change.kind === 'archived') return restore(change, lines, found)
     if (change.kind !== 'edited') throw new SkillsError('nothing-to-undo')
     const id = nameNow(lines, change)
     const entry = editable(changes.known(found, id))
@@ -112,16 +112,24 @@ export function createEditor({ store, changes }) {
     if (source === 'library') state.syncDue = true
   }
 
-  async function restore(change, lines) {
+  async function restore(change, lines, found) {
     if (lines.some(line => line.kind === 'restored' && line.undoes === change.id)) throw new SkillsError('nothing-to-undo')
     const from = path.join(archive, change.folder)
     if (!(await store.there(from))) throw new SkillsError('gone', from)
+    // There is a skill of that name there again, maybe switched off: one of the two would hide the other.
+    if (found.has(change.skill)) throw new SkillsError('name-taken', change.skill)
     const plan = changes.createPlan()
-    await plan.move(from, change.from)
+    let { from: to, record } = change
+    // One that was switched off goes back among those, where another one of its folder name may lie by now.
+    if (record?.off === true) {
+      to = await plan.free(path.dirname(to), path.basename(to))
+      record = { ...record, folder: path.basename(to) }
+    }
+    await plan.move(from, to)
     for (const { at, raw } of change.links) await plan.link(at, raw)
     const undone = await store.transaction({
       steps: plan.steps,
-      commit: state => settle(state, change.skill.split(':')[0], change.skill, change.record),
+      commit: state => settle(state, change.skill.split(':')[0], change.skill, record),
       change: { kind: 'restored', skill: change.skill, undoes: change.id },
     })
     await changes.connect()

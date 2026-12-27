@@ -37,6 +37,22 @@ function inTheStyleOf(text, value) {
   return (text?.startsWith('\uFEFF') ? '\uFEFF' : '') + out
 }
 
+/**
+ * The changes of ledger.jsonl that count, oldest first: not those that were taken back, and not `pending`, the one
+ * whose steps are still to be taken back. Half a line, left by an ended run, is none.
+ */
+export function ledgerLines(text, pending) {
+  const lines = []
+  for (const line of text.split('\n')) {
+    try {
+      const entry = JSON.parse(line)
+      if (isObject(entry)) lines.push(entry)
+    } catch {}
+  }
+  const cancelled = new Set(lines.map(line => line.cancel).filter(Boolean))
+  return lines.filter(line => typeof line.id === 'string' && !cancelled.has(line.id) && line.id !== pending)
+}
+
 /** An error the window has words for: `code` is what the answer says. */
 export class SkillsError extends Error {
   constructor(code, detail) {
@@ -454,18 +470,8 @@ export function createStore({ dir, fs = nodeFs, retry = RETRY, now = Date.now, l
 
   /** Every change that counts, oldest first. */
   async function ledger() {
-    const lines = []
     const text = await fs.readFile(ledgerFile, 'utf8').catch(error => (error.code === 'ENOENT' ? '' : Promise.reject(error)))
-    for (const line of text.split('\n')) {
-      try {
-        const entry = JSON.parse(line)
-        if (isObject(entry)) lines.push(entry)
-      } catch {}
-    }
-    const cancelled = new Set(lines.map(line => line.cancel).filter(Boolean))
-    // The change whose steps are still to be taken back does not count either.
-    const pending = (await peek()).pending?.change
-    return lines.filter(line => typeof line.id === 'string' && !cancelled.has(line.id) && line.id !== pending)
+    return ledgerLines(text, (await peek()).pending?.change)
   }
 
   // ---- one change ----

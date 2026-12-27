@@ -330,7 +330,7 @@ function Details({
           });
         }}
       >
-        {gt`It disappears from the list and from all your agents. Void Code keeps its files, and you can undo it right after.`}
+        {gt`It disappears from the list and from all your agents. Void Code keeps its files, and you can bring it back under Archived below the list.`}
       </Question>
     </>
   );

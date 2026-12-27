@@ -17,6 +17,7 @@ import { VoidIcon } from "../../../void/ui/VoidIcon";
 import { VoidNotice } from "../../../void/ui/VoidNotice";
 import { SettingsGroup } from "../../SettingsGroup";
 import { SettingsUnavailableGroup } from "../../settingsLayout";
+import { ArchivedSkills } from "./ArchivedSkills";
 import { PluginRow } from "./PluginRow";
 import { Question } from "./Question";
 import { SkillDetails } from "./SkillDetails";
@@ -128,6 +129,7 @@ export function SkillsPanel({
           <Notices view={view} problem={problem} setup={setup} />
           <Tabs.Panel value="skills" className="space-y-3 outline-none">
             <SkillsList view={view} actions={actions} hiding={hiding} change={handle.change} />
+            <ArchivedSkills view={view} actions={actions} />
           </Tabs.Panel>
           <Tabs.Panel value="plugins" className="space-y-3 outline-none">
             <PluginsList view={view} actions={actions} hiding={hiding} />

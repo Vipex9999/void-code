@@ -16,6 +16,11 @@ const CHANGES = {
   'the text from before': { parts: ['routes'], before: edit, change: async app => app.editor.undo(await newest(app, 'edited')) },
   'putting away': { parts: ['bread'], change: app => app.editor.archive('library:bread') },
   'back from the archive': { parts: ['bread'], before: app => app.editor.archive('library:bread'), change: async app => app.editor.undo(await newest(app, 'archived')) },
+  'a switched-off skill back from the archive': {
+    parts: ['bread'],
+    before: async app => (await app.changes.switch(['library:bread'], false), app.editor.archive('library:bread')),
+    change: async app => app.editor.undo(await newest(app, 'archived')),
+  },
   'a library skill off': { parts: ['bread'], change: flip('library:bread', false) },
   'a library skill on again': { parts: ['bread'], before: flip('library:bread', false), change: flip('library:bread', true) },
   'a link off': { parts: ['arm'], change: flip('library:robot-arm', false) },

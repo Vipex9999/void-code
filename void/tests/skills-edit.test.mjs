@@ -122,3 +122,68 @@ test('two put away on one day do not get in each other\'s way', async () => {
   await app.editor.archive('library:routes')
   assert.equal(fs.readdirSync(path.join(places.data, 'archive')).length, 2)
 })
+
+const archived = async app => (await app.view()).archived.map(entry => `${entry.source}:${entry.name}`)
+
+test('what was put away is listed, newest first, until it is back, and can come back much later', async () => {
+  const places = world('bread', 'routes')
+  let time = Date.UTC(2026, 0, 5)
+  const app = open(places, { now: () => (time += 60_000) })
+  assert.deepEqual((await app.view()).archived, [])
+  const first = await app.editor.archive('claude-own:routes')
+  const second = await app.editor.archive('library:bread')
+  const listed = (await app.view()).archived
+  assert.deepEqual(await archived(app), ['library:bread', 'claude-own:routes'])
+  assert.deepEqual(listed.map(entry => entry.changeId), [second.changeId, first.changeId])
+  assert.ok(listed[0].at > listed[1].at && listed[1].at > Date.UTC(2026, 0, 5))
+  // Later, after other changes and a new start: the list is read from the disk.
+  const next = open(places)
+  await next.changes.switch(['library:bread'], false).catch(() => {})
+  assert.deepEqual(await archived(next), ['library:bread', 'claude-own:routes'])
+  const folder = (await next.scan()).archived.get(first.changeId)
+  assert.ok(fs.existsSync(path.join(folder, 'SKILL.md')))
+  await next.editor.undo(first.changeId)
+  assert.deepEqual(await archived(next), ['library:bread'])
+  // Put away again on the same day, into the folder that became free: listed once.
+  await next.editor.archive('claude-own:routes')
+  assert.deepEqual(await archived(next), ['claude-own:routes', 'library:bread'])
+  // What is no longer in the archive cannot be brought back, so it is not offered.
+  fs.rmSync((await next.scan()).archived.get(second.changeId), { recursive: true })
+  assert.deepEqual(await archived(next), ['claude-own:routes'])
+  await assert.rejects(next.editor.undo(second.changeId), { code: 'gone' })
+})
+
+test('brought back only where there is room: no second skill of that name, and a switched-off one stays off', async () => {
+  const places = world('bread', 'routes')
+  const app = open(places)
+  // A new one of the same name, and switched off: two under one name would hide one of them.
+  const { changeId } = await app.editor.archive('library:bread')
+  skill(path.join(places.library, 'bread'), 'another')
+  await app.changes.switch(['library:bread'], false)
+  const before = picture(places)
+  await assert.rejects(app.editor.undo(changeId), { code: 'name-taken' })
+  assert.deepEqual(picture(places), before)
+  assert.deepEqual(await archived(app), ['library:bread'])
+  // Put away while off, and meanwhile another program's skill of that name was switched off: both find a place.
+  await app.changes.switch(['claude-own:routes'], false)
+  const off = await app.editor.archive('claude-own:routes')
+  skill(path.join(places.codex, 'routes'), 'two')
+  await app.changes.switch(['codex:routes'], false)
+  await app.editor.undo(off.changeId)
+  const now = flags(await app.view())
+  assert.deepEqual([now['claude-own:routes'], now['codex:routes']], ['off shared', 'off'])
+  await app.changes.switch(['claude-own:routes', 'codex:routes'], true)
+  assert.match(fs.readFileSync(path.join(places.claude, 'skills', 'routes', 'SKILL.md'), 'utf8'), /Does one/)
+  assert.match(fs.readFileSync(path.join(places.codex, 'routes', 'SKILL.md'), 'utf8'), /Does two/)
+})
+
+test('another program\'s link to a skill that was put away is not broken', async () => {
+  const places = world('bread')
+  const app = open(places)
+  link(path.join(places.library, 'bread'), path.join(places.codex, 'bread'))
+  link(path.join(places.claude, 'skills', 'bread'), path.join(places['gemini-cli'], 'bread'))
+  const { changeId } = await app.editor.archive('library:bread')
+  assert.deepEqual((await app.view()).problems, [])
+  await app.editor.undo(changeId)
+  assert.deepEqual([(await app.view()).problems, flags(await app.view())], [[], { 'library:bread': 'on shared' }])
+})

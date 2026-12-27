@@ -89,9 +89,22 @@ test('every route answers in the form of its example', async () => {
   assert.deepEqual(history.map(line => [line.id, line.canUndo]), [[saved.changeId, true]])
   likeExample((await ask('/v1/skills/undo', { changeId: saved.changeId }))[1], 'POST /v1/skills/undo')
   assert.equal((await itemOf()).hash, item.hash)
-  likeExample((await ask('/v1/skills/archive', { id: 'codex:birds' }))[1], 'POST /v1/skills/archive')
+  const [, putAway] = await ask('/v1/skills/archive', { id: 'codex:birds' })
+  likeExample(putAway, 'POST /v1/skills/archive')
   likeExample((await ask('/v1/skills/open-folder', { id }))[1], 'POST /v1/skills/open-folder')
   assert.deepEqual(opened, [fs.realpathSync(path.join(places.claude, 'skills', 'routes'))])
+  // What was put away is listed, its folder opens, and it comes back.
+  const [entry] = (await ask('/v1/skills'))[1].archived
+  assert.equal(shape(entry), shape(fixtures['GET /v1/skills'].archived[0]))
+  assert.deepEqual([entry.name, entry.source, entry.changeId], ['birds', 'codex', putAway.changeId])
+  likeExample((await ask('/v1/skills/open-folder', { changeId: entry.changeId }))[1], 'POST /v1/skills/open-folder')
+  assert.equal(path.dirname(opened[1]), path.join(places.data, 'archive'))
+  assert.match(path.basename(opened[1]), /^birds-\d{4}-\d\d-\d\d$/)
+  for (const changeId of ['nope', '../../x', opened[1], saved.changeId]) assert.deepEqual(await ask('/v1/skills/open-folder', { changeId }), [404, { ok: false, error: 'unknown-id' }], changeId)
+  assert.equal((await ask('/v1/skills/undo', { changeId: entry.changeId }))[0], 200)
+  const [, back] = await ask('/v1/skills')
+  assert.deepEqual([back.archived, back.skills.some(s => s.id === 'codex:birds')], [[], true])
+  await ask('/v1/skills/archive', { id: 'codex:birds' })
 
   const [, setup] = await ask('/v1/skills/setup')
   const example = fixtures['GET /v1/skills/setup']

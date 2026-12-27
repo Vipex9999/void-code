@@ -369,6 +369,20 @@
         "tokens": 45
       }
     ],
+    "archived": [
+      {
+        "name": "seed-catalog",
+        "source": "claude-own",
+        "at": 1798027200000,
+        "changeId": "c3"
+      },
+      {
+        "name": "tide-tables",
+        "source": "library",
+        "at": 1795600000000,
+        "changeId": "c1"
+      }
+    ],
     "scannedAt": 1798200000000,
     "usageAt": 1798199940000,
     "operation": null,
@@ -458,6 +472,7 @@
         "tokens": 130
       }
     ],
+    "archived": [],
     "scannedAt": 1798200000000,
     "usageAt": null,
     "operation": {
@@ -556,6 +571,7 @@
         "tokens": 130
       }
     ],
+    "archived": [],
     "scannedAt": 1798200060000,
     "usageAt": null,
     "operation": {

@@ -10,7 +10,7 @@
 //                               413 "too-long" for a request over 1 MB (host.mjs)
 // POST /v1/skills/undo          { changeId }
 // POST /v1/skills/archive       { id }
-// POST /v1/skills/open-folder   { id }
+// POST /v1/skills/open-folder   { id }, or { changeId } for one that was put away
 // GET  /v1/skills/setup         what could be taken over, with a suggestion for each
 // POST /v1/skills/setup         { choices: [{ id, action, keep? }] }: adopt, keep, off or hide; followed through "operation"
 // POST /v1/skills/setup/later | undo
@@ -160,11 +160,12 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       need(isText(id))
       return changing(async () => ({ ok: true, ...(await editor.archive(id)) }))
     },
-    'POST open-folder': async ({ id }) => {
-      const { found } = await library()
+    'POST open-folder': async ({ id, changeId }) => {
+      const { found, archived } = await library()
       const entry = isText(id) ? found.get(id) : null
-      if (!entry) throw new SkillsError('unknown-id')
-      await open(entry.real ?? entry.folder)
+      const folder = entry ? (entry.real ?? entry.folder) : archived.get(changeId)
+      if (!folder) throw new SkillsError('unknown-id')
+      await open(folder)
       return { ok: true }
     },
     'POST setup': ({ choices }) => {

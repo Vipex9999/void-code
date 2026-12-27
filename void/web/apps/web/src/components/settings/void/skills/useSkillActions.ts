@@ -1,6 +1,6 @@
 // Void Code: what the rows of Skills & Plugins do, with the words for what did not work.
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { toastManager } from "../../../ui/toast";
 import { skillErrorText, splitSkillId } from "./skillTexts";
@@ -10,6 +10,8 @@ export function useSkillActions(handle: SkillsHandle) {
   const gt = useGT();
   // What is being switched right now, and to what. The switch shows it until the list says the same.
   const [pending, setPending] = useState<ReadonlyMap<string, boolean>>(new Map());
+  // The messages that a skill was put away, by their change: each goes once its skill is back.
+  const told = useRef(new Map<string, ReturnType<typeof toastManager.add>>());
 
   const nameOf = (id: string) =>
     [...(handle.view?.skills ?? []), ...(handle.view?.plugins ?? [])].find(
@@ -51,8 +53,8 @@ export function useSkillActions(handle: SkillsHandle) {
       });
   };
 
-  const openFolder = async (id: string) => {
-    const answer = await handle.change("/open-folder", { id });
+  const open = async (which: { readonly id: string } | { readonly changeId: string }) => {
+    const answer = await handle.change("/open-folder", which);
     if (!answer.ok)
       toastManager.add({
         type: "error",
@@ -60,6 +62,8 @@ export function useSkillActions(handle: SkillsHandle) {
         description: skillErrorText(answer.error),
       });
   };
+  const openFolder = (id: string) => open({ id });
+  const openArchived = (changeId: string) => open({ changeId });
 
   /** Takes one change back: an edited text, or a skill that was put away. */
   const undo = async (changeId: string, name: string): Promise<boolean> => {
@@ -87,7 +91,7 @@ export function useSkillActions(handle: SkillsHandle) {
     const toast = toastManager.add({
       type: "success",
       title: gt`${{ name }} is put away`,
-      // Its row is gone, so this is the way back. It stays until it is closed.
+      // Its row is gone, so this is the quick way back; the list of archived skills below is the lasting one.
       timeout: 0,
       actionProps: {
         children: gt`Undo`,
@@ -97,10 +101,28 @@ export function useSkillActions(handle: SkillsHandle) {
         },
       },
     });
+    told.current.set(answer.changeId, toast);
     return true;
   };
 
-  return { pending, turn, share, openFolder, undo, archive };
+  /** Brings an archived skill back from the list below. */
+  const restore = async (changeId: string, name: string) => {
+    const answer = await handle.change("/undo", { changeId });
+    if (!answer.ok) {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't bring ${{ name }} back`,
+        description: skillErrorText(answer.error),
+      });
+      return;
+    }
+    const before = told.current.get(changeId);
+    if (before !== undefined) toastManager.close(before);
+    // Its row can be far above, out of sight.
+    toastManager.add({ type: "success", title: gt`${{ name }} is back` });
+  };
+
+  return { pending, turn, share, openFolder, openArchived, undo, restore, archive };
 }
 
 export type SkillActions = ReturnType<typeof useSkillActions>;

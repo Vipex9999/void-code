@@ -61,6 +61,16 @@ export interface SkillResult {
   readonly error: string | null;
 }
 
+/** A skill that was put away and can be brought back. */
+export interface ArchivedSkill {
+  readonly name: string;
+  readonly source: SkillSource;
+  /** When it was put away. */
+  readonly at: number;
+  /** Names it for bringing it back and for its folder. */
+  readonly changeId: string;
+}
+
 /** Taking skills over, or undoing it: one at a time, followed through every answer. */
 export interface SkillsOperation {
   readonly kind: "setup" | "undo";
@@ -79,6 +89,8 @@ export interface SkillsView {
   readonly setup: { readonly state: SkillsSetupState; readonly backupAt: number | null };
   readonly skills: readonly Skill[];
   readonly plugins: readonly SkillPlugin[];
+  /** Newest first. */
+  readonly archived: readonly ArchivedSkill[];
   readonly scannedAt: number;
   /** null until the uses are counted. */
   readonly usageAt: number | null;
