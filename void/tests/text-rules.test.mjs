@@ -2,9 +2,12 @@
 //   node --test void/tests/text-rules.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
-  leftoverCommand, leftoverT3, mapTranslated, phraseRules, renameCommand, renameCommandInProse, renameCommandsInSource, renameOwnText,
-  renameRestOfT3, renameSourceLine, renameText, renameTranslation, UPSTREAM_TEAM,
+  leftoverCommand, leftoverFormal, leftoverT3, leftoverWay, mapTranslated, phraseRules, renameCommand, renameCommandInProse, renameCommandsInSource,
+  renameFormalGerman, renameLinkedPage, renameOwnText, renameRestOfT3, renameSourceLine, renameText, renameTranslation, renameWays, renameWaysInSource, UPSTREAM_TEAM,
 } from '../text-rules.mjs'
 
 const rename = s => renameText(s, 'Void Code')
@@ -194,4 +197,138 @@ test('each rule reports when it applied, so rename-texts can name the ones T3 Co
   renameText('Start a T3 thread', 'Void Code', used)
   assert.deepEqual([...used], [/\bT3 (threads?)\b/g.source])
   assert.ok(phraseRules('Void Code').every(([pattern]) => pattern.global))
+})
+
+// The ways through the settings: T3 Code's hints name its pages, here a page is a tab in one of seven areas.
+const WAYS = {
+  'Guest links are off. Turn them on in Settings > Labs.': 'Guest links are off. Turn them on in Settings > System > Experiments.',
+  'Workflows are off on this server. Turn them on in its Settings → Labs → Workflows, or': 'Workflows are off on this server. Turn them on in its Settings → System → Experiments → Workflows, or',
+  'Aktiviere sie für diesen Server in den Einstellungen → Labs.': 'Aktiviere sie für diesen Server in den Einstellungen → System → Experimente.',
+  'Schalte es unter Labs ein, um Anmeldungen hier zu nutzen.': 'Schalte es unter System → Experimente ein, um Anmeldungen hier zu nutzen.',
+  'Open Labs': 'Open Experiments',
+  'Labs öffnen': 'Experimente öffnen',
+  'change its access in Settings → Environments.': 'change its access in Settings → Connections → Other computers.',
+  'ändere den Zugriff unter Einstellungen → Umgebungen.': 'ändere den Zugriff unter Einstellungen → Verbindungen → Andere Rechner.',
+  'Füge sie zuerst unter „Umgebungen“ hinzu.': 'Füge sie zuerst unter Verbindungen → Andere Rechner hinzu.',
+  'Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.': 'Re-enable the WSL backend from Settings > Connections > Sharing & access once the WSL distro is fixed.',
+  'Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder': 'Aktiviere das WSL-Backend unter Einstellungen > Verbindungen > Freigabe & Zugriff wieder',
+  'Open Settings -> Source control & issues to configure this provider.': 'Open Settings -> Projects & Git -> Git & issues to configure this provider.',
+  'Check the review guide model in Settings → Source control.': 'Check the review guide model in Settings → Projects & Git → Git & issues.',
+  'Öffne die Einstellungen zur Versionskontrolle und suche erneut.': 'Öffne Einstellungen → Projekte & Git → Git & Issues und suche erneut.',
+  'unter Einstellungen → Versionskontrolle & Issues ein': 'unter Einstellungen → Projekte & Git → Git & Issues ein',
+  'Choose an OpenRouter model in Settings → Voice.': 'Choose an OpenRouter model in Settings → General → Voice.',
+  'Prüfe das Ziel unter Einstellungen → Spracheingabe.': 'Prüfe das Ziel unter Einstellungen → Allgemein → Diktieren & Vorlesen.',
+  'Turn it on in Settings → Providers.': 'Turn it on in Settings → Agents → Providers.',
+  'Switch tracks in About → Update track': 'Switch tracks in System → About Void Code → Update track',
+  'Wechsle den Kanal unter Info → Update-Kanal': 'Wechsle den Kanal unter System → Über Void Code → Update-Kanal',
+  'in Settings > Integrations > Devices; it applies': 'in Settings > Agents > Test devices; it applies',
+}
+// Another computer may run the original T3 Code: the page is called the same in both, or the hint names both.
+const OTHER_COMPUTER = {
+  "Turn it on in {via}'s Settings → Labs to read threads": "Turn it on in {via}'s Settings → Labs or Experiments to read threads",
+  'Aktiviere es in den Einstellungen → Labs von {via}, um': 'Aktiviere es in den Einstellungen → Labs oder Experimente von {via}, um',
+  'If it runs an older Void Code version, update it or turn them on in its Settings → Labs.': 'If it runs an older Void Code version, update it or turn them on in its Settings → Labs or Experiments.',
+  'turn on Linked environments in its Labs settings.': 'turn on Linked environments in its settings under Labs or Experiments.',
+}
+const STAYS = [
+  'On {host}, check Settings > Sharing & access or run `void connect status`',
+  ', open Settings > Sharing & access and approve this device.',
+  'Öffne auf {host} Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.',
+  'Create a link on a machine: Settings → Sharing & access → Authorized\n   clients → Create link',
+  "Link it again in {via}'s Settings → Connections with a new pairing code.",
+  'Verknüpfe es erneut in den Einstellungen → Verbindungen von {via}.',
+  // Not our settings.
+  'Give Void Code Full Disk Access in System Settings → Privacy & Security, then retry.',
+  'Install a runtime in Xcode Settings → Components.',
+  'Eine kommt dazu unter Windows-Einstellungen → Zeit und Sprache',
+  'Select Sign in for it under Settings → MCP.',
+  'opens under Settings → Connections → Telegram Remote', 'Einstellungen → Verbindungen → Telegram Remote',
+  // Names of pages, search words and the server's settings.
+  'Labs', 'Source control & issues', 'Sharing & access', 'Open Sharing & access',
+]
+
+test('hints lead through the seven areas, in English and in German', () => {
+  for (const [from, to] of Object.entries({ ...WAYS, ...OTHER_COMPUTER })) {
+    assert.notEqual(leftoverWay(from), null, `an old way goes unnoticed: ${from}`)
+    assert.equal(renameWays(from), to)
+    assert.equal(renameWays(to), to, 'a second run changes nothing')
+    assert.equal(leftoverWay(to), null)
+  }
+})
+
+test('hints about another computer and other programs keep their way', () => {
+  for (const text of STAYS) {
+    assert.equal(renameWays(text), text)
+    assert.equal(leftoverWay(text), null, text)
+  }
+})
+
+test('a way nobody has a rule for is noticed, so the build stops', () => {
+  assert.equal(leftoverWay('Turn it on in Settings → Gadgets.'), 'Settings → Gadgets.')
+  assert.equal(leftoverWay('Schalte es unter Einstellungen → Spielwiese ein.'), 'Einstellungen → Spielwiese ein.')
+})
+
+test('ways in a source file: also over two lines, never in a comment', () => {
+  assert.equal(renameWaysInSource('<T>\n  Turn it on in Settings →\n  Labs.\n</T>'), '<T>\n  Turn it on in Settings →\n  System →\n  Experiments.\n</T>')
+  assert.equal(renameWaysInSource('  // see Settings → Labs\nmsg("Switch tracks in About → Update track")'), '  // see Settings → Labs\nmsg("Switch tracks in System → About Void Code → Update track")')
+})
+
+test('a page that a hint links by its name alone is called like its tab', () => {
+  const link = name => `added in{" "}\n<Link to="/settings/devices" className="underline">\n  ${name}\n</Link>`
+  assert.equal(renameWaysInSource(link('Devices')), link('Test devices'))
+  assert.equal(renameWaysInSource(link('Test devices')), link('Test devices'))
+  assert.equal(renameWaysInSource('<h2>Devices</h2>'), '<h2>Devices</h2>')
+  assert.deepEqual(renameLinkedPage({ t: 'Link', i: 2, c: 'Devices' }), { t: 'Link', i: 2, c: 'Test devices' })
+  assert.deepEqual(renameLinkedPage({ t: 'Link', i: 2, c: 'Geräte' }), { t: 'Link', i: 2, c: 'Testgeräte' })
+  for (const node of [{ t: 'strong', c: 'Geräte' }, { t: 'Link', c: ['Devices'] }, { i: 1, v: 'v' }]) assert.deepEqual(renameLinkedPage(node), node)
+})
+
+test('German says du, also where T3 Code says Sie', () => {
+  for (const [from, to] of Object.entries({
+    'Lesen Sie fertige Antworten mit der Schaltfläche neben „Kopieren“ vor. Ein lokales Modell läuft darauf.': 'Lass dir fertige Antworten mit der Schaltfläche neben „Kopieren“ vorlesen. Ein lokales Modell läuft darauf.',
+    'Wenn Sie den Schlüssel aktualisieren, bleibt Vorlesen aktiviert.': 'Wenn du den Schlüssel aktualisierst, bleibt Vorlesen aktiviert.',
+    'Antworten, die Sie abspielen, werden über ': 'Antworten, die du abspielst, werden über ',
+    'Verbinden Sie sich mit ': 'Verbinde dich mit ',
+    'Das ging nicht. Prüfen Sie die Verbindung.': 'Das ging nicht. Prüfe die Verbindung.',
+    'Das ging nicht. Versuchen Sie es erneut.': 'Das ging nicht. Versuche es erneut.',
+    '-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu.': '-API-Schlüssel. Füge über die Schlüssel-Schaltfläche einen hinzu.',
+    'Die Antwort Ihres Agenten kann jetzt vorgelesen werden.': 'Die Antwort deines Agenten kann jetzt vorgelesen werden.',
+  })) {
+    assert.equal(leftoverFormal(from), true, from)
+    assert.equal(renameFormalGerman(from), to)
+    assert.equal(leftoverFormal(to), false, to)
+  }
+  // "They", not "you".
+  for (const text of ['Sie wurde möglicherweise entfernt.', 'Die Apps schließen? Sie starten neu.', 'Wähle ein Projekt. Ihre Issues erscheinen hier.', ' ein. Sie laufen auf dem Rechner.']) {
+    assert.equal(leftoverFormal(text), false, text)
+    assert.equal(renameFormalGerman(text), text)
+  }
+})
+
+test('the areas and tabs the rules name are the ones of the menu', () => {
+  const labels = fs.readFileSync(new URL('../web/apps/web/src/components/settings/void/voidSettingsLabels.ts', import.meta.url), 'utf8')
+  const names = new Set([...labels.matchAll(/msg\(\{ context: "settings (?:area|tab)" \}\)`([^`]+)`/g)].map(m => m[1]))
+  const german = JSON.parse(fs.readFileSync(new URL('../i18n/de.json', import.meta.url), 'utf8'))
+  const known = new Set([...names, ...[...names].map(name => german[name] ?? name)])
+  for (const way of Object.values(WAYS)) {
+    for (const part of (/(?:Settings|Einstellungen) (?:→|->|>) (.+)/.exec(way)?.[1] ?? '').split(/ (?:→|->|>) /).filter(Boolean).slice(0, 2)) {
+      assert.ok([...known].some(name => part.startsWith(name)), part)
+    }
+  }
+})
+
+test('Void Code\'s own texts, its README and its forms name today\'s ways', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url))
+  const files = dir => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(entry => {
+    const file = `${dir}/${entry.name}`
+    return entry.isDirectory() ? entry.name === 'vendor' ? [] : files(file) : [file]
+  })
+  const read = ['README.md', 'void/whats-new.json', ...files('.github/ISSUE_TEMPLATE'),
+    ...['void/features', 'void/extensions', 'void/desktop', 'void/i18n', 'void/web'].flatMap(files).filter(file => /\.(?:mjs|cjs|tsx?|json)$/.test(file))]
+  assert.ok(read.length > 100, String(read.length))
+  // What an earlier version brought keeps its words, unless it still tells the way.
+  const THEN = /Extensions opens at once|Erweiterungen öffnet sofort/
+  const old = read.flatMap(file => fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/)
+    .filter(line => !THEN.test(line) && leftoverWay(line)).map(line => `${file}: ${line.trim().slice(0, 160)}`))
+  assert.deepEqual(old, [])
 })

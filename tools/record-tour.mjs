@@ -1,7 +1,7 @@
 // Records the README tour: a packaged Void Code, started like the smoke test against throwaway folders and the
 // seeded demo database (nothing of a real installation), in dark mode, walking through what Void Code adds:
-// "New in Void Code", a thread with the Token Optimizer bar, Settings → Extensions and the guided setup of
-// Computer Use. Every extension shows up by itself, because the tour uses the app's own pages.
+// "New in Void Code", a thread with the Token Optimizer bar, Settings → Agents → Computer Use and the guided setup of
+// Computer Use. Every new page shows up by itself, because the tour uses the app's own pages.
 //   [CLAUDE_CODE_OAUTH_TOKEN=...] node tools/record-tour.mjs <exe> <seed statev2.sqlite> <out dir>
 // With a token (from `claude setup-token`; needs claude on PATH) the thread part asks a real Claude a question, so the
 // Token Optimizer bar shows real usage; without, it opens the seeded thread.
@@ -14,6 +14,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges, saveLinks } from './lib/isolated-app.mjs'
 import { ask } from './lib/ask.mjs'
+import { areaButton, tabButton } from './lib/settings-menu.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const WIDTH = 1280
@@ -212,11 +213,10 @@ try {
   await sleep(1600)
   await pointAt(`document.querySelector('[data-void-token-bar] [data-void-token-pill]')`, 3000)
 
-  // 3 · Settings → Extensions: every extension with its switch.
+  // 3 · Settings → Agents → Computer Use: the area on the left, then the tab above the page.
   await click(button('Settings'), 1400)
-  await click(`[...document.querySelectorAll('a,button')].find(e => e.textContent.trim() === 'Extensions')`, 2200)
-  // Each extension has its own page; its row in the overview opens it.
-  await click(`document.querySelector('[data-void-extension="computer-use"]')`, 1200)
+  await click(areaButton('agents'), 1800)
+  await click(tabButton('/settings/computer-use'), 1200)
   await until('the page of Computer Use', () => js(`!!document.querySelector('[data-void-extension-page="computer-use"]')`), 15_000)
   await sleep(1400)
 

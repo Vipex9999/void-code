@@ -1,4 +1,4 @@
-// Void Code: the rules behind Settings → Worktrees → Project folders (VoidProjectFolders.tsx).
+// Void Code: the rules behind Settings → Projects & Git → Folders & worktrees → Project folders (VoidProjectFolders.tsx).
 import type { VoidRelocateFoldersResult } from "@t3tools/contracts";
 
 export type VoidFolderKey = "voidProjectsDirectory" | "voidScratchDirectory";

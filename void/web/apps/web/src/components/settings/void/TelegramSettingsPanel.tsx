@@ -1,7 +1,6 @@
-// Void Code: the Telegram extension's own settings (feature.json "panel": "telegram"), shown in its details on
-// Settings → Extensions in place of the plain option and step rows (plan 4.6). Everything comes from and goes to
-// the Telegram service (useTelegram); keep awake and quiet hours on/off go through the extension host, which
-// hands them to the service, so both show the same value.
+// Void Code: Telegram Remote's own settings (feature.json "panel": "telegram"), on its page in place of the plain option
+// rows (plan 4.6). Everything comes from and goes to the Telegram service (useTelegram); keep awake and quiet hours
+// on/off go through the extension host, which hands them to the service, so both show the same value.
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useLocale } from "gt-react";
 import {
@@ -12,18 +11,19 @@ import {
   SendIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
-import { cn } from "~/lib/utils";
 import { useNowSecond } from "../../../hooks/useNowSecond";
 import { ensureLocalApi } from "../../../localApi";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import { Radio, RadioGroup } from "../../ui/radio-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
 import { Spinner } from "../../ui/spinner";
 import { Switch } from "../../ui/switch";
 import { toastManager } from "../../ui/toast";
+import { VoidSection } from "../../void/ui/VoidSection";
+import { AdvancedSettings } from "../AdvancedSettings";
+import { SettingsRow, SettingsSection } from "../settingsLayout";
 import type { ExtensionView } from "./extensions.logic";
 import {
   ago,
@@ -44,6 +44,7 @@ import {
   type TelegramDoneMode,
   type TelegramMode,
   type TelegramSettings,
+  type TelegramState,
   type TelegramStatus,
   type TelegramStatusShape,
   type TelegramVoiceEngine,
@@ -79,6 +80,9 @@ type SettingsPatch = {
   };
 };
 
+/** The search leads to the page, not to a row in its fold. */
+const NO_TARGETS: readonly string[] = [];
+
 // A wizard request ("Set up" or "Import" started elsewhere) opens the wizard once per page visit at most.
 let handledWizardAt = 0;
 
@@ -86,10 +90,13 @@ export function TelegramSettingsPanel({
   extension,
   handle,
   onOpenSetup,
+  main,
 }: {
   extension: ExtensionView;
   handle: ExtensionsHandle;
   onOpenSetup: (kind?: WizardKind) => void;
+  /** The page's first section with the switch; the state follows it there. */
+  main: (rows: ReactNode) => ReactNode;
 }) {
   const telegram = useTelegram(true);
   const [openedAt] = useState(() => Date.now());
@@ -121,13 +128,15 @@ export function TelegramSettingsPanel({
 
   const paired = Boolean(state?.configured && state.owner);
   return (
-    <div className="divide-y divide-border/60">
-      <StatusBlock
-        status={status}
-        telegram={telegram}
-        extension={extension}
-        onOpenSetup={onOpenSetup}
-      />
+    <>
+      {main(
+        <StatusRow
+          status={status}
+          telegram={telegram}
+          extension={extension}
+          onOpenSetup={onOpenSetup}
+        />,
+      )}
       {state && paired ? (
         <PairedSettings
           extension={extension}
@@ -137,19 +146,19 @@ export function TelegramSettingsPanel({
           onOpenSetup={onOpenSetup}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 
-export function TelegramStatusShapeIcon({ shape }: { shape: TelegramStatusShape }) {
+function StatusShapeIcon({ shape }: { shape: TelegramStatusShape }) {
   switch (shape) {
     case "dot":
-      return <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-void-gold" />;
+      return <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />;
     case "ring":
       return (
         <span
           aria-hidden
-          className="size-2.5 shrink-0 rounded-full border-2 border-muted-foreground/60"
+          className="size-2 shrink-0 rounded-full border-2 border-muted-foreground/60"
         />
       );
     case "spinner":
@@ -212,7 +221,7 @@ function useStatusText(status: TelegramStatus, telegram: TelegramHandle): string
   }
 }
 
-function StatusBlock({
+function StatusRow({
   status,
   telegram,
   extension,
@@ -287,67 +296,57 @@ function StatusBlock({
     });
 
   return (
-    <div className="space-y-2 px-3 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          {/* Status changes are read out once, politely (plan 4.5 accessibility). */}
-          <p
-            role="status"
-            aria-live="polite"
-            className="flex items-center gap-2 font-medium text-foreground text-xs"
-          >
-            <TelegramStatusShapeIcon shape={status.shape} />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
-          </p>
-          {facts.length > 0 ? (
-            <p className="ps-4.5 text-muted-foreground text-xs leading-normal">
-              {facts.join(" · ")}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+    <SettingsRow
+      title={
+        // Status changes are read out once, politely (plan 4.5 accessibility).
+        <span role="status" aria-live="polite" className="flex items-center gap-2">
+          <StatusShapeIcon shape={status.shape} />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
+        </span>
+      }
+      description={facts.length > 0 ? facts.join(" · ") : undefined}
+      control={
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {status.action === "setup" ? (
-            <Button size="xs" onClick={() => onOpenSetup("setup")}>
+            <Button size="sm" onClick={() => onOpenSetup("setup")}>
               {gt`Set up`}
             </Button>
           ) : null}
           {status.action === "pair" ? (
-            <Button size="xs" onClick={() => onOpenSetup("setup")}>
+            <Button size="sm" onClick={() => onOpenSetup("setup")}>
               {gt`Pair`}
             </Button>
           ) : null}
           {status.action === "replace_token" ? (
-            <Button size="xs" onClick={() => onOpenSetup("token")}>
+            <Button size="sm" onClick={() => onOpenSetup("token")}>
               {gt`Replace token`}
             </Button>
           ) : null}
-          {status.action === "test" ? (
-            <Button size="xs" variant="outline" disabled={busy !== null} onClick={sendTest}>
-              {busy === "test" ? <Spinner size="xs" /> : <SendIcon aria-hidden />}
-              {gt`Send test`}
-            </Button>
-          ) : null}
           {status.kind === "offline" || status.kind === "conflict" ? (
-            <Button size="xs" variant="outline" disabled={busy !== null} onClick={retry}>
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={retry}>
               {busy === "retry" ? <Spinner size="xs" /> : null}
               {gt`Check again`}
             </Button>
           ) : null}
           {status.kind === "unreachable" ? (
-            <Button size="xs" variant="outline" onClick={() => void telegram.refresh()}>
+            <Button size="sm" variant="outline" onClick={() => void telegram.refresh()}>
               {gt`Try again`}
             </Button>
           ) : null}
           {chatUrl && state?.owner ? (
-            <Button size="xs" variant="ghost" onClick={() => openLink(chatUrl, gt)}>
-              {gt`Open in Telegram`}
-              <ExternalLinkIcon aria-hidden />
+            <LinkButton url={chatUrl} label={gt`Open in Telegram`} />
+          ) : null}
+          {status.action === "test" ? (
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={sendTest}>
+              {busy === "test" ? <Spinner size="xs" /> : <SendIcon aria-hidden />}
+              {gt`Send test`}
             </Button>
           ) : null}
         </div>
-      </div>
+      }
+    >
       {status.action === "checklist" ? (
-        <div className="ms-4.5 space-y-1.5 rounded-md bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
+        <div className="mt-2 mb-2 max-w-2xl space-y-1.5 text-muted-foreground text-xs leading-normal">
           <p className="font-medium text-foreground">{gt`Only one program at a time can receive a bot's messages.`}</p>
           <ul className="list-disc space-y-0.5 ps-4">
             <li>{gt`Is another program running with this bot? For example old bot scripts, other agent tools or a development build.`}</li>
@@ -355,19 +354,18 @@ function StatusBlock({
             <li>{gt`Does the bot send its messages to a web address (webhook)?`}</li>
           </ul>
           {state?.connection?.reason === "webhook" ? (
-            <Button size="xs" variant="outline" disabled={busy !== null} onClick={removeWebhook}>
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={removeWebhook}>
               {busy === "webhook" ? <Spinner size="xs" /> : null}
               {gt`Remove webhook`}
             </Button>
           ) : null}
         </div>
-      ) : null}
-      {status.action === "blocked_help" ? (
-        <p className="ms-4.5 text-muted-foreground text-xs leading-normal">
+      ) : status.action === "blocked_help" ? (
+        <p className="mt-1 mb-2 max-w-2xl text-muted-foreground text-xs leading-normal">
           {gt`Open the chat with the bot in Telegram and tap "Restart" (or "Unblock"). Void Code notices it with the next message.`}
         </p>
       ) : null}
-    </div>
+    </SettingsRow>
   );
 }
 
@@ -429,9 +427,16 @@ function PairedSettings({
 
   return (
     <>
-      <Section title={gt`When to report`}>
-        <Choice
-          label={gt`When to report`}
+      <VoidSection
+        title={gt({ context: "Telegram Remote: what reaches the phone, and when" })`Notifications`}
+      >
+        <ChoiceRow
+          title={gt`When to report`}
+          description={
+            shown.mode === "always"
+              ? gt`Every answer, question and finished run of every thread goes to Telegram. At the PC it waits 45 seconds first; a question you answer there in that time is not sent.`
+              : gt`Not at the PC means locked, asleep or idle for 3 minutes.`
+          }
           value={shown.mode}
           onChange={(mode) => void save({ mode: mode as TelegramMode })}
           options={[
@@ -440,44 +445,43 @@ function PairedSettings({
             { value: "followed", label: gt`Only threads I follow`, soon: true },
           ]}
         />
-        <p className="text-muted-foreground text-xs leading-normal">
-          {shown.mode === "always"
-            ? gt`Every answer, question and finished run of every thread goes to Telegram. At the PC it waits 45 seconds first; a question you answer there in that time is not sent.`
-            : gt`Not at the PC means locked, asleep or idle for 3 minutes.`}
-        </p>
-      </Section>
-
-      <Section
-        title={gt`Quiet hours`}
-        control={
-          <Switch
-            checked={quietOn}
-            aria-label={gt`Quiet hours`}
-            onCheckedChange={(checked) => void setHostOption("quietHours", Boolean(checked))}
-          />
-        }
-      >
-        <QuietHours
-          key={`${settings.quiet.from}-${settings.quiet.to}`}
-          from={shown.quiet.from}
-          to={shown.quiet.to}
-          disabled={!quietOn}
-          onCommit={(quiet) => void save({ quiet })}
+        <SettingsRow
+          title={gt`Quiet hours`}
+          description={gt`During quiet hours messages arrive without a sound, and in the morning one message sums up the night.`}
+          control={
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <QuietHours
+                key={`${settings.quiet.from}-${settings.quiet.to}`}
+                from={shown.quiet.from}
+                to={shown.quiet.to}
+                disabled={!quietOn}
+                onCommit={(quiet) => void save({ quiet })}
+              />
+              <Switch
+                checked={quietOn}
+                aria-label={gt`Quiet hours`}
+                onCheckedChange={(checked) => void setHostOption("quietHours", Boolean(checked))}
+              />
+            </div>
+          }
         />
-        <ToggleLine
-          label={gt`Approvals still ring`}
+        <ToggleRow
+          title={gt`Approvals still ring`}
           checked={shown.quiet.approvalsLoud}
           disabled={!quietOn}
           onChange={(approvalsLoud) => void save({ quiet: { approvalsLoud } })}
         />
-        <p className="text-muted-foreground text-xs leading-normal">
-          {gt`During quiet hours messages arrive without a sound, and in the morning one message sums up the night.`}
-        </p>
-      </Section>
+      </VoidSection>
 
-      <Section title={gt`Display`}>
-        <Choice
-          label={gt`How threads appear`}
+      <VoidSection title={gt({ context: "Telegram Remote: how threads look there" })`Display`}>
+        <ChoiceRow
+          title={gt`How threads appear`}
+          description={
+            shown.view === "topic"
+              ? gt`Every thread gets its own tab in the chat with the bot. What you write in a tab goes to that thread; the chat outside the tabs works as before.`
+              : undefined
+          }
+          status={shown.view === "topic" ? <TabsStatus topics={telegram.state?.topics} /> : null}
           value={shown.view}
           onChange={(view) => void save({ view: view === "topic" ? "topic" : "flat" })}
           options={[
@@ -485,22 +489,21 @@ function PairedSettings({
             { value: "topic", label: gt`One tab per thread` },
           ]}
         />
-        {shown.view === "topic" ? <TabsNote telegram={telegram} /> : null}
-        <ToggleLine
-          label={gt`Pictures for finished runs, /threads and /status`}
+        {shown.view === "topic" ? <TabsCleanupRow telegram={telegram} /> : null}
+        <ToggleRow
+          title={gt`Pictures for finished runs, /threads and /status`}
           description={gt`Shows duration, changed files, tasks and limits. Names of tasks and files can go to Telegram with it, but not with "Hint only".`}
           checked={shown.imageCards !== false}
           onChange={(imageCards) => void save({ imageCards })}
         />
-        <ToggleLine
-          label={gt`Live card while a thread runs`}
+        <ToggleRow
+          title={gt`Live card while a thread runs`}
           description={gt`While you're away, a running thread shows one silent card with its runtime and steps. When it needs you or is done, the card moves down and rings once.`}
           checked={shown.liveCards !== false}
           onChange={(liveCards) => void save({ liveCards })}
         />
-        <Choice
-          label={gt`Content`}
-          caption={gt`Content`}
+        <ChoiceRow
+          title={gt`Content`}
           value={shown.detail}
           onChange={(detail) => void save({ detail: detail as TelegramDetail })}
           options={[
@@ -509,7 +512,7 @@ function PairedSettings({
             { value: "hint", label: gt`Hint only` },
           ]}
         />
-      </Section>
+      </VoidSection>
 
       <VoiceSection
         telegram={telegram}
@@ -520,29 +523,21 @@ function PairedSettings({
 
       <SecuritySection telegram={telegram} onOpenSetup={onOpenSetup} />
 
-      <Section
-        title={gt`Keep the PC awake while threads run and I'm away`}
-        control={
-          <Switch
-            checked={keepAwake}
-            aria-label={gt`Keep the PC awake while threads run and I'm away`}
-            onCheckedChange={(checked) => void setHostOption("keepAwake", Boolean(checked))}
-          />
-        }
-      >
-        <p className="text-muted-foreground text-xs leading-normal">
-          {gt`Windows doesn't go to sleep then, so your answers from Telegram still reach the thread. A closed laptop lid can still put it to sleep.`}
-        </p>
-      </Section>
+      <VoidSection title={gt`Keep the PC awake`}>
+        <ToggleRow
+          title={gt`Keep the PC awake while threads run and I'm away`}
+          description={gt`Windows doesn't go to sleep then, so your answers from Telegram still reach the thread. A closed laptop lid can still put it to sleep.`}
+          checked={keepAwake}
+          onChange={(checked) => void setHostOption("keepAwake", checked)}
+        />
+      </VoidSection>
 
-      <details className="px-3 py-2.5">
-        <summary className="cursor-pointer font-medium text-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-          {gt`Advanced`}
-        </summary>
-        <div className="mt-3 space-y-4">
-          <Choice
-            label={gt`Finished runs`}
-            caption={gt`Finished runs`}
+      {/* The fold says "Advanced" itself, so the heading is only read out. */}
+      <SettingsSection title={gt`Advanced`} hideTitle>
+        <AdvancedSettings targetIds={NO_TARGETS}>
+          <ChoiceRow
+            title={gt`Finished runs`}
+            description={gt`With "All" every finished run is reported; "None" turns them off.`}
             value={shown.doneMode}
             onChange={(doneMode) => void save({ doneMode: doneMode as TelegramDoneMode })}
             options={[
@@ -551,18 +546,14 @@ function PairedSettings({
               { value: "none", label: gt`None` },
             ]}
           />
-          <p className="text-muted-foreground text-xs leading-normal">
-            {gt`With "Always" every finished run is reported; "None" turns them off.`}
-          </p>
-          <ToggleLine
-            label={gt`Always ask which thread a message is for`}
+          <ToggleRow
+            title={gt`Always ask which thread a message is for`}
             description={gt`Off: a reply to a card or the only open question goes straight to its thread.`}
             checked={shown.alwaysAsk}
             onChange={(alwaysAsk) => void save({ alwaysAsk })}
           />
-          <Choice
-            label={gt`Language of the bot`}
-            caption={gt`Language of the bot`}
+          <ChoiceRow
+            title={gt`Language of the bot`}
             value={shown.lang ?? "auto"}
             onChange={(lang) => void save({ lang: lang === "de" || lang === "en" ? lang : null })}
             options={[
@@ -574,8 +565,8 @@ function PairedSettings({
             ]}
           />
           <AdvancedActions telegram={telegram} locale={locale} />
-        </div>
-      </details>
+        </AdvancedSettings>
+      </SettingsSection>
     </>
   );
 }
@@ -622,30 +613,17 @@ function VoiceSection({
   const options = voiceOptions(status, engine, botLang, { voiceName, voiceModel });
   // "auto" stands for "the first voice for the language" (both names empty in the settings).
   const selected = voiceOptionValue(engine, voiceName, voiceModel) || "auto";
-  const automatic = gt`Automatic`;
-  const selectedLabel = options.find((option) => option.value === selected)?.label ?? automatic;
   const openVoiceSettings = (hash?: string) =>
     void navigate({ to: "/settings/voice", ...(hash ? { hash } : {}) });
 
   return (
-    <Section title={gt`Voice messages`}>
-      <ToggleLine
-        label={gt`Turn voice messages into text`}
+    <VoidSection title={gt`Voice messages`}>
+      <ToggleRow
+        title={gt`Turn voice messages into text`}
         description={gt`A voice message reaches the thread as text, made by Void Code's speech recognition on this PC.`}
-        checked={listenOn}
-        onChange={(voiceIn) => void save({ voiceIn })}
-      />
-      <ToggleLine
-        label={gt`Show what was understood`}
-        description={gt`The text comes back as a quiet reply to your voice message.`}
-        checked={shown.voiceEcho === true}
-        disabled={!listenOn}
-        onChange={(voiceEcho) => void save({ voiceEcho })}
-      />
-      {listenOn ? (
-        <Line
-          text={
-            <span className="inline-flex items-center gap-1.5">
+        status={
+          listenOn ? (
+            <span className="flex items-center gap-1.5">
               {checked ? (
                 <MicIcon className="size-3.5 shrink-0" aria-hidden />
               ) : (
@@ -661,22 +639,38 @@ function VoiceSection({
                       ? gt`This PC has no speech recognition. The thread gets voice messages as a file.`
                       : gt`Couldn't check the speech recognition right now.`}
             </span>
-          }
-        >
-          {checked && status?.listen === "no_model" ? (
+          ) : null
+        }
+        action={
+          listenOn && checked && status?.listen === "no_model" ? (
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               onClick={() => openVoiceSettings("voice-transcription")}
             >
               {gt`Set up`}
             </Button>
-          ) : null}
-        </Line>
-      ) : null}
-      <Choice
-        label={gt`Answer with a voice message`}
-        caption={gt`Answer with a voice message`}
+          ) : null
+        }
+        checked={listenOn}
+        onChange={(voiceIn) => void save({ voiceIn })}
+      />
+      <ToggleRow
+        title={gt`Show what was understood`}
+        description={gt`The text comes back as a quiet reply to your voice message.`}
+        checked={shown.voiceEcho === true}
+        disabled={!listenOn}
+        onChange={(voiceEcho) => void save({ voiceEcho })}
+      />
+      <ChoiceRow
+        title={gt`Answer with a voice message`}
+        description={
+          replies === "always"
+            ? gt`Every finished answer also comes as a voice message after its text, without a sound.`
+            : replies === "voice"
+              ? gt`When your last message to a thread was a voice message, its finished answer also comes as a voice message after the text, without a sound.`
+              : gt`Answers come as text only.`
+        }
         value={replies}
         onChange={(value) =>
           void save({ voiceReplies: value === "off" || value === "always" ? value : "voice" })
@@ -687,18 +681,10 @@ function VoiceSection({
           { value: "always", label: gt`Always` },
         ]}
       />
-      <p className="text-muted-foreground text-xs leading-normal">
-        {replies === "always"
-          ? gt`Every finished answer also comes as a voice message after its text, without a sound.`
-          : replies === "voice"
-            ? gt`When your last message to a thread was a voice message, its finished answer also comes as a voice message after the text, without a sound.`
-            : gt`Answers come as text only.`}
-      </p>
       {replies !== "off" ? (
         <>
-          <Choice
-            label={gt`Who speaks`}
-            caption={gt`Who speaks`}
+          <ChoiceRow
+            title={gt`Who speaks`}
             value={engine}
             onChange={(value) =>
               void save({
@@ -712,49 +698,35 @@ function VoiceSection({
               { value: "t3", label: gt`A voice model of Void Code` },
             ]}
           />
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-            <span className="text-muted-foreground">{gt`Voice`}</span>
-            <Select
-              value={selected}
-              onValueChange={(value) => {
-                const option = options.find((one) => one.value === value);
-                void save({
-                  voiceName: option?.voiceName ?? "",
-                  voiceModel: option?.voiceModel ?? "",
-                });
-              }}
-            >
-              <SelectTrigger size="sm" className="w-auto min-w-40" aria-label={gt`Voice`}>
-                <SelectValue>{selectedLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="auto">{automatic}</SelectItem>
-                {options.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
-          {checked && options.length === 0 ? (
-            <Line
-              text={
-                engine === "system"
+          <ChoiceRow
+            // Not just "Voice": T3 Code calls its page of that name by another German word.
+            title={gt`Speaking voice`}
+            description={
+              checked && options.length === 0
+                ? engine === "system"
                   ? gt`Windows has no voice for the bot's language here. Add one under Windows Settings → Time & language → Speech → Add voices; until then a voice model of Void Code speaks, if one is installed.`
                   : gt`No voice model for the bot's language is installed. Until there is one, a Windows voice speaks.`
-              }
-            >
-              {engine === "t3" ? (
-                <Button size="xs" variant="outline" onClick={() => openVoiceSettings()}>
+                : undefined
+            }
+            action={
+              checked && options.length === 0 && engine === "t3" ? (
+                <Button size="sm" variant="outline" onClick={() => openVoiceSettings()}>
                   {gt`Set up`}
                 </Button>
-              ) : null}
-            </Line>
-          ) : null}
-          <Choice
-            label={gt`Speed`}
-            caption={gt`Speed`}
+              ) : null
+            }
+            value={selected}
+            onChange={(value) => {
+              const option = options.find((one) => one.value === value);
+              void save({
+                voiceName: option?.voiceName ?? "",
+                voiceModel: option?.voiceModel ?? "",
+              });
+            }}
+            options={[{ value: "auto", label: gt`Automatic` }, ...options]}
+          />
+          <ChoiceRow
+            title={gt`Speed`}
             value={String(nearestVoiceSpeed(shown.voiceSpeed))}
             onChange={(value) =>
               void save({ voiceSpeed: VOICE_SPEEDS.find((one) => String(one) === value) ?? 1 })
@@ -767,15 +739,27 @@ function VoiceSection({
           />
         </>
       ) : null}
-    </Section>
+    </VoidSection>
   );
 }
 
-/** The tab view: what it does, whether Telegram has it on, and cleaning up the tabs of finished threads. */
-function TabsNote({ telegram }: { telegram: TelegramHandle }) {
+/** Whether Telegram has its tabs on for this bot; nothing while they work. */
+function TabsStatus({ topics }: { topics: TelegramState["topics"] }) {
+  const gt = useGT();
+  if (topics?.enabled === false)
+    return (
+      <span className="text-warning-foreground">
+        {gt`Telegram has not turned tabs on for this bot yet. Until then everything stays in one chat.`}
+      </span>
+    );
+  if (topics && !topics.active && topics.enabled)
+    return gt`Telegram's tabs are failing right now; messages go to the chat until they work again.`;
+  return null;
+}
+
+function TabsCleanupRow({ telegram }: { telegram: TelegramHandle }) {
   const gt = useGT();
   const [busy, setBusy] = useState(false);
-  const topics = telegram.state?.topics;
   const cleanup = async () => {
     setBusy(true);
     const answer = await telegram.post("topics/cleanup").finally(() => setBusy(false));
@@ -791,22 +775,15 @@ function TabsNote({ telegram }: { telegram: TelegramHandle }) {
     );
   };
   return (
-    <div className="space-y-2 text-muted-foreground text-xs leading-normal">
-      <p>
-        {gt`Every thread gets its own tab in the chat with the bot. What you write in a tab goes to that thread; the chat outside the tabs works as before.`}
-      </p>
-      {topics?.enabled === false ? (
-        <p className="text-warning-foreground">
-          {gt`Telegram has not turned tabs on for this bot yet. Until then everything stays in one chat.`}
-        </p>
-      ) : topics && !topics.active && topics.enabled ? (
-        <p>{gt`Telegram's tabs are failing right now; messages go to the chat until they work again.`}</p>
-      ) : null}
-      <Button size="xs" variant="outline" disabled={busy} onClick={() => void cleanup()}>
-        {busy ? <Spinner size="xs" /> : null}
-        {gt`Remove tabs of finished threads`}
-      </Button>
-    </div>
+    <SettingsRow
+      title={gt`Remove tabs of finished threads`}
+      control={
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void cleanup()}>
+          {busy ? <Spinner size="xs" /> : null}
+          {gt`Remove`}
+        </Button>
+      }
+    />
   );
 }
 
@@ -859,71 +836,87 @@ function SecuritySection({
   };
 
   return (
-    <Section title={gt`Security`}>
-      <Line
-        text={
+    <VoidSection title={gt`Security`}>
+      <SettingsRow
+        title={
           since ? gt`Paired since ${{ date: since }} with ${{ who }}` : gt`Paired with ${{ who }}`
         }
-      >
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy !== null}
-          onClick={() => onOpenSetup("repair")}
-        >
-          {gt`Pair again`}
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost-destructive"
-          disabled={busy !== null}
-          onClick={() => void unpair()}
-        >
-          {busy === "unpair" ? <Spinner size="xs" /> : null}
-          {gt`Unpair`}
-        </Button>
-      </Line>
-      <ToggleLine
-        label={gt`PIN for starting and approving from the phone`}
+        control={
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => void unpair()}
+            >
+              {busy === "unpair" ? <Spinner size="xs" /> : null}
+              {gt`Unpair`}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => onOpenSetup("repair")}
+            >
+              {gt`Pair again`}
+            </Button>
+          </div>
+        }
+      />
+      <ToggleRow
+        title={gt`PIN for starting and approving from the phone`}
         description={gt`Coming soon.`}
         checked={false}
         disabled
         onChange={() => undefined}
       />
-      <Line text={gt`Token ${{ token: state.token ?? "••••" }}`}>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy !== null}
-          onClick={() => onOpenSetup("token")}
-        >
-          {gt`Replace`}
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => openLink(BOTFATHER_URL, gt)}>
-          {gt`Renew with BotFather`}
-          <ExternalLinkIcon aria-hidden />
-        </Button>
-      </Line>
-      <Line
-        text={
+      <SettingsRow
+        title={gt`Token ${{ token: state.token ?? "••••" }}`}
+        control={
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <LinkButton url={BOTFATHER_URL} label={gt`Renew with BotFather`} />
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => onOpenSetup("token")}
+            >
+              {gt`Replace`}
+            </Button>
+          </div>
+        }
+      />
+      <SettingsRow
+        title={
           strangers.attempts === 0
             ? gt`Attempts by others: none`
             : strangers.names.length > 0
               ? gt`Attempts by others: ${{ count: strangers.attempts }} (${{ names: strangers.names.join(", ") }}) – ignored`
               : gt`Attempts by others: ${{ count: strangers.attempts }} – ignored`
         }
-      >
-        <Button
-          size="xs"
-          variant={state.locked ? "outline" : "ghost-destructive"}
-          disabled={busy !== null}
-          onClick={() => void lock(!state.locked)}
-        >
-          {busy === "lock" ? <Spinner size="xs" /> : null}
-          {state.locked ? gt`Unlock Telegram Remote` : gt`Lock Telegram Remote`}
-        </Button>
-      </Line>
-    </Section>
+      />
+      <SettingsRow
+        title={state.locked ? gt`Unlock Telegram Remote` : gt`Lock Telegram Remote`}
+        description={
+          state.locked
+            ? undefined
+            : gt`Telegram Remote then answers nothing until you unlock it here.`
+        }
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void lock(!state.locked)}
+          >
+            {busy === "lock" ? <Spinner size="xs" /> : null}
+            {state.locked
+              ? gt({ context: "button: let Telegram Remote answer again" })`Unlock`
+              : gt({ context: "button: Telegram Remote answers nothing more" })`Lock`}
+          </Button>
+        }
+      />
+    </VoidSection>
   );
 }
 
@@ -966,21 +959,36 @@ function AdvancedActions({ telegram, locale }: { telegram: TelegramHandle; local
   };
 
   return (
-    <div className="flex flex-wrap gap-2">
-      <Button size="xs" variant="outline" disabled={busy !== null} onClick={() => void setupBot()}>
-        {busy === "setup" ? <Spinner size="xs" /> : null}
-        {gt`Set up the bot again`}
-      </Button>
-      <Button
-        size="xs"
-        variant="ghost"
-        disabled={busy !== null}
-        onClick={() => void copyDiagnostics()}
-      >
-        {busy === "diagnostics" ? <Spinner size="xs" /> : null}
-        {gt`Copy diagnostics`}
-      </Button>
-    </div>
+    <>
+      <SettingsRow
+        title={gt`Set up the bot again`}
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void setupBot()}
+          >
+            {busy === "setup" ? <Spinner size="xs" /> : null}
+            {gt`Set up`}
+          </Button>
+        }
+      />
+      <SettingsRow
+        title={gt`Copy diagnostics`}
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void copyDiagnostics()}
+          >
+            {busy === "diagnostics" ? <Spinner size="xs" /> : null}
+            {gt`Copy`}
+          </Button>
+        }
+      />
+    </>
   );
 }
 
@@ -1006,150 +1014,138 @@ function QuietHours({
     if (value !== (key === "from" ? from : to)) onCommit({ [key]: value });
   };
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="text-muted-foreground">{gt({ context: "quiet hours start" })`From`}</span>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Input
         nativeInput
         type="time"
         size="sm"
-        className="w-28"
+        className="w-auto"
         disabled={disabled}
         aria-label={gt`Quiet hours start`}
         value={draft.from}
         onChange={(event) => setDraft((current) => ({ ...current, from: event.target.value }))}
         onBlur={() => commit("from")}
       />
-      <span className="text-muted-foreground">{gt({ context: "quiet hours end" })`to`}</span>
-      <Input
-        nativeInput
-        type="time"
-        size="sm"
-        className="w-28"
-        disabled={disabled}
-        aria-label={gt`Quiet hours end`}
-        value={draft.to}
-        onChange={(event) => setDraft((current) => ({ ...current, to: event.target.value }))}
-        onBlur={() => commit("to")}
-      />
-    </div>
-  );
-}
-
-function Section({
-  title,
-  control,
-  children,
-}: {
-  title: ReactNode;
-  control?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="space-y-2 px-3 py-2.5">
-      <div className="flex items-center justify-between gap-4">
-        <div className="font-medium text-foreground text-xs">{title}</div>
-        {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Line({ text, children }: { text: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-      <span className="min-w-0 flex-1 text-muted-foreground text-xs [overflow-wrap:anywhere]">
-        {text}
+      <span className="flex items-center gap-2">
+        <span className="text-muted-foreground text-xs">
+          {gt({ context: "quiet hours end" })`to`}
+        </span>
+        <Input
+          nativeInput
+          type="time"
+          size="sm"
+          className="w-auto"
+          disabled={disabled}
+          aria-label={gt`Quiet hours end`}
+          value={draft.to}
+          onChange={(event) => setDraft((current) => ({ ...current, to: event.target.value }))}
+          onBlur={() => commit("to")}
+        />
       </span>
-      {children ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
-      ) : null}
     </div>
   );
 }
 
-function ToggleLine({
-  label,
+/** Opens something in Telegram. Its words are long, so in a narrow window they are cut rather than the row. */
+function LinkButton({ url, label }: { url: string; label: string }) {
+  const gt = useGT();
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="min-w-0 max-w-full"
+      onClick={() => openLink(url, gt)}
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      <ExternalLinkIcon aria-hidden />
+    </Button>
+  );
+}
+
+function ToggleRow({
+  title,
   description,
+  status,
+  action,
   checked,
   disabled = false,
   onChange,
 }: {
-  label: string;
+  title: string;
   description?: string;
+  status?: ReactNode;
+  /** Something to do about what the status says, before the switch. */
+  action?: ReactNode;
   checked: boolean;
   disabled?: boolean;
   onChange: (value: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0 space-y-0.5">
-        <div className="text-foreground text-xs">{label}</div>
-        {description ? (
-          <div className="text-muted-foreground text-xs leading-normal">{description}</div>
-        ) : null}
-      </div>
-      <Switch
-        size="sm"
-        checked={checked}
-        disabled={disabled}
-        aria-label={label}
-        onCheckedChange={(value) => onChange(Boolean(value))}
-      />
-    </div>
+    <SettingsRow
+      title={title}
+      description={description}
+      status={status}
+      control={
+        <>
+          {action}
+          <Switch
+            checked={checked}
+            disabled={disabled}
+            aria-label={title}
+            onCheckedChange={(value) => onChange(Boolean(value))}
+          />
+        </>
+      }
+    />
   );
 }
 
-function Choice({
-  label,
-  caption,
+function ChoiceRow({
+  title,
+  description,
+  status,
+  action,
   value,
   options,
   onChange,
 }: {
-  label: string;
-  /** A visible caption before the options; without one the section title names them. */
-  caption?: string;
+  title: string;
+  description?: string | undefined;
+  status?: ReactNode;
+  action?: ReactNode;
   value: string;
   options: readonly { value: string; label: string; soon?: boolean }[];
   onChange: (value: string) => void;
 }) {
   const gt = useGT();
-  const captionId = useId();
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-      {caption ? (
-        <span id={captionId} className="text-muted-foreground">
-          {caption}
+    <SettingsRow
+      title={title}
+      description={description}
+      status={status}
+      control={
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          {action}
+          <Select value={value} onValueChange={(next) => next !== null && onChange(String(next))}>
+            <SelectTrigger size="sm" className="w-auto" aria-label={title}>
+              <SelectValue>
+                {options.find((option) => option.value === value)?.label ?? options[0]?.label}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {options.map((option) => (
+                <SelectItem key={option.value} value={option.value} disabled={option.soon === true}>
+                  {option.label}
+                  {option.soon ? (
+                    <span className="text-2xs text-muted-foreground"> {gt`(coming soon)`}</span>
+                  ) : null}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
         </span>
-      ) : null}
-      <RadioGroup
-        {...(caption ? { "aria-labelledby": captionId } : { "aria-label": label })}
-        value={value}
-        onValueChange={(next) => onChange(String(next))}
-      >
-        {/* The group keeps its own spacing; this row lays the options out side by side. */}
-        <div className="flex flex-row flex-wrap gap-x-4 gap-y-1.5">
-          {options.map((option) => (
-            <label
-              key={option.value}
-              className={cn(
-                "flex items-center gap-1.5",
-                option.soon
-                  ? "cursor-default text-muted-foreground"
-                  : "cursor-pointer text-foreground",
-              )}
-            >
-              <Radio value={option.value} disabled={option.soon === true} />
-              {option.label}
-              {option.soon ? (
-                <span className="text-2xs text-muted-foreground">{gt`(coming soon)`}</span>
-              ) : null}
-            </label>
-          ))}
-        </div>
-      </RadioGroup>
-    </div>
+      }
+    />
   );
 }
 

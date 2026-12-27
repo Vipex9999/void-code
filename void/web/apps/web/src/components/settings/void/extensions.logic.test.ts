@@ -7,8 +7,8 @@ import {
   extensionPagePath,
   extensionStatus,
   hostText,
-  overviewNeed,
   rowActions,
+  switchState,
   type ExtensionCheck,
   type ExtensionView,
 } from "./extensions.logic";
@@ -144,21 +144,60 @@ describe("actions", () => {
   });
 });
 
-describe("overview and pages", () => {
-  it("each extension of Void Code has its page; others stay on the overview", () => {
+describe("extensionPagePath", () => {
+  it("each extension of Void Code has its page; others have none", () => {
     expect(extensionPagePath("computer-use")).toBe("/settings/computer-use");
     expect(extensionPagePath("telegram")).toBe("/settings/telegram");
     expect(extensionPagePath("token-optimizer")).toBe("/settings/token-optimizer");
     expect(extensionPagePath("someone-elses")).toBe(null);
     expect(extensionPagePath("constructor")).toBe(null);
   });
+});
 
-  it("a row says nothing while everything is in place, and what is missing otherwise", () => {
-    expect(overviewNeed(extension({ checks: [check({ state: "ok" })] }))).toBe(null);
-    const missing = check({ id: "engine", state: "missing", action: "install-python" });
-    expect(overviewNeed(extension({ ready: false, checks: [missing] }))).toEqual({
-      kind: "setup",
-      check: missing,
-    });
+describe("switchState", () => {
+  const missing = check({ state: "missing" });
+  const running = {
+    action: "setup",
+    phase: "running",
+    message: null,
+    step: null,
+    log: [],
+    startedAt: 1,
+    finishedAt: null,
+  } as const;
+  const failed = { ...running, phase: "failed", finishedAt: 2 } as const;
+  const on = (parts: Partial<ExtensionView> = {}) => extension({ enabled: true, ...parts });
+
+  it("says nothing of what is off, whatever it lacks", () => {
+    expect(switchState(extension({ enabled: false }))).toBe("off");
+    expect(switchState(extension({ enabled: false, ready: false, checks: [missing] }))).toBe("off");
+    expect(switchState(extension({ enabled: false, loadError: "broken" }))).toBe("off");
+    expect(switchState(extension({ enabled: false, operation: running }), "on")).toBe("off");
+  });
+
+  it("is on while it works, a mere hint included", () => {
+    expect(switchState(on({ checks: [check({ state: "ok" })] }))).toBe("on");
+    expect(switchState(on({ checks: [check({ state: "warning", required: false })] }))).toBe("on");
+    expect(switchState(on({ checks: [check({ state: "missing", required: false })] }))).toBe("on");
+    // A step that failed although everything is in place: the feature still works.
+    expect(switchState(on({ operation: failed }))).toBe("on");
+  });
+
+  it("needs the user when it is on and cannot work", () => {
+    expect(switchState(on({ ready: false, checks: [missing] }))).toBe("needs-you");
+    expect(switchState(on({ ready: false, checks: [check({ state: "error" })] }))).toBe(
+      "needs-you",
+    );
+    expect(switchState(on({ ready: false, operation: failed }))).toBe("needs-you");
+    expect(switchState(on({ loadError: "broken" }))).toBe("needs-you");
+  });
+
+  it("keeps the state from before while a setup runs", () => {
+    const setup = on({ ready: false, checks: [missing], operation: running });
+    expect(switchState(setup, "needs-you")).toBe("needs-you");
+    expect(switchState(setup, "on")).toBe("on");
+    // Switched on just now: that is no trouble yet.
+    expect(switchState(setup, "off")).toBe("on");
+    expect(switchState(setup)).toBe("on");
   });
 });

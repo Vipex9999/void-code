@@ -1,25 +1,39 @@
-// The settings group "Void Code" (V7): its pages, their labels and sidebar icons, and the search entries. Read by
-// apply-source.mjs, which writes them into T3 Code's settings files, and by add-texts.mjs, which gives each label and
-// search term its German (void/i18n/de.json). Extension names are added to their search entry by apply-source.
-export const VOID_GROUP = 'Void Code'
+// Void Code's own settings pages: their labels and symbols, and the search entries. Read by settings-source.mjs, which
+// writes them into T3 Code's settings files, and by add-texts.mjs, which gives each label and search term its German
+// (void/i18n/de.json). Where a page stands in the menu is data too, for T3 Code's pages as well: VOID_AREAS in
+// void/web/…/settings/void/voidSettingsPlaces.ts.
 
+/**
+ * One line per page of ours.
+ * feature: the folder in void/features whose switch and settings the page holds (void/tests/settings-pages.test.mjs:
+ *   every feature with a switch has exactly one page).
+ * scoped: the page has T3 Code's choice of projects and environments; the others act on this computer only.
+ */
 export const VOID_PAGES = [
-  { path: 'extensions', label: 'Extensions', icon: 'PuzzleIcon' },
-  { path: 'computer-use', label: 'Computer Use', icon: 'MousePointerIcon' },
-  { path: 'telegram', label: 'Telegram Remote', icon: 'SendIcon' },
-  { path: 'token-optimizer', label: 'Token Optimizer', icon: 'GaugeIcon' },
+  { path: 'typography', label: 'Fonts', icon: 'TypeIcon' },
+  { path: 'sidebar', label: 'Sidebar', icon: 'PanelLeftIcon' },
+  { path: 'models', label: 'Model & permissions', icon: 'SlidersHorizontalIcon', scoped: true },
+  { path: 'skills', label: 'Skills & Plugins', icon: 'BookOpenIcon' },
+  { path: 'computer-use', label: 'Computer Use', icon: 'MousePointerIcon', feature: 'computer-use' },
+  { path: 'telegram', label: 'Telegram Remote', icon: 'SendIcon', feature: 'telegram' },
+  { path: 'token-optimizer', label: 'Token Optimizer', icon: 'GaugeIcon', feature: 'token-optimizer' },
   { path: 'void-about', label: 'About Void Code', icon: 'InfoIcon' },
 ]
 
+// Whoever looks for all of Void Code's own features by the old word finds them one below the other.
+const FEATURE_TERMS = 'extensions add-ons features'
+
+/** The id is also the id of the section on the page, so a search hit jumps there and lights it up. */
 export const VOID_SEARCH = [
-  { id: 'extensions', page: 'extensions', title: 'Extensions', terms: ['plugins add-ons features'] },
-  { id: 'computer-use', page: 'computer-use', title: 'Computer Use', terms: ['screen mouse keyboard control apps'] },
-  { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote'] },
-  { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings'] },
+  { id: 'skills', page: 'skills', title: 'Skills & Plugins', terms: ['skills plugins library abilities', FEATURE_TERMS] },
+  { id: 'computer-use', page: 'computer-use', title: 'Computer Use', terms: ['screen mouse keyboard control apps', FEATURE_TERMS] },
+  { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote quiet hours night notifications', FEATURE_TERMS] },
+  { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings', FEATURE_TERMS] },
   { id: 'void-about', page: 'void-about', title: 'About Void Code', terms: ["version licenses source code what's new"] },
 ]
 
-// Settings → Worktrees → Project folders (void/folders-source.mjs writes these into the settings search).
+// Settings → Projects & Git → Folders & worktrees → Project folders (void/folders-source.mjs writes these into the
+// settings search).
 export const VOID_FOLDER_SEARCH = [
   { id: 'void-projects-folder', title: 'Folder for new projects', terms: ['project folders location directory path new projects'] },
   { id: 'void-scratch-folder', title: 'Folder for threads without a project', terms: ['no project scratch folder location directory path'] },
@@ -28,7 +42,6 @@ export const VOID_FOLDER_SEARCH = [
 
 /** Every text these hand to msg(), for add-texts.mjs. */
 export const voidSettingsTexts = () => [
-  VOID_GROUP,
   ...VOID_PAGES.map(page => page.label),
   ...VOID_SEARCH.flatMap(item => [item.title, ...item.terms]),
   ...VOID_FOLDER_SEARCH.flatMap(item => [item.title, ...item.terms]),

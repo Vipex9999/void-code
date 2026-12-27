@@ -33,7 +33,7 @@ export type TelegramDetail = "full" | "summary" | "hint";
 export type TelegramDoneMode = "involved" | "all" | "none";
 /** Spoken answers: never, when the user's last message was a voice note, or to everything. */
 export type TelegramVoiceReplies = "off" | "voice" | "always";
-/** Who speaks: a Windows voice, or a voice model Void Code installed (Settings → Voice → Read aloud). */
+/** Who speaks: a Windows voice, or a voice model Void Code installed (Settings → General → Voice → Read aloud). */
 export type TelegramVoiceEngine = "system" | "t3";
 
 export interface TelegramQuiet {
@@ -178,7 +178,7 @@ export type TelegramStatusKind =
   | "test_copy"
   | "secret_error";
 
-/** ring: grey circle · spinner: turning (an hourglass with reduced motion) · dot: gold · triangle · cross */
+/** ring: grey circle · spinner: turning (an hourglass with reduced motion) · dot: green · triangle · cross */
 export type TelegramStatusShape = "ring" | "spinner" | "dot" | "triangle" | "cross";
 
 export type TelegramStatusAction =
@@ -554,7 +554,7 @@ export function botChatUrl(username: string | null | undefined): string | null {
 export const BOTFATHER_URL = "https://t.me/BotFather";
 
 /**
- * Whether a wizard request from the service (Settings → Extensions' "Set up"/"Import" steps set it) is new for
+ * Whether a wizard request from the service (the settings page's "Set up"/"Import" steps set it) is new for
  * this page: newer than the last one handled and not from before the page opened, so an old one never pops up.
  */
 export function isNewWizardRequest(

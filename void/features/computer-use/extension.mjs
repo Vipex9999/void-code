@@ -667,7 +667,9 @@ export default {
     },
 
     remove: {
-      label: { en: 'Remove from all agents', de: 'Aus allen Agenten entfernen' },
+      label: { en: 'Remove', de: 'Entfernen' },
+      title: { en: 'Remove from all agents', de: 'Aus allen Agenten entfernen' },
+      description: { en: 'You can set it up again at any time.', de: 'Du kannst es jederzeit neu einrichten.' },
       kind: 'danger',
       confirm: {
         en: 'Remove computer use from Claude, Codex, Antigravity and the Gemini CLI? You can set it up again at any time.',

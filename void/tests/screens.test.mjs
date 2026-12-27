@@ -12,6 +12,7 @@ import {
   compareDirs, comparePictures, decodePng, encodePng, findBaseline, formatPercent, summaryTable,
 } from '../../tools/compare-screens.mjs'
 import { VIEWS, WIDTHS, germanHits, germanTexts, languageFindings, serverTexts, shotName, textMatcher } from '../../tools/lib/screens.mjs'
+import { AREAS } from '../../tools/lib/settings-menu.mjs'
 import { added, flatText, summary, untranslated } from '../untranslated.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -138,10 +139,13 @@ test('the base: the last run that published, else the last successful one with p
 
 test('views and widths: three widths, Void Code pages marked, names stable', () => {
   assert.deepEqual(WIDTHS, [1280, 900, 600])
-  assert.equal(shotName('extensions', 600), 'extensions-600.png')
-  assert.ok(VIEWS.find(v => v.id === 'extensions').voidPage)
-  for (const id of ['new-thread', 'thread', 'sidebar', 'appearance', 'extensions']) assert.ok(VIEWS.some(v => v.id === id), id)
+  assert.equal(shotName('computer-use', 600), 'computer-use-600.png')
+  assert.ok(VIEWS.find(v => v.id === 'computer-use').voidPage)
+  for (const id of ['new-thread', 'thread', 'sidebar', 'appearance', 'settings-general', 'settings-models', 'settings-sidebar', 'skills', 'void-about']) assert.ok(VIEWS.some(v => v.id === id), id)
   assert.equal(new Set(VIEWS.map(v => v.id)).size, VIEWS.length)
+  // Every settings page in the pictures is one of the menu.
+  const tabs = AREAS.flatMap(area => area.tabs.map(tab => `#${tab.path}`))
+  for (const { id, hash } of VIEWS) if (hash?.startsWith('#/settings/')) assert.ok(tabs.includes(hash), id)
 })
 
 test('catalog texts on screen: whole lines, placeholders, long texts inside a line', () => {
@@ -157,22 +161,22 @@ test('German on an English page: umlauts, ß, or a whole German line of ours', (
   assert.deepEqual(germanHits('Extensions\nTurn on\nGrößer\nErweiterungen', ['Erweiterungen']), ['Größer', 'Erweiterungen'])
   assert.deepEqual(germanHits('Extensions\nTurn on', ['Erweiterungen']), [])
   const de = germanTexts()
-  assert.ok(de.includes('Erweiterungen'))
+  assert.ok(de.includes('Lizenzen'))
   assert.ok(!de.includes('Token Optimizer'))
 })
 
 test('findings: what fails and what is only reported', () => {
   const untranslatedMatch = textMatcher(['Some new T3 text'])
   const serverMatch = textMatcher(['Resumed thread'])
-  const t3 = { id: 'thread' }, ours = { id: 'extensions', voidPage: true }
+  const t3 = { id: 'thread' }, ours = { id: 'computer-use', voidPage: true }
   let f = languageFindings({ lang: 'de', view: t3, visible: 'Some new T3 text', untranslatedMatch, serverMatch, german: [] })
   assert.deepEqual(f, { failures: [], report: ['thread: Some new T3 text'] })
   f = languageFindings({ lang: 'de', view: t3, visible: 'Resumed thread', untranslatedMatch, serverMatch, german: [] })
   assert.deepEqual(f.failures, ['thread: server text left in English: Resumed thread'])
   f = languageFindings({ lang: 'de', view: ours, visible: 'Some new T3 text', untranslatedMatch, serverMatch, german: [] })
-  assert.deepEqual(f, { failures: ['extensions: English on a Void Code page: Some new T3 text'], report: [] })
+  assert.deepEqual(f, { failures: ['computer-use: English on a Void Code page: Some new T3 text'], report: [] })
   f = languageFindings({ lang: 'en', view: ours, visible: 'Erweiterungen', untranslatedMatch, serverMatch, german: ['Erweiterungen'] })
-  assert.deepEqual(f.failures, ['extensions: German on an English page: Erweiterungen'])
+  assert.deepEqual(f.failures, ['computer-use: German on an English page: Erweiterungen'])
   f = languageFindings({ lang: 'en', view: t3, visible: 'Erweiterungen', untranslatedMatch, serverMatch, german: ['Erweiterungen'] })
   assert.deepEqual(f.failures, [])
 })

@@ -1,5 +1,5 @@
 // Void Code's extension host. Runs inside Void Code's own server, starts every extension and answers the
-// Settings → Extensions page over a small local web service (127.0.0.1 only).
+// settings pages of the features over a small local web service (127.0.0.1 only).
 //
 // An extension is a folder under void/features with
 //   feature.json   name, description, author, licence, homepage (texts as { en, de })
@@ -46,7 +46,7 @@ import { createSkills } from './skills/index.mjs'
 export const PORT = servicePort('extensions')
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
 const CHECKS_FRESH_MS = 60_000
-// The first checks run a little after start, so Settings → Extensions opens at once without slowing the start.
+// The first checks run a little after start, so the settings pages open at once without slowing the start.
 const WARM_UP_MS = 15_000
 /**
  * How long to wait, in milliseconds.
@@ -363,7 +363,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       checks,
       operation: entry.operation,
       builtIn: meta.builtIn === true,
-      // feature.json "summary": one sentence on what it is for (the overview's row); "icon": a Lucide name the window
+      // feature.json "summary": one sentence on what it is for, next to its switch; "icon": a Lucide name the window
       // knows (an unknown one gets the puzzle piece). Only plain names pass.
       summary: textOf(meta.summary),
       icon: typeof meta.icon === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.icon) ? meta.icon : null,

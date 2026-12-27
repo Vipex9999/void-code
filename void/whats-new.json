@@ -1,6 +1,16 @@
 {
   "next": [
     {
+      "title": {
+        "en": "Settings: seven areas instead of 26 entries",
+        "de": "Einstellungen: sieben Bereiche statt 26 Einträgen"
+      },
+      "text": {
+        "en": "Everything stands where you look for it: Computer Use under Agents, Telegram Remote under Connections, Token Optimizer under Chat → Usage display. A golden dot at a tab shows what is switched on, and the search still knows the old names.",
+        "de": "Alles steht dort, wo du es suchst: Computer Use bei Agenten, Telegram Remote bei Verbindungen, Token Optimizer unter Chat → Verbrauch. Ein goldener Punkt am Reiter zeigt, was eingeschaltet ist, und die Suche kennt auch die alten Namen."
+      }
+    },
+    {
       "extension": "telegram",
       "title": {
         "en": "Telegram: pictures that tell you something",
@@ -144,8 +154,8 @@
             "de": "Projektordner nach Wahl"
           },
           "text": {
-            "en": "Settings → Worktrees → Project folders sets where new projects and threads without a project get their folders, instead of the Void Code data folder. A thread without a project that becomes a project moves into the projects folder, and new folders keep the name as written. Move brings projects and thread folders still in the data folder to the new places in one go.",
-            "de": "Unter Einstellungen → Worktrees → Projektordner legst du fest, wo neue Projekte und Threads ohne Projekt ihre Ordner bekommen, statt im Void-Code-Datenordner. Ein Thread ohne Projekt, der zum Projekt wird, zieht in den Projektordner, und neue Ordner behalten den Namen so, wie du ihn schreibst. Umziehen bringt Projekte und Thread-Ordner, die noch im Datenordner liegen, auf einmal an die neuen Orte."
+            "en": "Settings → Projects & Git → Folders & worktrees → Project folders sets where new projects and threads without a project get their folders, instead of the Void Code data folder. A thread without a project that becomes a project moves into the projects folder, and new folders keep the name as written. Move brings projects and thread folders still in the data folder to the new places in one go.",
+            "de": "Unter Einstellungen → Projekte & Git → Ordner & Worktrees → Projektordner legst du fest, wo neue Projekte und Threads ohne Projekt ihre Ordner bekommen, statt im Void-Code-Datenordner. Ein Thread ohne Projekt, der zum Projekt wird, zieht in den Projektordner, und neue Ordner behalten den Namen so, wie du ihn schreibst. Umziehen bringt Projekte und Thread-Ordner, die noch im Datenordner liegen, auf einmal an die neuen Orte."
           }
         },
         {
@@ -642,8 +652,8 @@
             "de": "Computer Use: jetzt auch mit Antigravity und der Gemini-CLI"
           },
           "text": {
-            "en": "Gemini threads can see your screen and use apps too. Set it up under Settings → Extensions → Computer Use. These agents do not pass approval questions on, so Void Code shows the same approval card in the thread itself and flashes its taskbar button until you answer.",
-            "de": "Auch Gemini-Threads können jetzt deinen Bildschirm sehen und Apps bedienen. Einrichten unter Einstellungen → Erweiterungen → Computer Use. Diese Agenten reichen Freigabe-Fragen nicht weiter, darum zeigt Void Code dieselbe Freigabekarte selbst im Thread und lässt sein Taskleisten-Symbol blinken, bis du antwortest."
+            "en": "Gemini threads can see your screen and use apps too. Set it up under Settings → Agents → Computer Use. These agents do not pass approval questions on, so Void Code shows the same approval card in the thread itself and flashes its taskbar button until you answer.",
+            "de": "Auch Gemini-Threads können jetzt deinen Bildschirm sehen und Apps bedienen. Einrichten unter Einstellungen → Agenten → Computer Use. Diese Agenten reichen Freigabe-Fragen nicht weiter, darum zeigt Void Code dieselbe Freigabekarte selbst im Thread und lässt sein Taskleisten-Symbol blinken, bis du antwortest."
           },
           "extension": "computer-use"
         }

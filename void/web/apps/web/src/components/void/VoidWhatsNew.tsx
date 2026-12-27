@@ -7,7 +7,7 @@ import { GiftIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
-import { hostText, type ExtensionView } from "../settings/void/extensions.logic";
+import { extensionPagePath, hostText, type ExtensionView } from "../settings/void/extensions.logic";
 import { useExtensions } from "../settings/void/useExtensions";
 import { Button } from "../ui/button";
 import {
@@ -83,7 +83,7 @@ export function VoidWhatsNew() {
   );
 }
 
-function WhatsNewDialog({
+export function WhatsNewDialog({
   entries,
   onClose,
 }: {
@@ -100,9 +100,9 @@ function WhatsNewDialog({
   );
   const newest = entries[0]?.version ?? "";
 
-  const openSettings = () => {
+  const openSettings = (id: string) => {
     onClose();
-    void navigate({ to: "/settings/extensions" });
+    void navigate({ to: extensionPagePath(id) ?? "/settings/general" });
   };
 
   return (
@@ -155,7 +155,7 @@ function WhatsNewDialog({
                     <ExtensionSwitch
                       key={extension.id}
                       extension={extension}
-                      onSetUp={openSettings}
+                      onSetUp={() => openSettings(extension.id)}
                       onSwitch={(on) => handle.setEnabled(extension.id, on)}
                     />
                   ))}

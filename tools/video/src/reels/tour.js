@@ -19,7 +19,7 @@ export default {
       tags: [{ from: 20.2, to: 23.3, x: 600, y: 600, dx: 0, dy: -90, text: 'Context, cache and limits, live' }],
     },
     {
-      ...tour, type: 'clip', from: 23.5, to: 33.3, rate: 1.7, step: 4, caption: 'Every extension in Settings, with its switch',
+      ...tour, type: 'clip', from: 23.5, to: 33.3, rate: 1.7, step: 4, caption: 'Every feature in Settings, with its switch',
       camera: [{ at: 23.5, x: 640, y: 400, w: 1280 }, { at: 26.2, x: 720, y: 360, w: 1000 }, { at: 28.4, x: 760, y: 300, w: 860 }],
     },
     {

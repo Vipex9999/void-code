@@ -154,7 +154,7 @@ function Progress({
             ) : failed.length > 0 || phase === "failed" ? (
               <CircleAlertIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
             ) : (
-              <CircleCheckIcon aria-hidden className="size-4 shrink-0 text-void-gold" />
+              <CircleCheckIcon aria-hidden className="size-4 shrink-0 text-void-gold-foreground" />
             )}
             {title}
           </h3>

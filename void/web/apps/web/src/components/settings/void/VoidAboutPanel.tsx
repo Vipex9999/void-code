@@ -1,14 +1,12 @@
-// Void Code: Settings → Void Code → About Void Code (Z6). Which version this is, "New in Void Code" again, the source
-// and the licences; the licence row names the T3 Code it builds on. Void Code sends no usage data (Z5), so there is no
-// switch for it.
-import { Link } from "@tanstack/react-router";
+// Void Code: Settings → System → About Void Code (Z6). "New in Void Code" again, the source and the licences; the licence
+// row names the T3 Code it builds on. The version with its update button and the list of open source licences are T3
+// Code's own rows, on the same page below. Void Code sends no usage data (Z5), so there is no switch for it.
 import { useGT } from "gt-react";
 import { ExternalLinkIcon, GiftIcon, InfoIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
 import { Button } from "../../ui/button";
-import { Spinner } from "../../ui/spinner";
 import { VoidIcon } from "../../void/ui/VoidIcon";
 import { VoidSection } from "../../void/ui/VoidSection";
 import { UPSTREAM_NAME } from "../../void/voidUpstream";
@@ -18,8 +16,8 @@ import { fetchAbout, VOID_REPO_URL, type VoidAbout } from "./voidAbout";
 
 export function VoidAboutPanel() {
   const gt = useGT();
-  // undefined while asking, null when the extension service did not answer.
-  const [about, setAbout] = useState<VoidAbout | null | undefined>(isElectron ? undefined : null);
+  // null until the local service answers, and when it does not.
+  const [about, setAbout] = useState<VoidAbout | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks a local service outside React once
   useEffect(() => {
@@ -29,9 +27,7 @@ export function VoidAboutPanel() {
       (found) => {
         if (!cancelled) setAbout(found);
       },
-      () => {
-        if (!cancelled) setAbout(null);
-      },
+      () => undefined,
     );
     return () => {
       cancelled = true;
@@ -50,17 +46,8 @@ export function VoidAboutPanel() {
         <SettingsRow
           id="void-version"
           data-void-about-version={about?.version ?? ""}
-          title={about?.version ? gt`Void Code ${{ version: about.version }}` : gt`Void Code`}
-          description={
-            about === undefined ? (
-              <span className="flex items-center gap-1.5">
-                <Spinner size="xs" tone="muted" />
-                {gt`Checking version…`}
-              </span>
-            ) : (
-              gt`Updates come from Void Code's releases on GitHub.`
-            )
-          }
+          title={gt`New in Void Code`}
+          description={gt`What changed in this version and the ones before.`}
           control={
             <Button
               size="sm"
@@ -70,7 +57,7 @@ export function VoidAboutPanel() {
               onClick={openWhatsNew}
             >
               <GiftIcon />
-              {gt`New in Void Code`}
+              {gt({ context: "button that opens a window" })`Show`}
             </Button>
           }
         />
@@ -104,15 +91,6 @@ export function VoidAboutPanel() {
             about?.upstream
               ? gt`Void Code builds on ${{ product }} ${{ version: about.upstream }} by T3 Tools Inc., under the MIT License.`
               : gt`Void Code builds on ${{ product }} by T3 Tools Inc., under the MIT License.`
-          }
-          control={
-            <Button
-              render={<Link to="/settings/open-source-licenses" />}
-              size="sm"
-              variant="outline"
-            >
-              {gt`Open source licenses`}
-            </Button>
           }
         />
         <SettingsRow

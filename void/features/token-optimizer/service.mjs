@@ -539,7 +539,7 @@ export async function status() {
 }
 
 /**
- * T3 Code's "HTTP quota source" format (Settings → Usage → add a source of kind HTTP, URL
+ * T3 Code's "HTTP quota source" format (Settings → Agents → Providers → Usage providers: add a source of kind HTTP, URL
  * http://127.0.0.1:24861/quota): the limits only Void Code can read, such as Codex's from its session files
  * while Codex is switched off in T3 Code. Limits T3 Code reads itself are left out, so nothing shows twice.
  */

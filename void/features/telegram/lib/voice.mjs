@@ -1,9 +1,9 @@
 // Telegram voice messages both ways (plan 7.1, 7.2).
 //   in   a voice note → lib/audio.mjs (Ogg/Opus → 16 kHz PCM) → T3's own speech recognition, the model the user set up
-//        in Void Code under Settings → Voice (POST /api/voice/transcribe). Nothing new to download, nothing leaves
+//        in Void Code under Settings → General → Voice (POST /api/voice/transcribe). Nothing new to download, nothing leaves
 //        the PC. Without a model the thread gets the audio file as before, and the user is told how to set one up.
 //   out  an answer → speakable text (speechText) → a voice: the Windows voices (lib/systemvoice.mjs, default) or a
-//        voice model of T3's own (Settings → Voice → Read aloud → Local model; POST /api/voice/synthesis/local/stream,
+//        voice model of T3's own (Settings → General → Voice → Read aloud → Local model; POST /api/voice/synthesis/local/stream,
 //        then the MP3 from /api/voice/synthesis/audio) → a file for sendVoice (Ogg/Opus, or MP3, which Telegram
 //        also shows as a voice message).
 // A failure here never blocks a text: the transcript falls back to the file, the spoken answer to the text answer.

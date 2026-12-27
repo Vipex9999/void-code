@@ -114,8 +114,8 @@ export class Engine {
     const exe = this.exe()
     // Right after an update the new engine may still be compiling: wait for it instead of failing.
     const build = !exe || !fs.existsSync(exe) ? this.building() : null
-    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.', 'engine')))
-    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.', 'engine'))
+    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Agents → Computer Use.', 'engine')))
+    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Agents → Computer Use.', 'engine'))
     this.ready = new Promise((resolve, reject) => {
       const proc = this.launch(exe)
       this.proc = proc
