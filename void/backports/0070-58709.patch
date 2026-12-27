@@ -1,0 +1,20 @@
+diff --git a/apps/server/src/provider/ProviderRegistry.ts b/apps/server/src/provider/ProviderRegistry.ts
+index 0a6136c7d85aae18aa0ded3423ee6ed1b9cd756a..2d4efde44d27f60ff84bd07149f5db4f5dd20a56 100644
+--- a/apps/server/src/provider/ProviderRegistry.ts
++++ b/apps/server/src/provider/ProviderRegistry.ts
+@@ -1171,8 +1171,14 @@ export const layer = Layer.effect(
+         // Subscribe before reading so a probe completing mid-sync is observed by at least one path.
+         for (const [, instance] of newlyAdded) {
+           const source = buildSnapshotSource(instance);
++          // A replaced instance stays open while its sessions drain; its snapshots are stale.
+           yield* Stream.runForEach(source.streamChanges, (provider) =>
+-            correlateSnapshotWithSource(source, provider).pipe(Effect.flatMap(syncProvider)),
++            Effect.gen(function* () {
++              if (!(yield* isCurrentInstance(instance))) return;
++              yield* correlateSnapshotWithSource(source, provider).pipe(
++                Effect.flatMap(syncProvider),
++              );
++            }),
+           ).pipe(Effect.forkScoped);
+           if (instance.workspaceRescans) {
+             yield* Stream.runForEach(instance.workspaceRescans, (cwd) =>

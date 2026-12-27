@@ -1,0 +1,81 @@
+diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
+index ce16eaa63f7cf5339a571cb196d9c21a021294b1..dac6f10727946e45ab993d76649824008ac1b09b 100644
+--- a/apps/desktop/src/preview/Manager.test.ts
++++ b/apps/desktop/src/preview/Manager.test.ts
+@@ -683,6 +683,8 @@ describe("PreviewManager", () => {
+           navigationHistory: {
+             canGoBack: () => true,
+             canGoForward: () => true,
++            getActiveIndex: () => 1,
++            getEntryAtIndex: () => ({ url: "http://localhost:5173/" }),
+             goBack: navigated,
+             goForward: navigated,
+           },
+@@ -739,11 +741,14 @@ describe("PreviewManager", () => {
+         const goBack = vi.fn();
+         const goForward = vi.fn();
+         const send = vi.fn();
+-        let canGoBack = false;
++        // Electron counts the webview's initial about:blank as a back entry.
++        let firstEntryUrl = "about:blank";
+         Object.assign(preview.webContents, {
+           navigationHistory: {
+-            canGoBack: () => canGoBack,
++            canGoBack: () => true,
+             canGoForward: () => true,
++            getActiveIndex: () => 1,
++            getEntryAtIndex: (index: number) => (index === 0 ? { url: firstEntryUrl } : undefined),
+             goBack,
+             goForward,
+           },
+@@ -768,7 +773,7 @@ describe("PreviewManager", () => {
+         expect(press("mouseUp", "back")).toHaveBeenCalledOnce();
+         expect(goBack).not.toHaveBeenCalled();
+ 
+-        canGoBack = true;
++        firstEntryUrl = "http://localhost:5173/";
+         expect(press("mouseDown", "back")).toHaveBeenCalledOnce();
+         expect(goBack).not.toHaveBeenCalled();
+         expect(press("mouseUp", "back")).toHaveBeenCalledOnce();
+diff --git a/apps/server/src/preview/ServerBrowser.test.ts b/apps/server/src/preview/ServerBrowser.test.ts
+index 62ae15efdacad26a0a63ff447c4ba381af1a60bb..89079fe29774aac6a95998003dd31f7ddafb6762 100644
+--- a/apps/server/src/preview/ServerBrowser.test.ts
++++ b/apps/server/src/preview/ServerBrowser.test.ts
+@@ -1029,6 +1029,37 @@ it.effect.each([
+   ).pipe(Effect.provide(layer)),
+ );
+ 
++it.effect("viewer Back does not return to the tab's initial about:blank", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const { browser, tabId } = yield* ready;
++      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
++      yield* viewer.input({ type: "takeControl" });
++      const { page, sessions } = contexts[0]!;
++      let firstEntryUrl = "about:blank";
++      for (const cdp of sessions) {
++        const send = cdp.send.getMockImplementation()!;
++        cdp.send.mockImplementation(async (method, input) =>
++          method === "Page.getNavigationHistory"
++            ? {
++                currentIndex: 1,
++                entries: [{ url: firstEntryUrl }, { url: "http://localhost:5173/" }],
++              }
++            : send(method, input),
++        );
++      }
++
++      yield* viewer.input({ type: "history", delta: -1 });
++      expect(page.goBack).not.toHaveBeenCalled();
++
++      firstEntryUrl = "http://localhost:5173/start";
++      yield* viewer.input({ type: "history", delta: -1 });
++      expect(page.goBack).toHaveBeenCalledOnce();
++      yield* viewer.input({ type: "releaseControl" });
++    }),
++  ).pipe(Effect.provide(layer)),
++);
++
+ it.effect.each([{ truncated: false }])(
+   "saves a large recording as a binary download and removes its staged file (truncated: $truncated)",
+   ({ truncated }) =>

@@ -1,0 +1,27 @@
+diff --git a/apps/server/src/project/AgentSessionScanner.ts b/apps/server/src/project/AgentSessionScanner.ts
+index 8a26dad24f6bc815faf8cf443076fe32a21662dd..d033774574eef84be73da383d475d6b184bf568a 100644
+--- a/apps/server/src/project/AgentSessionScanner.ts
++++ b/apps/server/src/project/AgentSessionScanner.ts
+@@ -143,6 +143,7 @@ const TranscriptRecord = Schema.Struct({
+       type: Schema.optional(Schema.String),
+       prompt: TranscriptMessage.fields.content,
+       commandMode: Schema.optional(Schema.String),
++      isMeta: Schema.optional(Schema.Boolean),
+     }),
+   ),
+   payload: Schema.optional(
+@@ -363,7 +364,13 @@ function codexTurnId(metadata: unknown): string | null {
+ }
+ 
+ function isHiddenClaudeRecord(record: DecodedTranscriptRecord): boolean {
+-  return record.isSidechain === true || record.isMeta === true || record.isCompactSummary === true;
++  return (
++    record.isSidechain === true ||
++    record.isMeta === true ||
++    record.isCompactSummary === true ||
++    // Claude flags a message another agent sent mid-turn on the attachment, not the record.
++    record.attachment?.isMeta === true
++  );
+ }
+ 
+ // Claude repeats session fields on records that need not be retained.

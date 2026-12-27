@@ -1,0 +1,21 @@
+diff --git a/apps/server/src/serverSettings.test.ts b/apps/server/src/serverSettings.test.ts
+index fd1f8e8620f224c6fb830bf10930bcc2c0e2ff6e..700b2f8feb3dd072453644f2e8f945555507a34f 100644
+--- a/apps/server/src/serverSettings.test.ts
++++ b/apps/server/src/serverSettings.test.ts
+@@ -1564,6 +1564,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+               command: "npx",
+               args: ["-y", "docs-mcp"],
+               env: { DOCS_TOKEN: "${DOCS_TOKEN}" },
++              disabled: true,
+             },
+           },
+           projectSettingsOverrides: {
+@@ -1598,7 +1599,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+             },
+           },
+           docs: {
+-            enabled: true,
++            enabled: false,
+             transport: {
+               type: "stdio",
+               command: "npx",

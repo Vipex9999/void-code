@@ -1,0 +1,14 @@
+diff --git a/apps/web/src/terminal/ghostty/core.ts b/apps/web/src/terminal/ghostty/core.ts
+index 4700bf9bf3ada130a6fb0aa3c71a32adbabcfa7b..d3aec89a9fc444b8f5849497757cc465158e877b 100644
+--- a/apps/web/src/terminal/ghostty/core.ts
++++ b/apps/web/src/terminal/ghostty/core.ts
+@@ -716,7 +716,8 @@ export class GhosttyTerminalCore {
+ 
+   encodePaste(data: string): string {
+     this.ensureActive();
+-    const input = encoder.encode(data);
++    // Windows clipboards hold CRLF; Ghostty maps each \r and \n to Enter, doubling every line break.
++    const input = encoder.encode(data.replace(/\r\n/g, "\n"));
+     if (input.length === 0) return "";
+     const inputPointer = this.runtime.alloc(input.length);
+     this.runtime.bytes(inputPointer, input.length).set(input);

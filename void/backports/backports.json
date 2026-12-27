@@ -898,6 +898,158 @@
         "apps/server/src/project/ProjectService.deletion.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0064",
+      "pr": 57907,
+      "commit": "4af1548b5a4bede0fa9bc81c15e34c43c607c9cf",
+      "kind": "fix",
+      "title": "fix(server): an MCP server pasted into settings.json with \"disabled\": true stays off",
+      "why": "An MCP server pasted into the settings as disabled stays switched off.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/serverSettings.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0065",
+      "pr": 57979,
+      "commit": "8e0ad9fc8e27d7e2a91544128f0c88245cf51243",
+      "kind": "fix",
+      "title": "fix(web): pasting Windows CRLF text into the terminal no longer doubles line breaks",
+      "why": "Text with several lines no longer gets double line breaks when you paste it into the terminal.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/terminal/ghostty/core.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0066",
+      "pr": 58039,
+      "commit": "d73006d0cd6c9f0813c8f33b02ceae5fd7fea6b3",
+      "kind": "fix",
+      "title": "fix(web): diff comments follow their lines in files with Windows line endings",
+      "why": "Comments on changes stay at the right line in files with Windows line ends.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/reviewCommentContext.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0067",
+      "pr": 58207,
+      "commit": "25eead9ffa47bcfebd5e1e259095769c1edd71f5",
+      "kind": "fix",
+      "title": "fix(shared): multi-line project actions run each line in PowerShell",
+      "why": "Project actions with several lines run every line in PowerShell.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0068",
+      "pr": 58381,
+      "commit": "1c2dd6f3356ef2d8f4dc0c849597a883ea3ff4d9",
+      "kind": "fix",
+      "title": "fix(server): queued turns no longer wait forever behind agent auto steers",
+      "why": "Queued messages no longer wait forever while agents keep sending messages into the running answer.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/story/regressions/steering-and-stop.story.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0069",
+      "pr": 58448,
+      "commit": "ab0a71548d82039ca8c3742a863b505396af9cd8",
+      "kind": "fix",
+      "title": "fix(server): allow slow Git repository discovery",
+      "why": "A Git folder on a busy Windows computer is no longer taken for a folder without Git because Git starts slowly.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts",
+        "apps/server/src/vcs/GitVcsDriverCore.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0070",
+      "pr": 58709,
+      "commit": "5e97878ab496d94d67c1b9f68e5133a147cef172",
+      "kind": "fix",
+      "title": "fix(server): custom model edits survive usage updates from a draining session",
+      "why": "Changes to your own models are no longer overwritten by an old session that is ending.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/ProviderRegistry.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0071",
+      "pr": 58896,
+      "commit": "95077eb0a1c5cef6545fe34249a8734f786f50a6",
+      "kind": "fix",
+      "title": "fix(server): imported Claude threads no longer show other agents' messages as yours",
+      "why": "Imported Claude threads no longer show messages of other agents as your own.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/project/AgentSessionScanner.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0072",
+      "pr": 58908,
+      "commit": "22dc361d7e810c74cee5fab58fa4bdf21c97478f",
+      "kind": "fix",
+      "title": "fix(desktop): Browser Back on a tab's first page no longer shows a blank page",
+      "why": "Back on the first page of a preview tab no longer shows an empty page.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/preview/Manager.test.ts",
+        "apps/server/src/preview/ServerBrowser.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0073",
+      "pr": 59027,
+      "commit": "d8a590b5377f21ca9e5dc60a73ffdf583ee0a1c6",
+      "kind": "fix",
+      "title": "fix(desktop): Windows updates no longer fail when one app process is left running",
+      "why": "An update no longer fails when exactly one process of the app is still running.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0074",
+      "pr": 57144,
+      "commit": "34e6e0e05884945d00f094d9f9c246b50b2e2e8d",
+      "kind": "fix",
+      "title": "fix(server): Antigravity threads recover after saved media outgrows the request limit",
+      "why": "An Antigravity thread with too many images no longer fails on every further message.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
