@@ -184,13 +184,16 @@ export function createCommands(deps) {
       })
   }
 
-  /** Open requests that wait for the user, newest per thread, as the overview lists them. */
+  /**
+   * Open requests that wait for the user, newest per thread, as the overview lists them. A secret is entered on the PC,
+   * so a request that can be answered here goes first.
+   */
   function waitingList(open) {
     const byThread = new Map()
+    const here = r => r.cls !== 'secret'
     for (const r of open) {
-      if (r.cls === 'secret') continue
       const prev = byThread.get(r.thread_id)
-      if (!prev || prev.created_at < r.created_at) byThread.set(r.thread_id, r)
+      if (!prev || (here(r) === here(prev) ? prev.created_at < r.created_at : here(r))) byThread.set(r.thread_id, r)
     }
     return [...byThread.values()].sort((a, b) => a.created_at - b.created_at)
   }
@@ -457,12 +460,15 @@ export function createCommands(deps) {
         return { action: 'stale' }
       }
       try { store.setFocus(ctx.chatId, link.thread_id) } catch {}
+      // The one the list named; for a secret that is the notice that the PC needs it, not a prompt to write one here.
       const open = store.listOpenRequests({ threadId: link.thread_id, states: ['open'] })
-        .filter(r => !['secret', 'soft'].includes(requestClass(toRouterRequest(r))))
+        .map(r => ({ id: r.id, cls: requestClass(toRouterRequest(r)) }))
+        .filter(r => r.cls !== 'soft')
+      const card = open.findLast(r => r.cls !== 'secret') ?? open.at(-1)
       toast(ctx)
-      if (open.length) {
-        responder.sendCard(open.at(-1).id, ctx.chatId, { repeat: true })
-        return { action: 'card', threadId: link.thread_id, requestId: Number(open.at(-1).id) }
+      if (card) {
+        responder.sendCard(card.id, ctx.chatId, { repeat: true })
+        return { action: 'card', threadId: link.thread_id, requestId: Number(card.id) }
       }
       promptReply(ctx, link.thread_id)
       return { action: 'prompt', threadId: link.thread_id }

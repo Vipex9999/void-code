@@ -462,7 +462,7 @@ export function boardImage(o, fonts = approxFonts) {
   if (waiting.length) {
     section(t(lang, 'img.waiting'), C.gold)
     for (const w of waiting) {
-      const what = t(lang, `what.${['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question'}`)
+      const what = t(lang, `what.${['question', 'approval', 'plan', 'secret'].includes(w.kind) ? w.kind : 'question'}`)
       const right = [what[0].toUpperCase() + what.slice(1), sinceText(w.since ?? NaN, o.now, lang)].filter(Boolean).join(' · ')
       if (!row(w.thread, right, C.gold)) return null
     }
@@ -496,7 +496,8 @@ const WINDOW_NAME_MAX = 180
 
 /**
  * C2: /status. What is used of every account's limits, how long until each starts anew, and with a line on the bar how
- * much of its time is over: a bar beyond the line runs out early. An old reading has neither that line nor a colour.
+ * much of its time is over: a bar beyond the line runs out early. An old reading does not have that line, but it keeps
+ * its colour: until a limit starts anew it only fills up.
  * Null without a limit to show.
  * @param {{ lang?: string, timeZone?: string, now?: number, limits?: import('./limits.mjs').Account[] }} o
  *   now: when it is drawn; a limit that has started anew since the reading is left out
@@ -513,7 +514,7 @@ export function statusImage(o, fonts = approxFonts) {
     rows: b.windows.map(w => ({
       name: imageText(windowName(lang, w), fonts),
       percent: w.percent,
-      color: b.old ? null : LEVEL_COLORS[meterLevel(w)] ?? null,
+      color: b.old && !w.resetsAt ? null : LEVEL_COLORS[meterLevel(w)] ?? null,
       reset: w.resetsAt ? resetText(w.resetsAt, now, { lang, ...tz }) : '',
       elapsed: b.old ? null : w.elapsed ?? null,
     })),

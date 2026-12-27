@@ -192,12 +192,14 @@ describe('image templates', () => {
     for (const [, x, w] of svg.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/g)) assert.ok(Number(x) + Number(w) <= 600, 'nothing over the edge')
   })
 
-  test('status: an old reading is not judged, a limit that started anew is gone, and without any there is no picture', () => {
+  test('status: an old reading has no line for the time but keeps its colour until the limit starts anew, a limit that started anew is gone, and without any there is no picture', () => {
     const old = { ...STATUS, limits: STATUS.limits.map(a => ({ ...a, checkedAt: NOW - 61 * MIN })) }
     const { svg } = statusImage(old)
     assert.ok(texts(svg).includes('Stand 12:31') && !texts(svg).includes('So viel Zeit ist schon um'))
     assert.equal([...svg.matchAll(LINE)].length, 0)
-    assert.match(svg, /fill="#f3f1ec">84 %</)
+    assert.equal(svg.match(/fill="(#\w+)">84 %</)[1], statusImage(STATUS).svg.match(/fill="(#\w+)">84 %</)[1], 'it can only be fuller by now')
+    const endless = statusImage({ ...STATUS, limits: [account('codex', 'Codex', [limit('hours', 97, null, null)], { checkedAt: NOW - 61 * MIN })] })
+    assert.match(endless.svg, /fill="#f3f1ec">97 %</, 'without an end nobody knows whether it still holds')
     assert.ok(!texts(statusImage({ ...STATUS, now: NOW + 96 * MIN }).svg).includes('38 %'))
     assert.ok(statusImage({ ...STATUS, timeZone: null }), 'the time zone of this PC, also after a trip through the queue')
     for (const limits of [undefined, [], [account('codex', 'Codex', [limit('hours', 12, -1, 1)])], [account('codex', '价格', [limit('hours', 12, HOUR, 0)])]]) assert.equal(statusImage({ ...STATUS, limits }), null)

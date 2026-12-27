@@ -1848,7 +1848,7 @@ function overviewButtons(list, lang, pictured) {
  * @param {string} [o.lang]
  * @param {string} [o.timeZone]
  * @param {number|string|Date|null} [o.offlineSince]
- * @param {{ thread: ThreadRef, kind?: 'question'|'approval'|'plan' }[]} [o.waiting]
+ * @param {{ thread: ThreadRef, kind?: 'question'|'approval'|'plan'|'secret' }[]} [o.waiting]
  * @param {{ thread: ThreadRef, steps?: { done: number, total: number }|null }[]} [o.working] the running threads that do not wait
  * @param {number} [o.doneToday]
  * @param {number|string|Date|null} [o.quietUntil] set while quiet hours are on
@@ -1859,7 +1859,7 @@ export function overviewCard(o) {
   const lang = resolveLang(o.lang)
   const tz = { timeZone: o.timeZone }
   if (o.offlineSince) return assemble({ head: [`<b>${ht(lang, 'o.offline', { time: formatTime(o.offlineSince, tz) })}</b>`] })
-  const waiting = (o.waiting ?? []).filter(w => w?.thread).map(w => ({ thread: w.thread, kind: ['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question' }))
+  const waiting = (o.waiting ?? []).filter(w => w?.thread).map(w => ({ thread: w.thread, kind: ['question', 'approval', 'plan', 'secret'].includes(w.kind) ? w.kind : 'question' }))
   const working = (o.working ?? []).filter(w => w?.thread)
   const counts = []
   if (waiting.length) counts.push(htn(lang, 'o.waiting', waiting.length))
