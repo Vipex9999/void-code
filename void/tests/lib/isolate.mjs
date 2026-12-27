@@ -1,13 +1,17 @@
 // The first import of every test that loads Void Code's own modules: they read their folders from the environment as
 // they load, so it has to point at throwaway folders before that (imports run in the order they are written).
 //
-// The user's real folders must never be reached, not even by a test that is wrong. Three layers:
+// The user's real folders and the services of the app that runs beside a test must never be reached, not even by a test
+// that is wrong. Four layers:
 //   1. HOME, AppData, VOIDCODE_HOME and the agents' folders are folders of this run; programs a test starts get them too.
 //   2. A write below a real folder throws where it happens, whatever the environment says by then, also through a link.
 //      That covers this process only. Codex reads the account's own ~/.agents/skills on Windows whatever HOME says, so
 //      no test may let Codex change a skill.
 //   3. At the end the real ~/.void must be there, or not be there, as before; otherwise the test file fails.
+//   4. The ports of the user's own app (extensions/ports.mjs) can neither be taken nor asked. Also this process only: a
+//      program that a test starts gets a VOID_PORT_BASE.
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { syncBuiltinESMExports } from 'node:module'
@@ -123,6 +127,18 @@ for (const target of [fs, fs.promises]) {
 
 // Also for `import { writeFileSync } from 'node:fs'`.
 syncBuiltinESMExports()
+
+// Every server and every connection of Node (http, fetch, WebSocket) goes through these two: (port, ...), ({ port }, ...)
+// or, from net itself, ([{ port }, ...]).
+for (const [target, name] of [[net.Server.prototype, 'listen'], [net.Socket.prototype, 'connect']]) {
+  const original = target[name]
+  target[name] = function (...args) {
+    const first = Array.isArray(args[0]) ? args[0][0] : args[0]
+    const port = Number(first !== null && typeof first === 'object' ? first.port : first)
+    if (port >= 24860 && port <= 24863) throw new Error(`a test tried to reach the user's own app: port ${port}`)
+    return original.apply(this, args)
+  }
+}
 
 const voidWasThere = fs.existsSync(real.void)
 process.on('exit', () => {

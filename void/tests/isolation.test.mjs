@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs, { writeFileSync } from 'node:fs'
 import { link, open } from 'node:fs/promises'
+import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -20,6 +22,20 @@ test('the environment of a test names only throwaway folders', () => {
   }
   assert.equal(process.env.VOIDCODE_HOME, voidHome)
   for (const name of ['T3CODE_HOME', 'T3CODE_THREAD_ID', 'VOID_THREAD_ID', 'VOID_PORT_BASE']) assert.equal(process.env[name], undefined, name)
+})
+
+test("the ports of the user's own app can neither be taken nor asked", async () => {
+  // On nothing first: should the check ever be gone, no port is touched and nothing below runs.
+  for (const target of [net.Server.prototype.listen, net.Socket.prototype.connect]) {
+    for (const args of [[24862, '127.0.0.1'], [{ port: 24860 }], [[{ port: '24863' }, null]]]) assert.throws(() => target.apply(null, args), /user's own app/)
+  }
+  assert.throws(() => http.createServer().listen(24862, '127.0.0.1'), /user's own app/)
+  await assert.rejects(fetch('http://127.0.0.1:24861/'), error => /user's own app/.test(error.cause?.message))
+  const server = http.createServer((req, res) => res.end('ok')).listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  assert.equal(await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text(), 'ok')
+  server.closeAllConnections()
+  server.close()
 })
 
 test("a write in one of the user's real folders throws before it happens", () => {
