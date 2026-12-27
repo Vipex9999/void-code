@@ -410,7 +410,9 @@ namespace VoidCode.ComputerUse
                         desk.Windows.Remove(frame);
                         desk.Windows.Insert(0, frame);
                         Is(desk.At(new Point(160, 410)).Window == Frame, "Windows names the frame");
-                        Yes(desk.Name("Save"), 160, 410);
+                        var look = desk.Look();
+                        Yes(look.Named(desk.Read(), "Save", ""), 160, 410);
+                        Is(look.WentByPlace, "by place");
                         Same(desk.Look().Under(new Point(160, 410)).Name, "Save");
                         window.Add("pane", "Please wait", 130, 400, 60, 20);
                         No(desk.Name("Save"), "covered");

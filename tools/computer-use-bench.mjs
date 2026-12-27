@@ -1,0 +1,616 @@
+// Tests Computer Use's real engine against a real window and measures it (workflow "Computer Use bench", by hand):
+//   node tools/computer-use-bench.mjs <out dir>
+// Builds the engine from this checkout the way Void Code does, builds tools/computer-use/TestWindow.cs, and goes through
+// the cases below: the list of buttons and fields, clicks that have to arrive, clicks that have to be refused, apps that
+// hang, waiting for a quiet screen. No Void Code, no agent, no model takes part.
+//
+// VOID_BENCH_ONLY   only these cases (ids, comma separated)
+// VOID_BENCH_REPEAT how often the case "entry" fills in the dialog (10)
+//
+// The out dir gets results.json (every case with its figures and, when it failed, what was expected and the engine's
+// last answers), summary.md, engine.jsonl (everything the engine was asked and said, pictures left out), a picture of the
+// screen for each failed case, and lists/ with what the engine reads from Notepad, Explorer and Edge. It ends with 1 when a
+// case failed.
+//
+// It moves the real mouse and types: never on a computer someone uses.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFile, spawn } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Engine } from '../void/features/computer-use/engine/client.mjs'
+import * as windows from '../void/features/computer-use/engine/windows.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const LIST_MS = 150 // the list of the test window, median
+const HANG_MS = 1000 // the longest an app that hangs may keep the engine
+const CASE_MS = 90_000
+
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+export const median = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
+const short = (value, most = 700) => {
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  return text.length > most ? `${text.slice(0, most)}… (${text.length} characters)` : text
+}
+
+class Wrong extends Error {}
+/** `got` is what the engine or the window said; it ends up in the message, so the log alone explains a failure. */
+function check(ok, expected, got) {
+  if (!ok) throw new Wrong(got === undefined ? expected : `${expected}; got ${short(got)}`)
+}
+
+// ---- the cases ----
+// Each gets `t`: open() starts a test window and waits until it is there, everything else below in `tools`. figures: what
+// is measured, shown in the summary.
+
+const CASES = {
+  list: {
+    title: 'The list of the test window: every button and field by name, with its state and its real place',
+    async run(t) {
+      const w = await t.open()
+      // The very first look also loads UI Automation; it may end at its limit. In Void Code that is done ahead ("warm").
+      t.figure('first list of the engine, ms', (await t.elements([w.hwnd])).ms)
+      const answer = await t.elements([w.hwnd], { max: 300 })
+      t.figure('elements', answer.elements.length)
+      const find = (role, name) => answer.elements.filter(e => e.role === role && e.name === name)
+      const missing = [
+        ['button', 'Save'], ['button', 'Delete', 2], ['button', 'Not now'], ['button', 'Moving target'], ['textbox', 'Title'], ['textbox', 'Password'],
+        ['textbox', 'Notes'], ['checkbox', 'Read only'], ['combobox', 'Color'], ['menuitem', 'Entry'], ['menuitem', 'Help'], ['listitem', 'Row 1'], ['listitem', 'Row 10'],
+      ].filter(([role, name, count = 1]) => find(role, name).length !== count).map(([role, name, count = 1]) => `${role} "${name}" ${find(role, name).length} times instead of ${count}`)
+      check(!missing.length, `on the list: ${missing.join(', ')}`, answer.elements.map(e => `${e.role} ${e.name}`))
+      check(!find('listitem', 'Row 1000').length, 'a row out of sight is not on the list')
+      check(answer.complete === true && answer.silent.length === 0, 'read to the end', { ...answer, elements: undefined })
+      const [password] = find('textbox', 'Password')
+      check(/\bpassword\b/.test(password.state), 'the password field says that it is one', password)
+      check(!JSON.stringify(answer).includes('not to be read'), 'the password is nowhere in the answer')
+      check(/\bdisabled\b/.test(find('button', 'Not now')[0].state), 'the disabled button says so', find('button', 'Not now')[0])
+      check(/\bchecked\b/.test(find('checkbox', 'Read only')[0].state), 'the ticked box says so', find('checkbox', 'Read only')[0])
+      const save = find('button', 'Save')[0], real = w.parts.save
+      const off = ['x', 'y', 'w', 'h'].map((key, i) => Math.abs(save[key] - real[i]))
+      check(Math.max(...off) <= 4, `Save is at ${real}`, save)
+    },
+  },
+  warm: {
+    title: 'A new engine that takes the screen loads UI Automation ahead: its first list is a full one',
+    async run(t) {
+      const w = await t.open()
+      const engine = await t.fresh()
+      check((await engine('arm', { on: true })).armed, 'Esc is armed')
+      await sleep(1500)
+      const answer = await engine('elements', { hwnds: [w.hwnd] })
+      t.figure('first list after arming, ms', answer.ms)
+      check(answer.complete && answer.elements.some(e => e.name === 'Save'), 'read to the end', { ...answer, elements: answer.elements.length })
+      check((await engine('arm', { on: false })).armed === false, 'Esc is free again')
+    },
+  },
+  fast: {
+    title: `The list again and again: under ${LIST_MS} ms, and every element keeps its number`,
+    async run(t) {
+      const w = await t.open()
+      const refs = answer => answer.elements.map(e => `${e.ref} ${e.name}`).join(', ')
+      const first = await t.elements([w.hwnd])
+      const times = []
+      for (let i = 0; i < 20; i++) {
+        const answer = await t.elements([w.hwnd])
+        times.push(answer.ms)
+        check(refs(answer) === refs(first), `the numbers of the first time: ${refs(first)}`, refs(answer))
+        if (!i) t.figure('elements read / questions', `${answer.nodes} / ${answer.calls}`)
+      }
+      t.figure('median, ms', median(times))
+      t.figure('slowest, ms', Math.max(...times))
+      const found = await t.elements([w.hwnd], { find: 'dele' })
+      check(found.elements.length === 2, '"dele" finds the two buttons', found)
+      check(median(times) < LIST_MS, `a median under ${LIST_MS} ms`, times)
+    },
+  },
+  legacy: {
+    title: 'A program that describes itself the old way (before .NET Framework 4.7.1): the same names',
+    async run(t) {
+      const w = await t.open(['--legacy'])
+      const times = []
+      let answer
+      for (let i = 0; i < 10; i++) times.push((answer = await t.elements([w.hwnd], { max: 300 })).ms)
+      t.figure('median, ms', median(times))
+      const names = answer.elements.map(e => `${e.role} ${e.name}`)
+      for (const name of ['button Save', 'textbox Title', 'checkbox Read only', 'listitem Row 1']) check(names.includes(name), `"${name}" is on the list`, names)
+      await t.press(w, { name: 'Save' }, 'save')
+    },
+  },
+  clicks: {
+    title: 'A click at a name arrives at that part, for every kind of it',
+    async run(t) {
+      const w = await t.open()
+      for (const [target, part] of [
+        [{ name: 'Save', role: 'button' }, 'save'],
+        [{ name: 'under' }, 'under'],
+        [{ name: 'Row 7' }, 'row-7'],
+        [{ name: 'Help', role: 'menuitem' }, 'menu-help'],
+      ]) {
+        const at = await t.press(w, target, part)
+        check(at.confirmed === true, `Windows confirms ${part} at the point`, at)
+      }
+      const two = await t.locate({ hwnds: [w.hwnd], name: 'Delete' })
+      check(!two.found && two.reason === 'several' && two.candidates?.length === 2, 'two buttons "Delete": both come back, none is chosen', two)
+      await t.press(w, { ref: two.candidates[0].ref }, 'first-delete')
+      await t.press(w, { ref: two.candidates[1].ref }, 'second-delete')
+    },
+  },
+  fields: {
+    title: 'What has the keyboard, what is in a field; never what is in a password field',
+    async run(t) {
+      const w = await t.open()
+      await t.click((await t.found({ hwnds: [w.hwnd], name: 'Title' })).at)
+      await t.engine('type', { text: 'Grüße, 42 €' })
+      const title = await t.locate({ focused: true, value: true })
+      check(title.found && title.role === 'textbox' && title.name === 'Title' && /\bfocused\b/.test(title.state), 'the field Title has the keyboard', title)
+      check(title.value === 'Grüße, 42 €', 'its text comes back as typed', title)
+      const again = await t.locate({ ref: title.ref, value: true })
+      check(again.found && again.value === 'Grüße, 42 €', 'the same by its number', again)
+      await t.click((await t.found({ hwnds: [w.hwnd], name: 'Password' })).at)
+      const secret = await t.locate({ focused: true, value: true })
+      check(/\bpassword\b/.test(secret.state ?? '') && secret.value === undefined, 'a password field with the keyboard, without its text', secret)
+      const under = await t.locate({ x: w.centre('save')[0], y: w.centre('save')[1] })
+      check(under.found && under.role === 'button' && under.name === 'Save', 'at the middle of Save is Save', under)
+    },
+  },
+  rows: {
+    title: 'A list of 1000 rows, scrolled to its end: the rows on the screen, and a click at the last one',
+    async run(t) {
+      const w = await t.open()
+      await t.press(w, { name: 'Row 1' }, 'row-1')
+      await t.engine('key', { combo: 'End' })
+      await w.event(e => e.event === 'click' && e.part === 'row-1000', 'Row 1000 is chosen by the End key')
+      const answer = await t.elements([w.hwnd], { max: 300 })
+      t.figure('list when scrolled, ms', answer.ms)
+      const rows = answer.elements.filter(e => e.role === 'listitem').map(e => e.name)
+      check(rows.includes('Row 1000') && !rows.includes('Row 1') && rows.length < 60, 'the last rows', rows)
+      await t.press(w, { name: 'Row 999' }, 'row-999')
+    },
+  },
+  entry: {
+    title: 'Menu, wait for the dialog that opens late, fill it in, save: without one wrong click',
+    async run(t) {
+      const w = await t.open()
+      const times = []
+      for (let i = 1; i <= t.repeat; i++) {
+        const started = Date.now()
+        const text = `Entry number ${i}`
+        await t.click((await t.found({ hwnds: [w.hwnd], name: 'Entry', role: 'menuitem' })).at)
+        await t.click((await t.found({ hwnds: [w.hwnd], name: 'New entry', role: 'menuitem' }, 3000)).at)
+        const dialog = await w.event(e => e.event === 'dialog', 'the dialog opens')
+        // The window behind it has a field and a button with the same names: they are blocked and do not count.
+        const field = await t.found({ hwnds: [w.hwnd], name: 'Title', role: 'textbox' }, 3000)
+        check(field.hwnd === dialog.hwnd, `Title of the dialog (window ${dialog.hwnd})`, field)
+        await t.click(field.at)
+        await t.engine('type', { text })
+        const typed = await t.locate({ ref: field.ref, value: true })
+        check(typed.value === text, `"${text}" is in the field`, typed)
+        const save = await t.found({ hwnds: [w.hwnd], name: 'Save', role: 'button' })
+        check(save.hwnd === dialog.hwnd, 'Save of the dialog', save)
+        await t.click(save.at)
+        const saved = await w.event(e => e.event === 'saved', 'it is saved')
+        check(saved.title === text, `saved as "${text}"`, saved)
+        await w.event(e => e.event === 'closed', 'the dialog closes')
+        times.push(Date.now() - started)
+      }
+      t.figure('times in a row', t.repeat)
+      t.figure('median of one, ms (700 of it the dialog)', median(times))
+      const wrong = w.events.filter(e => e.event === 'mouse' && !/^(menu|entry-title|entry-save)$|DropDown/.test(e.part))
+      check(!wrong.length, 'no press anywhere else', wrong)
+    },
+  },
+  refused: {
+    title: 'No click: disabled, moving, covered, renamed, gone, no such name',
+    async run(t) {
+      const w = await t.open()
+      const refused = async (target, reason) => {
+        const answer = await t.locate(target.ref ? target : { hwnds: [w.hwnd], ...target })
+        check(answer.found === false && answer.reason === reason, `${JSON.stringify(target)} is refused as "${reason}"`, answer)
+        return answer
+      }
+      await refused({ name: 'Not now' }, 'disabled')
+      await refused({ name: 'No such thing' }, 'missing')
+      await w.command('wander on')
+      for (let i = 0; i < 5; i++) await refused({ name: 'Moving target' }, 'moving')
+      await w.command('wander off')
+      await t.press(w, { name: 'Moving target' }, 'moving')
+
+      const [x, y, width, height] = w.parts.under
+      const cover = await t.open(['--cover', [x - 5, y - 5, width + 10, height + 10].join(',')])
+      const covered = await refused({ name: 'Under' }, 'covered')
+      check(covered.by?.hwnd === cover.hwnd, `covered by window ${cover.hwnd}`, covered)
+      const list = await t.elements([w.hwnd])
+      check(!list.elements.some(e => e.name === 'Under'), 'what is covered is not on the list')
+      cover.close()
+      await sleep(300)
+      const part = await t.open(['--cover', [x - 5, y - 5, Math.round(width * 0.65), height + 10].join(',')])
+      const free = await t.press(w, { name: 'Under' }, 'under')
+      check(free.at[0] > x + width * 0.65 - 5, 'a button that is partly covered is clicked where it is free', free)
+      part.close()
+
+      const { ref } = await t.found({ hwnds: [w.hwnd], name: 'Save' })
+      await w.command('rename')
+      const changed = await refused({ ref }, 'changed')
+      check(changed.name === 'Delete all', 'the new name comes back', changed)
+      await w.command('rebuild')
+      const gone = await t.locate({ ref })
+      check(gone.found === false && ['gone', 'changed'].includes(gone.reason), 'a button that is gone is refused', gone)
+      await t.press(w, { name: 'Save' }, 'save')
+    },
+  },
+  overlay: {
+    title: "A window like Void Code's gold frame over the whole screen: clicks and questions go through it",
+    async run(t) {
+      const w = await t.open()
+      const names = async () => (await t.elements([w.hwnd])).elements.map(e => e.name).join(', ')
+      const without = await names()
+      await t.open(['--overlay'])
+      const below = await names()
+      check(below.includes('Save') && below === without, `the list as without it: ${without}`, below)
+      const save = await t.press(w, { name: 'Save' }, 'save')
+      check(save.confirmed === true, 'confirmed', save)
+      t.figure('Windows sees through it', save.byPlace ? 'no, the place in the tree decided' : 'yes')
+      const under = await t.locate({ x: w.centre('under')[0], y: w.centre('under')[1] })
+      check(under.found && under.name === 'Under', 'what a click there would press', under)
+    },
+  },
+  frozen: {
+    title: `A window that hangs: at most ${HANG_MS} ms, and the other one is still read`,
+    async run(t) {
+      const other = await t.open(['--title', 'Other', '--at', '10,10'])
+      const w = await t.open(['--at', '300,200'])
+      const known = await t.found({ hwnds: [w.hwnd], name: 'Save' })
+      w.send('freeze 4000')
+      await w.event(e => e.event === 'done' && e.command === 'freeze 4000', 'it hangs')
+      await sleep(100)
+      const answer = await t.timed('elements', { hwnds: [w.hwnd, other.hwnd] })
+      t.figure('list with a window that hangs, ms', answer.took)
+      check(answer.took <= HANG_MS, `an answer within ${HANG_MS} ms`, answer.took)
+      check(answer.silent.includes(w.hwnd) && answer.complete === false, `window ${w.hwnd} is named as silent`, { ...answer, elements: undefined })
+      check((await t.timed('ping')).took < 200, 'the engine goes on')
+      const one = await t.timed('locate', { ref: known.ref })
+      check(one.reason === 'silent' && one.took <= HANG_MS, 'its button is refused as "silent"', one)
+      await w.event(e => e.event === 'thawed', 'it wakes up', 10_000)
+      await sleep(200)
+      await t.press(w, { name: 'Save' }, 'save')
+    },
+  },
+  slow: {
+    title: 'A part that takes 3 s to say what it is, in a window that answers: the engine does not wait for it',
+    async run(t) {
+      const other = await t.open(['--title', 'Other', '--at', '10,10'])
+      const w = await t.open(['--at', '300,200'])
+      await w.command('slow on')
+      const answer = await t.timed('elements', { hwnds: [w.hwnd] })
+      t.figure('list with a part that hangs, ms', answer.took)
+      check(answer.took <= HANG_MS, `an answer within ${HANG_MS} ms`, answer.took)
+      check((await t.timed('ping')).took < 200, 'the engine goes on')
+      check(answer.complete === false && answer.silent.includes(w.hwnd), 'not read to the end, and the window is named', { ...answer, elements: undefined })
+      t.figure('elements read until then', answer.elements.length)
+      const second = await t.timed('elements', { hwnds: [other.hwnd] })
+      check(second.took <= HANG_MS && second.complete && second.elements.some(e => e.name === 'Save'), 'another window is read meanwhile', { ...second, elements: second.elements.length })
+      w.send('slow off')
+      await w.event(e => e.event === 'done' && e.command === 'slow off', 'it answers again', 15_000)
+      await sleep(300)
+      const after = await t.elements([w.hwnd])
+      check(after.complete && after.elements.some(e => e.name === 'Save'), 'read to the end again', { ...after, elements: after.elements.length })
+    },
+  },
+  settle: {
+    title: 'Waiting for a quiet screen: at once when nothing moves, a menu counts, an endless movement ends at the limit',
+    async run(t) {
+      const w = await t.open()
+      await t.engine('settle', { display: 0, timeoutMs: 5000 })
+      const quiet = await t.engine('settle', { display: 0 })
+      t.figure('nothing moves, ms', quiet.ms)
+      check(quiet.settled && !quiet.changed && quiet.ms < 600, 'quiet at once', quiet)
+      await t.click((await t.found({ hwnds: [w.hwnd], name: 'Entry', role: 'menuitem' })).at)
+      const menu = await t.engine('settle', { display: 0 })
+      t.figure('after a click at a menu, ms', menu.ms)
+      check(menu.settled, 'quiet after the menu opened', menu)
+      await t.engine('key', { combo: 'Escape' })
+      await w.command('wander on')
+      const moving = await t.engine('settle', { display: 0, timeoutMs: 1000 })
+      check(moving.changed && !moving.settled && moving.ms < 1500, 'ends at the limit and says that something moves', moving)
+    },
+  },
+  apps: {
+    title: 'What the engine reads from Notepad, Explorer and Edge (only measured, see lists/)',
+    async run(t) {
+      for (const app of t.apps) {
+        try {
+          const hwnd = await app.start(t)
+          if (!hwnd) throw new Error('no window')
+          await t.engine('activate', { hwnd })
+          // Browsers build their list only once somebody asks, so the first one is short.
+          const first = await t.elements([hwnd], { max: 1000 })
+          await sleep(1500)
+          const second = await t.elements([hwnd], { max: 1000 })
+          t.figure(app.name, `${first.elements.length} elements in ${first.ms} ms, then ${second.elements.length} in ${second.ms} ms${second.complete ? '' : ' (not to the end)'}`)
+          t.save(`lists/${app.name.toLowerCase()}.txt`, second.elements.map(e => `${e.ref} ${e.role} "${e.name}" [${e.x},${e.y} ${e.w}x${e.h}] ${e.state}`).join('\n') + '\n')
+        } catch (error) {
+          t.figure(app.name, `not measured: ${short(error.message, 150)}`)
+        } finally {
+          await app.stop?.()
+        }
+      }
+    },
+  },
+}
+
+export const caseIds = Object.keys(CASES)
+
+// ---- running them ----
+
+/**
+ * Runs the cases and writes the results. engine: { call(cmd, args) }; freshEngine: () => a second one; openWindow: args => the running test window with
+ * events, send(line), kill() and next(predicate, ms); from outside, so a test can go through all of it without a screen
+ * (void/tests/computer-use-bench.test.mjs).
+ */
+export async function runBench({ engine, freshEngine, openWindow, out, only = [], repeat = 10, apps = [], about = {}, log = console.log }) {
+  fs.mkdirSync(path.join(out, 'lists'), { recursive: true })
+  const unknown = only.filter(id => !CASES[id])
+  if (unknown.length) throw new Error(`no such case: ${unknown.join(', ')} (there are ${caseIds.join(', ')})`)
+  const trace = path.join(out, 'engine.jsonl')
+  fs.writeFileSync(trace, '')
+  let recent = []
+  const ask = async (cmd, args = {}) => {
+    const started = performance.now()
+    let answer
+    try {
+      answer = await engine.call(cmd, args)
+      return answer
+    } catch (error) {
+      answer = { error: error.message }
+      throw new Error(`the engine refused ${cmd} ${short(args, 200)}: ${error.message}`)
+    } finally {
+      const line = { cmd, args, took: Math.round(performance.now() - started), answer: answer?.data ? { ...answer, data: `${answer.data.length} characters` } : answer }
+      recent = [...recent, line].slice(-6)
+      fs.appendFileSync(trace, JSON.stringify(line) + '\n')
+    }
+  }
+
+  const results = []
+  for (const [id, { title, run }] of Object.entries(CASES)) {
+    if (only.length && !only.includes(id)) continue
+    const open = [], others = []
+    const result = { id, title, ok: false, ms: 0, figures: {} }
+    recent = []
+    fs.appendFileSync(trace, JSON.stringify({ case: id }) + '\n')
+    const tools = {
+      repeat,
+      apps,
+      engine: ask,
+      fresh: async () => {
+        const other = await freshEngine()
+        others.push(other)
+        return (cmd, args = {}) => other.call(cmd, args)
+      },
+      figure: (name, value) => { result.figures[name] = value },
+      save: (name, text) => fs.writeFileSync(path.join(out, name), text),
+      elements: (hwnds, more = {}) => ask('elements', { hwnds, ...more }),
+      locate: args => ask('locate', args),
+      timed: async (cmd, args) => {
+        const started = performance.now()
+        const answer = await ask(cmd, args)
+        return { ...answer, took: Math.round(performance.now() - started) }
+      },
+      click: ([x, y]) => ask('click', { x, y }),
+      /** Asks until the element is there, for something that is about to appear. */
+      found: async (target, ms = 0) => {
+        for (const end = Date.now() + ms; ; await sleep(50)) {
+          const answer = await ask('locate', target)
+          if (answer.found && answer.at) return answer
+          if (Date.now() >= end) check(false, `${JSON.stringify(target)} is found and can be clicked`, answer)
+        }
+      },
+      /** Clicks an element of a test window and waits until the window says that this part was pressed. */
+      press: async (w, target, part) => {
+        const answer = await tools.found(target.ref ? target : { hwnds: [w.hwnd], ...target })
+        await tools.click(answer.at)
+        await w.event(e => e.event === 'click', `a click at ${JSON.stringify(target)} arrives`).then(e => check(e.part === part, `the click arrives at ${part}`, e))
+        return answer
+      },
+      open: async (args = []) => {
+        const w = openWindow(args)
+        open.push(w)
+        const ready = await w.next(e => e.event === 'ready' || e.event === 'error', 20_000)
+        check(ready?.event === 'ready', `the test window opens (${args.join(' ') || 'no arguments'})`, ready ?? w.events)
+        const opened = {
+          hwnd: ready.hwnd,
+          parts: ready.parts,
+          events: w.events,
+          centre: part => [ready.parts[part][0] + Math.floor(ready.parts[part][2] / 2), ready.parts[part][1] + Math.floor(ready.parts[part][3] / 2)],
+          send: line => w.send(line),
+          event: async (predicate, what, ms = 5000) => {
+            const event = await w.next(predicate, ms)
+            check(event, `${what} within ${ms / 1000} s`, w.events.slice(-5))
+            return event
+          },
+          command: async line => {
+            w.send(line)
+            await opened.event(e => e.event === 'done' && e.command === line, `the test window does "${line}"`)
+          },
+          close: () => w.kill(),
+        }
+        if (ready.parts) await ask('activate', { hwnd: ready.hwnd })
+        return opened
+      },
+    }
+    const started = Date.now()
+    let timer
+    try {
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`not done after ${CASE_MS / 1000} s`)), CASE_MS) })
+      await Promise.race([run(tools), late])
+      result.ok = true
+    } catch (error) {
+      result.error = error instanceof Wrong ? `expected: ${error.message}` : String(error?.stack ?? error)
+      result.engine = recent
+      result.windows = open.map(w => w.events.slice(-12))
+      const picture = await engine.call('capture', { display: 0, quality: 80 }).catch(() => null)
+      if (picture?.data) fs.writeFileSync(path.join(out, `${id}.jpg`), Buffer.from(picture.data, 'base64'))
+    } finally {
+      clearTimeout(timer)
+      result.ms = Date.now() - started
+      for (const w of open) w.kill()
+      for (const other of others) other.stop()
+      await sleep(100)
+    }
+    results.push(result)
+    log(`${result.ok ? 'ok    ' : 'FAILED'} ${id} (${(result.ms / 1000).toFixed(1)} s) ${title}`)
+    for (const [name, value] of Object.entries(result.figures)) log(`         ${name}: ${value}`)
+    if (!result.ok) log(`         ${result.error.split('\n').join('\n         ')}`)
+    // After every case, so a run that breaks off still shows what came before.
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ about, results }, null, 2))
+    fs.writeFileSync(path.join(out, 'summary.md'), summary(about, results))
+  }
+  return results
+}
+
+export function summary(about, results) {
+  const cell = text => String(text).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ')
+  const failed = results.filter(r => !r.ok)
+  return [
+    `### Computer Use bench: ${failed.length ? `${failed.length} of ${results.length} cases failed` : `all ${results.length} cases passed`}`,
+    '',
+    ...Object.entries(about).map(([name, value]) => `- ${name}: ${value}`),
+    '',
+    '| | Case | Time | Figures |',
+    '| --- | --- | --- | --- |',
+    ...results.map(r => `| ${r.ok ? 'ok' : '**failed**'} | \`${r.id}\` ${cell(r.title)} | ${(r.ms / 1000).toFixed(1)} s | ${cell(Object.entries(r.figures).map(([name, value]) => `${name}: ${value}`).join('; '))} |`),
+    '',
+    ...failed.flatMap(r => [`**${r.id}**: ${cell(short(r.error, 1500)).replace(/</g, '&lt;')}`, '']),
+  ].join('\n')
+}
+
+// ---- the real thing, on GitHub only ----
+
+const run = (program, args, { cwd } = {}) => new Promise(resolve => execFile(program, args, { cwd, windowsHide: true, timeout: 120_000 }, (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr })))
+
+/** Starts a test window. next() hands out each event once, in order, so an old click never counts as a new one. */
+function startWindow(exe, args) {
+  const proc = spawn(exe, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+  const events = []
+  let taken = 0
+  let buffer = ''
+  proc.stdout.setEncoding('utf8')
+  proc.stdout.on('data', chunk => {
+    buffer += chunk
+    const lines = buffer.split('\n')
+    buffer = lines.pop()
+    for (const line of lines) {
+      try {
+        events.push(JSON.parse(line))
+      } catch {
+        events.push({ event: 'error', message: `not JSON: ${line}` })
+      }
+    }
+  })
+  proc.stdin.on('error', () => {})
+  proc.on('error', error => events.push({ event: 'error', message: error.message }))
+  proc.on('exit', code => events.push({ event: 'exit', code }))
+  return { events, send: line => proc.stdin.write(`${line}\n`), kill: () => proc.kill(), next: takeNext(events, () => taken, n => { taken = n }) }
+}
+
+/** The next event that fits, after the last one that was taken; null when none comes in time. */
+export const takeNext = (events, taken, take) => async (predicate, ms) => {
+  for (const end = Date.now() + ms; ; await sleep(10)) {
+    for (let i = taken(); i < events.length; i++) {
+      if (!predicate(events[i])) continue
+      take(i + 1)
+      return events[i]
+    }
+    if (Date.now() >= end) return null
+  }
+}
+
+/** Apps of the build machine, for the case "apps". */
+function realApps(work) {
+  const page = path.join(work, 'page.html')
+  fs.writeFileSync(page, '<!doctype html><title>Bench page</title><h1>Bench</h1><a href="#a">First link</a> <button>Send it</button> <label>Your name <input></label> <label><input type="checkbox" checked> Remember</label><div role="button" tabindex="0">Drawn button</div>')
+  const newWindow = async (t, exe, start) => {
+    const list = async () => (await t.engine('windows')).windows.filter(w => w.exe?.toLowerCase() === exe)
+    const before = new Set((await list()).map(w => w.hwnd))
+    await start()
+    for (const end = Date.now() + 20_000; Date.now() < end; await sleep(250)) {
+      const fresh = (await list()).find(w => !before.has(w.hwnd))
+      if (fresh) {
+        await sleep(1500)
+        return fresh.hwnd
+      }
+    }
+    return null
+  }
+  const system = path.join(process.env.WINDIR, 'System32')
+  const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map(dir => path.join(dir ?? '', 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find(file => fs.existsSync(file))
+  return [
+    { name: 'Notepad', start: t => newWindow(t, 'notepad.exe', () => t.engine('launch', { target: path.join(system, 'notepad.exe') })), stop: () => run('taskkill', ['/f', '/im', 'notepad.exe']) },
+    { name: 'Explorer', start: t => newWindow(t, 'explorer.exe', () => t.engine('launch', { target: work })) },
+    {
+      name: 'Edge',
+      start: t => (edge ? newWindow(t, 'msedge.exe', () => t.engine('launch', { target: edge, args: `--no-first-run --user-data-dir="${path.join(work, 'edge')}" --new-window "${pathToFileURL(page)}"` })) : Promise.reject(new Error('Edge is not here'))),
+      stop: () => run('taskkill', ['/f', '/im', 'msedge.exe']),
+    },
+  ]
+}
+
+async function main() {
+  if (process.env.GITHUB_ACTIONS !== 'true' || process.platform !== 'win32') {
+    console.error('Only for GitHub Actions on Windows: this moves the real mouse, types, and closes Notepad and Edge.')
+    process.exit(1)
+  }
+  const out = path.resolve(process.argv[2] ?? 'bench-out')
+  const only = (process.env.VOID_BENCH_ONLY ?? '').split(',').map(id => id.trim()).filter(Boolean)
+  const repeat = Math.max(1, Math.min(200, Number(process.env.VOID_BENCH_REPEAT) || 10))
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-bench-'))
+  fs.mkdirSync(out, { recursive: true })
+  const failed = text => {
+    console.log(`::error title=Computer Use bench::${text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`)
+    fs.writeFileSync(path.join(out, 'summary.md'), `### Computer Use bench did not get to its cases\n\n\`\`\`\n${text}\n\`\`\`\n`)
+  }
+  let engine = null
+  try {
+    const csc = windows.compiler()
+    if (!csc) throw new Error('the C# compiler of Windows is not here')
+    const root = path.join(work, 'engine')
+    const said = []
+    await windows.build(root, {
+      run: async (program, args, options) => {
+        const r = await run(program, args, options)
+        said.push(r.stdout, r.stderr)
+        return r
+      },
+    }).catch(error => { throw new Error(`the engine does not build: ${error.message}\n${said.join('\n')}`) })
+    const testWindow = path.join(work, 'TestWindow.exe')
+    const built = await run(csc, ['/nologo', '/target:winexe', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll', `/out:${testWindow}`, path.join(HERE, 'computer-use', 'TestWindow.cs')])
+    if (built.code !== 0) throw new Error(`the test window does not build:\n${built.stdout}`)
+
+    const newEngine = () => new Engine({ exe: () => windows.engineExe(root), launch: windows.launch, onEvent: event => console.log(`         engine: ${JSON.stringify(event)}`) })
+    engine = newEngine()
+    const ready = await engine.start()
+    const { screens } = await engine.call('screens')
+    const about = {
+      windows: `${os.release()} (${os.version()})`,
+      processors: `${os.cpus().length} × ${os.cpus()[0]?.model.trim()}`,
+      screens: screens.map(s => `${s.w}×${s.h} at ${Math.round(s.scale * 100)} %`).join(', '),
+      engine: `${path.basename(path.dirname(windows.engineExe(root)))}, contract ${ready.protocol}, can ${Object.keys(ready.can).filter(name => ready.can[name]).join(', ')}`,
+      commit: process.env.GITHUB_SHA ?? '?',
+    }
+    if (!ready.can.elements) throw new Error(`the engine does not name "elements": ${JSON.stringify(ready)}`)
+    const results = await runBench({ engine, freshEngine: newEngine, openWindow: args => startWindow(testWindow, args), out, only, repeat, apps: realApps(work), about })
+    const wrong = results.filter(r => !r.ok)
+    for (const r of wrong) console.log(`::error title=Computer Use bench: ${r.id}::${short(r.error, 1500).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`)
+    process.exitCode = wrong.length ? 1 : 0
+  } catch (error) {
+    console.error(error)
+    failed(String(error?.stack ?? error))
+    process.exitCode = 1
+  } finally {
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, fs.readFileSync(path.join(out, 'summary.md'), 'utf8'))
+    engine?.stop()
+  }
+  // A test window or an app that is left must not keep the job alive.
+  setTimeout(() => process.exit(), 4000).unref()
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()

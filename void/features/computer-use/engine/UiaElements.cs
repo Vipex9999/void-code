@@ -194,7 +194,7 @@ namespace VoidCode.ComputerUse
         static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint ms, out IntPtr result);
 
         // An app that hangs keeps the engine no longer than this, whatever it was asked.
-        const int LookMs = 950;
+        const int LookMs = 900;
         // One that needs longer than this to say that it is there is left out.
         const uint AnswerMs = 200;
         const int ValueLength = 500;
@@ -379,6 +379,7 @@ namespace VoidCode.ComputerUse
             }
             Located result = null;
             string value = null;
+            bool byPlace = false;
             Action work = () =>
             {
                 var locator = new Locator(source, Thread.Sleep, window =>
@@ -403,6 +404,7 @@ namespace VoidCode.ComputerUse
                     answer = locator.Named(tree, name, Str(r, "role", ""));
                 }
                 if (answer.Element != null && answer.Reason == null && Bool(r, "value")) value = source.Value(answer.Element, ValueLength);
+                byPlace = locator.WentByPlace;
                 result = answer;
             };
             bool done = false;
@@ -415,6 +417,7 @@ namespace VoidCode.ComputerUse
             if (result.Reason != null) line["reason"] = result.Reason;
             if (result.Found) { line["at"] = new[] { result.Point.X, result.Point.Y }; line["confirmed"] = result.Confirmed; }
             if (value != null) line["value"] = value;
+            if (byPlace) line["byPlace"] = true;
             if (result.Candidates.Count > 0)
             {
                 var candidates = new List<object>();

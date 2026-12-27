@@ -33,6 +33,7 @@
 //   missing, several, unsure (not everything was read, so there may be another one), offscreen, disabled, moving, covered,
 //   gone, changed (this ref means something else now), silent
 // locate {x, y} -> what a click there would press; {focused: true} -> what has the keyboard. Both only look: no `at`.
+// byPlace: something that lets clicks through was in the way of the question, so the places of the elements decided.
 // `value: true` adds the first 500 characters of a field; there is none for a password (state "password").
 // An ability the line does not name is missing, and the service goes the way without it. An engine that names no
 // protocol speaks version 1.

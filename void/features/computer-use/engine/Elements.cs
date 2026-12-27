@@ -390,6 +390,8 @@ namespace VoidCode.ComputerUse
         readonly Action<int> pause;
         readonly Func<long, TreeRead> read;
         TreeRead tree;
+        /// Windows named a window that lets clicks through, so the place in the tree decided (seen in the bench).
+        public bool WentByPlace;
 
         /// read: the elements of one window, for when Windows cannot say what is at a point.
         public Locator(IElementSource source, Action<int> pause, Func<long, TreeRead> read)
@@ -401,6 +403,7 @@ namespace VoidCode.ComputerUse
 
         List<ElementInfo> ByPlace(long window, Point point)
         {
+            WentByPlace = true;
             // One look asks about one window only.
             if (tree == null) tree = read(window);
             return tree.At(window, point);
@@ -497,7 +500,8 @@ namespace VoidCode.ComputerUse
             var around = hit != null ? Around(hit) : new List<ElementInfo>();
             if (window != target.Window)
             {
-                by = hit != null && WindowOf(around) == window ? hit : new ElementInfo { Role = "window", Window = window };
+                by = hit != null && WindowOf(around) == window ? hit : new ElementInfo { Role = "window" };
+                by.Window = window;
                 return Hit.Other;
             }
             if (hit == null) return Hit.Unknown;
@@ -514,6 +518,7 @@ namespace VoidCode.ComputerUse
             // Only something around the target: the app does not say more.
             if (Holds(Around(target), hit)) return Hit.Unknown;
             by = hit;
+            by.Window = window;
             return Hit.Other;
         }
 
