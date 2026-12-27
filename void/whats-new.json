@@ -1,5 +1,91 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "telegram",
+      "title": {
+        "en": "Telegram: pictures that tell you something",
+        "de": "Telegram: Bilder, die etwas sagen"
+      },
+      "text": {
+        "en": "A finished run comes as a picture of its duration, changed files, context window and limits, or as the table of its answer. Nothing appears twice, and with pictures switched off the text says it all.",
+        "de": "Ein fertiger Lauf kommt als Bild mit Dauer, geänderten Dateien, Kontextfenster und Limits oder als Tabelle aus der Antwort. Nichts steht doppelt, und wenn du Bilder ausschaltest, steht alles im Text."
+      }
+    },
+    {
+      "extension": "telegram",
+      "title": {
+        "en": "Telegram: clearer /threads and /status",
+        "de": "Telegram: /threads und /status mit Überblick"
+      },
+      "text": {
+        "en": "/threads shows who is waiting for you and since when, who is working, how far and at what, with one button per thread. /status shows how much of your limits is used and when they reset.",
+        "de": "/threads zeigt, wer auf dich wartet und seit wann, wer arbeitet, wie weit und woran, mit einem Knopf je Thread. /status zeigt, wie viel von deinen Limits verbraucht ist und wann sie neu starten."
+      }
+    },
+    {
+      "extension": "telegram",
+      "title": {
+        "en": "Telegram: tidier cards",
+        "de": "Telegram: aufgeräumte Karten"
+      },
+      "text": {
+        "en": "All cards share one layout: the thread on top, agent and tag at the bottom, and the project only when there is one.",
+        "de": "Alle Karten sind gleich aufgebaut: oben der Thread, unten Agent und Kürzel, und das Projekt nur, wenn es eines gibt."
+      }
+    },
+    {
+      "title": {
+        "en": "Skills & Plugins on one page",
+        "de": "Skills & Plugins auf einer Seite"
+      },
+      "text": {
+        "en": "See all your skills and Claude plugins, where they come from, how often Claude used them and what they cost. Turn them on and off, one by one, or everything unused at once.",
+        "de": "Du siehst alle deine Skills und Claude-Plugins, woher sie kommen, wie oft Claude sie benutzt hat und was sie kosten. Schalte sie einzeln an und aus oder alles Ungenutzte auf einmal aus."
+      }
+    },
+    {
+      "title": {
+        "en": "Skills: one library for every agent",
+        "de": "Skills: eine Bibliothek für alle Agenten"
+      },
+      "text": {
+        "en": "If you like, Void Code takes your skills over once, and Claude, Codex and Antigravity use the same ones. Everything is backed up first, and you can undo it. You can edit skills right there, bring back an earlier version and archive what you no longer need.",
+        "de": "Auf Wunsch übernimmt Void Code deine Skills einmal, und Claude, Codex und Antigravity nutzen dieselben. Vorher wird alles gesichert, und du kannst es zurücknehmen. Skills bearbeitest du direkt dort, holst eine frühere Fassung zurück und archivierst, was du nicht mehr brauchst."
+      }
+    },
+    {
+      "extension": "computer-use",
+      "title": {
+        "en": "Computer Use: buttons by name",
+        "de": "Computer Use: Knöpfe nach Namen"
+      },
+      "text": {
+        "en": "Computer Use now knows buttons and fields by name and does whole tasks across menus, dialogs and several apps in one step. If a button is covered, disabled, moving or not unique, it does not click and says why.",
+        "de": "Computer Use kennt Knöpfe und Felder jetzt beim Namen und erledigt ganze Abläufe über Menüs, Dialoge und mehrere Apps in einem Schritt. Ist ein Knopf verdeckt, gesperrt, in Bewegung oder nicht eindeutig, klickt es nicht und sagt, warum."
+      }
+    },
+    {
+      "extension": "computer-use",
+      "title": {
+        "en": "Computer Use: faster",
+        "de": "Computer Use: schneller"
+      },
+      "text": {
+        "en": "After each action it waits only until the screen is quiet and sends the new picture along, after small changes just the part that changed. With Claude, Token Optimizer no longer slows it down: click Set up there once for the newer version.",
+        "de": "Nach jeder Aktion wartet es nur, bis der Bildschirm ruhig ist, und schickt das neue Bild gleich mit, bei kleinen Änderungen nur den Ausschnitt. Bei Claude bremst der Token Optimizer nicht mehr: Klick dort einmal auf Einrichten für die neuere Fassung."
+      }
+    },
+    {
+      "title": {
+        "en": "Safer approvals and passwords",
+        "de": "Sicherere Freigaben und Passwörter"
+      },
+      "text": {
+        "en": "Telegram offers Allow only when the whole request is on the card, and hides passwords and PINs in German texts, tables and titles too. Grouped steps of Computer Use stop before buttons that delete, send, pay or publish, and nothing is typed into password fields it recognises.",
+        "de": "Telegram bietet Erlauben nur noch an, wenn die ganze Anfrage auf der Karte steht, und schwärzt Passwörter und PINs auch in deutschen Texten, Tabellen und Titeln. Gebündelte Schritte von Computer Use halten vor Knöpfen an, die löschen, senden, bezahlen oder veröffentlichen, und in erkannte Passwortfelder wird nichts getippt."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.9",
