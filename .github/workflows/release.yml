@@ -309,16 +309,20 @@ jobs:
           grep -rlZ 'T3 Code' packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts apps/server/src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts apps/server/src/cli apps/server/src/cloud packages/provider-*/src --include='*.test.ts' --exclude='[vV]oid*' | xargs -0 -r sed -i 's/T3 Code/Void Code/g'
           vp test run apps/desktop/src/updates packages/client-runtime/src/connection apps/server/src/persistence apps/server/src/environment
           (cd apps/server && vp test run src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts)
-          # Project folders (Settings → Worktrees): where new projects and No project threads go, the move button.
+          # Project folders (Settings → Projects → New projects and threads): where new projects and No project threads go, the move button.
           vp test run packages/shared/src/path.test.ts packages/contracts/src/orchestrationV2.test.ts
           (cd apps/server && vp test run src/project/ManagedProjectFolders.test.ts)
           (cd apps/server && vp test run src/orchestration-v2/runtimeLayer.test.ts)
           # The two folders of our own run whole, so a new test there needs no change here.
           (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/settingsScopeNavigation.test.ts src/components/chat/voidComputerCard.test.ts src/components/chat/MessagesTimeline.logic.test.ts src/components/chat/ProviderStatusBanner.test.ts src/components/settings/providerStatus.test.ts src/components/void/ src/components/settings/void/)
+          # T3 Code's hints that name a way through the settings: rename-texts.mjs moves them to our menu, in the code and
+          # in the tests that quote them.
+          vp test run packages/client-runtime/src/voice-input/environment.test.ts
+          (cd apps/server && vp test run src/textGeneration/TextGenerators.test.ts src/mcp/McpDeviceToolkit.test.ts)
           # Usage data: Void Code sends none, whatever the environment says (Z5). T3 Code's own AnalyticsService tests
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/settings-pages.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
+          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/settings-pages.test.mjs ../overlay/void/tests/settings-menu.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
           # Void Code's own identity (home folder, move, links, registrations, installer), Telegram Remote, Computer Use,
           # skills and the settings. New test files of these parts are picked up by their names, and a part without tests
           # yet does not stop the others. Job windows-tests runs every test file on Windows too.
@@ -360,7 +364,7 @@ jobs:
           # "New in Void Code": the texts under "next" belong to this version from now on.
           node ../overlay/tools/whats-new.mjs stamp ../overlay/void/whats-new.json "$VERSION" "$TAG"
           node ../overlay/void/apply-dist.mjs .
-      - name: Typecheck the web app (with Settings → Extensions; the build wrote its route)
+      - name: Typecheck the web app (with Void Code's own settings pages; the build wrote its route)
         working-directory: src
         # T3 Code 0.1.16 dropped the web app's own "typecheck" script; its types are checked with the whole
         # workspace through the Effect build of the checker, as T3 Code's own CI does.

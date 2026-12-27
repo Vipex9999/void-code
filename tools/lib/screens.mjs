@@ -14,8 +14,7 @@ export const HEIGHT = 860
 /**
  * The views, in this order. `hash` is the route (the desktop app routes by hash); `thread` takes the seeded thread's
  * route found during the run. `voidPage`: a page of Void Code, where English left over in German (and German in
- * English) fails the run. `nav`: the page exists only once its entry is in the settings sidebar; a missing one is
- * skipped and named. `sidebar`: the sidebar is opened first where the window is too narrow for it.
+ * English) fails the run. `sidebar`: the sidebar is opened first where the window is too narrow for it.
  */
 export const VIEWS = [
   // The index starts a draft in the latest project: T3 Code's start screen (#/new is the page of prompt links).
@@ -23,12 +22,14 @@ export const VIEWS = [
   { id: 'thread', thread: true },
   { id: 'sidebar', thread: true, sidebar: true },
   { id: 'appearance', hash: '#/settings/appearance' },
-  { id: 'extensions', hash: '#/settings/extensions', voidPage: true },
-  // The group "Void Code" (V7): one page per extension and About Void Code.
+  // Pages made of parts of T3 Code's, one per kind: rearranged, new, and new from two of its pages.
+  { id: 'settings-general', hash: '#/settings/general' },
+  { id: 'settings-models', hash: '#/settings/models' },
+  { id: 'settings-sidebar', hash: '#/settings/sidebar' },
+  // Void Code's own pages.
   { id: 'computer-use', hash: '#/settings/computer-use', voidPage: true },
   { id: 'telegram', hash: '#/settings/telegram', voidPage: true },
   { id: 'token-optimizer', hash: '#/settings/token-optimizer', voidPage: true },
-  // No entry in the menu leads there yet, so it is opened by its address.
   { id: 'skills', hash: '#/settings/skills', voidPage: true },
   { id: 'void-about', hash: '#/settings/void-about', voidPage: true },
   // setup: the extension's setup window, opened on its page (data-void-open-setup-details).
