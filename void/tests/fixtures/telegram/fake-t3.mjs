@@ -398,6 +398,8 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
   let commandHold = null
   let silent = false
   let projectionFailure = null
+  let serverConfig = { providers: [] }
+  let refreshProviders = () => {}
   let streamFailure = null
   let rejectUpgrades = null
 
@@ -553,8 +555,20 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
       }
       const fields = new Set(payload.fields ?? ['runs', 'runtimeRequests', 'messages', 'plans', 'turnItems'])
       const sliced = { thread: full.thread }
-      for (const key of ['runs', 'runtimeRequests', 'messages', 'plans', 'turnItems']) sliced[key] = fields.has(key) ? (full[key] ?? []) : []
+      for (const key of ['runs', 'attempts', 'providerThreads', 'providerTurns', 'runtimeRequests', 'messages', 'plans', 'turnItems', 'checkpoints']) sliced[key] = fields.has(key) ? (full[key] ?? []) : []
       exitSuccess(conn, id, sliced)
+      return
+    }
+    if (tag === 'server.getConfig') {
+      exitSuccess(conn, id, serverConfig)
+      return
+    }
+    if (tag === 'server.refreshProviders') {
+      // T3 answers a limitsOnly refresh without providers, once every one of them was read again.
+      Promise.resolve(refreshProviders(payload)).then(
+        () => exitSuccess(conn, id, { providers: [] }),
+        error => exitFail(conn, id, { _tag: 'ServerProviderRefreshError', message: String(error?.message ?? error) }),
+      )
       return
     }
     if (tag === 'orchestration.dispatchCommand') {
@@ -643,6 +657,14 @@ export async function createFakeT3({ home, pid = process.pid, ackWindow = 8, hea
     },
     setProjection(threadId, projection) {
       projections.set(threadId, projection)
+    },
+    /** What server.getConfig answers. */
+    setConfig(config) {
+      serverConfig = config
+    },
+    /** `fn(payload)`: what a server.refreshProviders does; answered when its promise is done. */
+    onRefresh(fn) {
+      refreshProviders = fn
     },
     /** `fn(command) -> { message, detail? } | undefined`: makes matching dispatches fail as T3 would. */
     failCommands(fn) {

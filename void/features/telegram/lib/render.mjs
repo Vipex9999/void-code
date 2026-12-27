@@ -535,6 +535,15 @@ export function agentInfo(provider, name) {
 }
 
 /**
+ * What a usage limit is called, by what it covers: "5-Stunden-Limit", "Wochenlimit", "Monatslimit" (Codex' free plan).
+ * @param {string} lang
+ * @param {import('./limits.mjs').Window} window
+ */
+export function limitName(lang, window) {
+  return t(resolveLang(lang), `limit.${window.kind}`, { n: window.hours, name: window.label })
+}
+
+/**
  * @typedef {object} ThreadRef what a card says about its thread
  * @property {string} [provider] providerInstanceId ('claudeAgent', 'codex', …)
  * @property {string} [agent] display name override (custom providers)

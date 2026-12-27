@@ -505,6 +505,15 @@ export function publicText(value) {
 }
 
 /**
+ * A name for a picture (a file, a folder, a limit), or null when it holds a secret or nothing at all: a row that reads
+ * "••••" helps nobody, so it is left out.
+ */
+export function safeLabel(value) {
+  const { text, redacted } = safeRedact(value)
+  return (!redacted && text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()) || null
+}
+
+/**
  * What a closed card may say was answered. The answer to "Wie lautet das Passwort?" is the password, and nothing in
  * it says so: it is left out, unless it is one of the answers the card offered.
  * @param {{ header?: string, question?: string, options?: { label?: string, value?: string }[] }[]|unknown} questions

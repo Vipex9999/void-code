@@ -320,6 +320,50 @@ test('dispatch: receipts, replay of a known commandId, refusals as T3Error; thre
   await assert.rejects(client.getThreadProjection(''), TypeError)
 })
 
+test('usage limits: read from T3\'s configuration, of which nothing else comes out or into the log', async t => {
+  const { fake, client, logs } = await setup(t)
+  await ready(client)
+  const usageLimits = (usedPercent, checkedAt) => ({ checkedAt: new Date(checkedAt).toISOString(), windows: [{ id: 'five_hour', kind: 'session', label: 'Session', usedPercent, windowDurationMins: 300 }, { id: 'seven_day_fable', kind: 'weekly', label: 'Weekly', usedPercent: 99 }] })
+  const config = limits => ({
+    cwd: 'C:/Users/someone/project', settings: { secret: 'hunter2hunter2' },
+    providers: [{ instanceId: 'claudeAgent', driver: 'claudeAgent', displayName: 'someone@example.org', enabled: true, installed: true, models: [], auth: { email: 'someone@example.org' }, usageLimits: limits }],
+  })
+  fake.setConfig(config(usageLimits(41, Date.now())))
+  const limits = await client.getUsageLimits({ instanceId: 'claudeAgent', model: 'claude-opus-5-5' })
+  assert.deepEqual(limits.map(a => [a.provider, a.account, a.windows.map(w => [w.kind, w.hours, w.percent])]), [['Claude', null, [['hours', 5, 41]]]])
+  assert.doesNotMatch(JSON.stringify(limits) + logs.join(), /someone|hunter2|cwd/)
+  assert.equal(fake.record.requests.filter(r => r.tag === 'server.refreshProviders').length, 0, 'fresh enough')
+  assert.deepEqual(await client.getUsageLimits({ instanceId: 'codex' }), [])
+
+  // An old reading: T3 is asked to read again first, once for everybody who asks meanwhile.
+  fake.setConfig(config(usageLimits(41, Date.now() - 6 * 60_000)))
+  fake.onRefresh(async () => {
+    await sleep(50)
+    fake.setConfig(config(usageLimits(43, Date.now())))
+  })
+  const both = await Promise.all([client.getUsageLimits(), client.getUsageLimits()])
+  assert.deepEqual(both.map(l => l[0].windows[0].percent), [43, 43])
+  assert.deepEqual(fake.record.requests.filter(r => r.tag === 'server.refreshProviders').map(r => r.payload), [{ limitsOnly: true }])
+})
+
+test('usage limits: a slow or failing refresh gives the last reading with its time, and is not repeated at once', async t => {
+  const { fake, client, logs } = await setup(t, { timing: { limitsWaitMs: 80 } })
+  await ready(client)
+  const checkedAt = new Date(Date.now() - 20 * 60_000).toISOString()
+  fake.setConfig({ providers: [{ instanceId: 'codex', driver: 'codex', enabled: true, installed: true, models: [], usageLimits: { checkedAt, windows: [{ id: 'primary', kind: 'monthly', label: 'Monthly', usedPercent: 12 }] } }] })
+  let release
+  fake.onRefresh(() => new Promise((_, reject) => (release = reject)))
+  const [codex] = await client.getUsageLimits()
+  assert.equal(codex.checkedAt, Date.parse(checkedAt))
+  assert.deepEqual([codex.windows[0].kind, codex.windows[0].percent], ['month', 12])
+  assert.deepEqual(fake.record.interrupts, [], 'the reading goes on for the next question')
+  release(new Error('someone@example.org is signed out'))
+  await waitFor(() => logs.some(l => l.includes('usage limits')), { what: 'the failure in the log' })
+  assert.doesNotMatch(logs.join(), /someone/)
+  assert.equal((await client.getUsageLimits())[0].windows[0].percent, 12)
+  assert.equal(fake.record.requests.filter(r => r.tag === 'server.refreshProviders').length, 1)
+})
+
 test('a lost connection reconnects with afterSequence and gets the missed updates exactly once', async t => {
   const { fake, client, items, states } = await setup(t)
   await ready(client)

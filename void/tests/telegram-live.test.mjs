@@ -164,6 +164,22 @@ describe('live cards', () => {
     assert.equal(h.live.progress('t-2'), null)
   })
 
+  test('the overview counts the tasks of this run, not what Claude\'s list has done since yesterday', async () => {
+    const old = { id: 'task-1', text: 'Gestern', status: 'completed' }
+    const projections = [
+      { runs: [{ id: 'run-0', ordinal: 1 }, { id: 'run-t-1', ordinal: 2 }], plans: [{ kind: 'todo_list', runId: 'run-0', steps: [old] }, { kind: 'todo_list', runId: 'run-t-1', steps: [old, { id: 'task-2', text: 'Heute', status: 'running' }] }] },
+      { runs: [{ id: 'run-0', ordinal: 1 }, { id: 'run-t-1', ordinal: 2 }], plans: [{ kind: 'todo_list', runId: 'run-0', steps: [{ id: 'task-1', text: 'Liegen geblieben', status: 'pending' }] }] },
+    ]
+    for (const [i, expected] of [{ done: 0, total: 1 }, null].entries()) {
+      const h = setup({ plans: async () => projections[i] })
+      h.run('t-1')
+      h.advance(30 * SEC)
+      h.live.update(h.now())
+      await tick()
+      assert.deepEqual(h.live.progress('t-1'), expected)
+    }
+  })
+
   test('tasks go out with their secrets hidden, and stay on the PC with "Inhalt bleibt am PC", for the thread or for all', async () => {
     const steps = [{ id: 'a', text: 'Passwort: blaueWiese eintragen', status: 'running' }, { id: 'b', text: 'Doku', status: 'pending' }]
     const plans = async () => ({ plans: [{ kind: 'todo_list', runId: 'run-t-1', status: 'active', steps }], runs: [{ id: 'run-t-1', ordinal: 1 }] })
