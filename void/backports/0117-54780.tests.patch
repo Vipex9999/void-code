@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index 19416f77e1d302cc49d145237bac9c5b44f73d28..764a41e7a18bae3db84772ff96cac88fd6790912 100644
+index 19416f77e1d302cc49d145237bac9c5b44f73d28..7be21e2457ce2d37cf0457c33d216f9c2271b4f7 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-@@ -335,6 +335,57 @@ it("opens Edit on the first destination prompt and only offers a conversation re
+@@ -335,6 +335,67 @@ it("opens Edit on the first destination prompt and only offers a conversation re
  });
  
  describe("MessagesTimeline work rows", () => {
@@ -25,6 +25,8 @@ index 19416f77e1d302cc49d145237bac9c5b44f73d28..764a41e7a18bae3db84772ff96cac88f
 +      }),
 +      message("Still working.", { role: "assistant", runId }, "last"),
 +    ];
++    const initialInset = 500;
++    const shrunkInset = 275;
 +    const timeline = (inset: number) => (
 +      <div style={{ height: 748, width: 900, display: "flex", flexDirection: "column" }}>
 +        <MessagesTimeline
@@ -37,7 +39,7 @@ index 19416f77e1d302cc49d145237bac9c5b44f73d28..764a41e7a18bae3db84772ff96cac88f
 +        />
 +      </div>
 +    );
-+    await using screen = await render(timeline(500));
++    await using screen = await render(timeline(initialInset));
 +    const viewport = props.listRef.current!.getScrollableNode()!;
 +    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
 +    await vi.waitFor(() => {
@@ -46,9 +48,17 @@ index 19416f77e1d302cc49d145237bac9c5b44f73d28..764a41e7a18bae3db84772ff96cac88f
 +      expect(distance()).toBeLessThanOrEqual(1);
 +    });
 +    const shortfalls: number[] = [];
-+    viewport.addEventListener("scroll", () => shortfalls.push(distance()));
++    // Scroll events dispatch a frame late, so one can read the content after the revealed reply
++    // grew it but before Legend pins the end. Skip the two positions that were the end when set:
++    // the initial pin, and the browser's clamp when the shrinking inset shortens the content.
++    const settledScrollTop = viewport.scrollTop;
++    const clampedScrollTop = settledScrollTop - (initialInset - shrunkInset);
++    viewport.addEventListener("scroll", () => {
++      const top = viewport.scrollTop;
++      if (top !== settledScrollTop && top !== clampedScrollTop) shortfalls.push(distance());
++    });
 +
-+    await screen.rerender(timeline(275));
++    await screen.rerender(timeline(shrunkInset));
 +    await vi.waitFor(() => {
 +      expect(viewport.textContent).toContain("Previous result.");
 +      expect(shortfalls.length).toBeGreaterThan(0);

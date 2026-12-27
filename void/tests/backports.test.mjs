@@ -7,8 +7,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { addEntry, emptyList, LANGUAGES, run, smallT3, write } from './lib/small-t3.mjs'
-import { applyBackports, BACKPORTS, drivesBrowser, fileNames, git, loadBackports, problems, testRuns } from '../apply-backports.mjs'
-import { kindOf, splitPatch, watchedValues } from '../../tools/lib/t3-patch.mjs'
+import { applyBackports, BACKPORTS, browserInstall, drivesBrowser, fileNames, git, loadBackports, problems, testRuns } from '../apply-backports.mjs'
+import { kindOf, runnable, splitPatch, watchedValues } from '../../tools/lib/t3-patch.mjs'
 
 const t3 = smallT3(path.join(root, 't3'))
 const TOOL = path.join(import.meta.dirname, '..', 'apply-backports.mjs')
@@ -146,10 +146,11 @@ test('the command: an error is one message and exit code 1', () => {
 
 test("T3 Code's tests start in the folder their settings are in", () => {
   assert.deepEqual(testRuns([]), [])
-  assert.deepEqual(testRuns(['apps/server/src/a.test.ts', 'packages/shared/src/b.test.ts', 'apps/web/src/c.test.tsx', 'apps/server/src/d.test.ts', 'apps/server/src/a.test.ts', 'apps/desktop/src/e.test.ts']), [
+  assert.deepEqual(testRuns(['apps/server/src/a.test.ts', 'packages/shared/src/b.test.ts', 'apps/web/src/c.test.tsx', 'apps/server/src/d.test.ts', 'apps/server/src/a.test.ts', 'apps/web/src/f.browser.test.tsx', 'apps/desktop/src/e.test.ts']), [
     ['apps/server', ['test', 'run', 'src/a.test.ts', 'src/d.test.ts']],
     ['.', ['test', 'run', 'packages/shared/src/b.test.ts', 'apps/desktop/src/e.test.ts']],
     ['apps/web', ['test', 'run', '--project', 'unit', 'src/c.test.tsx']],
+    ['apps/web', ['test', 'run', '--project', 'browser', '--retry=2', 'src/f.browser.test.tsx']],
   ])
 })
 
@@ -159,9 +160,37 @@ test('the browser is fetched only for tests that drive a real page', () => {
   write(folder, { 'test/a.ts': '', 'src/page.test.ts': 'const browser = await chromium.launch({ headless: true })\n', 'src/plain.test.ts': 'launch()\n' })
   assert.equal(drivesBrowser(folder, ['test', 'run', 'src/plain.test.ts', 'src/page.test.ts']), true)
   assert.equal(drivesBrowser(folder, ['test', 'run', 'src/plain.test.ts', 'src/gone.test.ts']), false)
+  assert.equal(drivesBrowser(folder, ['test', 'run', '--project', 'browser', 'src/part.browser.test.tsx']), true)
+  assert.equal(browserInstall(folder)[1], 'playwright-core')
+  write(folder, { 'node_modules/playwright/cli.js': '' })
+  assert.equal(browserInstall(folder)[1], 'playwright')
 })
 
 // ---- The real list
+
+test('every test file that comes with a fix runs before a release', () => {
+  for (const p of loadBackports().patches) {
+    const file = path.join(BACKPORTS, fileNames(p).tests)
+    const there = fs.existsSync(file) ? splitPatch(fs.readFileSync(file, 'latin1')).filter(part => !part.deleted && runnable(part.file)).map(part => part.file) : []
+    assert.deepEqual(p.testFiles, there, `${p.id}: testFiles`)
+  }
+})
+
+test('release.yml: the fixes whose tests only Windows can run are tested there', () => {
+  const workflow = fs.readFileSync(path.join(import.meta.dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8')
+  const job = /^  windows-fixes:\n[\s\S]*?(?=^  \S)/m.exec(workflow)[0]
+  const tests = [...job.matchAll(/^ +only (\S+) '([^']+)'$/gm)].map(([, file, name]) => ({ file, name }))
+  assert.equal(tests.length, 3)
+  // -t with a name nobody has skips every test and ends with 0: the job counts the ones that ran itself.
+  assert.match(job, /numPassedTests[\s\S]*process\.exit\(n === 1 \? 0 : 1\)/)
+  const lines = loadBackports().patches.map(p => path.join(BACKPORTS, fileNames(p).tests)).filter(f => fs.existsSync(f)).map(f => fs.readFileSync(f, 'utf8'))
+  for (const { file, name } of tests) {
+    const patch = lines.find(text => text.split('\n').some(line => line.startsWith('+') && line.includes(name)))
+    assert.ok(patch, `no patch brings a test named "${name}"`)
+    assert.ok(patch.includes(` b/apps/server/${file}\n`), `the job does not start the file of "${name}"`)
+  }
+  assert.match(workflow, /^    name: Publish\n    needs: \[.*windows-fixes.*\]$/m)
+})
 
 test('void/backports: every file has an entry and every entry its files, and nothing is in there that Void Code never takes', () => {
   const data = JSON.parse(fs.readFileSync(path.join(BACKPORTS, 'backports.json'), 'utf8'))

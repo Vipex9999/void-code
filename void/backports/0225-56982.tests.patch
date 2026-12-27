@@ -1,0 +1,18 @@
+diff --git a/packages/shared/src/markdownPipeline.test.ts b/packages/shared/src/markdownPipeline.test.ts
+index 544b148478db78772534ac9b7c2cf64e84279df4..c8da99f5ba369193cbe3bdc3b9bd154729f3cf08 100644
+--- a/packages/shared/src/markdownPipeline.test.ts
++++ b/packages/shared/src/markdownPipeline.test.ts
+@@ -730,4 +730,13 @@ it("links each of two absolute paths joined by punctuation without a space", ()
+   ]) {
+     expect(links(`${first}${separator}${second}`)).toEqual([first, second]);
+   }
++  expect(links("C:\\Users\\me\\a.md,C:\\Users\\me\\b.md")).toEqual([
++    "file:///C:/Users/me/a.md",
++    "file:///C:/Users/me/b.md",
++  ]);
++  expect(links("C:/Users/me/a.md;D:/work/b.md")).toEqual([
++    "file:///C:/Users/me/a.md",
++    "file:///D:/work/b.md",
++  ]);
++  expect(links("/tmp/notes,a:/x.md")).toEqual(["/tmp/notes,a:/x.md"]);
+ });

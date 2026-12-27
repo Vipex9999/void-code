@@ -246,6 +246,53 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # T3 Code's tests for the fixes that skip themselves everywhere but on Windows: reading its process list without
+  # PowerShell, and a checkpoint next to a file called NUL. Before Void Code's own changes, as in the build.
+  windows-fixes:
+    name: Fixes only Windows can test
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+          sparse-checkout: void/backports
+      - name: T3 Code source with the patches
+        shell: bash
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+          node overlay/void/apply-backports.mjs src
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          working-directory: src
+          run-install: false
+      - run: vp install
+        working-directory: src
+      - working-directory: src/apps/server
+        shell: bash
+        run: |
+          # A test that was renamed or skips itself after all would leave this green with nothing tested, so each one has
+          # to say that it ran.
+          only() {
+            rm -f ran.json
+            vp test run "$1" -t "$2" --reporter=default --reporter=json --outputFile.json=ran.json
+            node -e 'const n = JSON.parse(fs.readFileSync("ran.json", "utf8")).numPassedTests; console.log(`${n} passed: ${process.argv[1]}`); process.exit(n === 1 ? 0 : 1)' "$2"
+          }
+          only src/process/windowsProcessEnvironment.test.ts 'through FFI without PowerShell'
+          only src/terminal/Manager.test.ts 'via FFI without spawning PowerShell'
+          only src/vcs/GitVcsDriver.test.ts 'holds a file named NUL'
+
   build:
     name: Build installer
     needs: [check, monitor]
@@ -327,14 +374,14 @@ jobs:
           # Usage data: Void Code sends none, whatever the environment says (Z5). T3 Code's own AnalyticsService tests
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/settings-pages.test.mjs ../overlay/void/tests/settings-menu.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
+          T3_CHECKOUT="$PWD" node --test --import ../overlay/void/tests/lib/ends.mjs ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/settings-pages.test.mjs ../overlay/void/tests/settings-menu.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
           # Void Code's own identity (home folder, move, links, registrations, installer), Telegram Remote, Computer Use,
           # skills and the settings. New test files of these parts are picked up by their names, and a part without tests
           # yet does not stop the others. Job windows-tests runs every test file on Windows too.
           shopt -s nullglob
           own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs ../overlay/void/tests/native-probes.test.mjs ../overlay/void/tests/cloud-sync*.test.mjs)
           shopt -u nullglob
-          T3_CHECKOUT="$PWD" node --test "${own[@]}"
+          T3_CHECKOUT="$PWD" node --test --import ../overlay/void/tests/lib/ends.mjs "${own[@]}"
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
           # our own beside them. Left out are the ones for the names of T3 Code's Beta, and "t3 theme" (one case needs a
           # folder its user cannot write to).
@@ -348,6 +395,10 @@ jobs:
           browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
           test -n "$browser"
           if ldd "$browser" | grep '=> not found'; then node apps/web/node_modules/playwright/cli.js install-deps chromium; fi
+          # The tests of the fixes taken over ran in this browser before Void Code was applied, and Vite kept the packages it
+          # had prepared for them. It would prepare the ones only our pages use in the middle of the run and load every
+          # page anew, which fails them all, so it starts afresh.
+          rm -rf apps/web/node_modules/.vite
           (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/settings/LinkEnvironmentDialog.browser.test.tsx src/components/Sidebar.browser.test.tsx)
           # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
           # of the sed, which would also change a log line its test waits for.
@@ -609,7 +660,7 @@ jobs:
         with: { node-version: 24 }
       - name: Void Code's own tests
         shell: bash
-        run: node --test void/tests/*.test.mjs
+        run: node --test --import ./void/tests/lib/ends.mjs void/tests/*.test.mjs
 
   # The installed app on a machine of its own: updates from earlier versions (up to 0.1.16-void.8 Void Code had T3
   # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, what goes wrong on the way,
@@ -696,7 +747,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [check, build, windows-tests, smoke, update]
+    needs: [check, build, windows-tests, windows-fixes, smoke, update]
     # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
     if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04

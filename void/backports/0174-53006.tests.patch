@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts b/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts
-index 8862ad6a052cd506c1825deee15b8924c759e627..ad953336385e529ce977ea2d41ac08addc6fcd80 100644
+index 8862ad6a052cd506c1825deee15b8924c759e627..7b5333ff08613079978b2b55d555c97f04fb7088 100644
 --- a/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts
 @@ -11,6 +11,7 @@ import {
@@ -10,23 +10,31 @@ index 8862ad6a052cd506c1825deee15b8924c759e627..ad953336385e529ce977ea2d41ac08ad
    ThreadId,
    TurnItemId,
  } from "@t3tools/contracts";
-@@ -248,6 +249,42 @@ it.effect(
+@@ -248,6 +249,50 @@ it.effect(
            pendingBackgroundTasks: [{ taskId: "running-task", kind: "subagent" }],
          },
        });
-+      // A scheduled check's blank reply is quiet; a report is not.
++      // A scheduled check's blank reply is quiet; a report is not, and neither is a blank reply
++      // while an earlier report is unread.
 +      const checks = new Map<string, ThreadId>();
-+      for (const [name, reply] of [
-+        ["quiet-check", " \n\t "],
-+        ["reported-check", "Host is offline."],
++      const seen = DateTime.add(old, { seconds: 1 });
++      for (const [name, replies, lastVisitedAt] of [
++        ["quiet-check", [" \n\t "], null],
++        ["reported-check", ["Host is offline."], null],
++        ["unread-report-check", ["Host is offline.", " "], null],
++        ["read-report-check", ["Host is offline.", " "], seen],
 +      ] as const) {
-+        const threadId = yield* createThread(name);
-+        const runId = yield* createRun(threadId);
++        const threadId = yield* createThread(name, { lastVisitedAt });
 +        checks.set(name, threadId);
-+        for (const [id, role, text] of [
-+          [`message:${runId}`, "user", "Report outages only."],
-+          [`message:${runId}:reply`, "assistant", reply],
-+        ] as const) {
++        const messages: Array<readonly [string, RunId, "user" | "assistant", string]> = [];
++        for (const [index, reply] of replies.entries()) {
++          const runId = yield* createRun(threadId, "completed", index + 1);
++          messages.push(
++            [`message:${runId}`, runId, "user", "Report outages only."],
++            [`message:${runId}:reply`, runId, "assistant", reply],
++          );
++        }
++        for (const [id, runId, role, text] of messages) {
 +          yield* store.apply({
 +            id: EventId.make(`event:${id}`),
 +            type: "message.updated",
@@ -53,7 +61,7 @@ index 8862ad6a052cd506c1825deee15b8924c759e627..ad953336385e529ce977ea2d41ac08ad
        const candidates = yield* store.getSettlementCandidates();
        const shell = yield* store.getShellSnapshot({ location: "active" });
        const eligible = candidates.filter((thread) =>
-@@ -255,7 +292,21 @@ it.effect(
+@@ -255,7 +300,21 @@ it.effect(
        );
        assert.deepEqual(
          new Set(eligible.map((thread) => thread.id)),
@@ -71,8 +79,8 @@ index 8862ad6a052cd506c1825deee15b8924c759e627..ad953336385e529ce977ea2d41ac08ad
 +        ]),
 +      );
 +      assert.deepEqual(
-+        candidates.filter((thread) => thread.latestRunQuiet).map((thread) => thread.id),
-+        [checks.get("quiet-check")],
++        new Set(candidates.filter((thread) => thread.latestRunQuiet).map((thread) => thread.id)),
++        new Set([checks.get("quiet-check"), checks.get("read-report-check")]),
        );
        assert.deepEqual(
          new Set(eligible.map((thread) => thread.id)),

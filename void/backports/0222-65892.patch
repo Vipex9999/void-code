@@ -1,0 +1,151 @@
+diff --git a/apps/web/src/components/ChatMarkdown.tsx b/apps/web/src/components/ChatMarkdown.tsx
+index aea620d4dcd8611b7b49863a9fe86368f0672433..f7228460f7c47d10314d1d34766603cf01da30d6 100644
+--- a/apps/web/src/components/ChatMarkdown.tsx
++++ b/apps/web/src/components/ChatMarkdown.tsx
+@@ -2075,7 +2075,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
+             className={codeBlock.className}
+             code={codeBlock.code}
+             themeName={diffThemeName}
+-            isStreaming={isStreaming}
++            isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
+           />
+         </Suspense>
+       </RenderErrorBoundary>
+diff --git a/apps/web/src/components/chat/MarkdownCodeBlock.logic.ts b/apps/web/src/components/chat/MarkdownCodeBlock.logic.ts
+index 5825084f03b055bbfa4050429f13ca7ae5248bc3..adf04bd125a9d8bae1bc6c0bcb3683652728005c 100644
+--- a/apps/web/src/components/chat/MarkdownCodeBlock.logic.ts
++++ b/apps/web/src/components/chat/MarkdownCodeBlock.logic.ts
+@@ -90,7 +90,9 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
+   const opening = /^(?:`{3,}|~{3,})/.exec(source)?.[0];
+   // One class for the blockquote prefix: nested quantifiers here backtrack
+   // exponentially on code lines that start with many `> ` markers.
+-  const closingMatch = /(?:^|[\r\n])([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(source);
++  // Only the last line is searched: this runs on every update of a streaming fence.
++  const lastLine = source.slice(source.lastIndexOf("\n") + 1);
++  const closingMatch = /(?:^|\r)([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(lastLine);
+   const closing = closingMatch?.[2];
+   let lineStart = start;
+   while (lineStart > 0 && text[lineStart - 1] !== "\n" && text[lineStart - 1] !== "\r") {
+diff --git a/apps/web/src/components/chat/MarkdownCodeBlock.tsx b/apps/web/src/components/chat/MarkdownCodeBlock.tsx
+index 032d71530901c84a5f2b80edd5c235dc7acaa925..60a5e7ad4957e1bd7469b1d06a1d1a25c425963b 100644
+--- a/apps/web/src/components/chat/MarkdownCodeBlock.tsx
++++ b/apps/web/src/components/chat/MarkdownCodeBlock.tsx
+@@ -336,6 +336,10 @@ function UncachedShikiCodeBlock({
+     : null;
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
+   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the tokenizer the last render used once the fence is closed; no dependencies, since a later code change creates another
++  useEffect(() => {
++    if (!isStreaming) incrementalHighlight?.dispose();
++  });
+   const highlighted = (() => {
+     const result = (() => {
+       try {
+diff --git a/apps/web/src/lib/incrementalHighlighting.ts b/apps/web/src/lib/incrementalHighlighting.ts
+index 399b59cb6acfabc34d7d922d88792711f6ca8059..b3f1b2b6852442b967dc172e428cac8d6f049f98 100644
+--- a/apps/web/src/lib/incrementalHighlighting.ts
++++ b/apps/web/src/lib/incrementalHighlighting.ts
+@@ -63,6 +63,9 @@ export function createIncrementalHighlightedDocument(
+   let shell: TokensResult | undefined;
+   let tokenizer: ReturnType<DiffsHighlighter["createStreamTokenizer"]> | undefined;
+   let previous = "";
++  // Each stream tokenizer holds a WebAssembly instance, and browsers run out near a hundred, so a
++  // disposed fence repeats its last document without creating another.
++  let last: { code: string; document: ReturnType<typeof highlightCodeToHast> } | undefined;
+   const completedLines: ReturnType<typeof renderTokenLines> = [];
+ 
+   function dispose() {
+@@ -72,47 +75,54 @@ export function createIncrementalHighlightedDocument(
+     completedLines.length = 0;
+   }
+ 
+-  return Object.assign(
+-    (code: string) => {
+-      // ANSI and partial CRLF sequences need the full-source normalization path.
+-      if (language === "ansi" || code.includes("\r")) {
+-        dispose();
++  function highlight(code: string) {
++    // ANSI and partial CRLF sequences need the full-source normalization path.
++    if (language === "ansi" || code.includes("\r")) {
++      dispose();
++      return highlightCodeToHast(highlighter, code, language, theme);
++    }
++    // A streaming fence ends its open line with a newline the next chunk moves past, so the
++    // tokenizer takes the text before it and a throwaway clone renders the newline.
++    const input = code.endsWith("\n") ? code.slice(0, -1) : code;
++    if (!input.startsWith(previous)) dispose();
++    // Created on first use so an unknown language throws inside the caller's fallback.
++    shell ??= highlighter.codeToTokens("", options);
++    tokenizer ??= highlighter.createStreamTokenizer(options);
++    const update = tokenizer.enqueue(input.slice(previous.length));
++    if (update instanceof Promise) {
++      dispose();
++      void update.catch(() => {});
++      return highlightCodeToHast(highlighter, code, language, theme);
++    }
++    previous = input;
++    let line: ThemedToken[] = [];
++    for (const token of update.stable) {
++      if (token.content === "\n") {
++        completedLines.push(...renderTokenLines([line], {}));
++        line = [];
++      } else line.push(token);
++    }
++    let tail = [update.unstable];
++    if (input !== code) {
++      const preview = tokenizer.clone();
++      const end = preview.enqueue("\n");
++      preview.dispose();
++      if (end instanceof Promise) {
++        void end.catch(() => {});
+         return highlightCodeToHast(highlighter, code, language, theme);
+       }
+-      // A streaming fence ends its open line with a newline the next chunk moves past, so the
+-      // tokenizer takes the text before it and a throwaway clone renders the newline.
+-      const input = code.endsWith("\n") ? code.slice(0, -1) : code;
+-      if (!input.startsWith(previous)) dispose();
+-      // Created on first use so an unknown language throws inside the caller's fallback.
+-      shell ??= highlighter.codeToTokens("", options);
+-      tokenizer ??= highlighter.createStreamTokenizer(options);
+-      const update = tokenizer.enqueue(input.slice(previous.length));
+-      if (update instanceof Promise) {
+-        dispose();
+-        void update.catch(() => {});
+-        return highlightCodeToHast(highlighter, code, language, theme);
+-      }
+-      previous = input;
+-      let line: ThemedToken[] = [];
+-      for (const token of update.stable) {
+-        if (token.content === "\n") {
+-          completedLines.push(...renderTokenLines([line], {}));
+-          line = [];
+-        } else line.push(token);
+-      }
+-      let tail = [update.unstable];
+-      if (input !== code) {
+-        const preview = tokenizer.clone();
+-        const end = preview.enqueue("\n");
+-        preview.dispose();
+-        if (end instanceof Promise) {
+-          void end.catch(() => {});
+-          return highlightCodeToHast(highlighter, code, language, theme);
+-        }
+-        tail = [end.stable.slice(0, -1), end.unstable];
+-      }
+-      // Completed line nodes retain their identity while the final line changes.
+-      return highlightedDocument(shell, [...completedLines, ...renderTokenLines(tail, {})]);
++      tail = [end.stable.slice(0, -1), end.unstable];
++    }
++    // Completed line nodes retain their identity while the final line changes.
++    return highlightedDocument(shell, [...completedLines, ...renderTokenLines(tail, {})]);
++  }
++
++  return Object.assign(
++    (code: string) => {
++      if (last?.code === code) return last.document;
++      const document = highlight(code);
++      last = { code, document };
++      return document;
+     },
+     { dispose },
+   );

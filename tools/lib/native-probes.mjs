@@ -107,7 +107,9 @@ export function leftByTerminal(list, root, shell, opened, settled = Infinity) {
     || (p.born >= opened && p.born <= settled && named(p, 'conhost.exe', 'openconsole.exe', 'winpty-agent.exe', 'powershell.exe', 'pwsh.exe', 'cmd.exe') && belongsTo(list, p, root))))
 }
 
-const samePath = (a, b) => path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase()
+// One file has two names on Windows: GitHub's own temporary folder is given as C:\Users\RUNNER~1, Explorer says runneradmin.
+const fullPath = file => { try { return fs.realpathSync.native(file) } catch { return path.win32.normalize(file) } }
+const samePath = (a, b) => fullPath(a).toLowerCase() === fullPath(b).toLowerCase()
 /** The links of the thread (FILE_LINKS) against the ways the file was named: each is one, and each leads to the file. */
 export function linkProblems(links, file) {
   return linksTo(file).flatMap(([text, markdown]) => {

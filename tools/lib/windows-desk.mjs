@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
+import { isThrowaway } from './throwaway.mjs'
 
 const SCRIPT = path.join(import.meta.dirname, 'windows-desk.ps1')
 const ARGS = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT]
@@ -19,7 +20,7 @@ function run(command, args = {}, ms = 60_000) {
 }
 /** For what the user of this computer would notice. */
 function act(command, args, ms) {
-  if (process.env.GITHUB_ACTIONS !== 'true') throw new Error(`${command}: only on a throwaway machine of GitHub Actions`)
+  if (!isThrowaway()) throw new Error(`${command}: only on a throwaway machine of GitHub Actions`)
   return run(command, args, ms)
 }
 

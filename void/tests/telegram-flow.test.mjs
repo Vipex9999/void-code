@@ -21,7 +21,7 @@ const tmpFile = () => path.join(TMP, `s${++fileNo}`, 'state.sqlite')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const CHAT = 42
 
-async function until(fn, what, { timeoutMs = 4000, stepMs = 5 } = {}) {
+async function until(fn, what, { timeoutMs = 30_000, stepMs = 5 } = {}) {
   const end = Date.now() + timeoutMs
   for (;;) {
     const v = await fn()

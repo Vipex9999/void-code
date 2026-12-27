@@ -1,0 +1,81 @@
+diff --git a/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts b/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
+index 34e970cabad26d4e753cadb684c58293157022e4..1eda02d80089b3058339b764648023b8f2cea88c 100644
+--- a/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
+@@ -1632,6 +1632,76 @@ describe("ThreadSettlementServiceV2 worker", () => {
+       }).pipe(Effect.provide(fixture.layer));
+     }),
+   );
++  it.effect("a shared branch lookup settles only threads that linked the PR before merge", () =>
++    Effect.gen(function* () {
++      yield* TestClock.setTime(Date.parse(NOW));
++      const mergedAt = "2026-08-28T10:00:00.000Z";
++      const base = persistedLink("merged", DateTime.makeUnsafe("2026-08-20T00:00:00.000Z"));
++      const link = {
++        ...base,
++        source: "agent" as const,
++        snapshot: { ...base.snapshot!, mergedAt },
++      };
++      const thread = (id: string, pullRequests: SettlementShell["pullRequests"]) =>
++        makeThread(id, { branch: "feature", pullRequests });
++      const remembered = yield* Ref.make<"closed" | "merged">("closed");
++      const fixture = yield* makeHarness({
++        snapshot: makeSnapshot([
++          thread("unlinked", []),
++          thread("owner", [link]),
++          thread("missing-time", [{ ...link, snapshot: { ...link.snapshot, mergedAt: null } }]),
++          thread("late", [{ ...link, linkedAt: NOW }]),
++          thread("other", [
++            {
++              ...link,
++              repository: "other/repository",
++              url: "https://example.test/other/repository/pull/42",
++            },
++          ]),
++          thread("unfinished", [
++            link,
++            {
++              ...persistedLink("open", DateTime.makeUnsafe("2026-08-20T00:00:00.000Z")),
++              number: 43,
++              url: "https://example.test/owner/repository/pull/43",
++            },
++          ]),
++        ]),
++        settings: {
++          ...DEFAULT_SERVER_SETTINGS,
++          sidebarAutoSettleOnMerge: false,
++          sidebarAutoSettleAfterDays: 90,
++        },
++        branchPullRequest: () =>
++          Ref.get(remembered).pipe(
++            Effect.map((state) => ({
++              ...makeBranchPullRequest(state),
++              closedAt: state === "closed" ? "2026-08-28T09:00:00.000Z" : null,
++              mergedAt: state === "merged" ? mergedAt : null,
++            })),
++          ),
++      });
++
++      yield* Effect.gen(function* () {
++        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
++        yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
++        yield* reactor.drain;
++        // A cached close before a reopen and merge must not bypass the merge setting.
++        assert.deepStrictEqual(yield* Ref.get(fixture.commands), []);
++
++        yield* Ref.set(remembered, "merged");
++        yield* fixture.updateSettings({ sidebarAutoSettleOnMerge: true });
++        yield* Queue.take(fixture.snapshotReads);
++        yield* reactor.drain;
++        expect(
++          [
++            ...new Set((yield* Ref.get(fixture.commands)).map((command) => command.threadId)),
++          ].toSorted(),
++        ).toEqual(["missing-time", "owner"]);
++      }).pipe(Effect.provide(fixture.layer));
++    }),
++  );
++
+   it.effect(
+     "keeps a thread whose reused branch has a new open pull request in its project's repository",
+     () =>

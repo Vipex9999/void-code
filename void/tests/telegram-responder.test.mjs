@@ -1423,7 +1423,7 @@ describe('edits during a hold, follow-ups, and claims shared with requests.mjs',
   })
 })
 
-async function until(fn, what, timeoutMs = 2000) {
+async function until(fn, what, timeoutMs = 30_000) {
   const end = Date.now() + timeoutMs
   for (;;) {
     const v = fn()

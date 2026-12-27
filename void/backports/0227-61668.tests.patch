@@ -1,0 +1,25 @@
+diff --git a/apps/web/src/markdown/wordsHast.test.ts b/apps/web/src/markdown/wordsHast.test.ts
+index cb0bf6bad6f9509fa6ad310f40614b31d1abf2c7..151bc6d9e6fd7afc00db6482a7e1c0c037e86849 100644
+--- a/apps/web/src/markdown/wordsHast.test.ts
++++ b/apps/web/src/markdown/wordsHast.test.ts
+@@ -63,6 +63,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
+     "[file](C:\\work\\a.ts) and C:\\Users\\me\\.t3\\shot.png and \\*kept\\*",
+     '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
+   ],
++  [
++    "See C:\\work\\my%20file.ts and /Users/me/my%20file.ts",
++    '<p dir="ltr">See <a href="file:///C:/work/my%2520file.ts">C:\\work\\my%20file.ts</a> and <a href="/Users/me/my%2520file.ts">/Users/me/my%20file.ts</a></p>',
++  ],
+   [
+     "[file](<C:\\work\\my file 100%.ts>)",
+     '<p dir="ltr"><a href="file:///C:/work/my%20file%20100%25.ts">file</a></p>',
+diff --git a/packages/shared/src/markdownPipeline.test.ts b/packages/shared/src/markdownPipeline.test.ts
+index c8da99f5ba369193cbe3bdc3b9bd154729f3cf08..7888195fd9f0f51df8296c68916073b17f53277d 100644
+--- a/packages/shared/src/markdownPipeline.test.ts
++++ b/packages/shared/src/markdownPipeline.test.ts
+@@ -739,4 +739,5 @@ it("links each of two absolute paths joined by punctuation without a space", ()
+     "file:///D:/work/b.md",
+   ]);
+   expect(links("/tmp/notes,a:/x.md")).toEqual(["/tmp/notes,a:/x.md"]);
++  expect(links("C:\\Users\\me\\my%20file.txt")).toEqual(["file:///C:/Users/me/my%2520file.txt"]);
+ });

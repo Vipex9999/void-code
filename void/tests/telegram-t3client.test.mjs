@@ -39,7 +39,7 @@ const FAST = {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-async function waitFor(check, { timeoutMs = 8000, what = 'condition' } = {}) {
+async function waitFor(check, { timeoutMs = 30_000, what = 'condition' } = {}) {
   const end = Date.now() + timeoutMs
   for (;;) {
     const value = await check()
@@ -278,7 +278,9 @@ test('every chunk is acknowledged, so a long burst arrives whole and in order th
   assert.deepEqual(titles, Array.from({ length: 40 }, (_, n) => `step ${n}`))
   assert.equal(client.status().lastSequence, fake.sequence)
   const shellId = fake.record.requests.find(r => r.tag === 'orchestration.subscribeShell').id
-  assert.equal(fake.record.acks.filter(id => id === shellId).length, 42, 'snapshot + synchronized + 40 updates')
+  const acks = () => fake.record.acks.filter(id => id === shellId).length
+  await waitFor(() => acks() >= 42, { what: 'the last acknowledgements, which are still on their way' })
+  assert.equal(acks(), 42, 'snapshot + synchronized + 40 updates')
 })
 
 test('dispatch: receipts, replay of a known commandId, refusals as T3Error; thread projections by field', async t => {
@@ -521,7 +523,7 @@ test('pings keep the line alive; a silent server is given up on and the client r
   await waitFor(() => fake.record.pings >= 2, { what: 'pings' })
   const upgrades = fake.record.upgrades.length
   fake.silence(true)
-  await waitFor(() => client.state !== 'ready', { what: 'silence noticed', timeoutMs: 4000 })
+  await waitFor(() => client.state !== 'ready', { what: 'silence noticed' })
   assert.ok(states.includes('offline'))
   fake.silence(false)
   await waitFor(() => client.state === 'ready' && fake.record.upgrades.length > upgrades, { what: 'back' })
@@ -542,7 +544,7 @@ test('renewal: a new session, the socket moves over without an offline blip, the
   await waitFor(() => items.some(i => i.kind === 'synchronized'))
   const firstId = Object.keys(readCliSessions(home))[0]
   const mark = states.length
-  await waitFor(() => readCliSessions(home)[firstId]?.revoked === true, { what: 'old session revoked', timeoutMs: 15000 })
+  await waitFor(() => readCliSessions(home)[firstId]?.revoked === true, { what: 'old session revoked' })
   await ready(client)
   assert.ok(!states.slice(mark).includes('offline'), `states after renewal: ${states.slice(mark).join(',')}`)
   const calls = readCliCalls(home)

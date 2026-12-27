@@ -129,6 +129,8 @@ try {
     for (const type of ['mousePressed', 'mouseReleased']) await app.cdp('Input.dispatchMouseEvent', { type, ...at, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 })
     const menu = pickFromMenu(pid, known, page.COPY_FILE[LANG])
     info(`the menu: ${JSON.stringify(menu)}`)
+    // Its window alone says that it opened: without this, an app whose menu is gone would only get the warning below.
+    check('a right click on the link of a file opens a menu', menu.open)
     if (menu.items.length) check('the menu of a file has "Datei kopieren"', menu.clicked === page.COPY_FILE[LANG], menu.items.join(', '))
     else {
       // Windows did not tell what stands in the menu. What the entry does is asked for directly then.

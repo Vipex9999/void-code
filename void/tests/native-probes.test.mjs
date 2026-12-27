@@ -14,10 +14,11 @@ import {
   CHECKPOINTS, PASTE, PASTE_READER, POWERSHELLS_ALLOWED, belongsTo, checkpointsWith, clipboardProblems, leftByTerminal, linkProblems, linksTo,
   mainWindow, makeProject, nulFile, pasteProblems, powershellsStarted, prepareDatabase, versionProblems,
 } from '../../tools/lib/native-probes.mjs'
+import { isThrowaway } from '../../tools/lib/throwaway.mjs'
 import { clipboardFiles, closeWindow, setClipboardFiles, setClipboardText, watchPrograms, windowsOf } from '../../tools/lib/windows-desk.mjs'
 
 const windows = process.platform === 'win32'
-const onGitHub = process.env.GITHUB_ACTIONS === 'true'
+const onGitHub = isThrowaway()
 function folder(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-native-test-'))
   t.after(() => {

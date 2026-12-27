@@ -265,7 +265,7 @@ Void Code © 2026 VpexZ. All rights reserved. Under the [Void Code License](LICE
   `void/features/token-optimizer` (with its copy of the plugin in `plugin/`), a modified work based on Token Optimizer
   by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE), and
   `void/backports`, single fixes from newer versions of T3 Code as patches, by T3 Tools Inc. and contributors under the
-  [MIT License](void/backports/LICENSE).
+  [MIT License](void/backports/LICENSE). The few patches there named `*-own` are Void Code's own work.
 - **T3 Code** itself is not part of this repository. The app built from it contains T3 Code © 2026 T3 Tools Inc. under
   the [MIT License](LICENSE-T3-CODE).
 

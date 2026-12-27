@@ -10,6 +10,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { INSTALLER, applyInstaller, installerText } from '../installer-source.mjs'
 import { OLD_GUID, OWN_GUID, APP_ID } from '../../tools/lib/windows-app.mjs'
+import { isThrowaway } from '../../tools/lib/throwaway.mjs'
 import { toRetire } from '../../tools/retire-releases.mjs'
 
 const text = installerText()
@@ -161,6 +162,21 @@ test('release.yml: the versions the update tests install are never taken down', 
   assert.deepEqual(pinned.sort(), ['v0.1.15-void.7', 'v0.1.16-void.8'])
   const [, last, min] = /retire-releases\.mjs (v\S+) (\d+) \\/.exec(release)
   assert.deepEqual(toRetire([...pinned, 'v0.1.16-void.9', 'v0.1.17-void.1'], last, Number(min)), [])
+})
+
+test('only a machine lent by GitHub counts as one, not a computer where somebody set its words', () => {
+  const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }
+  assert.ok(isThrowaway({ env, platform: 'win32', account: 'runneradmin' }))
+  assert.ok(isThrowaway({ env, platform: 'linux', account: 'runner' }))
+  assert.ok(!isThrowaway({ env, platform: 'win32', account: 'Somebody' }), 'a step of a release tried at home')
+  assert.ok(!isThrowaway({ env: { GITHUB_ACTIONS: 'true' }, platform: 'win32', account: 'runneradmin' }))
+  assert.ok(!isThrowaway({ env: { ...env, RUNNER_ENVIRONMENT: 'self-hosted' }, platform: 'win32', account: 'runneradmin' }))
+  assert.ok(!isThrowaway({ env: {}, platform: 'win32', account: 'runneradmin' }))
+  // Nothing else decides it: a tool with a check of its own would be the hole.
+  for (const file of fs.globSync('tools/**/*.mjs', { cwd: path.join(import.meta.dirname, '..', '..') })) {
+    if (path.basename(file) === 'throwaway.mjs') continue
+    assert.doesNotMatch(fs.readFileSync(path.join(import.meta.dirname, '..', '..', file), 'utf8'), /env\.GITHUB_ACTIONS/, file)
+  }
 })
 
 test('the tools that install and remove the real app refuse to run on a computer in use', () => {

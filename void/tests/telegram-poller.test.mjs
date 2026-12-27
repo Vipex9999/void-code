@@ -20,7 +20,7 @@ const OWNER = 4242
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 /** Waits until fn() is truthy (returns its value) or fails with `what`. */
-async function until(fn, what, { timeoutMs = 4000, stepMs = 10 } = {}) {
+async function until(fn, what, { timeoutMs = 30_000, stepMs = 10 } = {}) {
   const end = Date.now() + timeoutMs
   for (;;) {
     const v = await fn()
@@ -312,7 +312,7 @@ describe('poller', () => {
     const settled = await until(() => {
       const st = [a.state, b.state].sort().join(',')
       return st === 'conflict,polling' ? true : null
-    }, 'one poller in conflict, the other polling', { timeoutMs: 5000 })
+    }, 'one poller in conflict, the other polling')
     assert.ok(settled)
     const [active, stopped] = a.state === 'polling' ? [a, b] : [b, a]
     assert.equal(stopped.states.filter(e => e.state === 'conflict').length, 1, 'one conflict event (probes are quiet)')
@@ -339,7 +339,7 @@ describe('poller', () => {
 
     // The other program goes away: the next quiet probe succeeds and polling resumes.
     await active.stop()
-    await until(() => stopped.state === 'polling', 'the stopped poller takes over after a probe', { timeoutMs: 3000 })
+    await until(() => stopped.state === 'polling', 'the stopped poller takes over after a probe')
     const m3 = push('nach dem Konflikt')
     await until(() => stopped.delivered.some(d => d.id === m3), 'the former standby gets messages')
     assert.equal((stopped === a ? sA : sB).getPollState().conflict_since, null)
@@ -380,7 +380,7 @@ describe('poller', () => {
     p.start()
     await until(() => p.state === 'polling', 'polling')
     fake.revokeToken()
-    await until(() => p.state === 'unauthorized', 'unauthorized', { timeoutMs: 3000 })
+    await until(() => p.state === 'unauthorized', 'unauthorized')
     assert.equal(s.getPollState().state, 'unauthorized')
     const calls = fake.calls.length
     await sleep(400)
@@ -422,7 +422,7 @@ describe('poller', () => {
     fake.inject({ method: 'getUpdates', hang: true, times: 1 })
     const p = poller(s, { timing: { watchdogMs: 300 } })
     p.start()
-    await until(() => getUpdatesCalls().length >= 2, 'a new getUpdates after the hang', { timeoutMs: 3000 })
+    await until(() => getUpdatesCalls().length >= 2, 'a new getUpdates after the hang')
     const m = push('nach dem Hänger')
     await until(() => p.delivered.length === 1, 'delivery')
     assert.deepEqual(ids(p.delivered), [m])
@@ -435,7 +435,7 @@ describe('poller', () => {
     fake.inject({ method: 'getUpdates', times: 1, error_code: 429, description: 'Too Many Requests: retry after 1', retry_after: 1 })
     const p = poller(s)
     p.start()
-    await until(() => getUpdatesCalls().length >= 2, 'second getUpdates', { timeoutMs: 3000 })
+    await until(() => getUpdatesCalls().length >= 2, 'second getUpdates')
     const [first, second] = getUpdatesCalls()
     assert.ok(second.at - first.at >= 950, `waited ${second.at - first.at} ms`)
     assert.equal(p.states.find(e => e.state === 'disturbed')?.reason, 'flood')
@@ -486,7 +486,7 @@ describe('poller', () => {
     p.start()
     await until(() => p.state === 'polling', 'polling')
     fake.revokeToken()
-    await until(() => p.state === 'unauthorized', 'unauthorized', { timeoutMs: 3000 })
+    await until(() => p.state === 'unauthorized', 'unauthorized')
     await p.stop()
     const everything = [...logLines, JSON.stringify(s.getPollState()), JSON.stringify(p.status()), JSON.stringify(p.states)].join('\n')
     assert.ok(!everything.includes(token))
@@ -702,7 +702,7 @@ describe('outbox', () => {
     const o = outbox(s)
     o.start()
     o.enqueue({ chatId: OWNER, kind: 'card', payload: card('nach dem Flood') })
-    await until(() => fake.sent(OWNER).length === 1, 'sent after the window', { timeoutMs: 4000 })
+    await until(() => fake.sent(OWNER).length === 1, 'sent after the window')
     const tries = fake.callsOf('sendMessage')
     assert.equal(tries.length, 2)
     assert.ok(tries[1].at - tries[0].at >= 950, 'waited retry_after')

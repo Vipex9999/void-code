@@ -1,0 +1,176 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index 9c9e3579419e01d226d3905f2aeb50f338385c72..9094927a8f2cf0edf152cddebeb55e3876e0b301 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -2929,14 +2929,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+           Queue.offer(events, event).pipe(Effect.asVoid);
+ 
+-        const markSteerRecorded = (
+-          context: ActiveCodexTurnContext,
+-          clientId: string | null | undefined,
+-        ) =>
+-          Effect.forEach(recordCodexSteers(context, clientId), emitProviderEvent, {
+-            discard: true,
+-          });
+-
+         // Every Codex thread shares this session, so a phase names the one thread it describes.
+         // Once a turn opens Codex may answer without its servers, so only a thread still
+         // starting counts its MCP servers.
+@@ -4863,8 +4855,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+                 text: update.text,
+                 ...(update.discarded ? { discarded: true } : {}),
+                 interrupted:
+-                  update.completed &&
+-                  (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId),
++                  update.interrupted ||
++                  (update.completed &&
++                    (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId)),
+               };
+               const artifacts = yield* buildAgentMessageArtifacts(
+                 context,
+@@ -4888,7 +4881,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+                 driver: CODEX_PROVIDER,
+                 turnItem: artifacts.turnItem,
+               });
+-              if (finalAnswerItem && update.completed && !update.discarded) {
++              if (finalAnswerItem && update.completed && !update.discarded && !update.interrupted) {
+                 imageTurn(update.turnId).answer = message;
+                 yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
+                   const updated = new Map(current);
+@@ -4901,6 +4894,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+             }),
+         });
+ 
++        const markSteerRecorded = Effect.fn("CodexAdapterV2.markSteerRecorded")(function* (
++          context: ActiveCodexTurnContext,
++          clientId: string | null | undefined,
++        ) {
++          const updates = recordCodexSteers(context, clientId);
++          if (updates.some((update) => update.atPromptStart)) {
++            // Codex can start the next prompt without completing the streamed answer. Close it
++            // before placing the steer, and only deduplicate retries within the same prompt.
++            yield* agentMessageDeltas.flushTurn(context.nativeTurnId, (id) => {
++              if (context.asyncMessageIds.has(id)) return "skip";
++              return id === context.latestAgentMessageId ? "interrupt" : "discard";
++            });
++            delete context.latestAgentMessageId;
++            for (const answers of [finalAnswerItemIdsByTurn, completedFinalAnswerTextsByTurn]) {
++              yield* Ref.update(answers, (current) => {
++                if (!current.has(context.nativeTurnId)) return current;
++                const updated = new Map(current);
++                updated.delete(context.nativeTurnId);
++                return updated;
++              });
++            }
++          }
++          yield* Effect.forEach(updates, emitProviderEvent, { discard: true });
++        });
++
+         const emitSubagentUserMessage =
+           /* Provider events include streaming deltas; avoid a span for each update. */
+           Effect.fnUntraced(function* (
+@@ -8010,12 +8028,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+               // Replies still buffered at turn end never completed; one a later reply superseded
+               // (as after a silent stream retry) is dropped, while the latest and async ones stay.
+               const latestReply = input.context.latestAgentMessageId;
+-              const discardAbandonedReply = (id: string) =>
++              yield* agentMessageDeltas.flushTurn(input.nativeTurnId, (id) =>
+                 !input.reportedAgentItemIds?.has(id) &&
+                 latestReply !== undefined &&
+                 id !== latestReply &&
+-                !input.context.asyncMessageIds.has(id);
+-              yield* agentMessageDeltas.flushTurn(input.nativeTurnId, discardAbandonedReply);
++                !input.context.asyncMessageIds.has(id)
++                  ? "discard"
++                  : "complete",
++              );
+               yield* reasoningDeltas.flushTurn(input.nativeTurnId);
+               yield* planDeltas.flushTurn(input.nativeTurnId);
+               for (const [key, part] of reasoningParts) {
+diff --git a/apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts b/apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts
+index 8f6454c6ad08ec05e8c156fbb38d039dde3be804..9bbe31329dc9a3e4b5f2a880513f9b6c0b9e7220 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts
+@@ -10,8 +10,11 @@ export interface ProviderTextDeltaUpdate {
+   readonly text: string;
+   readonly completed: boolean;
+   readonly discarded?: true;
++  readonly interrupted?: true;
+ }
+ 
++type FlushAction = (itemId: string) => "complete" | "interrupt" | "discard" | "skip";
++
+ export interface ProviderTextDeltaCoalescer {
+   readonly append: (input: {
+     readonly turnId: string;
+@@ -24,10 +27,7 @@ export interface ProviderTextDeltaCoalescer {
+     readonly finalText?: string;
+     readonly emitEmpty?: boolean;
+   }) => Effect.Effect<string>;
+-  readonly flushTurn: (
+-    turnId: string,
+-    discardItem?: (itemId: string) => boolean,
+-  ) => Effect.Effect<void>;
++  readonly flushTurn: (turnId: string, action?: FlushAction) => Effect.Effect<void>;
+ }
+ 
+ interface BufferedProviderText {
+@@ -56,23 +56,28 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
+       readonly completed: boolean;
+       readonly onlyDirty: boolean;
+       readonly releaseSchedule?: boolean;
+-      readonly discardItem?: (itemId: string) => boolean;
++      readonly action?: FlushAction;
+     }) =>
+       flushLock.withPermit(
+         Effect.gen(function* () {
+           const current = yield* Ref.get(buffered);
+           const updates: Array<ProviderTextDeltaUpdate> = [];
+-          for (const message of current.values()) {
++          const drained = new Set<string>();
++          for (const [key, message] of current) {
+             if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
+               continue;
+             }
+-            const discarded = options.discardItem?.(message.itemId) === true;
++            const action = options.action?.(message.itemId);
++            if (action === "skip") continue;
++            drained.add(key);
++            const discarded = action === "discard";
+             updates.push({
+               turnId: message.turnId,
+               itemId: message.itemId,
+               text: discarded ? "" : message.text,
+               completed: options.completed,
+               ...(discarded ? { discarded: true as const } : {}),
++              ...(action === "interrupt" ? { interrupted: true as const } : {}),
+             });
+           }
+           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
+@@ -82,9 +87,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
+           yield* Ref.update(buffered, (current) => {
+             const next = new Map(current);
+             for (const [key, message] of current) {
+-              if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
+-                continue;
+-              }
++              if (!drained.has(key)) continue;
+               if (options.completed) {
+                 next.delete(key);
+               } else {
+@@ -152,12 +155,12 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
+             return text;
+           }),
+         ),
+-      flushTurn: (turnId, discardItem) =>
++      flushTurn: (turnId, action) =>
+         drain({
+           predicate: (message) => message.turnId === turnId,
+           completed: true,
+           onlyDirty: false,
+-          ...(discardItem ? { discardItem } : {}),
++          ...(action ? { action } : {}),
+         }),
+     };
+   },
