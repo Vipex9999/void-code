@@ -134,6 +134,28 @@ const HIDDEN = [
   ["Passwort (Admin): sommer", "Passwort (Admin): ••••"],
   ["Your new password is now: summer", "Your new password is now: ••••"],
   ["Kennwort des Servers: sommer", "Kennwort des Servers: ••••"],
+  ["PW: sommer", "PW: ••••"],
+  ["Admin-PW: hunter2", "Admin-PW: ••••"],
+  ["DB_PASS=sommer", "DB_PASS=••••"],
+  ["Benutzer: max\nPass: hunter2", "Benutzer: max\nPass: ••••"],
+  ["WLAN-Schlüssel: 8347-2938-1111", "WLAN-Schlüssel: ••••"],
+  ["WPA2-Key: kaffee-tasse", "WPA2-Key: ••••"],
+  ["Login: admin / hunter2!", "Login: admin / ••••"],
+  ["Login mit `admin` / `hunter2`", "Login mit `admin` / `••••`"],
+  ["Passwort auf \"blauer Elefant\" geändert", "Passwort auf \"••••\" geändert"],
+  ["<password>sommer</password>", "<password>••••</password>"],
+  ["redis://:hunter2@host:6379", "redis://:••••@host:6379"],
+  ["Authorization: Basic YWRtaW46Z2Vo", "Authorization: Basic ••••"],
+  ["sshpass -p sommer ssh max@host", "sshpass -p •••• ssh max@host"],
+  ["mysqldump -u root -psommer shop", "mysqldump -u root -p•••• shop"],
+  ["Wiederherstellung: 123456-234567-345678-456789-567890-678901-789012-890123", "Wiederherstellung: ••••"],
+  // Signs nobody sees, which the phone leaves out as well.
+  ["Pass\u00adwort: sommer", "Passwort: ••••"],
+  ["Pass\u200bwort\u200b: sommer", "Passwort: ••••"],
+  // Tables as agents write them: with an emoji, with a column between the name and its value.
+  ["| Feld | Wert |\n|---|---|\n| Benutzer | max |\n| 🔑 Passwort | sommer |", "| Feld | Wert |\n|---|---|\n| Benutzer | max |\n| 🔑 Passwort | •••• |"],
+  ["| Name | Zweck | Wert |\n|---|---|---|\n| DB_PASSWORD | Datenbank | sommer |", "| Name | Zweck | Wert |\n|---|---|---|\n| DB_PASSWORD | Datenbank | •••• |"],
+  ["| Name | PW |\n|---|---|\n| max | sommer |", "| Name | PW |\n|---|---|\n| max | •••• |"],
 ]
 
 const READABLE = [
@@ -224,6 +246,16 @@ const READABLE = [
   "Passwort (Pflichtfeld)",
   "Änderungen am Passwort: Feld breiter, Knopf neu",
   "Das Passwort heißt jetzt anders",
+  "Pass: 903, Fail: 0",
+  "PASS void/tests/readme.test.mjs",
+  "pass: alle Tests grün",
+  "FILES_PER_PASS = 5000",
+  "Login: https://example.com/anmelden",
+  "Login mit Google / GitHub",
+  "User: build/VoidCode2.apk",
+  "Der Bypass: 12345a",
+  "The token went to `~/.void/data2` in the VM",
+  "👩\u200d💻 arbeitet am Pass\u00adwort-Feld",
 ]
 
 /** Keys known by their own shape, in any sentence. */
@@ -250,7 +282,7 @@ describe('what is hidden', () => {
     })
   }
   test('keys with a shape of their own', () => {
-    for (const text of SHAPES) {
+    for (const text of [...SHAPES, `whsec_${'a1'.repeat(16)}`, `gsk_${'a1'.repeat(20)}`, `xai-${'a1'.repeat(20)}`]) {
       const r = redactSecrets(text)
       assert.ok(r.redacted && r.text.includes(MASK), text)
     }
@@ -258,7 +290,7 @@ describe('what is hidden', () => {
     assert.equal(redactSecrets('git clone https://user:hunter2@github.com/x.git').text, 'git clone https://user:••••@github.com/x.git')
   })
   test('long texts: one answer of a megabyte does not hold up the bot', () => {
-    for (const text of ['Passwort '.repeat(1e5), 'Passwort: '.repeat(1e5), '| Passwort | x '.repeat(6e4), '| Passwort | xyz1 |\n'.repeat(3e4), 'a.b-'.repeat(25e4), `Passwort${' '.repeat(1e6)}`, 'Passwort:\n'.repeat(1e5)]) {
+    for (const text of ['Passwort '.repeat(1e5), 'Passwort: '.repeat(1e5), '| Passwort | x '.repeat(6e4), '| Passwort | xyz1 |\n'.repeat(3e4), 'a.b-'.repeat(25e4), `Passwort${' '.repeat(1e6)}`, 'Passwort:\n'.repeat(1e5), 'login: a'.repeat(1e5), 'a_pass='.repeat(1e5), '<password>x'.repeat(1e5), 'mysql -p '.repeat(1e5), 'Authorization: '.repeat(6e4), 'Pass\u200bwort '.repeat(1e5)]) {
       const from = performance.now()
       redactSecrets(text)
       // Takes well under a second; a pattern that goes over the text again for every hit would take minutes.
@@ -393,6 +425,12 @@ describe('every card, button, picture and tab', () => {
     assert.equal(shownAnswer([{ question: 'Wie viele Token?' }], '5000'), '5000')
     assert.equal(shownAnswer({ command: 'x' }, 'Passwort: hunter2'), 'Passwort: ••••')
     assert.equal(shownAnswer(null, null), null)
+  })
+
+  test('the answer to a question about a token is left out when it looks like one', () => {
+    const ask = [{ question: 'Welcher Token soll in die Einstellung?', options: [] }]
+    assert.equal(shownAnswer(ask, 'abc123def456'), null)
+    assert.equal(shownAnswer(ask, 'der alte'), 'der alte')
   })
 
   test('a hidden secret is read out as such', () => {

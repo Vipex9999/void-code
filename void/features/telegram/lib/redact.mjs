@@ -21,7 +21,7 @@ const BENIGN_VALUE = /^(?:string|number|boolean|bool|int|str|any|unknown|object|
 const RULES = [
   [/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g, () => MASK],
   // credentials in URLs: keep scheme and user, hide the password
-  [/(:\/\/[^\s:/@]+:)([^\s@/]+)(@)/g, (m, g) => `${g[0]}${MASK}${g[2]}`],
+  [/(:\/\/[^\s:/@]*:)([^\s@/]+)(@)/g, (m, g) => `${g[0]}${MASK}${g[2]}`],
   [/\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{16,}=*)/g, (m, g) => `${g[0]}${g[1]}${MASK}`],
   [/(?<!\d)\d{5,12}:[A-Za-z0-9_-]{30,}/g, () => MASK], // Telegram bot token
   [/\bsk-(?:ant-(?:api\d{2}-)?|proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g, () => MASK],
@@ -36,6 +36,14 @@ const RULES = [
   [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, () => MASK], // JWT
   [/\bnpm_[A-Za-z0-9]{36}\b/g, () => MASK],
   [/\bhf_[A-Za-z0-9]{30,}\b/g, () => MASK],
+  [/\b(?:whsec_|shp(?:at|ca|pa|ss)_|gsk_|sbp_|dop_v1_|hvs\.|xai-|pplx-)[A-Za-z0-9_-]{20,}/g, () => MASK],
+  [/(?<!\d)(?:\d{6}-){7}\d{6}(?!\d)/g, () => MASK], // BitLocker recovery key
+  [/(\bauthorization["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic|Digest|Token)\s+)?)([^\s"',;]{6,})/gi, (m, g) => (looksSecret(g[1]) ? `${g[0]}${MASK}` : m)],
+  // <password>x</password>
+  [
+    new RegExp(String.raw`(<([\w:.-]{0,30}?(?:${KEYWORDS}|passwort|kennwort))(?:\s[^<>]{0,80})?>)([^<>]{3,200})(?=</\2>)`, 'gi'),
+    (m, g) => (isHarmless(g[2].trim(), 'word') ? m : `${g[0]}${MASK}`),
+  ],
   // NAME=value / "name": "value" where the name says secret. What stands before the name does not matter.
   [
     new RegExp(String.raw`((?:${KEYWORDS})\b["']?\s*[:=]\s*)(["']?)([^\s"'\x60,;)}\]]{3,})(\2)`, 'gi'),
@@ -49,7 +57,25 @@ const RULES = [
       return isPlaceholder(v) || FLAG_PROSE.has(v.toLowerCase()) ? m : `${g[0]}${g[1]}${MASK}${g[2].slice(v.length)}${g[3]}`
     },
   ],
+  [/(\bsshpass[ \t]+-p[ \t]*["']?)([^\s"']{3,})/g, (m, g) => (isPlaceholder(g[1]) ? m : `${g[0]}${MASK}`)],
+  [/(\b(?:mysql(?:dump|admin)?|mariadb)\b[^\n|;]{0,200}?[ \t]-p["']?)([^\s"']{3,})/g, (m, g) => (isPlaceholder(g[1]) ? m : `${g[0]}${MASK}`)],
   [/(\bcurl\b[^\n|;]{0,300}?[ \t](?:-u|--user)[ =]["']?[^\s:"']{1,80}:)([^\s"']{3,})/g, (m, g) => (isPlaceholder(g[1]) ? m : `${g[0]}${MASK}`)],
+  // DB_PASS=x, "Pass: hunter2". The word alone is as often a test that passed, so there only what looks like one.
+  [
+    /((?<![\p{L}\p{N}])(?:[a-z\d]{1,20}([_-])){0,3}pass["'`*_~]{0,3}[ \t]*[:=](?!=)[ \t]*[*_~]{0,3}["'`„]?)([^\s"'`“”,;)}\]|]{3,})/giu,
+    (m, g) => {
+      const v = trimEnd(g[2])
+      return isHarmless(v, 'word') || !(looksSecret(v) || (g[1] === '_' && /\S=["']?$/.test(g[0]))) ? m : `${g[0]}${MASK}${g[2].slice(v.length)}`
+    },
+  ],
+  // "Login: admin / hunter2", "Login mit admin/hunter2"
+  [
+    /((?<![\p{L}\p{N}_-])(?:login|zugang|anmeldung|account|konto|user|benutzer(?:name)?)[*_`~]{0,3}(?:[ \t]*[:=][*_~]{0,3}|[ \t]+(?:mit|with|als|as)(?=[ \t]))[ \t]*["'`]?[^\s/|:"'`]{2,60}["'`]?[ \t]*[/:][ \t]*["'`]?)([^\s"'`|,;)]{4,})/giu,
+    (m, g) => {
+      const v = trimEnd(g[1])
+      return isHarmless(v, 'word') || !looksSecret(v) ? m : `${g[0]}${MASK}${g[1].slice(v.length)}`
+    },
+  ],
 ]
 
 // ---- words --------------------------------------------------------------------------------------------------------
@@ -88,7 +114,7 @@ const FLAG_PROSE = words(`
 `)
 const FILLERS = String.raw`(?:jetzt|nun|aktuell|derzeit|momentan|neuerdings|weiterhin|also|nämlich|ab sofort|wie folgt|folgendermaßen|now|currently|as follows)`
 const ALGORITHM = /^(?:sha-?\d+|md5|bcrypt|scrypt|argon2\w*|pbkdf2\w*|base-?(?:32|64)\w*|utf-?\d+|o?auth-?\d.*|2fa.*|mfa.*|e2e.*|iso-?\d+|rfc-?\d+|ipv\d|aes-?\d*.*|rsa-?\d*|ed25519|v?\d+(?:\.\d+)+\S*|v\d+|h\d|web\d|win\d+|node\d+|es\d+|k\d)$/i
-const FILE = /^[\w@~./\\:-]*\.(?:[cm]?[jt]sx?|json[c5]?|md|txt|env|ya?ml|toml|ini|css|scss|html?|vue|svelte|py|rs|go|java|kt|cs|cpp|[ch]|sh|ps1|sql|csv|xml|log|png|jpe?g|svg|pdf|lock)$/i
+const FILE = /^[\w@~./\\:-]*\.(?:[cm]?[jt]sx?|json[c5]?|md|txt|env|ya?ml|toml|ini|css|scss|html?|vue|svelte|py|rs|go|java|kt|cs|cpp|[ch]|sh|ps1|sql|csv|xml|log|png|jpe?g|svg|webp|pdf|lock|zip|exe|msi|apk|aab|dll)$/i
 
 const U_ = String.raw`(?:ü|u\u0308|ue)`
 const O_ = String.raw`(?:ö|o\u0308|oe)`
@@ -97,8 +123,8 @@ const NAMES = {
   phrase: String.raw`passphrase|pass[ _-]?phrase|passwortsatz|mnemonic|(?:seed|recovery|wiederherstellungs|backup)[ _-]?(?:phrase|w${O_}rter|words)`,
   login: String.raw`(?:zugangs|anmelde|login|einlogg)[ _-]?daten|login[ _-]?(?:data|credentials)|credentials?`,
   code: String.raw`(?:pin|puk|tan|otp|totp|cvv|cvc)(?:[ _-]?(?:code|nummer|nr|number))?|(?:einmal|best${'(?:ä|a\\u0308|ae)'}tigungs|sicherheits|freischalt|zugangs|entsperr|verifizierungs|2fa|mfa|verification|security|one[ -]?time|unlock|access|login)[ _-]?(?:code|pin|passcode)|passcode`,
-  word: String.raw`pass(?:wort(?:es|e|s)?|w${O_}rter[n]?|words?|wd)|pwd|kenn(?:wort(?:es|e|s)?|w${O_}rter[n]?)|losungswort|geheimwort`,
-  key: String.raw`(?:api|app|zugangs|zugriffs|geheim|geheime[rn]?|privat|private[rn]?|sicherheits|signatur|signier|verschl${U_}sselungs|entschl${U_}sselungs|wiederherstellungs|lizenz|produkt|master|ssh|server|client)[ _-]?schl${U_}ssels?|(?:api|access|secret|private|signing|encryption|license|licence|recovery|master|service)[ _-]?keys?|(?:client[_-]?)?secrets?|(?:auth[_-]?)?token`,
+  word: String.raw`pass(?:wort(?:es|e|s)?|w${O_}rter[n]?|words?|wd)|pwd|pw|kenn(?:wort(?:es|e|s)?|w${O_}rter[n]?)|losungswort|geheimwort`,
+  key: String.raw`(?:api|app|zugangs|zugriffs|geheim|geheime[rn]?|privat|private[rn]?|sicherheits|signatur|signier|verschl${U_}sselungs|entschl${U_}sselungs|wiederherstellungs|lizenz|produkt|aktivierungs|bitlocker|wlan|wifi|wpa\d?|master|ssh|server|client)[ _-]?schl${U_}ssels?|(?:api|access|secret|private|signing|encryption|license|licence|recovery|activation|account|wlan|wifi|wpa\d?|master|service)[ _-]?keys?|(?:client[_-]?)?secrets?|(?:auth[_-]?)?token`,
 }
 const KINDS = Object.keys(NAMES)
 const ANY_NAME = KINDS.map(k => `(?<${k}>${NAMES[k]})`).join('|')
@@ -108,7 +134,7 @@ const NAME_RE = new RegExp(`(?:${ANY_NAME})${SUFFIX}`, 'giu')
 const ANY_NAME_RE = new RegExp(NAME_RE.source, 'iu')
 const NAME_CELL = new RegExp(String.raw`^(?:[\p{L}\p{M}\p{N}_./&+-]{1,24}[ _./&+-]+){0,3}[\p{L}\p{M}]{0,24}?[_./-]?(?:${ANY_NAME})${SUFFIX}(?: (?:für|fuer|for|von|of|zum|zur|to) .{1,40})?$`, 'iu')
 /** Short names that also are the end or the start of ordinary words ("Spin", "Tanne"). */
-const NEEDS_START = /^(?:pin|puk|tan|otp|totp|cvv|cvc|app|api|ssh)/i
+const NEEDS_START = /^(?:pw|pin|puk|tan|otp|totp|cvv|cvc|app|api|ssh)/i
 
 const kindOf = groups => KINDS.find(k => groups?.[k] !== undefined) ?? 'word'
 
@@ -274,7 +300,7 @@ function take(text, i, kind, join, inTable, plural) {
   if (!join.sure) {
     if (v.text.length < 3 || isHarmless(v.text, kind)) return []
     if (v.quoted && kind === 'key' && /\s/.test(v.text)) return []
-    if (v.quoted ? join.quotes || looksSecret(v.text) || /(?:mit|with)(?:[ \t]\p{L}{1,12}){0,2}[ \t]$/iu.test(text.slice(Math.max(0, i - 80), i).replace(/\S+[ \t]*$/, '')) : looksSecret(v.text)) return [[v.start, v.end]]
+    if (v.quoted ? join.quotes || looksSecret(v.text) || (kind !== 'key' && !/[\\/]/.test(v.text) && /[ \t](?:auf|to)$/iu.test(text.slice(Math.max(0, i - 10), i))) || /(?:mit|with)(?:[ \t]\p{L}{1,12}){0,2}[ \t]$/iu.test(text.slice(Math.max(0, i - 80), i).replace(/\S+[ \t]*$/, '')) : looksSecret(v.text)) return [[v.start, v.end]]
     return []
   }
   if (kind === 'phrase' && !v.quoted && !SENTENCE.has(lower(v.text)) && !at(LONE, text, v.end)) {
@@ -377,14 +403,15 @@ function cellText(cell) {
 
 /** The kind of secret a cell names, or null. */
 function cellKind(cell) {
-  const s = cellText(cell)
+  const s = cellText(cell).replace(/^[^\p{L}\p{N}]+/u, '') // "🔑 Passwort"
   if (!s || s.length > 90 || /^\s*'/.test(cell)) return null
   const m = NAME_CELL.exec(s)
   if (!m) return null
   const kind = kindOf(m.groups)
-  if (kind === 'code') {
-    const at = s.toLowerCase().indexOf(m.groups.code.toLowerCase())
-    if (at > 0 && NEEDS_START.test(m.groups.code) && /[\p{L}\p{N}]/u.test(s[at - 1])) return null
+  const name = m.groups[kind]
+  if (kind === 'code' || /^pw$/i.test(name)) {
+    const at = s.toLowerCase().indexOf(name.toLowerCase())
+    if (at > 0 && NEEDS_START.test(name) && /[\p{L}\p{N}]/u.test(s[at - 1])) return null
   }
   return kind
 }
@@ -440,6 +467,7 @@ function hideTable(lines, from, to) {
   // The kinds first: hiding a cell must not change what its neighbours are.
   for (const row of rows) row.kinds = row.rule ? [] : row.cells.map(cellKind)
   const head = rows[0].kinds
+  const valueColumn = headed ? rows[0].cells.findIndex(x => /^(?:wert|value|inhalt)$/i.test(cellText(x))) : -1
   const lastCell = rows[0].cells.findLastIndex(x => cellText(x))
   rows.forEach((row, r) => {
     if (row.rule) return
@@ -447,9 +475,17 @@ function hideTable(lines, from, to) {
       if (!kind) return
       let n = c + 1
       while (n < row.cells.length && !cellText(row.cells[n])) n++
+      if (n >= row.cells.length) return
       // In a head row the neighbour is the next head, unless it looks like a secret itself.
-      if (n >= row.cells.length || row.kinds[n]) return
-      write(row, n, hideCell(row.cells[n], kind, r === 0 && headed))
+      if (r === 0 && headed) {
+        if (row.kinds[n]) return
+        write(row, n, hideCell(row.cells[n], kind, true))
+      } else {
+        // "Name | Beschreibung | Wert": the value stands below its head, else beside the name. The other cells of the
+        // row are hidden only when they look like a secret.
+        const place = valueColumn > c ? valueColumn : n
+        for (let k = n; k < row.cells.length; k++) if (!row.kinds[k]) write(row, k, hideCell(row.cells[k], kind, k !== place))
+      }
       // Its value stood beside it, so this name heads no column.
       if (r === 0 && row.cells[n].includes(MASK)) head[c] = null
     })
@@ -471,7 +507,19 @@ function hideTable(lines, from, to) {
  * @returns {{ text: string, redacted: boolean }}
  */
 export function redactSecrets(input) {
-  let out = typeof input === 'string' ? input : input === null || input === undefined ? '' : String(input)
+  const text = typeof input === 'string' ? input : input === null || input === undefined ? '' : String(input)
+  const shown = hide(text)
+  // "Pass\u00adwort: x" reads as "Passwort: x" on the phone. The signs themselves stay: an approval warns of them.
+  const bare = text.replace(UNSEEN, '')
+  if (bare === text) return { text: shown.text, redacted: shown.redacted }
+  const seen = hide(bare)
+  return seen.count > shown.count ? { text: seen.text, redacted: true } : { text: shown.text, redacted: shown.redacted }
+}
+
+const UNSEEN = /[\u00ad\u200b\u200c\u2060\ufeff]|(?<=\p{L})\u200d(?=\p{L})/gu
+
+function hide(text) {
+  let out = text
   let count = 0
   for (const [re, replace] of RULES) {
     out = out.replace(re, (...args) => {
@@ -487,7 +535,7 @@ export function redactSecrets(input) {
     out = r.text
     count += r.count
   }
-  return { text: out, redacted: count > 0 }
+  return { text: out, redacted: count > 0, count }
 }
 
 /** redactSecrets() that never throws: when it fails there is no text, and it counts as redacted. */
@@ -526,7 +574,8 @@ export function shownAnswer(questions, answer) {
   const asks = list.some(q => [q.header, q.question].some(text => {
     for (const m of String(text ?? '').slice(0, 4000).matchAll(NAME_RE)) {
       if (NEEDS_START.test(m[0]) && /[\p{L}\p{N}]/u.test(String(text)[m.index - 1] ?? '')) continue
-      if (!/^(?:tokens?|secrets?)$/i.test(m[0])) return true
+      // "Wie viele Token?" asks for a number.
+      if (!/^(?:tokens?|secrets?)$/i.test(m[0]) || String(answer).split(/[\s,]+/).some(w => looksSecret(w))) return true
     }
     return false
   }))
