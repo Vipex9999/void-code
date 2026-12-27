@@ -61,9 +61,10 @@ export const servicePorts = base => ({ base, extensions: base, bar: base + 1, co
 
 /**
  * Throwaway folders under `root` and the environment for the copy. Off GitHub with its own port block; `extra` is
- * added last (e.g. a Claude token for a recording).
+ * added last (e.g. a Claude token for a recording). `own`: on GitHub too, with this name for its window profile, so that
+ * two copies can run beside each other (tools/cloud-sync-two-pcs.mjs), each with its ports from another place on.
  */
-export async function isolatedEnv(root, extra = {}) {
+export async function isolatedEnv(root, extra = {}, { own = null, from } = {}) {
   const dir = (...p) => {
     const d = path.join(root, ...p)
     fs.mkdirSync(d, { recursive: true })
@@ -71,7 +72,8 @@ export async function isolatedEnv(root, extra = {}) {
   }
   const home = dir('home')
   const voidHome = dir('void')
-  const base = onGitHub ? STANDARD_BASE : await freePortBlock()
+  const isolatedPorts = !onGitHub || own !== null
+  const base = isolatedPorts ? await freePortBlock(from) : STANDARD_BASE
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(T3CODE_|T3_|ELECTRON_|CLAUDE|ANTHROPIC|NODE_OPTIONS|VOID_|VOIDCODE_|CODEX_|GEMINI_|OPENCODE_)/i.test(k)))
   Object.assign(env, {
     USERPROFILE: home,
@@ -90,11 +92,11 @@ export async function isolatedEnv(root, extra = {}) {
     T3CODE_DISABLE_AUTO_UPDATE: 'true',
     T3CODE_DESKTOP_APP_USER_MODEL_ID: 'VoidCode.TestCopy',
     DISABLE_AUTOUPDATER: '1',
-    ...(onGitHub ? {} : { VOID_PORT_BASE: String(base), VOIDCODE_PROFILE: 'void-code-test-copy' }),
+    ...(isolatedPorts ? { VOID_PORT_BASE: String(base), VOIDCODE_PROFILE: own ?? 'void-code-test-copy' } : {}),
     ...extra,
   })
   // legacyT3: nothing may ever appear there; Void Code no longer knows T3 Code's folder as its own.
-  return { env, home, voidHome, legacyT3: path.join(home, '.t3'), userdata: dir('void', 'userdata'), ports: servicePorts(base), isolatedPorts: !onGitHub }
+  return { env, home, voidHome, legacyT3: path.join(home, '.t3'), userdata: dir('void', 'userdata'), ports: servicePorts(base), isolatedPorts }
 }
 
 /** A free block is checked once more right before the start: another program may have taken it meanwhile. */

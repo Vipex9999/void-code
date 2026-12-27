@@ -24,6 +24,10 @@ on:
         description: "Only evaluate T3 Code, build nothing"
         type: boolean
         default: false
+      cloud_sync_large:
+        description: "Also measure Cloud Sync with 300 threads and 30,000 messages"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -745,9 +749,43 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Two Void Codes beside each other with one cloud folder: saving, fetching, going on, power cuts, a WebDAV server.
+  cloud-sync:
+    name: ${{ matrix.size == 'large' && 'Cloud Sync with many threads' || 'Cloud Sync between two PCs' }}
+    needs: [check, build]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        size: ${{ inputs.cloud_sync_large && fromJSON('["usual", "large"]') || fromJSON('["usual"]') }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        with: { name: fixture, path: fixture }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: Two PCs, one cloud
+        shell: bash
+        run: |
+          7z x -y -oapp installer/*.exe > /dev/null
+          7z x -y -oapp/win 'app/$PLUGINSDIR/app-64.7z' > /dev/null
+          node tools/cloud-sync-two-pcs.mjs "app/win/Void Code.exe" fixture/statev2.sqlite cloud-sync-out ${{ matrix.size }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cloud-sync-${{ matrix.size }}
+          path: cloud-sync-out
+          retention-days: 7
+          if-no-files-found: ignore
+
   publish:
     name: Publish
-    needs: [check, build, windows-tests, windows-fixes, smoke, update]
+    needs: [check, build, windows-tests, windows-fixes, smoke, update, cloud-sync]
     # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
     if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
@@ -858,7 +896,7 @@ jobs:
 
   report:
     name: Report a failure
-    needs: [check, monitor, build, smoke, update, publish, evaluate, remind]
+    needs: [check, monitor, build, smoke, update, cloud-sync, publish, evaluate, remind]
     # Only the automatic runs (schedule, or clock.yml through the bot) open an issue. A manual run or re-run
     # is watched by whoever started it. Automatic runs build nothing any more, so what fails there is the evaluation;
     # its title must never start with "Void Code could not be built" (that sets off the "issue → fix" thread) and it
