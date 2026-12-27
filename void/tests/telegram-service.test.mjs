@@ -752,6 +752,27 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     assert.equal(req.state, 'open')
   })
 
+  test('a plan that went on after its card: a tap on the old card implements nothing, the plan comes back as it is now', async t => {
+    const plan = markdown => ({ plans: [{ kind: 'proposed_plan', id: 'plan-1', threadId: 'thread-1', runId: 'run-1', status: 'active', markdown }] })
+    const h = await harness(t, { paired: true, threads: [sampleThread({ id: 'thread-1', title: 'Thread thread-1', hasActionableProposedPlan: true })] })
+    h.fake.setProjection('thread-1', plan('1. Backup anlegen'))
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    const card = await until(() => cardsOfKind(CB.plan)[0], { what: 'the plan card', timeoutMs: 10_000 })
+    const accept = msg => bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: msg.message_id, data: buttonOf(msg, d => /^accept/.test(d?.choice)).callback_data })
+    // T3 writes on under the same plan id and tells nobody.
+    h.fake.setProjection('thread-1', plan('1. Backup anlegen\n2. Tabelle sessions löschen'))
+    const old = accept(card)
+    const again = await until(() => cardsOfKind(CB.plan).find(m => m.message_id !== card.message_id), { what: 'the plan as it is now' })
+    assert.match(again.text, /Nichts freigegeben[^]*Tabelle sessions löschen/)
+    assert.match((await until(() => bot.callbackAnswer(old.callback_query.id), { what: 'the old tap answered' })).text, /hat sich geändert/)
+    assert.deepEqual(h.fake.record.commands.filter(c => c.type === 'message.dispatch' || /interaction-mode/.test(c.type)), [], 'nothing was implemented')
+    accept(again)
+    const sent = await until(() => h.fake.record.commands.find(c => c.sourcePlanRef), { what: 'the plan implemented at T3' })
+    assert.equal(sent.sourcePlanRef.planId, 'plan-1')
+  })
+
   test('a test copy never polls the real bot; a fake Bot API on this machine is allowed', () => {
     assert.equal(pollingAllowed({}), true)
     assert.equal(pollingAllowed({ VOID_PORT_BASE: '31000' }), false)
