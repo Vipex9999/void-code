@@ -549,7 +549,38 @@ test('a check that never ends holds up nobody: the others are there, the page sa
   await eventually('trying again', () => globalThis.sticky.stuck.asked >= 3)
   await new Promise(r => setTimeout(r, 1200))
   assert.equal(globalThis.sticky.stuck.open, 3, 'never more than three at a time')
+  // From now on nothing is tried any more, also not when the user asks for it, and the page says what helps instead.
+  const last = await eventually('the third given up', async () => {
+    const { stuck } = await list()
+    return !stuck.checking && stuck
+  })
+  assert.match(last.checks[0].detail.de, /Starte Void Code neu/)
+  assert.match(last.checks[0].detail.en, /Restart Void Code/)
+  assert.doesNotMatch(last.checks[0].detail.de, /erneut versucht/)
+  await host.handle('POST', '/v1/extensions/stuck/check')
+  await new Promise(r => setTimeout(r, 300))
+  assert.equal(globalThis.sticky.stuck.asked, 3)
   assert.equal((await host.handle('POST', '/v1/extensions/stuck/enabled', { enabled: true }))[0], 409)
+})
+
+test('after three checks that hung, one that ends brings the result or makes room for a new try', async t => {
+  const { host, list } = several(t, { demo: STICKY('demo') }, { limits: { answer: 50, checks: 100, retry: 10 } })
+  await host.load()
+  const mine = globalThis.sticky.demo
+  const wait = []
+  Object.defineProperty(mine, 'gate', { get: () => (wait.length < 4 ? wait[wait.push(gate()) - 1] : null) })
+  const says = async pattern => pattern.test((await list()).demo.checks[0].detail?.de ?? '')
+  await eventually('three that hang', () => says(/Starte Void Code neu/))
+  assert.equal(mine.asked, 3)
+  // The newest one ends: its result is the one that is shown.
+  wait[2].open()
+  await eventually('the result', async () => (await list()).demo.ready)
+  // Two older ones still hang. The next one does too, which makes three; then an older one ends and says nothing new.
+  await host.handle('POST', '/v1/extensions/demo/check')
+  await eventually('three again', async () => /Starte Void Code neu/.test((await list()).demo.checks.at(-1).detail?.de ?? ''))
+  assert.equal(mine.asked, 4)
+  wait[0].open()
+  await eventually('a new try', async () => mine.asked === 5 && (await list()).demo.checks.length === 1)
 })
 
 test('checks that end late still count, and one that is switched on stays "ready" while its first checks are slow', async t => {

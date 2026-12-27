@@ -18,8 +18,8 @@
 //      claudeJson(claude, args, onLine), claudePlugin(claude, id)
 // The host adds the `setup` step: run the fixing step of every check that is not in place, in order.
 // One failing extension never stops the app or the other extensions, and one that hangs never holds them up: start() and
-// checks() have a time limit (LIMITS). Checks that take too long say so and are tried again later; the ones known before
-// stay until then. Steps the user starts have none, an installation may take as long as it takes.
+// checks() have a time limit (LIMITS). Checks that take too long say so and are tried again later, up to MAX_HANGING times;
+// the ones known before stay until then. Steps the user starts have none, an installation may take as long as it takes.
 //
 // GET  /v1/extensions                      every extension, as the page shows it
 // POST /v1/extensions/:id/check            check again
@@ -111,6 +111,7 @@ function within(ms, work) {
 const hostRow = (state, required, title, detail) => ({ id: 'host', icon: 'alert', title, required, state, detail })
 const STILL_CHECKING = hostRow('warning', false, runtime.text('Check', 'Prüfung'), runtime.text('Takes a little longer right now, the result follows.', 'Dauert gerade etwas länger, das Ergebnis kommt nach.'))
 const TOO_SLOW = hostRow('warning', false, runtime.text('Check', 'Prüfung'), runtime.text('Takes too long right now, Void Code will try again.', 'Dauert gerade zu lange, wird erneut versucht.'))
+const STUCK = hostRow('warning', false, runtime.text('Check', 'Prüfung'), runtime.text('No longer answers. Restart Void Code to check again.', 'Antwortet nicht mehr. Starte Void Code neu, dann wird wieder geprüft.'))
 
 const partsOf = url => (url ?? '/').split('?')[0].split('/').filter(Boolean)
 
@@ -215,14 +216,12 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
 
   /** Runs the checks. The returned promise resolves when they are done or given up, never later than limits.checks. */
   function beginChecks(entry) {
-    // Everything started before still hangs: leave it at that until one of them ends.
-    if (entry.hanging >= MAX_HANGING) {
-      tryLater(entry)
-      return Promise.resolve()
-    }
+    // Everything started before still hangs: leave it at that until one of them ends. The page says so (STUCK).
+    if (entry.hanging >= MAX_HANGING) return Promise.resolve()
     const run = { number: ++entry.started, done: null }
     const since = Date.now()
     entry.running = run
+    entry.retryAt = 0
     clearTimeout(entry.retryTimer)
     run.done = new Promise(resolve => {
       const over = () => {
@@ -234,8 +233,9 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
         givenUp = true
         entry.hanging++
         entry.late = true
-        warn(entry, `its checks have not ended after ${Math.round(limits.checks / 1000)} s`)
-        tryLater(entry)
+        const last = entry.hanging >= MAX_HANGING
+        warn(entry, `its checks have not ended after ${Math.round(limits.checks / 1000)} s${last ? '; not tried again until one of them ends or Void Code restarts' : ''}`)
+        if (!last) tryLater(entry)
         over()
       }, limits.checks)
       limit.unref()
@@ -265,6 +265,8 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
               clearTimeout(entry.retryTimer)
             }
           }
+          // An old one ended, but what it says is out of date: there is room for a new try again.
+          if (givenUp && entry.late && !entry.running && !entry.retryAt) tryLater(entry)
           over()
         })
     })
@@ -344,7 +346,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     const known = entry.checks
     // Not known yet: one that is switched on was set up, so a slow check does not make it look as if it were not.
     const ready = known ? entry.mod !== null && isReady(known) : enabled && !entry.loadError
-    const checks = [...(known ?? []), ...(entry.loadError && !known ? [] : entry.late ? [TOO_SLOW] : known ? [] : [STILL_CHECKING])]
+    const checks = [...(known ?? []), ...(entry.loadError && !known ? [] : entry.late ? [entry.hanging >= MAX_HANGING ? STUCK : TOO_SLOW] : known ? [] : [STILL_CHECKING])]
     const base = {
       id: meta.id,
       name: meta.name,
