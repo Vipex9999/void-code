@@ -78,6 +78,9 @@ namespace VoidCode.ComputerUse
             public string Value { get { if (Gone || Text == null) throw new Exception("not readable"); return Text; } } public bool IsReadOnly { get { return false; } } public void SetValue(string value) { Never(); }
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetMessage(byte[] message, IntPtr window, uint first, uint last);
+
         static readonly UiaSource Source = new UiaSource(p => IntPtr.Zero);
         static ElementInfo Top(Given given) { return Source.Refresh(new ElementInfo { Handle = AutomationElement.FromLocalProvider(given) }); }
         static void Is(bool condition, string what) { if (!condition) throw new Exception(what); }
@@ -117,6 +120,23 @@ namespace VoidCode.ComputerUse
                         gone.Gone = true;
                         Is(Source.Refresh(known) == null || Source.Refresh(known).Name == "", "gone");
                         Is(Source.Children(known, false).Count == 0, "nothing inside");
+                    } },
+                { "a button whose window is gone is gone, also while its app goes on describing it", () =>
+                    {
+                        var known = Top(new Given(ControlType.Button, "Save"));
+                        Is(Source.Refresh(known) != null, "still there");
+                        known.Own = 0x7FFFFFF0; // no window has this number
+                        Is(Source.Refresh(known) == null, "gone");
+                    } },
+                { "a thread that waits for messages rests, one that works does not, and an unknown one counts as resting", () =>
+                    {
+                        uint waits = 0, works = 0;
+                        bool stop = false;
+                        var threads = new[] { new Thread(() => { waits = GetCurrentThreadId(); GetMessage(new byte[64], IntPtr.Zero, 0, 0); }), new Thread(() => { works = GetCurrentThreadId(); while (!Volatile.Read(ref stop)) { } }) };
+                        foreach (var t in threads) { t.IsBackground = true; t.Start(); }
+                        Thread.Sleep(300);
+                        try { Is(!Busy.Now(waits) && Busy.Now(works) && !Busy.Now(4294967200), "waits " + Busy.Now(waits) + ", works " + Busy.Now(works)); }
+                        finally { Volatile.Write(ref stop, true); }
                     } },
                 { "states: checked, selected, open; nothing where there is no such thing", () =>
                     {

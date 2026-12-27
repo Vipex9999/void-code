@@ -119,6 +119,11 @@ namespace VoidCode.ComputerUse
         [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        public delegate IntPtr HookProc(int code, IntPtr what, IntPtr info);
+        [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int kind, HookProc proc, IntPtr module, uint thread);
+        [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
+        [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr what, IntPtr info);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
         public const uint WM_QUIT = 0x12, WM_HOTKEY = 0x312, WM_APP = 0x8000, MOD_NOREPEAT = 0x4000;
 
         public const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
@@ -671,7 +676,7 @@ namespace VoidCode.ComputerUse
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
-        const int TakesClickMs = 1000;
+        const int TakesClickMs = 1000, RestsMs = 150;
 
         /// Nothing was pressed: "window" when another one than the one that was meant (hwnd) is at the point now, "busy" when
         /// its app does not take the click. Null when it was pressed.
@@ -682,20 +687,10 @@ namespace VoidCode.ComputerUse
             ThrowIfStopped();
             MoveTo(x, y);
             Thread.Sleep(15);
-            // Looked at last of all: a dialog can have opened there since the click was checked. A busy app keeps the click
-            // and gives it to whatever is there when it gets to it, so it has to answer first.
             long meant = Convert.ToInt64(Num(r, "hwnd", 0));
-            if (meant != 0)
-            {
-                var clock = Stopwatch.StartNew();
-                while (!Listens(meant))
-                {
-                    ThrowIfStopped();
-                    if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
-                    Thread.Sleep(20);
-                }
-                if (RootAt(x, y).ToInt64() != meant) return "window";
-            }
+            bool rests;
+            string not = meant != 0 && mods.Length > 0 ? InTheWay(meant, x, y, out rests) : null;
+            if (not != null) return not;
             if (mods.Length > 0) KeysDown(mods);
             try
             {
@@ -703,12 +698,100 @@ namespace VoidCode.ComputerUse
                 for (int i = 0; i < count; i++)
                 {
                     ThrowIfStopped();
-                    Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
+                    if (i > 0 || meant == 0) Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
+                    else if ((not = PressOn(meant, x, y, f)) != null) return not;
                     if (i + 1 < count) Thread.Sleep(45);
                 }
             }
             finally { if (mods.Length > 0) KeysUp(mods); }
             return null;
+        }
+
+        /// Why a click meant for a window would not get there, looked at last of all: a dialog can have opened there since the
+        /// click was checked. A busy app keeps the click and gives it to whatever is there when it gets to it, and while it
+        /// builds a dialog it still answers, so it has to rest as well. Some never do (videos, games): those only answer.
+        static string InTheWay(long hwnd, int x, int y, out bool rests)
+        {
+            rests = false;
+            var clock = Stopwatch.StartNew();
+            while (!Listens(hwnd))
+            {
+                ThrowIfStopped();
+                if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
+                Thread.Sleep(20);
+            }
+            uint thread = ThreadOf(hwnd);
+            for (clock.Restart(); !(rests = !Busy.Now(thread)) && clock.ElapsedMilliseconds < RestsMs; ) Thread.Sleep(1);
+            if (!Listens(hwnd)) return "busy";
+            return InFront(hwnd, x, y) ? null : "window";
+        }
+
+        /// Presses and lets go when nothing is in the way. Windows can take many milliseconds to accept a press, enough for a
+        /// dialog to open. It shows every press to a mouse hook right before it hands it over: that is where the last look
+        /// belongs, and there the press can still be taken back.
+        static string PressOn(long hwnd, int x, int y, uint[] button)
+        {
+            uint thread = ThreadOf(hwnd);
+            for (int again = 0; ; again++)
+            {
+                ThrowIfStopped();
+                bool rests;
+                var not = InTheWay(hwnd, x, y, out rests);
+                if (not != null) return not;
+                if (again >= 10) return "window"; // something there comes and goes
+                // An app that is at work each time (a video, a game) gets its press while it works.
+                bool resting = rests && again < 5;
+                var look = new LastLook(() => !(resting && Busy.Now(thread)) && InFront(hwnd, x, y));
+                using (new MouseHook(look))
+                {
+                    try { Send(MouseInput(button[0], 0, 0, 0), MouseInput(button[1], 0, 0, 0)); }
+                    catch (Exception) { if (!look.Held) throw; }
+                }
+                if (!look.Held) return null;
+            }
+        }
+
+        /// Whether the window has that spot and takes clicks: while it shows a dialog of its own, it does not.
+        static bool InFront(long hwnd, int x, int y) { return RootAt(x, y).ToInt64() == hwnd && UiaSource.Enabled(hwnd); }
+
+        /// Asks look about every mouse event for as long as it exists. Windows does so on the thread that wanted it, which has to
+        /// take messages meanwhile: on the one that presses, a press once got through without an answer.
+        class MouseHook : IDisposable
+        {
+            readonly LastLook look;
+            readonly Native.HookProc proc; // kept: Windows calls it, and nothing else would hold it
+            readonly ManualResetEvent ready = new ManualResetEvent(false);
+            readonly Thread thread;
+            uint id;
+
+            public MouseHook(LastLook look)
+            {
+                this.look = look;
+                proc = Asked;
+                thread = new Thread(Run) { IsBackground = true, Name = "mouse-hook", Priority = ThreadPriority.Highest };
+                thread.Start();
+                ready.WaitOne();
+            }
+
+            void Run()
+            {
+                Native.MSG msg;
+                Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, 0); // creates the queue that WM_QUIT goes to
+                id = Native.GetCurrentThreadId();
+                var hook = Native.SetWindowsHookEx(14 /* WH_MOUSE_LL */, proc, Native.GetModuleHandle(null), 0);
+                ready.Set();
+                while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
+                if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+            }
+
+            IntPtr Asked(int code, IntPtr what, IntPtr info)
+            {
+                // 0x200 is a move; the first bit of the flags, after the place and the wheel, says that a program sent it.
+                bool taken = code >= 0 && look.Takes(what.ToInt64() == 0x200, (Marshal.ReadInt32(info, 12) & 1) != 0);
+                return taken ? new IntPtr(1) : Native.CallNextHookEx(IntPtr.Zero, code, what, info);
+            }
+
+            public void Dispose() { Native.PostThreadMessage(id, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero); thread.Join(); ready.Dispose(); }
         }
 
         static void Drag(Dictionary<string, object> r)

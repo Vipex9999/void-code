@@ -207,6 +207,42 @@ namespace VoidCode.ComputerUse
         static extern int AccessibleObjectFromPoint(Native.POINT point, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible there, [MarshalAs(UnmanagedType.Struct)] out object child);
         [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
         [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+        public static bool Enabled(long hwnd) { return IsWindowEnabled(new IntPtr(hwnd)); }
+    }
+
+    /// Whether a thread does something right now, from Windows' list of all threads.
+    static class Busy
+    {
+        [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, IntPtr buffer, int size, out int needed);
+        static IntPtr buffer = IntPtr.Zero;
+        static int size = 1 << 20;
+
+        /// False also when it cannot be told.
+        public static bool Now(uint thread)
+        {
+            if (IntPtr.Size != 8) return false; // the places below are those of a 64-bit Windows
+            if (buffer == IntPtr.Zero) buffer = Marshal.AllocHGlobal(size);
+            int needed, status;
+            while ((status = NtQuerySystemInformation(5 /* processes and their threads */, buffer, size, out needed)) == unchecked((int)0xC0000004) /* too small */ && size < 1 << 26)
+            {
+                Marshal.FreeHGlobal(buffer);
+                buffer = Marshal.AllocHGlobal(size = Math.Max(size * 2, needed + 65536));
+            }
+            if (status != 0) return false;
+            for (long process = buffer.ToInt64(); ; )
+            {
+                int next = Marshal.ReadInt32(new IntPtr(process)), threads = Marshal.ReadInt32(new IntPtr(process + 4));
+                for (int i = 0; i < threads; i++)
+                {
+                    long at = process + 0x100 + i * 0x50;
+                    if (Marshal.ReadInt64(new IntPtr(at + 0x30)) != thread) continue;
+                    // 5: it waits, 13: for messages.
+                    return !(Marshal.ReadInt32(new IntPtr(at + 0x44)) == 5 && Marshal.ReadInt32(new IntPtr(at + 0x48)) == 13);
+                }
+                if (next == 0) return false;
+                process += next;
+            }
+        }
     }
 
     static partial class Program

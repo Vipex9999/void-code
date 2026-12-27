@@ -53,6 +53,8 @@ const LEAVES_MS = 250 // so long the keyboard has to leave a field after a tab o
 const ANSWERS_MS = 3000 // so long an app that is busy gets to say again what has the keyboard, before nothing is typed into it
 const READ_MS = 600 // so long an app has to show the last characters it was sent
 const LATE_MS = 600 // so long a browser needs to name what is in a page, or an app what is in its first window, once somebody asked
+const LOADS_MS = 3000 // so long an app that names next to nothing yet may load what describes it (Explorer: 2 s)
+const FEW = 5 // elements: the frame of a window and little else
 const POLL_MS = 100
 const MOST_REFS = 2000 // elements the service remembers per thread, as many as the engine
 // Nothing was done, and what is on the screen now helps: the list goes along with these refusals.
@@ -856,15 +858,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   /**
    * Asks about the elements of the thread's windows. An app may first have to load what describes it, which takes longer than
-   * an answer may (Explorer): when a new window leaves a doubt, it is asked once more.
+   * an answer may (Explorer): when a new window leaves a doubt, it is asked once more, and again while it names next to nothing.
    */
   async function askWindows(s, cmd, args, doubtful) {
     const before = new Set(asked)
     const hwnds = await ownWindowsOf(s)
-    const answer = await input(s, cmd, { ...args, hwnds })
-    if (!doubtful(answer) || hwnds.every(hwnd => before.has(hwnd))) return answer
-    await pause(LATE_MS)
-    return input(s, cmd, { ...args, hwnds })
+    let answer = await input(s, cmd, { ...args, hwnds })
+    if (hwnds.every(hwnd => before.has(hwnd))) return answer
+    for (const until = performance.now() + LOADS_MS; doubtful(answer); ) {
+      await pause(LATE_MS)
+      answer = await input(s, cmd, { ...args, hwnds })
+      if (!(answer.elements?.length < FEW) || performance.now() >= until) break
+    }
+    return answer
   }
 
   /** element => where it is in a picture, [x, y]; null when it is not on it. */

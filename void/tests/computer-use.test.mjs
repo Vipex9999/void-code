@@ -462,6 +462,20 @@ test('the engine stops typing, held keys, drags, clicks and scrolling at their n
   assert.match(body('Arm'), /if \(on\) stopRequested = false;/)
 })
 
+test('a click meant for a window is pressed only through the last look, and that look has a thread of its own', () => {
+  const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
+  const body = name => {
+    const start = source.indexOf(name)
+    assert.ok(start >= 0, name)
+    return source.slice(start, source.indexOf('\n        }\n', start))
+  }
+  // A plain press only without a window that was meant, and for the second press of a double click.
+  assert.match(body('static string Click('), /if \(i > 0 \|\| meant == 0\) Send\([^\n]*\n\s*else if \(\(not = PressOn\(meant, x, y, f\)\) != null\) return not;/)
+  assert.match(body('static string PressOn('), /InTheWay\([\s\S]*new LastLook\([^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[\s\S]*using \(new MouseHook\(look\)\)[\s\S]*Send\([\s\S]*if \(!look\.Held\) return null;/)
+  // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
+  assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)
+})
+
 test('the engine never makes a window vanish: every change of how one is shown goes through the call that looks whether it is there', () => {
   const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
   // Windows answers the first ShowWindow of a program that was started without a window by hiding that window.

@@ -625,6 +625,24 @@ namespace VoidCode.ComputerUse
         }
     }
 
+    /// The last look at a press, when Windows is about to hand it over: `free` is asked once, and a press that would land
+    /// elsewhere is taken back whole, with its letting go. What the user does with his own mouse passes.
+    class LastLook
+    {
+        readonly Func<bool> free;
+        bool looked;
+        public bool Held { get; private set; }
+        public LastLook(Func<bool> free) { this.free = free; }
+
+        /// Whether this event of the mouse is taken back.
+        public bool Takes(bool move, bool byProgram)
+        {
+            if (move || !byProgram) return false;
+            if (!looked) { looked = true; Held = !free(); }
+            return Held;
+        }
+    }
+
     /// Runs work on a thread of its own and waits only so long for it: an app that hangs holds that thread, not the engine.
     static class Aside
     {

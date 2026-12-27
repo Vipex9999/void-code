@@ -572,6 +572,20 @@ namespace VoidCode.ComputerUse
                         Same(Names(new List<ElementInfo> { desk.Look().Under(new Point(150, 410)), desk.Look().Under(new Point(600, 150)) }), "button Save, window Window 1");
                         Is(desk.Look().Under(new Point(5, 5)) == null, "nothing there");
                     } },
+                { "the last look at a press: taken back whole when a dialog came up, let through otherwise, and never what the user does", () =>
+                    {
+                        foreach (bool free in new[] { true, false })
+                        {
+                            int asked = 0;
+                            bool now = free;
+                            var look = new LastLook(() => { asked++; return now; });
+                            Is(!look.Takes(true, true) && !look.Takes(false, false) && asked == 0 && !look.Held, "a move or the user");
+                            Same(look.Takes(false, true) + "", !free + "");
+                            now = !now; // what the press itself does changes nothing about its letting go
+                            Same(look.Takes(false, true) + " " + asked + " " + look.Held, !free + " 1 " + !free);
+                            Is(!look.Takes(false, false), "the user while it is held");
+                        }
+                    } },
                 { "the points of an element: its middle first, all of them inside, also for tiny ones", () =>
                     {
                         foreach (var r in new[] { new Rectangle(10, 20, 100, 40), new Rectangle(5, 5, 1, 1), new Rectangle(-300, 0, 7, 3) })

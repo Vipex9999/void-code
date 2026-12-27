@@ -480,6 +480,10 @@ test('rule: another window came up at the spot between the last look and the cli
       assert.match(words(result), /Another window came up at that spot, so nothing was pressed/)
       assert.equal(cu.calls.findLast(c => c.cmd === 'click').hwnd, EDITOR.hwnd, 'the engine is told which window is meant')
     }
+    cu.answers.click = { pressed: false, reason: 'busy' }
+    const busy = await cu.run('left_click', { target: 'e1' })
+    assert.equal(busy.isError, true)
+    assert.match(words(busy), /The app is busy and would take the click later, so nothing was pressed/)
   })
 })
 
@@ -806,6 +810,13 @@ test('an app that is still loading what describes it: a new window is asked once
     cu.answers.elements = r => (asked++ ? { elements: [el('e3', 'button', 'Sort', 200, 100, { hwnd: 22 })], total: 1, complete: true, silent: [] } : { elements: [], total: 0, complete: false, silent: r.hwnds })
     assert.match(words(await cu.run('read_screen')), /e3 button "Sort"/)
     assert.equal(asked, 2)
+
+    // Explorer names nothing, then the frame of its window, and only after two seconds what is in it.
+    asked = 0
+    cu.desk.windows = [{ ...EDITOR, hwnd: 23 }]
+    cu.answers.elements = r => (asked++ < 3 ? { elements: asked > 1 ? [el('e4', 'button', 'Close', 300, 100, { hwnd: 23 })] : [], total: 0, complete: false, silent: r.hwnds } : { elements: [el('e5', 'listitem', 'Letters', 200, 100, { hwnd: 23 })], total: 1, complete: true, silent: [] })
+    assert.match(words(await cu.run('read_screen')), /e5 listitem "Letters"/)
+    assert.equal(asked, 4)
   })
 })
 
