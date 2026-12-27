@@ -170,3 +170,18 @@ test('the real call: a program that answers over several lines and writes the se
   assert.equal((await app.view()).plugins[0].on, false)
   assert.deepEqual((await app.store.ledger()).map(line => [line.kind, line.skill]), [['switched-off', 'law@synced']])
 })
+
+test('cut off after Claude\'s settings were written: what the user has set there since stays', async () => {
+  let kept = 0
+  for (let at = 1; at < 40; at++) {
+    const places = cloud(newPlaces(), [], ['office'])
+    write(settingsOf(places), { model: 'a' })
+    await open(places, { fs: shakyDisk({ at }).fs }).changes.switch(['claude-cloud:office'], false).catch(() => null)
+    if (!textOf(places).includes('office') || !fs.readFileSync(path.join(places.data, 'state.json'), 'utf8').includes('pending')) continue
+    write(settingsOf(places), { model: 'a', skillOverrides: { 'anthropic-skills:office': 'name-only' } })
+    await open(places).changes.start()
+    assert.deepEqual(JSON.parse(textOf(places)), { model: 'a', skillOverrides: { 'anthropic-skills:office': 'name-only' } }, `write ${at}`)
+    kept++
+  }
+  assert.ok(kept > 0)
+})

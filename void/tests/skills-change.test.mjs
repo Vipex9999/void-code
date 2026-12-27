@@ -387,6 +387,34 @@ test('a copy somebody worked on before an ended take-over was taken back is kept
   assert.ok(kept > 0)
 })
 
+test('a copy that does not come out right is never used: the skill stays where it is, on one disk and on two', async () => {
+  for (const otherDisk of [null, twoDisks]) {
+    const places = world('routes', 'bread')
+    const before = picture(places)
+    const disk = shakyDisk({ otherDisk }).fs
+    // Every copy of a text ends early and nobody is told, as with a drive that is going bad.
+    const bad = new Proxy(disk, {
+      get: (target, name) => (name !== 'copyFile' ? target[name] : async (from, to) => fs.writeFileSync(to, fs.readFileSync(from).subarray(0, 10))),
+    })
+    const app = open(places, { fs: bad })
+    const { results } = await finish(await app.changes.setup(adoptAll('claude-own:routes')))
+    assert.deepEqual(ok(results), ['claude-own:routes changed'])
+    assert.deepEqual(ok(await app.changes.switch(['library:bread', 'claude-own:routes'], false)), ['library:bread changed', 'claude-own:routes changed'])
+    assert.deepEqual(picture(places), before)
+  }
+})
+
+test('moved to another disk: the original only goes once the copy there is right', async () => {
+  const places = world('bread')
+  const before = picture(places)
+  const disk = shakyDisk({ otherDisk: twoDisks }).fs
+  const bad = new Proxy(disk, {
+    get: (target, name) => (name !== 'copyFile' ? target[name] : async (from, to) => (to.includes('.void-part-') ? fs.writeFileSync(to, 'half') : target.copyFile(from, to))),
+  })
+  assert.deepEqual(ok(await open(places, { fs: bad }).changes.switch(['library:bread'], false)), ['library:bread changed'])
+  assert.deepEqual(picture(places), before)
+})
+
 test('plugins switched off by a take-over come back with it', async () => {
   const places = world('routes')
   const plugins = signIn(places, path.join(places.claude, 'plugins', 'synced'))
