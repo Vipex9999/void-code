@@ -127,13 +127,25 @@ test('the "void" folder leaves PATH, everything else stays as it was', { skip: p
 })
 
 const release = fs.readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
-test('release.yml: every test here runs, and those of the parts that touch Windows there too', () => {
+test('release.yml: every test here runs, on Linux and on Windows', () => {
   const step = name => release.slice(release.indexOf(`- name: ${name}`)).split(/\n {6}- |\n\n/)[0]
   const run = (part, name) => [...part.matchAll(/void\/tests\/([\w*.-]+\.test\.mjs)/g)].some(m => new RegExp(`^${m[1].replaceAll('.', '\\.').replaceAll('*', '.*')}$`).test(name))
-  const linux = step("T3 Code's own tests for the parts Void Code touches"), windows = step('Move, home folder, registrations, installer,')
+  const linux = step("T3 Code's own tests for the parts Void Code touches"), windows = step("Void Code's own tests")
   const all = fs.readdirSync(import.meta.dirname).filter(name => name.endsWith('.test.mjs'))
   assert.deepEqual(all.filter(name => !run(linux, name)), [], 'on Linux')
-  assert.deepEqual(all.filter(name => /^(move|home|void-home|old-home|registrations|links|installer|isolat|names|ports|telegram-|computer-use|skills|compare-settings|umlaut)/.test(name) && !run(windows, name)), [], 'on Windows')
+  assert.deepEqual(all.filter(name => !run(windows, name)), [], 'on Windows')
+})
+
+test('release.yml: only the main branch publishes, and nothing else writes to the repository of a trial run', () => {
+  const jobs = Object.fromEntries(release.slice(release.indexOf('\njobs:\n')).split(/\n  (?=[\w-]+:\n)/).slice(1).map(job => [job.slice(0, job.indexOf(':')), job]))
+  const condition = name => /^ {4}if: (.*)$/m.exec(jobs[name])?.[1] ?? ''
+  assert.match(condition('publish'), /&& github\.ref == 'refs\/heads\/void' && \(github\.event_name == 'schedule' \|\| inputs\.publish\)$/)
+  const writes = Object.keys(jobs).filter(name => /^ {6}(contents|issues|packages|pages|id-token|deployments|releases): write$/m.test(jobs[name]))
+  assert.deepEqual(writes.sort(), ['evaluate', 'keepalive', 'publish', 'remind', 'report'])
+  // A run started by hand with force=true, publish=false: evaluate has nothing to do, the rest is for automatic runs.
+  assert.equal(condition('evaluate'), "needs.check.outputs.evaluate == 'true'")
+  for (const name of ['keepalive', 'remind', 'report']) assert.match(condition(name), /github\.event_name == 'schedule' \|\| github\.(triggering_)?actor == 'github-actions\[bot\]'/, name)
+  assert.match(release, /^permissions:\n  contents: read\n\n/m)
 })
 
 test('release.yml: the fault test says itself that it ran out of time, before GitHub cuts it off', () => {

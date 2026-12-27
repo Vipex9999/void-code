@@ -320,8 +320,8 @@ jobs:
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
           T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
           # Void Code's own identity (home folder, move, links, registrations, installer), Telegram Remote, Computer Use,
-          # skills and the settings: also on Windows, job windows-tests. New test files of these parts are picked up by
-          # their names, and a part without tests yet does not stop the others.
+          # skills and the settings. New test files of these parts are picked up by their names, and a part without tests
+          # yet does not stop the others. Job windows-tests runs every test file on Windows too.
           shopt -s nullglob
           own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs)
           shopt -u nullglob
@@ -569,8 +569,9 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-  # The parts of Void Code that move files, links and registry entries or talk to Windows, on the system they are
-  # written for. Only in temporary folders and without the real mouse; the installed app has its own tests below.
+  # Void Code's own tests once more on the system the app runs on: files, links, registry entries, locked files and
+  # programs behave differently there. Only in temporary folders and without the real mouse; the installed app has its
+  # own tests below.
   windows-tests:
     name: Tests on Windows
     needs: check
@@ -584,14 +585,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with: { node-version: 24 }
-      - name: Move, home folder, registrations, installer, Telegram Remote, Computer Use, skills, settings
+      - name: Void Code's own tests
         shell: bash
-        run: |
-          shopt -s nullglob
-          # The patterns are filled in here, so a part without tests yet does not stop the others.
-          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/void-home.test.mjs void/tests/installer.test.mjs void/tests/isolat*.test.mjs void/tests/names.test.mjs void/tests/ports.test.mjs void/tests/telegram-*.test.mjs void/tests/computer-use*.test.mjs void/tests/skills*.test.mjs void/tests/compare-settings*.test.mjs void/tests/umlaut*.test.mjs)
-          printf '%s\n' "${tests[@]}"
-          node --test "${tests[@]}"
+        run: node --test void/tests/*.test.mjs
 
   # The installed app on a machine of its own: updates from earlier versions (up to 0.1.16-void.8 Void Code had T3
   # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, and what goes wrong on the way.
@@ -676,7 +672,8 @@ jobs:
   publish:
     name: Publish
     needs: [check, build, windows-tests, smoke, update]
-    if: needs.check.outputs.build == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
+    if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
