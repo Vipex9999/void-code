@@ -116,6 +116,15 @@ const SAVE = () => el('e1', 'button', 'Save', 200, 100)
 
 // ---- one test per rule: broken, there is no click ----
 
+test('a double click of which only the first press was made says so', async () => {
+  let made = 1
+  await closing(await screen([SAVE()], { answers: { click: () => ({ pressed: true, made }) } }), async cu => {
+    assert.match(words(await cu.run('double_click', { target: 'e1' })), /; only 1 of its 2 presses was made, because the user pressed a button in between/)
+    made = 2
+    assert.doesNotMatch(words(await cu.run('double_click', { target: 'e1' })), /only/)
+  })
+})
+
 test('a click by name or number goes to the middle of what the engine found, with the real mouse', async () => {
   await closing(await screen([SAVE()]), async cu => {
     for (const target of ['e1', { name: 'Save' }, { name: 'save', role: 'button' }, 'Save', '{"name":"Save"}']) {

@@ -784,13 +784,63 @@ namespace VoidCode.ComputerUse
                         mouse.Hand.GiveBack();
                         Is(mouse.Comes(Down, By.Mouse, new Point(500, 100)) && mouse.Moves(5, 5), "late");
                         Is(mouse.Make() == new Point(300, 40) && mouse.At == new Point(305, 45), "and it goes on");
-                        // Whatever happens to the one who makes it again: the mouse is free after a while.
-                        mouse = new Mouse(new Point(40, 40));
+                    } },
+                { "a press that is made again very late: the hand is free meanwhile, but its letting go stays behind it, or the button would stay down", () =>
+                    {
+                        var mouse = new Mouse(new Point(40, 40));
                         mouse.Take(500, 100);
                         Is(mouse.User(Down) && mouse.Moves(3, 0), "waits");
                         mouse.Ms += LastLook.HoldMs;
-                        Is(mouse.Moves(3, 0) && !mouse.Hand.Owes && !mouse.Moves(1, 1), "not for longer");
+                        Is(mouse.Hand.Owes && mouse.At == new Point(43, 40) && !mouse.Moves(3, 0) && !mouse.Moves(1, 1), "the moves not for longer");
                         Same(mouse.At + "", new Point(47, 41) + "");
+                        Is(mouse.User(Up) && mouse.User(Wheel) && !mouse.Moves(2, 0) && !mouse.Take(500, 100), "what follows it does, and the engine");
+                        foreach (long what in new[] { Down, Up, Wheel })
+                        {
+                            var next = mouse.Again.Dequeue();
+                            Same(next.Key + "", what + "");
+                            Is(mouse.Hand.Owes && mouse.Hand.Ready(next.Value, false) && !mouse.Hand.Takes(what, By.Again, mouse.At, null) && mouse.At == new Point(49, 41), "made where the pointer is");
+                            mouse.Hand.Made();
+                        }
+                        Is(!mouse.Hand.Owes && !mouse.User(Down) && !mouse.User(Up), "then his own pass again");
+                        // One that never comes: not for ever.
+                        mouse = new Mouse(new Point(40, 40));
+                        mouse.Take(500, 100);
+                        mouse.User(Down);
+                        mouse.Ms += UserPointer.LostMs;
+                        Is(!mouse.Hand.Owes && !mouse.User(Down) && mouse.At == new Point(40, 40), "lost");
+                    } },
+                { "who sent an event: one of the engine's own is never taken for the user's, also while one of his is made again", () =>
+                    {
+                        const uint own = 0x766F1234;
+                        foreach (bool again in new[] { false, true })
+                        {
+                            Is(UserPointer.Sender(true, own, own, again) == By.Engine, "the engine's");
+                            Is(UserPointer.Sender(true, 0x766F4321, own, again) == By.OtherEngine, "a second engine's");
+                            Is(UserPointer.Sender(true, 0, own, again) == (again ? By.Again : By.Mouse), "of another program, or made again");
+                            Is(UserPointer.Sender(true, 0xFF515702, own, again) == (again ? By.Again : By.Touch), "a finger's, or made again");
+                            Is(UserPointer.Sender(false, 0, own, again) == By.Mouse && UserPointer.Sender(false, 0xFF515780, own, again) == By.Touch, "of the mouse itself, of a finger");
+                            Is(UserPointer.Sender(false, own, own, again) == By.Mouse, "a mouse is never the engine");
+                        }
+                    } },
+                { "a press of the engine that comes so late that the hand is free before it is let go: it is not made, unless nobody moves the mouse", () =>
+                    {
+                        foreach (bool moves in new[] { false, true })
+                        {
+                            var mouse = new Mouse(new Point(40, 40));
+                            var look = mouse.Look();
+                            mouse.Take(500, 100);
+                            if (moves) mouse.Moves(3, 0);
+                            mouse.Ms += LastLook.HoldMs - 10;
+                            Is(mouse.Engine(Down) == moves && mouse.Engine(Up) == moves && look.Missed == moves, "moves: " + moves);
+                        }
+                        // One that Windows hands over so slowly that the limit is over in between: the pointer stays, and it is said.
+                        var slow = new Mouse(new Point(40, 40));
+                        var held = slow.Look();
+                        slow.Take(500, 100);
+                        slow.Engine(Down);
+                        slow.Ms += LastLook.HoldMs + 30;
+                        Is(slow.Moves(3, 0) && slow.At == new Point(500, 100) && !slow.Engine(Up), "until it is let go");
+                        Same(held.HeldMs + "", LastLook.HoldMs + 30 + "");
                     } },
                 { "after a click the pointer stays until the user wants it: a move or a button takes it back to where he left it, and that is the end", () =>
                     {
@@ -815,6 +865,11 @@ namespace VoidCode.ComputerUse
                         other.Take(500, 100);
                         other.Hand.Leave();
                         Is(other.Press() == new Point(500, 100), "left there");
+                        // Told to go elsewhere: there at once, and not on the button without anybody who watches.
+                        other = new Mouse(new Point(40, 40));
+                        other.Take(500, 100);
+                        other.Hand.Leave(new Point(200, 30));
+                        Is(other.Press() == new Point(200, 30), "gone there");
                         // Nobody took it: nothing is left to watch.
                         Is(!new Mouse(new Point(40, 40)).Hand.Rests(), "never lent");
                     } },

@@ -478,7 +478,7 @@ test('a click meant for a window is pressed only through the last look, and that
   assert.match(press, /new LastLook\([\s\S]*user\.Press\(look\);[\s\S]*if \(!user\.Take\([^\n]*\) look\.GiveWay\(\);\s*else if \([^\n]*!Stays\(x, y\)\) look\.Miss\(\);[\s\S]*Send\([\s\S]*finally\s*\{\s*look\.Release\(\);\s*user\.Press\(null\);/)
   assert.doesNotMatch(press, /InTheWay|Listens|UntilLetGo/)
   // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
-  assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)
+  assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*hook = Hook\(\)[\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)[\s\S]*IntPtr Hook\(\) \{ return Native\.SetWindowsHookEx\(/)
 })
 
 test('the pointer is borrowed only while the mouse hook watches, so that what the user presses goes where his hand is', () => {
@@ -490,16 +490,18 @@ test('the pointer is borrowed only while the mouse hook watches, so that what th
   }
   // Every click and scroll: the hook is there before anything else happens, and an error or Esc gives the pointer back.
   assert.match(body('static Dictionary<string, object> Borrowing('), /Watch\(\);[\s\S]*try \{ not = work\(user\); \}\s*catch \(Exception\) \{ Unwatch\(true\); throw; \}/)
-  for (const name of ['Click', 'Scroll']) assert.match(body(`static Dictionary<string, object> ${name}(`), /return Borrowing\(r, user =>/)
+  for (const name of ['Click', 'Scroll']) assert.match(body(`static Dictionary<string, object> ${name}(`), /(return|answer =) Borrowing\(r, user =>/)
   for (const name of ['static Dictionary<string, object> Click(', 'static string ClickFor(', 'static string PressOn(', 'static LastLook Press(UserPointer user, int x, int y, string', 'static LastLook Press(UserPointer user, int x, int y, Native.INPUT[]', 'static Dictionary<string, object> Scroll(']) {
     assert.doesNotMatch(body(name), /MoveTo\(|SetCursorPos|ToUser/, `${name} moves the pointer only through UserPointer`)
   }
   // What is meant to leave the pointer somewhere ends the watching first; handing the screen back ends it as well.
-  assert.match(source, /case "move": Unwatch\(false\); MoveTo\(/)
+  assert.match(source, /case "move":\s*\{[^}]*Unwatch\(false, new Point\(x, y\)\);\s*MoveTo\(x, y\);/)
   assert.match(body('static void Button('), /Unwatch\(false\);[\s\S]*Send\(/)
-  assert.match(body('static void Drag('), /Unwatch\(false\);\s*MoveTo\(/)
+  assert.match(body('static void Drag('), /Unwatch\(false, new Point\(fx, fy\)\);\s*MoveTo\(fx, fy\)/)
   assert.match(body('static void Arm('), /else Unwatch\(true\);/)
   assert.match(body('static void Unwatch('), /watch\.Dispose\(\);/)
+  // Windows can have taken it away silently since the last time.
+  assert.match(body('static UserPointer Watch('), /borrowed\.Begin\(\)\)\s*\{\s*watch\.Renew\(\);/)
   // The hook ends by itself with the first thing the user does after the engine is done.
   assert.match(body('class MouseHook'), /user\.Takes\([\s\S]*if \(user\.Over\) End\(\);/)
   // The lock that the hook waits for is never held while an event is sent, which would wait for the hook.

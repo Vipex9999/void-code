@@ -369,7 +369,13 @@ namespace VoidCode.ComputerUse
                 case "elements": return Elements(r);
                 case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
-                case "move": Unwatch(false); MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
+                case "move":
+                {
+                    int x = Int(r, "x", 0), y = Int(r, "y", 0);
+                    Unwatch(false, new Point(x, y));
+                    MoveTo(x, y);
+                    return Obj();
+                }
                 case "click": return Click(r);
                 case "button": Button(Str(r, "button", "left"), Str(r, "action", "down")); return Obj();
                 case "drag": Drag(r); return Obj();
@@ -697,7 +703,11 @@ namespace VoidCode.ComputerUse
 
         static UserPointer Watch()
         {
-            if (borrowed != null && borrowed.Begin()) return borrowed;
+            if (borrowed != null && borrowed.Begin())
+            {
+                watch.Renew();
+                return borrowed;
+            }
             Unwatch(false);
             borrowed = new UserPointer(Pointer, ToUser, UserHolds, () => Since.ElapsedMilliseconds) { Names = names };
             watch = new MouseHook(borrowed);
@@ -705,8 +715,8 @@ namespace VoidCode.ComputerUse
         }
 
         /// back: the user gets the pointer, and the hook ends by itself; otherwise it stays, because the place is what was asked
-        /// for (mouse_move, a drag).
-        static void Unwatch(bool back)
+        /// for (mouse_move, a drag). to: the pointer goes there first, so that it is not on the last button without the hook.
+        static void Unwatch(bool back, Point? to = null)
         {
             if (borrowed == null) return;
             Settle(borrowed);
@@ -715,7 +725,7 @@ namespace VoidCode.ComputerUse
                 borrowed.GiveBack();
                 return;
             }
-            borrowed.Leave();
+            borrowed.Leave(to);
             watch.Dispose();
             names = borrowed.Names;
             borrowed = null;
@@ -752,15 +762,19 @@ namespace VoidCode.ComputerUse
         /// its app does not take the click, "late" when it does again after a while (what is at the point may have changed since
         /// it was checked), "user" when the user pressed a button of the mouse just then, "moved" when something keeps taking
         /// the pointer away. No reason when it was pressed. user: where the pointer is again, when the user used it meanwhile.
+        /// made: how many presses; of a double click only the first when the user pressed in between or something opened there.
         static Dictionary<string, object> Click(Dictionary<string, object> r)
         {
-            return Borrowing(r, user =>
+            int made = 0;
+            var answer = Borrowing(r, user =>
             {
-                string not = ClickFor(user, r);
+                string not = ClickFor(user, r, out made);
                 // Also when keys were held with the click: they are up again by now, and the user's click goes on without them.
                 if (not == "user") UntilLetGo(user);
                 return not;
             });
+            answer["made"] = made;
+            return answer;
         }
 
         /// What the user pressed meanwhile comes first.
@@ -769,8 +783,9 @@ namespace VoidCode.ComputerUse
         /// Windows keeps the pointer on the screens by itself.
         static void ToUser(Point at) { Native.SetCursorPos(at.X, at.Y); }
 
-        static string ClickFor(UserPointer user, Dictionary<string, object> r)
+        static string ClickFor(UserPointer user, Dictionary<string, object> r, out int made)
         {
+            made = 0;
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
             // In the middle of a drag, or of a click of the user's own.
@@ -785,17 +800,20 @@ namespace VoidCode.ComputerUse
             {
                 string button = Str(r, "button", "left");
                 if ((not = PressOn(user, meant, x, y, button)) != null) return not;
-                for (int i = 1; i < count; i++)
+                for (made = 1; made < count; made++)
                 {
                     Thread.Sleep(45);
                     ThrowIfStopped();
                     // What the first press opened there does not get the second one.
                     if (meant != 0 && !InFront(meant, x, y)) break;
-                    for (int tries = 0; tries < 3; tries++)
+                    bool done = false;
+                    for (int tries = 0; tries < 3 && !done; tries++)
                     {
                         var look = Press(user, x, y, button, at => Near(at, x, y) && (meant == 0 || InFront(meant, x, y)) && Near(Pointer(), x, y), again: true);
-                        if (!look.Held || look.Theirs) break;
+                        if (look.Theirs) break;
+                        done = !look.Held;
                     }
+                    if (!done) break;
                 }
             }
             finally { if (mods.Length > 0) KeysUp(mods); }
@@ -940,6 +958,8 @@ namespace VoidCode.ComputerUse
             readonly Native.HookProc proc; // kept: Windows calls it, and nothing else would hold it
             readonly ManualResetEvent ready = new ManualResetEvent(false);
             readonly Thread thread;
+            readonly AutoResetEvent renewed = new AutoResetEvent(false);
+            const uint MsgRenew = Native.WM_APP + 3;
             uint id;
             int ended;
 
@@ -957,12 +977,31 @@ namespace VoidCode.ComputerUse
                 Native.MSG msg;
                 Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, 0); // creates the queue that WM_QUIT goes to
                 id = Native.GetCurrentThreadId();
-                var hook = Native.SetWindowsHookEx(14 /* WH_MOUSE_LL */, proc, Native.GetModuleHandle(null), 0);
+                var hook = Hook();
                 ready.Set();
-                while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
+                while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+                {
+                    if (msg.message != MsgRenew) continue;
+                    var next = Hook();
+                    if (next != IntPtr.Zero)
+                    {
+                        if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+                        hook = next;
+                    }
+                    renewed.Set();
+                }
                 if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
                 // An event that Windows was just asking about: without an answer it would be lost.
                 for (int i = 0; i < 5; i++, Thread.Sleep(1)) Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, 0);
+            }
+
+            IntPtr Hook() { return Native.SetWindowsHookEx(14 /* WH_MOUSE_LL */, proc, Native.GetModuleHandle(null), 0); }
+
+            /// Windows takes a hook away without a word when it answered too late a few times, as on a computer that stood
+            /// still. This one can be there for hours, so everything the engine does begins with a new one.
+            public void Renew()
+            {
+                if (Native.PostThreadMessage(id, MsgRenew, IntPtr.Zero, IntPtr.Zero)) renewed.WaitOne(1000);
             }
 
             IntPtr Asked(int code, IntPtr what, IntPtr info)
@@ -983,11 +1022,8 @@ namespace VoidCode.ComputerUse
 
             By Sender(long what, Native.MOUSEHOOK e)
             {
-                if ((e.flags & 1) != 0 && what == Interlocked.Read(ref making)) return By.Again;
-                uint mark = unchecked((uint)e.dwExtraInfo.ToInt64());
                 // The first bit of the flags says that a program sent it.
-                if ((e.flags & 1) != 0 && mark >> 16 == 0x766F) return e.dwExtraInfo == OwnMouse ? By.Engine : By.OtherEngine;
-                return (mark & 0xFFFFFF00) == 0xFF515700 ? By.Touch : By.Mouse;
+                return UserPointer.Sender((e.flags & 1) != 0, unchecked((uint)e.dwExtraInfo.ToInt64()), unchecked((uint)OwnMouse.ToInt64()), what == Interlocked.Read(ref making));
             }
 
             long making;
@@ -1015,9 +1051,11 @@ namespace VoidCode.ComputerUse
                     case 0x20E: flags = Native.MOUSEEVENTF_HWHEEL; break;
                     default: return false;
                 }
+                // His hand can want to go beyond the edge of the screen; the pointer stays on it.
+                var screen = Screen.FromPoint(at).Bounds;
                 uint pid;
-                Native.GetWindowThreadProcessId(RootAt(at.X, at.Y), out pid);
-                if (!selfElevated && IsElevated((int)pid)) return false;
+                Native.GetWindowThreadProcessId(RootAt(Math.Max(screen.Left, Math.Min(at.X, screen.Right - 1)), Math.Max(screen.Top, Math.Min(at.Y, screen.Bottom - 1))), out pid);
+                if (!selfElevated && (IsElevated((int)pid) || Says((int)pid, 26 /* TokenUIAccess: the on-screen keyboard */))) return false;
                 var input = MouseInput(flags, 0, 0, e.mouseData >> 16);
                 input.U.mi.dwExtraInfo = e.dwExtraInfo;
                 lock (taken)
@@ -1026,7 +1064,17 @@ namespace VoidCode.ComputerUse
                     if (makes) return true;
                     makes = true;
                 }
-                new Thread(Make) { IsBackground = true, Name = "mouse-again", Priority = ThreadPriority.Highest }.Start();
+                try { new Thread(Make) { IsBackground = true, Name = "mouse-again", Priority = ThreadPriority.Highest }.Start(); }
+                catch (Exception)
+                {
+                    // Nobody makes it: then it goes on as it is, and so does the next one.
+                    lock (taken)
+                    {
+                        taken.Clear();
+                        makes = false;
+                    }
+                    return false;
+                }
                 return true;
             }
 
@@ -1051,14 +1099,14 @@ namespace VoidCode.ComputerUse
             /// Once: afterwards Windows may give the number of the thread to another one.
             void End() { if (Interlocked.Exchange(ref ended, 1) == 0) Native.PostThreadMessage(id, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero); }
 
-            public void Dispose() { End(); thread.Join(); ready.Dispose(); }
+            public void Dispose() { End(); thread.Join(); ready.Dispose(); renewed.Dispose(); }
         }
 
         static void Drag(Dictionary<string, object> r)
         {
             int fx = Int(r, "fromX", 0), fy = Int(r, "fromY", 0), tx = Int(r, "toX", 0), ty = Int(r, "toY", 0);
             int steps = Math.Max(4, Int(r, "steps", 12));
-            Unwatch(false);
+            Unwatch(false, new Point(fx, fy));
             MoveTo(fx, fy);
             Thread.Sleep(30);
             Send(MouseInput(Native.MOUSEEVENTF_LEFTDOWN, 0, 0, 0));
@@ -1280,7 +1328,10 @@ namespace VoidCode.ComputerUse
             finally { Native.CloseHandle(h); }
         }
 
-        static bool IsElevated(int pid)
+        static bool IsElevated(int pid) { return Says(pid, 20 /* TokenElevation */); }
+
+        /// What Windows says about the rights of a program; also true when it does not let this one ask.
+        static bool Says(int pid, int what)
         {
             IntPtr h = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
             if (h == IntPtr.Zero) return true; // not even allowed to look: treat as protected
@@ -1290,8 +1341,8 @@ namespace VoidCode.ComputerUse
                 if (!Native.OpenProcessToken(h, 0x0008, out token)) return true;
                 try
                 {
-                    int elevated, len;
-                    return Native.GetTokenInformation(token, 20, out elevated, 4, out len) && elevated != 0;
+                    int yes, len;
+                    return Native.GetTokenInformation(token, what, out yes, 4, out len) && yes != 0;
                 }
                 finally { Native.CloseHandle(token); }
             }

@@ -1110,8 +1110,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     const [button, count] = MOUSE[name]
     const modifiers = heldKeys(s, a)
     const kind = button === 'left' && !modifiers ? 'click' : 'click-other'
-    const { said } = await press(s, name, a, kind, { button, count, modifiers })
-    return [text(`${name.replace('_', ' ')} ${said}`)]
+    const { said, made } = await press(s, name, a, kind, { button, count, modifiers })
+    const short = made < count ? `; only ${made} of its ${count} presses was made, because the user pressed a button in between or something else came up there` : ''
+    return [text(`${name.replace('_', ' ')} ${said}${short}`)]
   }
 
   /** One checked click with the real mouse; also: what else has to be allowed there. */
@@ -1121,8 +1122,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const { p } = spot
       await notePointer()
       stillHolding(s)
-      const { pressed, reason } = await pointAt(s, 'click', p, { button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
-      if (pressed !== false) return spot
+      const { pressed, reason, made } = await pointAt(s, 'click', p, { button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
+      if (pressed !== false) return { ...spot, made }
       // The app was busy for a while, or the user pressed something first: what is there may be another now, so all of it
       // is checked again.
       if ((reason === 'late' && tries < 3) || (reason === 'user' && tries < 5)) found = spot.element && (await onceMore(s, aimOf(a).target, spot.element))
