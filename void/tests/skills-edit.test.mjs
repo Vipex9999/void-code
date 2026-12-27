@@ -232,3 +232,30 @@ test('an old message never brings back a later skill that lies in the same folde
   await app.editor.undo(second.changeId)
   assert.match(fs.readFileSync(path.join(places.claude, 'skills', 'routes', 'SKILL.md'), 'utf8'), /Does two/)
 })
+
+test('whatever lies in its place meanwhile stays, and the skill waits in the archive until there is room', async () => {
+  const places = world('bread')
+  const app = open(places)
+  const { changeId } = await app.editor.archive('library:bread')
+  const at = path.join(places.library, 'bread')
+  const inTheWay = {
+    'an empty folder': () => fs.mkdirSync(at),
+    'a folder without a skill': () => write(path.join(at, 'notes.txt'), 'mine'),
+    'a file': () => write(at, 'mine'),
+    'a link to nowhere': () => link(path.join(places.codex, 'nowhere'), at),
+  }
+  for (const [what, put] of Object.entries(inTheWay)) {
+    put()
+    const before = picture(places)
+    await assert.rejects(app.editor.undo(changeId), { code: 'name-taken' }, what)
+    assert.deepEqual(picture(places), before, what)
+    assert.deepEqual(await archived(app), ['library:bread'], what)
+    if (fs.lstatSync(at).isSymbolicLink()) fs.unlinkSync(at)
+    else fs.rmSync(at, { recursive: true })
+  }
+  // What was written into it in the archive comes along, also when the whole library is gone by then.
+  fs.appendFileSync(path.join((await app.scan()).archived.get(changeId), 'SKILL.md'), 'Written meanwhile.')
+  fs.rmSync(places.library, { recursive: true })
+  await app.editor.undo(changeId)
+  assert.match(fs.readFileSync(path.join(at, 'SKILL.md'), 'utf8'), /Written meanwhile\.$/)
+})
