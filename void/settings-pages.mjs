@@ -27,7 +27,7 @@ const FEATURE_TERMS = 'extensions add-ons features'
 export const VOID_SEARCH = [
   { id: 'skills', page: 'skills', title: 'Skills & Plugins', terms: ['skills plugins library abilities', FEATURE_TERMS] },
   { id: 'computer-use', page: 'computer-use', title: 'Computer Use', terms: ['screen mouse keyboard control apps', FEATURE_TERMS] },
-  { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote', FEATURE_TERMS] },
+  { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote quiet hours night notifications', FEATURE_TERMS] },
   { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings', FEATURE_TERMS] },
   { id: 'void-about', page: 'void-about', title: 'About Void Code', terms: ["version licenses source code what's new"] },
 ]

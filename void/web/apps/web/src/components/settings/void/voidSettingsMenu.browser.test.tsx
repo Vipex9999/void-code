@@ -1,4 +1,5 @@
 // The settings menu in the whole app: seven areas on the left, their tabs above the page, and what is switched on.
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -7,6 +8,8 @@ import "~/index.css";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { isCommandPaletteMounted } from "~/commandPaletteStore";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startI18n } from "~/i18n/runtime";
 import type { FakeDriver } from "../../../../test/fakeEnvironment";
 import { fakeExtensionHost, openSettings } from "../../../../test/voidSettingsApp";
 import type { ExtensionView } from "./extensions.logic";
@@ -280,5 +283,36 @@ describe("a narrow window", () => {
     await using _app = app;
     await expect.poll(tabs).toHaveLength(7);
     expect(document.querySelector("[data-settings-tabs-more]")).toBeNull();
+  });
+
+  it("shows every button and shortens the name of the area with dots", async () => {
+    const { app } = await openSettings("/settings/access", { host: host(), width: 320 });
+    await using _app = app;
+    await expect
+      .poll(() => document.querySelector("#mobile-app")?.textContent)
+      .toContain("Android");
+    const scroll = document.querySelector("[data-settings-page-scroll]")!;
+    await expect.poll(() => scroll.scrollWidth - scroll.clientWidth).toBe(0);
+    const name = page
+      .getByRole("navigation", { name: "Settings breadcrumb" })
+      .element()
+      .querySelector('[aria-current="page"]')!;
+    // An ellipsis needs a box that holds its text itself; a flex box only cuts it off.
+    expect(getComputedStyle(name).display).toBe("block");
+    expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
+  });
+});
+
+describe("the language", () => {
+  it("is said by the page, so a screen reader speaks it", async () => {
+    startI18n();
+    const speak = async (language: string) => {
+      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, language });
+      // The app reads its language again.
+      window.dispatchEvent(new Event("languagechange"));
+      await expect.poll(() => document.documentElement.lang).toBe(language);
+    };
+    await speak("de");
+    await speak("en");
   });
 });

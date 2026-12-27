@@ -47,7 +47,7 @@ export function VoidAboutPanel() {
           id="void-version"
           data-void-about-version={about?.version ?? ""}
           title={gt`New in Void Code`}
-          description={gt`Updates come from Void Code's releases on GitHub.`}
+          description={gt`What changed in this version and the ones before.`}
           control={
             <Button
               size="sm"

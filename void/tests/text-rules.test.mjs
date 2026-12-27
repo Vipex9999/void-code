@@ -6,8 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  leftoverCommand, leftoverT3, leftoverWay, mapTranslated, phraseRules, renameCommand, renameCommandInProse, renameCommandsInSource, renameOwnText,
-  renameRestOfT3, renameSourceLine, renameText, renameTranslation, renameWays, renameWaysInSource, UPSTREAM_TEAM,
+  leftoverCommand, leftoverFormal, leftoverT3, leftoverWay, mapTranslated, phraseRules, renameCommand, renameCommandInProse, renameCommandsInSource,
+  renameFormalGerman, renameLinkedPage, renameOwnText, renameRestOfT3, renameSourceLine, renameText, renameTranslation, renameWays, renameWaysInSource, UPSTREAM_TEAM,
 } from '../text-rules.mjs'
 
 const rename = s => renameText(s, 'Void Code')
@@ -271,6 +271,38 @@ test('a way nobody has a rule for is noticed, so the build stops', () => {
 test('ways in a source file: also over two lines, never in a comment', () => {
   assert.equal(renameWaysInSource('<T>\n  Turn it on in Settings →\n  Labs.\n</T>'), '<T>\n  Turn it on in Settings →\n  System →\n  Experiments.\n</T>')
   assert.equal(renameWaysInSource('  // see Settings → Labs\nmsg("Switch tracks in About → Update track")'), '  // see Settings → Labs\nmsg("Switch tracks in System → About Void Code → Update track")')
+})
+
+test('a page that a hint links by its name alone is called like its tab', () => {
+  const link = name => `added in{" "}\n<Link to="/settings/devices" className="underline">\n  ${name}\n</Link>`
+  assert.equal(renameWaysInSource(link('Devices')), link('Test devices'))
+  assert.equal(renameWaysInSource(link('Test devices')), link('Test devices'))
+  assert.equal(renameWaysInSource('<h2>Devices</h2>'), '<h2>Devices</h2>')
+  assert.deepEqual(renameLinkedPage({ t: 'Link', i: 2, c: 'Devices' }), { t: 'Link', i: 2, c: 'Test devices' })
+  assert.deepEqual(renameLinkedPage({ t: 'Link', i: 2, c: 'Geräte' }), { t: 'Link', i: 2, c: 'Testgeräte' })
+  for (const node of [{ t: 'strong', c: 'Geräte' }, { t: 'Link', c: ['Devices'] }, { i: 1, v: 'v' }]) assert.deepEqual(renameLinkedPage(node), node)
+})
+
+test('German says du, also where T3 Code says Sie', () => {
+  for (const [from, to] of Object.entries({
+    'Lesen Sie fertige Antworten mit der Schaltfläche neben „Kopieren“ vor. Ein lokales Modell läuft darauf.': 'Lass dir fertige Antworten mit der Schaltfläche neben „Kopieren“ vorlesen. Ein lokales Modell läuft darauf.',
+    'Wenn Sie den Schlüssel aktualisieren, bleibt Vorlesen aktiviert.': 'Wenn du den Schlüssel aktualisierst, bleibt Vorlesen aktiviert.',
+    'Antworten, die Sie abspielen, werden über ': 'Antworten, die du abspielst, werden über ',
+    'Verbinden Sie sich mit ': 'Verbinde dich mit ',
+    'Das ging nicht. Prüfen Sie die Verbindung.': 'Das ging nicht. Prüfe die Verbindung.',
+    'Das ging nicht. Versuchen Sie es erneut.': 'Das ging nicht. Versuche es erneut.',
+    '-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu.': '-API-Schlüssel. Füge über die Schlüssel-Schaltfläche einen hinzu.',
+    'Die Antwort Ihres Agenten kann jetzt vorgelesen werden.': 'Die Antwort deines Agenten kann jetzt vorgelesen werden.',
+  })) {
+    assert.equal(leftoverFormal(from), true, from)
+    assert.equal(renameFormalGerman(from), to)
+    assert.equal(leftoverFormal(to), false, to)
+  }
+  // "They", not "you".
+  for (const text of ['Sie wurde möglicherweise entfernt.', 'Die Apps schließen? Sie starten neu.', 'Wähle ein Projekt. Ihre Issues erscheinen hier.', ' ein. Sie laufen auf dem Rechner.']) {
+    assert.equal(leftoverFormal(text), false, text)
+    assert.equal(renameFormalGerman(text), text)
+  }
 })
 
 test('the areas and tabs the rules name are the ones of the menu', () => {

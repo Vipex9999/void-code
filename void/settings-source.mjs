@@ -124,7 +124,15 @@ const SETTINGS_SEARCH_ITEMS = voidPlacedItems(T3_SETTINGS_SEARCH_ITEMS, SETTINGS
     ['          <div key={`${contentScopeKey}:${restoreSignal}`}', '          <VoidSettingsTabs pathname={navPathname} />\n          <div key={`${contentScopeKey}:${restoreSignal}`}'])
   edit('apps/web/src/components/settings/SettingsBreadcrumb.tsx',
     ['import { SETTINGS_SECTION_LABELS } from "./settingsSearch";\n', 'import { SETTINGS_SECTION_LABELS } from "./settingsSearch";\nimport { voidBreadcrumbLabel } from "./void/useVoidSettingsMenu";\n'],
-    ['  const sectionLabel = settingsBreadcrumbLabel(pathname);\n', '  const sectionLabel = voidBreadcrumbLabel(pathname) ?? settingsBreadcrumbLabel(pathname);\n'])
+    ['  const sectionLabel = settingsBreadcrumbLabel(pathname);\n', '  const sectionLabel = voidBreadcrumbLabel(pathname) ?? settingsBreadcrumbLabel(pathname);\n'],
+    // A narrow window shortens the name with dots; an inline element only cuts it off.
+    ['<WorkspaceBreadcrumbItem current className="truncate">', '<WorkspaceBreadcrumbItem current className="block truncate">'])
+  // The row stands on a page that a narrow window can show, so its two buttons may need two lines.
+  edit('apps/web/src/components/settings/MobileAppSettingsRow.tsx',
+    ['<div className="flex items-center gap-2">', '<div className="flex flex-wrap items-center gap-2">'])
+  // T3 Code's page says it is English in every language; a screen reader takes its voice from that.
+  edit('apps/web/src/i18n/runtime.ts',
+    ['  setActiveLocale(locale);\n', '  setActiveLocale(locale);\n  document.documentElement.lang = locale;\n'])
   edit('apps/web/src/components/CommandPaletteSettingsItems.tsx',
     ['import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";\n', 'import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";\nimport { voidPlaceName } from "./settings/void/useVoidSettingsMenu";\n'],
     ['the row names only its section.\n    description: messages(SETTINGS_SECTION_LABELS[item.to]),\n', 'the row names its area and tab.\n    description: voidPlaceName(item.to, messages),\n'])

@@ -9,8 +9,8 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { leftoverServerNames, renameTests } from './names-source.mjs'
 import {
-  leftoverCommand, leftoverT3, leftoverWay, mapTranslated, phraseRules, renameCommandInProse, renameCommandsInSource, renameOwnText,
-  renameRestOfT3, renameSourceLine, renameText, renameTranslation, renameWays, renameWaysInSource,
+  leftoverCommand, leftoverFormal, leftoverT3, leftoverWay, mapTranslated, phraseRules, renameCommandInProse, renameCommandsInSource,
+  renameFormalGerman, renameLinkedPage, renameOwnText, renameRestOfT3, renameSourceLine, renameText, renameTranslation, renameWays, renameWaysInSource,
 } from './text-rules.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -19,11 +19,11 @@ const { name, updateRepository } = JSON.parse(fs.readFileSync(path.join(HERE, 'b
 // "T3 Code", a fixed list of phrases such as "T3 thread" or "T3-Server", and the `t3` command (void/text-rules.mjs).
 const used = new Set()
 const rename = s => renameText(s, name, used)
-const deep = (v, fn) => typeof v === 'string' ? fn(v) : Array.isArray(v) ? v.map(x => deep(x, fn)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x, fn)])) : v
+const deep = (v, fn, node = n => n) => typeof v === 'string' ? fn(v) : Array.isArray(v) ? v.map(x => deep(x, fn, node)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(node(v)).map(([k, x]) => [k, deep(x, fn, node)])) : v
 // A catalog entry in any language; its English says what `t3` means in it.
 const translated = (v, english, rest = false) => {
   const en = JSON.stringify(english)
-  return deep(v, s => { const t = renameTranslation(s, en, name, used); return rest ? renameRestOfT3(t, en, name) : renameWays(t) })
+  return deep(v, s => { const t = renameTranslation(s, en, name, used); return rest ? renameRestOfT3(t, en, name) : renameWays(t) }, rest ? undefined : renameLinkedPage)
 }
 const json = f => JSON.parse(fs.readFileSync(f, 'utf8'))
 const APPS = {
@@ -167,7 +167,8 @@ for (const app of Object.keys(APPS)) {
   const dir = path.join(ROOT, app, 'src/i18n/translations')
   for (const file of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const cat = json(path.join(dir, file))
-    const next = file === 'en.json' ? now : Object.fromEntries(Object.keys(now).filter(k => map[k] && cat[map[k]] !== undefined).map(k => [k, translated(cat[map[k]], old[map[k]], file !== 'de.json')]))
+    const german = file === 'de.json' ? v => deep(v, renameFormalGerman) : v => v
+    const next = file === 'en.json' ? now : Object.fromEntries(Object.keys(now).filter(k => map[k] && cat[map[k]] !== undefined).map(k => [k, german(translated(cat[map[k]], old[map[k]], file !== 'de.json'))]))
     // Only texts the source still had count: an anchor that replaces one of T3 Code's texts (apply-source) drops its
     // translation before renaming starts, and that is no loss.
     const had = Object.keys(cat).filter(k => old[k] !== undefined).length
@@ -176,6 +177,8 @@ for (const app of Object.keys(APPS)) {
     if (file === 'en.json' || file === 'de.json') deep(Object.values(next), s => {
       const way = leftoverWay(s)
       if (way) problems.push(`${app}/${file}: a way through T3 Code's settings, not ours: ${way}`)
+      // No reason to stop a build: a new rule in void/text-rules.mjs puts it right.
+      if (file === 'de.json' && leftoverFormal(s)) console.log(`${app}/${file} says Sie instead of du: ${s}`)
       return s
     })
   }

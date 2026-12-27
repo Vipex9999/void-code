@@ -234,6 +234,14 @@ const GENERIC = Object.entries(WAYS).map(([settings, pages]) => {
   ]
 })
 
+// A hint can also link a page by its name alone ("added in <Link …>Devices</Link>"). In a catalog that link is a node of
+// its own, which says neither where it leads nor that it is a page: only the names T3 Code links that way are here.
+const LINKED_PAGES = { Devices: 'Test devices', Geräte: 'Testgeräte' }
+const LINK_IN_SOURCE = /(<Link to="\/settings\/devices"[^>]*>\s*)Devices(?=\s*<\/Link>)/g
+/** One node of a catalog entry; a link to a page of the settings gets the name of its tab. */
+export const renameLinkedPage = node =>
+  node.t === 'Link' && typeof node.c === 'string' && Object.hasOwn(LINKED_PAGES, node.c) ? { ...node, c: LINKED_PAGES[node.c] } : node
+
 /** The text, or a whole source file, with today's ways through the settings. */
 export const renameWays = text =>
   [...Object.values(LABS), ...SENTENCES, ...GENERIC].reduce((s, [pattern, to]) => s.replace(pattern, to), text)
@@ -246,10 +254,25 @@ export const renameWaysInSource = source =>
       const [at, all] = args.slice(-2)
       if (isComment(all, at)) return args[0]
       return typeof to === 'function' ? to(...args) : to.replace('$1', () => args[1])
-    }), source)
+    }), source).replace(LINK_IN_SOURCE, '$1Test devices')
 
 // A way that starts with none of the seven areas and is not one of the known ones about another computer or program.
 const ANY_WAY = new RegExp(String.raw`(?<!'s )(?<!\b(?:System|Windows|Xcode)[ -])\b(?:Settings|Einstellungen)${ARROW}(?!(?:${oneOf(AREAS)})(?:${ARROW}|(?!\w))|MCP\b|(?:Labs|Verbindungen) (?:or|oder|von)\b|(?:Sharing & access|Freigabe & Zugriff)(?:${THERE}))\p{Lu}.{0,40}`, 'u')
 /** What a text still says of a page as T3 Code calls it, or null. */
 export const leftoverWay = text =>
   ANY_WAY.exec(text)?.[0] ?? /\b(?:in|under|unter|from|of) Labs\b(?! or| oder)/.exec(text)?.[0] ?? (renameWays(text) === text ? null : text)
+
+// ---- German: T3 Code's translators call the reader "du", but some newer texts say "Sie". One app has one voice.
+const DU = [
+  [/^Lesen Sie (fertige Antworten .*) vor\./, 'Lass dir $1 vorlesen.'],
+  [/\bWenn Sie den Schlüssel aktualisieren\b/g, 'Wenn du den Schlüssel aktualisierst'],
+  [/\bAntworten, die Sie abspielen\b/g, 'Antworten, die du abspielst'],
+  [/\bVerbinden Sie sich mit\b/g, 'Verbinde dich mit'],
+  [/\bPrüfen Sie die\b/g, 'Prüfe die'],
+  [/\bVersuchen Sie es erneut\b/g, 'Versuche es erneut'],
+  [/\bFügen Sie (.+?) hinzu\b/g, 'Füge $1 hinzu'],
+  [/\bDie Antwort Ihres Agenten\b/g, 'Die Antwort deines Agenten'],
+]
+export const renameFormalGerman = text => DU.reduce((s, [pattern, to]) => s.replace(pattern, to), text)
+/** Whether a German text still calls the reader "Sie". At the start of a sentence the word may as well mean "they". */
+export const leftoverFormal = text => /[^.!?:\s]\s+Sie\b|\bIhre[mnrs]\b|\bIhnen\b/.test(text)

@@ -46,7 +46,7 @@ import { useSkills, type SkillsHandle } from "./useSkills";
 import { useSkillsSetup, type SkillsSetup } from "./useSkillsSetup";
 
 const TAB =
-  "-mb-px flex cursor-pointer items-baseline gap-1.5 border-transparent border-b-2 px-0.5 pb-2 font-medium text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-active:border-void-gold data-active:text-foreground";
+  "-mb-px flex cursor-pointer items-baseline gap-1.5 border-transparent border-b-2 px-0.5 pb-2 font-medium text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-active:border-void-gold-foreground data-active:text-foreground";
 
 /** The service answers the desktop app only; a browser says so instead (`desktop` differs in tests alone). */
 export function SkillsPanel({
