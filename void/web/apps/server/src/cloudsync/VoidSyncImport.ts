@@ -190,7 +190,10 @@ export interface VoidSyncImportOptions<E, R> {
   /** Not called for a copy. A failure leaves the thread as it is: it goes on from its history. */
   readonly placeSessions?: (placed: VoidSyncPlaced) => Effect.Effect<void, E, R>;
   /** `result` from "written" on: whoever keeps it there knows what is here, whatever comes then. */
-  readonly onStep?: (step: VoidSyncImportStep, result?: VoidSyncImport) => Effect.Effect<void, E, R>;
+  readonly onStep?: (
+    step: VoidSyncImportStep,
+    result?: VoidSyncImport,
+  ) => Effect.Effect<void, E, R>;
   readonly upgrades?: ReadonlyMap<number, VoidSyncUpgrade>;
 }
 

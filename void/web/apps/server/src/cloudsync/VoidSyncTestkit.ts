@@ -66,9 +66,14 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as VoidSyncBridge from "./VoidSyncBridge.ts";
 import {
   makeFingerprint,
   voidSyncExport,
@@ -376,6 +381,44 @@ export const onPc = <A, E, R>(
       ),
     );
   }).pipe(Effect.scoped);
+
+const NOTHING_KNOWN = {
+  repositoryIdentity: null,
+  faviconPath: null,
+  repositoryIdentityResolved: false,
+};
+/** The bridge of the server that started last. */
+export const bridgeHere = () =>
+  Reflect.get(globalThis, VoidSyncBridge.VOID_SYNC_BRIDGE) as
+    | VoidSyncBridge.VoidSyncBridge
+    | undefined;
+/** The projects of the real server. Only what it shows of a folder and its Git is left out. */
+const layerProjects = RuntimeLayer.layerProjectService.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.succeed(WorkspacePaths.WorkspacePaths, {
+        normalizeWorkspaceRoot: (folder) => Effect.succeed(folder),
+        resolveRelativePathWithinRoot: () => Effect.die("unused"),
+      }),
+      Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+        peek: () => Effect.succeed(NOTHING_KNOWN),
+        getAvailable: () => Effect.succeed(NOTHING_KNOWN),
+        request: () => Effect.void,
+        invalidate: () => Effect.void,
+        subscribeChanges: Effect.never,
+      }),
+      ServerSettings.layerTest(),
+    ),
+  ),
+);
+/** Puts the bridge of this PC's server into its place, for as long as the scope lasts. */
+export const startBridge = (pc: Pc) =>
+  Layer.build(
+    Layer.fresh(VoidSyncBridge.layer).pipe(
+      Layer.provide(layerProjects),
+      Layer.provide(Layer.succeed(ServerConfig.ServerConfig, pc.config)),
+    ),
+  );
 
 export const projectId = ProjectId.make("project-cloud-sync");
 export const mainThreadId = ThreadId.make("thread-cloud-sync-main");

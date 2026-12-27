@@ -4,7 +4,8 @@
 // from the version. That the real bridge keeps them too is what VoidSyncRandom.test.ts proves with the same engine.
 //
 // What a user does: say(), fork(), sideChat(), goBack(), rename(), remove(). What one sees: shown(), titles().
-// What gets in the way: thread.busy, viewed, `cutAt` (the power goes between two steps of an import).
+// What gets in the way: thread.busy, viewed, `cutAt` (the power goes right before or right after the
+// database is written, the `count`th time).
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,6 +16,9 @@ const HEADS = ['title', 'titleRenamed', 'archivedAt', 'pinnedAt', 'settledOverri
 const sha = (...parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 const uuid = seed => `${seed.slice(0, 8)}-${seed.slice(8, 12)}-4${seed.slice(13, 16)}-8${seed.slice(17, 20)}-${seed.slice(20, 32)}`
 const copyId = (seed, id) => `thread:copy-${sha(seed, id).slice(0, 24)}`
+
+/** Of all PCs together: no two changes are at the same moment. */
+let changes = 0
 
 export function createServer({ root, name, account = 'claudeAgent' }) {
   const folder = (...parts) => {
@@ -31,7 +35,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
   const viewed = new Set()
   const pc = { name, root, host, threads, projects, viewed, account, schema: 90, cutAt: null, calls: [], backups: 0, size: 1024 }
   const refuse = (threadId, reason, detail = null) => { throw Object.assign(new Error(reason), { name: 'VoidSyncBridgeRefused', _tag: 'VoidSyncBridgeRefused', threadId, reason, detail }) }
-  const touch = thread => { thread.revision = ++sequence }
+  const touch = thread => Object.assign(thread, { revision: ++sequence, changedAt: `change ${++changes}` })
 
   const membersOf = id => {
     const found = [threads.get(id)]
@@ -113,7 +117,8 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
   pc.snapshot = () => structuredClone([...threads])
   pc.restore = old => {
     threads.clear()
-    for (const [id, thread] of structuredClone(old)) threads.set(id, { ...thread, revision: thread.revision })
+    for (const [id, thread] of structuredClone(old)) threads.set(id, thread)
+    sequence = Math.max(0, ...[...threads.values()].map(({ revision }) => revision))
   }
 
   // ---- the bridge ----
@@ -140,7 +145,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
     const { toPackage, keepsFolder } = await place(at)
     const rows = []
     for (const thread of copy) {
-      const { revision: _, projectId: __, busy: ___, runs, worktree, account: used, ...payload } = thread
+      const { revision: _, changedAt: ____, projectId: __, busy: ___, runs, worktree, account: used, ...payload } = thread
       rows.push([THREADS, toPackage(THREADS, { thread_id: thread.id, deleted_at: thread.deleted ? 'then' : null, provider_instance_id: used, provider: 'claudeAgent',
         payload_json: JSON.stringify({ ...payload, providerInstanceId: used, worktreePath: keepsFolder ? worktree : null }) })])
       for (const run of runs) {
@@ -161,7 +166,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
     signal?.throwIfAborted()
     pc.calls.push(['apply', header.threadId])
     const cut = where => {
-      if (pc.cutAt !== where) return
+      if (pc.cutAt?.where !== where || pc.cutAt.count-- > 0) return
       pc.cutAt = null
       throw new Error('the power is gone')
     }
@@ -240,7 +245,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
     for (const thread of written) {
       const known = threads.get(thread.id)
       const next = { ...thread, projectId: known && projects.has(known.projectId) ? known.projectId : projectId, worktree: known ? known.worktree : thread.worktree }
-      const { revision: _, ...before } = known ?? {}
+      const { revision: _, changedAt: __, ...before } = known ?? {}
       if (known && sha(Object.entries(before).sort()) === sha(Object.entries(next).sort())) continue
       threads.set(thread.id, next)
       touch(next)
@@ -256,7 +261,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
 
   pc.bridge = {
     schema: async () => pc.schema,
-    listThreads: async () => [...threads.values()].filter(({ parent }) => parent === null).map(({ id, title, projectId, archivedAt, deleted }) => ({ threadId: id, title, projectId, updatedAt: '', archived: archivedAt !== null, deleted, revision: revisionOf(id) })),
+    listThreads: async () => [...threads.values()].filter(({ parent }) => parent === null).map(({ id, title, projectId, archivedAt, deleted }) => ({ threadId: id, title, projectId, updatedAt: threads.get(id).changedAt, archived: archivedAt !== null, deleted, revision: revisionOf(id) })),
     revision: async id => threads.has(id) ? revisionOf(id) : refuse(id, 'unknown'),
     quietState: async id => {
       const open = membersOf(id).find(({ busy, deleted }) => busy && !deleted)

@@ -23,7 +23,7 @@ import { backUp, tidyBackups } from './backups.mjs'
 import { blobPath } from './blobs.mjs'
 import { decide, finishRest, reasonOf, settle, settleRest } from './bring.mjs'
 import { CloudSyncError, deriveKeys, fail } from './crypto.mjs'
-import { isHere, isKnown, lookAtAll, note } from './look.mjs'
+import { advance, isHere, isKnown, lookAtAll, markSeen, note } from './look.mjs'
 import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPath, parseManifestPath, sealManifest } from './manifest.mjs'
 import { cloudProject, collect, sizeOf, takeOut, upload } from './pack.mjs'
 import { samePath } from './paths.mjs'
@@ -122,7 +122,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       over: () => signal.aborted || dead !== null,
       async pace() {
         signal.throwIfAborted()
-        while (mine.paused) await mine.paused.promise
+        while (mine.paused && !signal.aborted) await mine.paused.promise
         signal.throwIfAborted()
       },
       tick(bytes) {
@@ -354,6 +354,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       left = again.map(({ id }) => id)
       done -= left.length
     }
+    await markSeen(run)
     run.progress('fetch', ids.length, ids.length)
   }
 
@@ -438,8 +439,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     for (let attempt = 1; ; attempt++) {
       const out = await takeOut(run, id)
       try {
-        const st = note(run, out)
-        if (st.fingerprint !== out.header.fingerprint) return
+        let st = note(run, out)
+        if (st.fingerprint !== out.header.fingerprint) st = advance(run, st)
         const collected = await collect(run, out)
         const { parts, hashes } = await upload(run, out, collected)
         run.at('uploaded')

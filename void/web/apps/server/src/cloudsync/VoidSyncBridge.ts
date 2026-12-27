@@ -248,7 +248,9 @@ const make = Effect.gen(function* () {
           ...(placeSessions === undefined
             ? {}
             : { placeSessions: (placed) => later(() => placeSessions(placed)) }),
-          ...(onStep === undefined ? {} : { onStep: (step, result) => later(() => onStep(step, result)) }),
+          ...(onStep === undefined
+            ? {}
+            : { onStep: (step, result) => later(() => onStep(step, result)) }),
         }),
         signal,
       ),

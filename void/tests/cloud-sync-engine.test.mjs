@@ -41,8 +41,9 @@ function world({ access } = {}) {
         /** The PC goes off and on again. */
         async restart() {
           await me.engine.close()
-          me.engine = open()
+          me.on()
         },
+        on() { me.engine = open() },
         join: password => me.engine.connect({ access: way, password: password ?? PASSWORD, deviceName: name }),
         /** A run that has to go through. */
         async run(kind, options) {
@@ -301,17 +302,14 @@ async function story(stopAt, cutAt) {
   a.steps.length = b.steps.length = 0
   let stopped = null
   const runs = [[a, 'save'], [b, 'sync'], [a, 'sync'], [b, 'sync']]
-  if (cutAt) runs[cutAt.run][0].cutAt = cutAt.where
   for (const [index, [pc, kind]] of runs.entries()) {
     let seen = 0
     if (stopAt?.run === index) pc.stopAt = () => seen++ === stopAt.step
+    if (cutAt?.run === index) Object.assign(pc, { cutAt: { where: cutAt.where, count: cutAt.count }, stopAt: step => step === 'apply:failed' })
     try {
       const report = await pc.engine[kind]()
       if (report.end !== 'done') assert.fail(`${report.error}`)
-      if (report.items.some(({ reason }) => reason === 'unexpected')) {
-        assert.ok(cutAt, 'something unexpected without a cut')
-        await pc.restart()
-      }
+      assert.ok(!report.items.some(({ reason }) => reason === 'unexpected'), 'something unexpected without a cut')
     } catch (error) {
       if (!(error instanceof PowerGone)) throw error
       stopped = error.message
@@ -319,9 +317,9 @@ async function story(stopAt, cutAt) {
       pc.stopAt = null
       await pc.restart()
       // Goes on by itself, or not at all before the other PC does.
-      if (stopAt.step % 2) await pc.run(pc.engine.unfinished().kind)
+      if ((stopAt?.step ?? cutAt.count) % 2) await pc.run(pc.engine.unfinished().kind)
     }
-    pc.stopAt = null
+    pc.stopAt = pc.cutAt = null
   }
   const counts = runs.map(([pc]) => pc.steps.length)
   await assertSame(a, b)
@@ -356,7 +354,11 @@ test('the power goes at any step of any run: the next one is right, nothing is l
 })
 
 test('the power goes between the database and the notes: what came in counts as come in', async () => {
-  for (const run of [1, 2, 3]) for (const where of ['before', 'after']) await story(null, { run, where })
+  let cuts = 0
+  for (const run of [1, 2, 3]) for (const where of ['before', 'after']) {
+    for (let count = 0; (await story(null, { run, where, count })).stopped !== null; count++) cuts++
+  }
+  assert.ok(cuts >= 12, `only ${cuts} cuts`)
 })
 
 both('the connection breaks while saving: the cloud shows the old state, and the next run brings the rest', async w => {
@@ -563,7 +565,7 @@ test('the notes of this PC are gone or belong to a copied disk: a new PC for the
   const id = a.engine.status().device.id
   await a.engine.close()
   fs.writeFileSync(path.join(a.dir, 'state.sqlite'), 'kaputt')
-  await a.restart().catch(() => {})
+  a.on()
   a.say('thread:1', 'danach')
   const report = await a.run('sync')
   assert.ok(report.warnings.some(({ code }) => code === 'state_replaced'))
@@ -577,8 +579,8 @@ test('the notes of this PC are gone or belong to a copied disk: a new PC for the
   await twin.engine.close()
   fs.cpSync(b.dir, twin.dir, { recursive: true })
   twin.restore(b.snapshot())
-  await b.restart().catch(() => {})
-  await twin.restart().catch(() => {})
+  b.on()
+  twin.on()
   b.say('thread:1', 'von b')
   twin.say('thread:1', 'vom Zwilling')
   await b.run('save')
@@ -601,8 +603,8 @@ test('two copies of a disk that write the same number at the same moment', async
   await twin.engine.close()
   fs.cpSync(b.dir, twin.dir, { recursive: true })
   twin.restore(b.snapshot())
-  await b.restart().catch(() => {})
-  await twin.restart().catch(() => {})
+  b.on()
+  twin.on()
   const devices = path.join(w.cloud, 'Void Code', 'devices', b.engine.status().device.id)
   const before = fs.readdirSync(devices)
   b.say('thread:1', 'von b')

@@ -73,7 +73,8 @@ export function note(run, out, { come = false } = {}) {
     if (come || now === st.local || now === st.fingerprint || (st.local === null && st.revision === header.revision) ||
       // Its side chats went into a copy and were deleted here, then something cut us off.
       (room && holds(room.runs, out.runs))) {
-      return state.putThread(id, { ...common, info })
+      // A copy that has just come in: only now is known what its content is here.
+      return state.putThread(id, { ...common, info, ...(st.info.copyOf && st.local === null && st.entry === null ? { fingerprint: now } : {}) })
     }
     if (st.entry !== null && (st.lost || !goesOn(st.header, out))) {
       // The database was set back. What the cloud has from this PC is another version now, and counters mean nothing.
@@ -103,13 +104,18 @@ export function advance(run, st, change = {}) {
 export async function lookAt(run, id, revision) {
   const { state, bridge } = run
   const listed = run.listed.get(id)
+  // A database that was set back counts its events anew, and could come to the same number with something else.
+  const isSame = st => st.revision === revision && st.header.seen === listed.updatedAt
   const st = state.thread(id)
   if (!listed || listed.deleted) return { st, refused: null }
-  if (st && !st.deleted && st.local !== null && !state.begun(`import:${id}`) && st.revision === (revision ?? await bridge.revision(id))) return { st, refused: null }
+  if (st && !st.deleted && st.local !== null && !state.begun(`import:${id}`) && (revision === undefined ? st.revision === await bridge.revision(id) : isSame(st))) return { st, refused: null }
   try {
     const out = await takeOut(run, id, { known: isKnown(st) ? st : null })
     await fs.promises.rm(out.folder, { recursive: true, force: true })
-    return { st: note(run, out), refused: null }
+    const next = note(run, out)
+    // Only what the list itself said: something may have happened since.
+    if (revision === out.header.revision) state.putThread(id, { header: { ...next.header, seen: listed.updatedAt } })
+    return { st: state.thread(id), refused: null }
   } catch (error) {
     const refused = refusalOf(error)
     if (!refused) throw error
@@ -137,6 +143,15 @@ export async function lookAtAll(run) {
       if (refused) run.refused.set(listed.threadId, refused)
     }
     run.progress('look', ++done, run.listed.size, listed.title)
+  }
+}
+
+/** After threads came in: they are known as they are now, and the next look does not have to read them again. */
+export async function markSeen(run) {
+  const { state, bridge } = run
+  for (const { threadId, revision, updatedAt, deleted } of await bridge.listThreads()) {
+    const st = deleted ? null : state.thread(threadId)
+    if (isKnown(st) && st.local !== null && st.revision === revision && st.header.seen !== updatedAt) state.putThread(threadId, { header: { ...st.header, seen: updatedAt } })
   }
 }
 

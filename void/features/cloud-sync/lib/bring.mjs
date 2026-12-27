@@ -90,6 +90,7 @@ async function apply(run, pack, options) {
     try {
       return await atRest(run, () => bridge.applyPackage({ ...options, header: pack.header, sections: pack.texts, sources: attempt, ...(signal ? { signal } : {}) }))
     } catch (error) {
+      if (!refusalOf(error)) run.at('apply:failed')
       if (!isRefused(error, 'source_missing')) throw error
       first ??= error
     }
@@ -191,11 +192,7 @@ async function bringCopy(run, version, { own = null } = {}) {
   run.listed.set(result.threadId, { threadId: result.threadId, title, deleted: false, revision: result.revision })
   if (result.rows > 0) {
     const out = await takeOut(run, result.threadId)
-    state.atomically(() => {
-      // It names its sources as they are called here, and that is the content of this very version.
-      if (out.header.revision === result.revision) state.putThread(result.threadId, { fingerprint: out.header.fingerprint })
-      note(run, out, { come: out.header.revision === result.revision })
-    })
+    note(run, out)
   } else await lookAt(run, result.threadId)
   return state.copy(version.fingerprint).version
 }
@@ -313,7 +310,8 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
   } catch (error) {
     if (run.over()) throw error
     if (!written) {
-      state.finish(`import:${id}`)
+      // Only a refusal is certain to have changed nothing. After anything else the next look finds out.
+      if (refusalOf(error)) state.finish(`import:${id}`)
       throw error
     }
     // The thread is here. What failed after it was only its files.

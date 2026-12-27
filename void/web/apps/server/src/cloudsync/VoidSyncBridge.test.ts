@@ -5,22 +5,14 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Layer from "effect/Layer";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import { DatabaseSync } from "node:sqlite";
 
-import * as ServerConfig from "../config.ts";
-import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import {
-  layer,
-  VOID_SYNC_BRIDGE,
-  type VoidSyncBridge,
-  VoidSyncBridgeRefused,
-} from "./VoidSyncBridge.ts";
+import { VOID_SYNC_BRIDGE, type VoidSyncBridge, VoidSyncBridgeRefused } from "./VoidSyncBridge.ts";
 import type { VoidSyncSection } from "./VoidSyncExport.ts";
 import { VOID_SYNC_SCHEMA } from "./VoidSyncTables.ts";
 import {
@@ -40,40 +32,10 @@ import {
   run,
   sendMessage,
   Source,
+  startBridge,
+  bridgeHere as there,
 } from "./VoidSyncTestkit.ts";
 
-const NOTHING_KNOWN = {
-  repositoryIdentity: null,
-  faviconPath: null,
-  repositoryIdentityResolved: false,
-};
-const there = () => Reflect.get(globalThis, VOID_SYNC_BRIDGE) as VoidSyncBridge | undefined;
-/** The projects of the real server. Only what it shows of a folder and its Git is left out. */
-const layerProjects = RuntimeLayer.layerProjectService.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.succeed(WorkspacePaths.WorkspacePaths, {
-        normalizeWorkspaceRoot: (folder) => Effect.succeed(folder),
-        resolveRelativePathWithinRoot: () => Effect.die("unused"),
-      }),
-      Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
-        peek: () => Effect.succeed(NOTHING_KNOWN),
-        getAvailable: () => Effect.succeed(NOTHING_KNOWN),
-        request: () => Effect.void,
-        invalidate: () => Effect.void,
-        subscribeChanges: Effect.never,
-      }),
-      ServerSettings.layerTest(),
-    ),
-  ),
-);
-const startBridge = (pc: Pc) =>
-  Layer.build(
-    Layer.fresh(layer).pipe(
-      Layer.provide(layerProjects),
-      Layer.provide(Layer.succeed(ServerConfig.ServerConfig, pc.config)),
-    ),
-  );
 /** Runs `use` with the bridge of this PC's server. */
 const withBridge = <A, E, R>(pc: Pc, use: (bridge: VoidSyncBridge) => Effect.Effect<A, E, R>) =>
   onPc(
@@ -184,6 +146,7 @@ it.layer(layerSource, { excludeTestServices: true, timeout: "60 seconds" })(
             assert.deepEqual(yield* Effect.promise(() => bridge.listThreads()), []);
             yield* addProject(pc);
             const steps: Array<string> = [];
+            const told: Array<unknown> = [];
             const result = yield* Effect.promise(() =>
               bridge.applyPackage({
                 ...exported,
@@ -192,9 +155,14 @@ it.layer(layerSource, { excludeTestServices: true, timeout: "60 seconds" })(
                 base: null,
                 placeFiles: async () => void steps.push("files placed"),
                 placeSessions: async () => void steps.push("sessions placed"),
-                onStep: (step) => void steps.push(step),
+                onStep: (step, done) => {
+                  steps.push(step);
+                  if (done !== undefined) told.push(done);
+                },
               }),
             );
+            // Whoever notes it at once knows what came in, also when the end is cut off.
+            assert.deepEqual(told, [result, result]);
             assert.equal(result.threadId, mainThreadId);
             assert.isTrue(result.same);
             assert.deepEqual(steps, [
@@ -348,6 +316,61 @@ it.layer(layerSource, { excludeTestServices: true, timeout: "60 seconds" })(
           }),
         );
       }),
+    );
+
+    it.effect(
+      "lists projects, deletes a side chat and copies the database while it is in use",
+      () =>
+        Effect.gen(function* () {
+          const source = yield* Source;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const pc = yield* makePc("bridge-more");
+          const exported = yield* withBridge(source.pc, (bridge) =>
+            effectsDone.pipe(Effect.andThen(take(bridge, source.pc, mainThreadId))),
+          );
+          yield* withBridge(pc, (bridge) =>
+            Effect.gen(function* () {
+              yield* addProject(pc);
+              assert.deepEqual(yield* Effect.promise(() => bridge.listProjects()), [
+                { projectId, title: "Example", folder: pc.workspace },
+              ]);
+              yield* Effect.promise(() =>
+                bridge.applyPackage({ ...exported, ...places(pc), projectId, base: null }),
+              );
+              const below = exported.header.threadIds.find((id) => id !== mainThreadId)!;
+              yield* Effect.promise(() => bridge.deleteThread(below));
+              yield* effectsDone;
+              const sql = yield* SqlClient.SqlClient;
+              const deleted = yield* sql<{ readonly id: string }>`
+              SELECT thread_id AS id FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NOT NULL
+            `;
+              assert.deepEqual(
+                deleted.map(({ id }) => id),
+                [below],
+              );
+
+              const file = path.join(pc.config.baseDir, "copy.sqlite");
+              assert.isAbove(yield* Effect.promise(() => bridge.databaseSize()), 4096);
+              const reason = new Error("switched off");
+              assert.strictEqual(
+                yield* failure(() => bridge.backup({ file, signal: AbortSignal.abort(reason) })),
+                reason,
+              );
+              assert.isFalse(yield* fs.exists(file));
+              yield* Effect.promise(() => bridge.backup({ file }));
+              // A copy never goes over another one.
+              yield* failure(() => bridge.backup({ file }));
+              const copy = new DatabaseSync(file, { readOnly: true });
+              const count = "SELECT COUNT(*) AS n FROM orchestration_v2_projection_messages";
+              const inCopy = copy.prepare(count).get();
+              copy.close();
+              const [here] = yield* sql.unsafe(count);
+              assert.deepEqual({ ...inCopy }, { ...here });
+            }),
+          );
+        }),
     );
   },
 );

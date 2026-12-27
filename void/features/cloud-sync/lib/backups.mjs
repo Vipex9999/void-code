@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fail } from './crypto.mjs'
 
 const FOLDER = 'backups'
-const NAME = /^state-\d{4}-\d{2}-\d{2}-\d{6}\.sqlite$/
+const NAME = /^state-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})\.sqlite$/
 export const KEEP_BACKUPS = 2
 const KEEP_MS = 14 * 24 * 60 * 60_000
 /** The disk must not be full afterwards: the server, and what comes in now, need some of it too. */
@@ -21,8 +21,8 @@ async function list(dir) {
 export async function tidyBackups(dir, now, keep = KEEP_BACKUPS) {
   const files = await list(dir)
   for (const [index, file] of files.entries()) {
-    const { mtimeMs } = await fs.promises.stat(file)
-    if (index >= keep || now - mtimeMs > KEEP_MS) await fs.promises.rm(file, { force: true })
+    const [, day, hour, minute, second] = NAME.exec(path.basename(file))
+    if (index >= keep || now - Date.parse(`${day}T${hour}:${minute}:${second}Z`) > KEEP_MS) await fs.promises.rm(file, { force: true })
   }
   const folder = path.join(dir, FOLDER)
   for (const name of await fs.promises.readdir(folder).catch(() => [])) if (name.endsWith('.part') || name.endsWith('.part-journal')) await fs.promises.rm(path.join(folder, name), { force: true })
