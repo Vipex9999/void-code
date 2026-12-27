@@ -272,6 +272,8 @@ const makeWorld = Effect.fn("makeWorld")(function* (scene: Scene) {
   const texts: Array<string> = [];
   /** What was said in what the user deleted, on either PC. */
   const thrown = new Set<string>();
+  /** What the user ever said in each thread. */
+  const saidIn = new Map<string, Set<string>>();
   /** Every state a thread ever had on one of the PCs, with all states it goes on from. */
   const states = new Map<string, Set<string>>();
   const key = (shown: ReadonlyArray<string>) => JSON.stringify(shown);
@@ -549,6 +551,7 @@ const makeWorld = Effect.fn("makeWorld")(function* (scene: Scene) {
   ) {
     goesOn(side.said.get(id)?.texts, shown);
     side.said.set(id, { kind, texts: shown });
+    saidIn.set(id, new Set([...(saidIn.get(id) ?? []), ...shown]));
     log.push(`  ${side.name} made ${id}: ${brief(shown)}`);
     // An agent wrote to its subagents, and nobody ever will again.
     for (const [other, state] of yield* lookAround) {
@@ -570,7 +573,9 @@ const makeWorld = Effect.fn("makeWorld")(function* (scene: Scene) {
       if (now.has(other)) continue;
       side.said.delete(other);
       side.dropped.add(other);
-      for (const text of shown) thrown.add(text);
+      // Of one that was set back he throws away what it does not show as well.
+      for (const text of [...shown, ...(scene.back ? (saidIn.get(other) ?? []) : [])])
+        thrown.add(text);
     }
     // And the turns that were taken back.
     const after = yield* stored;
