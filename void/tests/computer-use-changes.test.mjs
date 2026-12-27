@@ -471,6 +471,9 @@ test('a call the client gave up: the service learns that its picture never arriv
     }),
     async cu => {
       const server = cu.svc.listen(0)
+      // The MCP server hangs up on a call that was given up; that is how the service learns of it.
+      let call = null
+      server.on('request', (req, res) => { if (req.url === '/v1/tool') call = res })
       await new Promise(resolve => server.once('listening', resolve))
       const port = server.address().port
       const dir = path.dirname(cu.metrics)
@@ -505,7 +508,7 @@ test('a call the client gave up: the service learns that its picture never arriv
         await until(() => waiting, 'the engine is asked')
         slow.paint(500, 400, 20, 20, 7)
         send({ method: 'notifications/cancelled', params: { requestId: given } })
-        await new Promise(resolve => setTimeout(resolve, 150))
+        await until(() => call.destroyed, 'the MCP server hangs up on the call')
         waiting()
         const next = await answer(start('tools/call', { name: 'left_click', arguments: { coordinate: [510, 410] } }))
         assert.equal(next.result.isError, true, 'the model never got the picture with that spot')
