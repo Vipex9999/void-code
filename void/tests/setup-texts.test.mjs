@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { voidSettingsTexts } from '../settings-pages.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const EXTENSIONS = ['computer-use', 'telegram', 'token-optimizer'].map(id => path.join(ROOT, 'features', id, 'extension.mjs'))
@@ -45,4 +46,26 @@ test('the rule catches what it is meant to catch', () => {
   for (const fine of ['In Gemini CLI threads', 'Helper program', 'Not set up for Claude yet.', 'Telegram refuses the token']) {
     assert.ok(!TECH.test(fine), fine)
   }
+})
+
+// Void Code's own features are normal parts of it, each on its page in the settings. "Extension" is a word for the code;
+// in the window it stays only where one can search by it, for whoever remembers the old name.
+test('no text of the window and no feature calls itself an extension', () => {
+  const EXTENSION = /erweiterung|\bextensions?\b/i
+  const german = JSON.parse(fs.readFileSync(path.join(ROOT, 'i18n', 'de.json'), 'utf8'))
+  const searchWords = new Set(voidSettingsTexts())
+  const found = Object.entries(german)
+    .filter(([en, de]) => !searchWords.has(en) && (EXTENSION.test(en) || EXTENSION.test(de)))
+    .map(([en, de]) => `de.json: ${en} -> ${de}`)
+  for (const file of EXTENSIONS) {
+    const meta = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'feature.json'), 'utf8'))
+    for (const field of ['name', 'description', 'summary']) {
+      if (EXTENSION.test(JSON.stringify(meta[field]))) found.push(`${meta.name}, ${field}`)
+    }
+    for (const text of mainTexts(file)) {
+      if (EXTENSION.test(`${text.en} ${text.de}`)) found.push(`${meta.name}, ${text.field}: ${text.en}`)
+    }
+  }
+  assert.deepEqual(found, [])
+  assert.ok([...searchWords].some(words => EXTENSION.test(`${words} ${german[words]}`)), 'the search still knows the old word')
 })
