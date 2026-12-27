@@ -169,6 +169,18 @@ test('a package cannot point an agent at another folder', () => {
   assert.throws(() => createFolderMap({ folder: 'shop' }), code('invalid'))
 })
 
+test('the repository of a snapshot and the store of Cursor move with the thread', () => {
+  const place = createFolderMap({ folder: 'C:\\a\\shop' }), there = createFolderMap({ folder: 'D:\\b\\laden' })
+  for (const [table, before, after] of [
+    ['checkpoint_scopes', { cwd: 'C:\\a\\shop\\web', repositoryPath: 'C:\\a\\shop' }, { cwd: 'D:\\b\\laden\\web', repositoryPath: 'D:\\b\\laden' }],
+    ['provider_threads', { nativeMetadata: { cursorStoreCwd: 'C:\\a\\shop' } }, { nativeMetadata: { cursorStoreCwd: 'D:\\b\\laden' } }],
+  ]) {
+    const packed = place.toPackage(V2 + table, row(before))
+    assert.ok(!packed.payload_json.includes('C:'), packed.payload_json)
+    assert.deepEqual(payload(there.fromPackage(V2 + table, packed)), after)
+  }
+})
+
 test('the folders a thread worked in are found in its rows', () => {
   assert.deepEqual(workFolders(`${V2}threads`, row({ worktreePath: 'C:\\a' })), ['C:\\a'])
   assert.deepEqual(workFolders(`${V2}threads`, row({ worktreePath: null })), [])

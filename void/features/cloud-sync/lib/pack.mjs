@@ -13,7 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { joinPieces, blobPath, pieces, prepareBlob } from './blobs.mjs'
+import { joinPieces, pieces, prepareBlob } from './blobs.mjs'
 import { fail } from './crypto.mjs'
 import { collectSessions, projectFolder, stageSessions } from './native-claude.mjs'
 import { createFolderMap, isSafeName, samePath } from './paths.mjs'
@@ -46,7 +46,7 @@ export async function atRest(run, work) {
 
 const sharedSession = account => `provider-session:provider-instance:${encodeURIComponent(account)}:shared`
 /** Another account in a row. Only where the row says which one it belongs to, never in what somebody wrote or a tool said. */
-export function renameAccounts(row, names) {
+function renameAccounts(row, names) {
   if (names.size === 0) return row
   const next = { ...row }
   const sessions = new Map([...names].map(([from, to]) => [sharedSession(from), sharedSession(to)]))
@@ -288,9 +288,6 @@ async function whole(run, part) {
     return Buffer.concat(all)
   }, run.patience)
 }
-
-/** Whether the cloud lists all contents of an entry. */
-export const isStored = (run, entry) => entry.parts.every(part => part.blobs.every(name => run.have.has(blobPath(name))))
 
 const isHere = async (run, { name, size }) => isSafeName(name) && (await fs.promises.lstat(path.join(run.host.attachments, name)).catch(() => null))?.size === size
 

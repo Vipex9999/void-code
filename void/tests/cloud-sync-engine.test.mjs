@@ -8,7 +8,8 @@ import path from 'node:path'
 import test from 'node:test'
 import { createEngine } from '../features/cloud-sync/lib/engine.mjs'
 import { describe } from '../features/cloud-sync/lib/report.mjs'
-import { createSecrets } from '../features/cloud-sync/lib/secrets.mjs'
+import { createSecrets, ENTROPY, SecretsError } from '../features/cloud-sync/lib/secrets.mjs'
+import { openState } from '../features/cloud-sync/lib/state.mjs'
 import { createServer } from './fixtures/cloud-sync/fake-server.mjs'
 import { startFakeWebdav } from './fixtures/cloud-sync/fake-webdav.mjs'
 
@@ -158,6 +159,71 @@ both('both went on: the same PC keeps the thread everywhere, the other version i
   await assertSame(a, b)
   assert.equal(b.shown(copyId).at(-1), 'mehr in der Kopie')
   assert.equal(Object.keys(a.titles()).length, 2)
+})
+
+test('both sort out the same conflict at the same moment: one winner, and one copy with a clock of its own', async () => {
+  // Whichever PC has the lower id wins, so once with each of them as the first.
+  for (const [one, two] of [['Laptop', 'Heim-PC'], ['Heim-PC', 'Laptop']]) {
+    const w = world()
+    const a = await w.pc(one), b = await w.pc(two)
+    a.say('thread:1', 'Anfang')
+    await assertSame(a, b)
+    a.say('thread:1', `von ${one}`)
+    b.say('thread:1', `von ${two}`)
+    await a.run('save')
+    await b.run('save')
+    // Neither has seen what the other makes of it.
+    await a.run('fetch')
+    await b.run('fetch')
+    assert.deepEqual(a.titles(), b.titles())
+    assert.equal(a.live().length, 2)
+    const [id] = a.live().map(thread => thread.id).filter(thread => thread !== 'thread:1')
+    const clocks = []
+    for (const pc of [a, b]) {
+      const state = openState(pc.dir)
+      const { clock, info } = state.thread(id)
+      state.close()
+      assert.deepEqual(clock, { [info.copyOf.slice(0, 32)]: 1 })
+      clocks.push(clock)
+    }
+    assert.deepEqual(clocks[0], clocks[1])
+    // What one says in the copy is new for the other.
+    a.say(id, 'weiter in der Kopie')
+    await assertSame(a, b)
+    assert.equal(b.shown(id).at(-1), 'weiter in der Kopie')
+    assert.equal(b.live().length, 2)
+    await w.close()
+  }
+})
+
+test('a side chat the other PC knows nothing of goes to it', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  a.say('thread:1', 'weiter')
+  await a.run('save')
+  // The server finds one while it writes, and says so.
+  const { applyPackage } = b.bridge
+  b.bridge.applyPackage = options => {
+    b.bridge.applyPackage = applyPackage
+    let found
+    return applyPackage({
+      ...options,
+      onStep: async (step, result) => {
+        if (step === 'written') {
+          b.sideChat('thread:1', 'side:1', 'nebenbei')
+          found = { ...result, onlyHere: ['side:1'], same: false, revision: await b.bridge.revision('thread:1') }
+        }
+        return options.onStep(step, found)
+      },
+    }).then(() => found)
+  }
+  await b.run('sync')
+  await a.run('sync')
+  assert.deepEqual(a.shown('side:1'), ['nebenbei'])
+  await assertSame(a, b)
+  await w.close()
 })
 
 test('three PCs that all went on end with the same thread and the same two copies', async () => {
@@ -843,4 +909,43 @@ test('the preview says how much it is before anything goes', async () => {
   await a.run('save')
   assert.equal((await b.engine.preview('fetch')).threads[0].state, 'conflict')
   await w.close()
+})
+
+test('the access on this PC: nothing readable, nothing half, and only this account opens it', async () => {
+  const dir = path.join(root, 'secrets')
+  const secrets = createSecrets({ dir, platform: 'test', store })
+  const value = { vault: { id: 'v', dataKey: 'geheimer Schlüssel', revision: 1 }, access: { kind: 'webdav', password: 'geheim' } }
+  assert.equal(await secrets.load(), null)
+  await secrets.save(value)
+  assert.deepEqual(await secrets.load(), value)
+  assert.deepEqual(fs.readdirSync(dir), ['secrets.json'])
+  assert.ok(!fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8').includes('geheim'))
+
+  const code = expected => error => error instanceof SecretsError && error.code === expected && !/geheim/.test(error.stack)
+  // Written by the store of another system, and one that is cut off.
+  await assert.rejects(createSecrets({ dir, platform: 'test', store: { ...store, name: 'other' } }).load(), code('bad_file'))
+  await assert.rejects(createSecrets({ dir, platform: 'none' }).load(), code('unsupported_platform'))
+  await assert.rejects(createSecrets({ dir, platform: 'none' }).save(value), code('unsupported_platform'))
+  await assert.rejects(createSecrets({ dir, platform: 'test', store: { ...store, protect: async () => { throw new SecretsError('failed', 'no') } } }).save({}), code('failed'))
+  assert.deepEqual(await secrets.load(), value)
+  fs.writeFileSync(path.join(dir, 'secrets.json'), '{"v":1,"sto')
+  await assert.rejects(secrets.load(), code('bad_file'))
+  await secrets.remove()
+  assert.equal(await secrets.load(), null)
+})
+
+test('the protection of Windows itself, with an invented value', { skip: process.platform !== 'win32' }, async () => {
+  assert.equal(ENTROPY, 'void-code/cloud-sync/v1')
+  const dir = path.join(root, 'dpapi')
+  const secrets = createSecrets({ dir })
+  await secrets.save({ access: { password: 'erfunden äöü' } })
+  assert.deepEqual(await secrets.load(), { access: { password: 'erfunden äöü' } })
+  const file = path.join(dir, 'secrets.json')
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(doc.store, 'dpapi')
+  const bytes = Buffer.from(doc.blob, 'base64')
+  assert.ok(!bytes.includes('erfunden'))
+  bytes[bytes.length - 20] ^= 1
+  fs.writeFileSync(file, JSON.stringify({ ...doc, blob: bytes.toString('base64') }))
+  await assert.rejects(secrets.load(), error => error instanceof SecretsError && error.code === 'decrypt_failed')
 })
