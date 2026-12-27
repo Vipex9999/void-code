@@ -1,0 +1,112 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index c1f56c1d810c69e24a002443c3edb4a55f9e637b..b340d38cd5e38c210c1bb2a703b7a0134eaec14e 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -4337,6 +4337,40 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+           ? {}
+           : { user_message_uuid: input.userMessageUuid }),
+       }),
++    taskStarted: (task: {
++      taskId: string;
++      toolUseId: string;
++      runId: string;
++      description: string;
++      isBackgrounded: boolean;
++      taskType: string;
++    }) =>
++      frame({
++        type: "system",
++        subtype: "task_started",
++        task_id: task.taskId,
++        tool_use_id: task.toolUseId,
++        run_id: task.runId,
++        description: task.description,
++        is_backgrounded: task.isBackgrounded,
++        task_type: task.taskType,
++      }),
++    taskNotification: (task: {
++      taskId: string;
++      toolUseId: string;
++      runId: string;
++      summary: string;
++    }) =>
++      frame({
++        type: "system",
++        subtype: "task_notification",
++        task_id: task.taskId,
++        tool_use_id: task.toolUseId,
++        run_id: task.runId,
++        status: "completed",
++        output_file: `/tmp/${task.taskId}.output`,
++        summary: task.summary,
++      }),
+     commandLifecycle: (commandUuid: string, state: string) =>
+       frame({ type: "command_lifecycle", command_uuid: commandUuid, state }),
+   };
+@@ -14345,6 +14379,66 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+     }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 
++  it.effect("keeps a replayed wake running when only the earlier wake's result is buffered", () =>
++    Effect.gen(function* () {
++      const h = yield* makeClaudeHarness();
++      const commands = ["first", "second"].map((name) => ({
++        taskId: `task-${name}`,
++        toolUseId: `toolu_${name}`,
++        runId: `run-${name}`,
++      }));
++      yield* h.startTurn("Run both commands in the background, then reply.");
++      yield* h.emitAll([
++        ...commands.map((command) =>
++          F.taskStarted({
++            ...command,
++            description: WAKE_TASK_DESCRIPTION,
++            isBackgrounded: true,
++            taskType: "local_bash",
++          }),
++        ),
++        ...commands.map((command) => F.taskNotification({ ...command, summary: WAKE_SUMMARY })),
++        turnOneResult,
++      ]);
++      yield* h.awaitTerminal(1);
++
++      yield* h.offerAndWait(F.init());
++      yield* h.offerAndWait(F.assistantText("First done."));
++      yield* h.offerAndWait(
++        F.result({
++          result: "First done.",
++          origin: { kind: "task-notification", runId: "run-first" },
++        }),
++      );
++      yield* h.offerAndWait(F.init());
++      yield* h.offerAndWait(F.assistantText("Second is being handled."));
++      yield* h.awaitContinuation(1);
++      const wake = yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
++      yield* h.offerAndWait(F.assistantText("Second done."));
++      yield* h.offerAndWait(
++        F.result({
++          result: "Second done.",
++          origin: { kind: "task-notification", runId: "run-second" },
++        }),
++      );
++      yield* h.awaitTerminal(2);
++      assert.deepEqual(
++        {
++          texts: h
++            .eventsOf("message.updated")
++            .flatMap((e) => (e.message.runId === wake.runId ? [e.message.text] : [])),
++          roster: publishedRoster(h).map((task) => task.taskId),
++          pending: yield* h.hasPendingBackgroundWork,
++        },
++        {
++          texts: ["First done.", "Second is being handled.", "Second done."],
++          roster: [],
++          pending: false,
++        },
++      );
++    }).pipe(Effect.provide(layerAdapterTest)),
++  );
++
+   it.effect.each([
+     { card: "an approval", toolName: "Bash", toolInput: { command: "echo probe" } },
+     {

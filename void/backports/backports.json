@@ -2270,6 +2270,132 @@
         "apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0166",
+      "pr": 54923,
+      "commit": "e83a7a842bc2c3b0b2b11b176a43b1a680580f36",
+      "kind": "fix",
+      "title": "fix(server): unblock messages after a failed or force-stopped run leaves a steer unanswered",
+      "why": "After a failed or force-stopped answer that left a message unanswered, new messages in the thread are sent again instead of waiting for good.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/story/specs/steering-completion.story.ts",
+        "apps/server/src/orchestration-v2/story/specs/thread-stop.story.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0167",
+      "pr": 63850,
+      "commit": "0c90f2b88970b547b0a63aff7236cbc4392a9417",
+      "kind": "fix",
+      "title": "fix(claude): steers sent as a turn ends or behind another steer are no longer lost",
+      "why": "A message sent to Claude just as its answer ends, or right behind another one, is no longer lost.",
+      "needs": [
+        "0019",
+        "0024"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0168",
+      "pr": 65465,
+      "commit": "3020f7629af50dddce5933a811177d8cb1cd7362",
+      "kind": "fix",
+      "title": "fix(server): keep a new thread's first message when the server stops while preparing it",
+      "why": "The first message of a new thread is kept when the app closes while the thread is still being prepared.",
+      "needs": [
+        "0083"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/runtimeLayer.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0169",
+      "pr": 56283,
+      "commit": "dd711edf8217092b5eddfeae5db805a295d8bc79",
+      "kind": "fix",
+      "title": "fix(server): Claude turns start without an MCP server that never finishes connecting",
+      "why": "Claude answers even when one of your MCP servers never finishes connecting, instead of failing to start.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0170",
+      "pr": 59133,
+      "commit": "45b14b7014c5fe5ceca8ab6621aa120f76a988e8",
+      "kind": "fix",
+      "title": "fix(server): prevent out-of-memory crashes when switching providers on long threads",
+      "why": "Switching the provider in a long thread no longer uses up the server's memory and crashes it.",
+      "needs": [
+        "0018"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ContextHandoffService.test.ts",
+        "apps/server/src/orchestration-v2/TurnStartReads.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0171",
+      "pr": 62917,
+      "commit": "1e3b5b8dd66217513a659d4bbcb5e5395edc7a57",
+      "kind": "fix",
+      "title": "fix(server): switching providers no longer runs out of memory on large commands",
+      "why": "Switching the provider works in threads with very large commands too, without running out of memory.",
+      "needs": [
+        "0170"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/TurnStartReads.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0172",
+      "pr": 65187,
+      "commit": "1ed1fdcd87c2f165ec575a32b7ebce4a32f316dd",
+      "kind": "fix",
+      "title": "fix(claude): an earlier wake's result no longer completes a run Claude is still working on",
+      "why": "An answer no longer shows as finished while Claude is still working on it.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0173",
+      "pr": 64875,
+      "commit": "5ef2863752fb32f91264a1e6c07d290ad2396dbf",
+      "kind": "fix",
+      "title": "fix(claude): commands that finish after a new message starts no longer show as failed",
+      "why": "A command that finishes only after your next message no longer shows as failed.",
+      "needs": [
+        "0024",
+        "0167"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

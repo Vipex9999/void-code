@@ -1,0 +1,54 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index ce2d9390f6a8a14721a323d3e26b6924cf3d9723..7bb6d87067dad953934c5f976dc41e97b81e2d23 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -16361,12 +16361,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
+                   return;
+                 }
+-                // Replay results last to avoid rebuffering later frames. An empty turn's result must not settle a newer running turn.
++                // Replay the settling result last to avoid rebuffering later frames. A completed turn's result must not settle a newer running turn.
+                 const lastResultIndex = drained.findLastIndex((entry) => entry.type === "result");
+                 const tailResult = drained[lastResultIndex];
+-                const emptyTurnBeforeNextTurn =
++                const newerTurnRunning =
+                   tailResult?.type === "result" &&
+-                  tailResult.num_turns === 0 &&
+                   !tailResult.is_error &&
+                   terminalStatusFromResult(tailResult) === "completed" &&
+                   drained
+@@ -16378,8 +16377,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+                   (entry) =>
+                     entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
+                 );
+-                const lastResult =
+-                  drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
++                const settlingResult = newerTurnRunning
++                  ? undefined
++                  : drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
+                 const opaqueReplayTombstones = taskIdSetForNativeThread(
+                   yield* Ref.get(opaqueBackgroundTaskReplayTombstonesByNativeThread),
+                   nativeThreadId,
+@@ -16398,6 +16398,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+                   }
+                   if (entry.type !== "result") {
+                     yield* handleSdkMessage({ query: querySession.query, message: entry });
++                  } else if (entry !== settlingResult) {
++                    // Its turn is part of this run: keep its usage. The notice it answered is
++                    // released with the others when this run settles.
++                    context.heldResult = entry;
++                    absorbHeldResult(context);
+                   }
+                   yield* Ref.update(wakeBuffers, (current) => {
+                     const buffered = current.get(nativeThreadId);
+@@ -16414,8 +16419,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+                     return next;
+                   });
+                 }
+-                if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
+-                  yield* handleSdkMessage({ query: querySession.query, message: lastResult });
++                if (settlingResult !== undefined) {
++                  yield* handleSdkMessage({ query: querySession.query, message: settlingResult });
+                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
+                   return;
+                 }
