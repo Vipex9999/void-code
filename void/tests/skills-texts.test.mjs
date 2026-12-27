@@ -33,3 +33,10 @@ test('every problem the list can report has a text', () => {
   const known = table('PROBLEM_TEXTS')
   assert.deepEqual([...found].filter(code => !known.has(code)), [])
 })
+
+test('every change in the history of a skill has a text', () => {
+  const found = codes(/change: \{ kind: '([a-z-]+)'/g, /^ +change: \{ kind: '([a-z-]+)'/gm, /kind: [^\n]*\? '([a-z-]+)' : '[a-z-]+'/g, /kind: [^\n]*\? '[a-z-]+' : '([a-z-]+)'/g)
+  const known = table('HISTORY_TEXTS')
+  assert.deepEqual([...found].filter(kind => !known.has(kind)), [])
+  assert.deepEqual([...known].filter(kind => !found.has(kind)), [])
+})

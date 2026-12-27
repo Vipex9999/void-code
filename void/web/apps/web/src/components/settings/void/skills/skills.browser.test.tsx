@@ -155,3 +155,97 @@ describe("turning off what is unused", () => {
     expect(ids).not.toContain("door-guard@synced");
   });
 });
+
+describe("the details of a skill", () => {
+  const item = fixtures["GET /v1/skills/item?id=claude-own%3Abird-calls"];
+  const open = async () => {
+    const screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "bird-calls", exact: true }).first().click();
+    return screen;
+  };
+  const field = page.getByRole("textbox", { name: "Text of bird-calls" });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+  it("shows the text without running what is in it", async () => {
+    using _host = service({
+      "GET ": first,
+      "GET item": { ...item, markdown: `${item.markdown}\n<button>Not a button</button>` },
+    });
+    await using _screen = await open();
+    await expect.element(page.getByRole("heading", { name: "Bird calls" })).toBeVisible();
+    await expect.element(text("Not a button")).toBeVisible();
+    expect(button("Not a button").query()).toBeNull();
+    await expect.element(text("Text changed")).toBeVisible();
+  });
+
+  it("saves the edited text and names the one it started from", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST save"] = fixtures["POST /v1/skills/save"];
+    await using _screen = await open();
+    await button("Edit").click();
+    await expect.element(button("Save")).toBeDisabled();
+    await field.fill("# New text");
+    await button("Save").click();
+    await expect.element(field).not.toBeInTheDocument();
+    expect(host.asks("POST save")[0]?.body).toEqual({
+      id: "claude-own:bird-calls",
+      markdown: "# New text",
+      baseHash: item.hash,
+    });
+  });
+
+  it("overwrites nothing when another program changed it, and keeps what was written here", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST save"] = fixtures["POST /v1/skills/save (changed meanwhile, status 409)"];
+    await using _screen = await open();
+    await button("Edit").click();
+    await field.fill("# Mine");
+    await button("Save").click();
+    await expect.element(text("nothing was saved")).toBeVisible();
+    await expect.element(field).toHaveValue("# Mine");
+    await expect.element(button("Save")).toBeDisabled();
+    host.answers["GET item"] = { ...item, markdown: "# Theirs", hash: "other" };
+    await button("Load the new text").click();
+    await expect.element(page.getByRole("heading", { name: "Theirs" })).toBeVisible();
+    expect(host.asks("POST save")).toHaveLength(1);
+  });
+
+  it("asks before it throws away an edited text", async () => {
+    using _host = service({ "GET ": first, "GET item": item });
+    await using _screen = await open();
+    await button("Edit").click();
+    await field.fill("# Mine");
+    await button("Close").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect.element(field).toHaveValue("# Mine");
+    await button("Close").click();
+    await button("Discard").click();
+    await expect.element(field).not.toBeInTheDocument();
+  });
+
+  it("puts a skill away only after a question, and offers the way back", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST archive"] = fixtures["POST /v1/skills/archive"];
+    host.answers["POST undo"] = fixtures["POST /v1/skills/undo"];
+    await using _screen = await open();
+    await button("Put away …").click();
+    expect(host.asks("POST archive")).toEqual([]);
+    await button("Put away").click();
+    await vi.waitFor(() => expect(host.toasts).toHaveLength(1));
+    const [toast] = host.toasts as { title: string; actionProps: { onClick: () => void } }[];
+    expect(toast?.title).toBe("bird-calls is put away");
+    toast?.actionProps.onClick();
+    await vi.waitFor(() => expect(host.asks("POST undo")[0]?.body).toEqual({ changeId: "c5" }));
+  });
+
+  it("only shows a skill from claude.ai", async () => {
+    using host = service();
+    const docx = first.skills.find(({ name }) => name === "docx")!;
+    host.answers["GET item"] = { ...item, skill: docx, history: [] };
+    await using _screen = await render(<SkillsPanel desktop />);
+    await button("docx").click();
+    await expect.element(text("comes from claude.ai")).toBeVisible();
+    expect(button("Edit").query()).toBeNull();
+    expect(button("Put away …").query()).toBeNull();
+  });
+});

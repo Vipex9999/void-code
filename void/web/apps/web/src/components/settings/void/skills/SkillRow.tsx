@@ -1,7 +1,7 @@
 // Void Code: one skill in the list: its name, where it comes from, one line on what it is for, how often Claude used
 // it, a menu and the switch.
 import { useGT, useLocale } from "gt-react";
-import { EllipsisIcon, FolderOpenIcon, Undo2Icon } from "lucide-react";
+import { EllipsisIcon, FileTextIcon, FolderOpenIcon, Undo2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../../../lib/utils";
@@ -87,6 +87,7 @@ export function SkillRow({
   onShare,
   onHide,
   onOpenFolder,
+  onDetails,
 }: {
   readonly skill: Skill;
   /** What the switch is being turned to right now. */
@@ -102,6 +103,7 @@ export function SkillRow({
   /** Left out where hiding would have no effect, and while that is being saved. */
   readonly onHide: ((hide: boolean) => void) | undefined;
   readonly onOpenFolder: () => void;
+  readonly onDetails: () => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -120,7 +122,15 @@ export function SkillRow({
   return (
     <ListRow
       data-void-skill={skill.id}
-      name={skill.name}
+      name={
+        <button
+          type="button"
+          onClick={onDetails}
+          className="max-w-full cursor-pointer truncate rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          {skill.name}
+        </button>
+      }
       facts={facts}
       description={skill.description}
       lines={usageLines(usageOf(skill, counting), skill.tokens, now, locale)}
@@ -139,6 +149,10 @@ export function SkillRow({
           <EllipsisIcon />
         </MenuTrigger>
         <MenuPopup align="end">
+          <MenuItem onClick={onDetails}>
+            <FileTextIcon />
+            {skill.editable ? gt`Read and edit` : gt`Read`}
+          </MenuItem>
           <MenuItem onClick={onOpenFolder}>
             <FolderOpenIcon />
             {gt`Open folder`}

@@ -107,6 +107,22 @@ export function skillProblemText(
     : `${problem.name}: ${problem.code}`;
 }
 
+const HISTORY_TEXTS: Readonly<Record<string, Text>> = {
+  edited: msg`Text changed`,
+  undone: msg`Change taken back`,
+  "switched-on": msg`Turned on`,
+  "switched-off": msg`Turned off`,
+  shared: msg`Shared with Claude and Antigravity`,
+  unshared: msg`No longer shared with Claude and Antigravity`,
+  adopted: msg`Taken over into the library`,
+  "given-back": msg`Given back to where it came from`,
+  archived: msg`Archived`,
+  restored: msg`Brought back`,
+};
+
+export const historyText = (kind: string, resolve: MessageResolver = m): string =>
+  Object.hasOwn(HISTORY_TEXTS, kind) ? resolve(HISTORY_TEXTS[kind]!) : kind;
+
 /** "today", "5 weeks ago", "in September", "in September 2025". */
 export function whenText(
   at: number,

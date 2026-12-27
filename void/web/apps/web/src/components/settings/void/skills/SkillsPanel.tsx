@@ -18,6 +18,7 @@ import { VoidNotice } from "../../../void/ui/VoidNotice";
 import { SettingsGroup } from "../../SettingsGroup";
 import { SettingsUnavailableGroup } from "../../settingsLayout";
 import { PluginRow } from "./PluginRow";
+import { SkillDetails } from "./SkillDetails";
 import { SkillRow } from "./SkillRow";
 import {
   isCounting,
@@ -38,7 +39,7 @@ import { TurnOffUnused } from "./TurnOffUnusedDialog";
 import { useHideInVoid, type HideInVoid } from "./useHideInVoid";
 import { useSkillActions, type SkillActions } from "./useSkillActions";
 import { useSkillMenuRefresh } from "./useSkillMenuRefresh";
-import { useSkills } from "./useSkills";
+import { useSkills, type SkillsHandle } from "./useSkills";
 
 const TAB =
   "-mb-px flex cursor-pointer items-baseline gap-1.5 border-transparent border-b-2 px-0.5 pb-2 font-medium text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-active:border-void-gold data-active:text-foreground";
@@ -106,7 +107,7 @@ export function SkillsPanel({ desktop = isElectron }: { readonly desktop?: boole
           </Tabs.List>
           <Notices view={view} problem={problem} />
           <Tabs.Panel value="skills" className="space-y-3 outline-none">
-            <SkillsList view={view} actions={actions} hiding={hiding} />
+            <SkillsList view={view} actions={actions} hiding={hiding} change={handle.change} />
           </Tabs.Panel>
           <Tabs.Panel value="plugins" className="space-y-3 outline-none">
             <PluginsList view={view} actions={actions} hiding={hiding} />
@@ -268,9 +269,15 @@ function PluginsList({ view, actions, hiding }: ListProps) {
   );
 }
 
-function SkillsList({ view, actions, hiding }: ListProps) {
+function SkillsList({
+  view,
+  actions,
+  hiding,
+  change,
+}: ListProps & { readonly change: SkillsHandle["change"] }) {
   const gt = useGT();
   const locale = useLocale();
+  const [details, setDetails] = useState<string | null>(null);
   const [filter, setFilter] = useState<SkillFilter>({ query: "", source: "all", sort: "used" });
   const sources = sourcesOf(view.skills);
   // The last skill of the chosen source may have gone in the meantime.
@@ -392,10 +399,18 @@ function SkillsList({ view, actions, hiding }: ListProps) {
               onSwitch={(on) => void actions.turn([skill.id], on)}
               onShare={(on) => void actions.share(skill.id, on)}
               onOpenFolder={() => void actions.openFolder(skill.id)}
+              onDetails={() => setDetails(skill.id)}
             />
           ))}
         </SettingsGroup>
       )}
+      <SkillDetails
+        id={details}
+        view={view}
+        actions={actions}
+        change={change}
+        onClose={() => setDetails(null)}
+      />
     </>
   );
 }

@@ -61,7 +61,46 @@ export function useSkillActions(handle: SkillsHandle) {
       });
   };
 
-  return { pending, turn, share, openFolder };
+  /** Takes one change back: an edited text, or a skill that was put away. */
+  const undo = async (changeId: string, name: string): Promise<boolean> => {
+    const answer = await handle.change("/undo", { changeId });
+    if (!answer.ok)
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't undo the change to ${{ name }}`,
+        description: skillErrorText(answer.error),
+      });
+    return answer.ok;
+  };
+
+  const archive = async (id: string): Promise<boolean> => {
+    const name = nameOf(id);
+    const answer = await handle.change<{ readonly changeId: string }>("/archive", { id });
+    if (!answer.ok) {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't put ${{ name }} away`,
+        description: skillErrorText(answer.error),
+      });
+      return false;
+    }
+    const toast = toastManager.add({
+      type: "success",
+      title: gt`${{ name }} is put away`,
+      // Its row is gone, so this is the way back. It stays until it is closed.
+      timeout: 0,
+      actionProps: {
+        children: gt`Undo`,
+        onClick: () => {
+          toastManager.close(toast);
+          void undo(answer.changeId, name);
+        },
+      },
+    });
+    return true;
+  };
+
+  return { pending, turn, share, openFolder, undo, archive };
 }
 
 export type SkillActions = ReturnType<typeof useSkillActions>;
