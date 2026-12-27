@@ -29,6 +29,7 @@
 // POST /v1/whats-new/seen                  the window was closed
 // GET  /v1/whats-new/current               the current version's points again (page About Void Code)
 // GET  /v1/about, GET/POST /v1/settings     Void Code's own settings and version (void-settings.mjs)
+// GET/POST /v1/skills…                      Skills & Plugins (skills/index.mjs); only for Void Code's own window
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -37,6 +38,7 @@ import * as runtime from './runtime.mjs'
 import { servicePort } from './ports.mjs'
 import { createWhatsNew } from './whats-new.mjs'
 import { createVoidSettings } from './void-settings.mjs'
+import { createSkills } from './skills/index.mjs'
 
 export const PORT = servicePort('extensions')
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
@@ -44,6 +46,9 @@ const CHECKS_FRESH_MS = 60_000
 // The first checks run a little after start, so Settings → Extensions opens at once without slowing the start.
 const WARM_UP_MS = 15_000
 const LOG_LINES = 200
+const MAX_BODY = 64 * 1024
+// A skill's whole text comes in one request.
+const MAX_SKILL_BODY = 1024 * 1024
 
 // Since T3 Code 0.1.12 its window strips its own Origin header (t3code://app) from http requests, loopback
 // included, and still checks CORS against it. Browsers always send Origin on cross-origin requests, so a
@@ -60,7 +65,23 @@ export function allowedOrigin(origin) {
   return null
 }
 
-export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null, voidSettings = null, checksFreshMs = CHECKS_FRESH_MS }) {
+/**
+ * Whether an Origin is Void Code's own window. Stricter than allowedOrigin: what /v1/skills writes, every agent reads as
+ * its instructions, so "any page on http://localhost:<port>" (a dev server an agent started) must not get there. Only
+ * a dev build's own window (VITE_DEV_SERVER_URL) is such a page.
+ */
+export function windowOrigin(origin, env = process.env) {
+  if (!origin || /^t3code(-dev)?:\/\/[a-z0-9.-]*$/i.test(origin)) return true
+  try {
+    return Boolean(env.VITE_DEV_SERVER_URL) && new URL(env.VITE_DEV_SERVER_URL).origin === origin && allowedOrigin(origin) !== null
+  } catch {
+    return false
+  }
+}
+
+const partsOf = url => (url ?? '/').split('?')[0].split('/').filter(Boolean)
+
+export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null, voidSettings = null, skills = null, checksFreshMs = CHECKS_FRESH_MS }) {
   const state = runtime.readJson(stateFile, { version: 1, extensions: {} })
   state.extensions ??= {}
   const saveState = () => runtime.writeJson(stateFile, state)
@@ -318,9 +339,11 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
   }
 
   async function handle(method, url, body) {
-    const parts = url.split('?')[0].split('/').filter(Boolean)
+    const parts = partsOf(url)
     const own = voidSettings?.handle(method, parts, body)
     if (own) return own
+    const ofSkills = await skills?.handle(method, parts, body, new URLSearchParams(url.split('?')[1] ?? ''))
+    if (ofSkills) return ofSkills
     if (parts[0] === 'v1' && parts[1] === 'whats-new' && whatsNew) {
       if (parts.length === 2 && method === 'GET') return [200, await whatsNew.view()]
       if (parts.length === 3 && parts[2] === 'seen' && method === 'POST') return [200, whatsNew.markSeen()]
@@ -373,6 +396,8 @@ export function listen(host, port = PORT) {
     if (!loopbackHost(req.headers.host)) return res.writeHead(403).end()
     const origin = allowedOrigin(req.headers.origin)
     if (req.headers.origin && !origin) return res.writeHead(403).end()
+    const forSkills = partsOf(req.url).slice(0, 2).join('/') === 'v1/skills'
+    if (forSkills && !windowOrigin(req.headers.origin)) return res.writeHead(403).end()
     const headers = {
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Origin': origin ?? WINDOW_ORIGIN,
@@ -382,17 +407,29 @@ export function listen(host, port = PORT) {
     if (req.method === 'OPTIONS') {
       return res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' }).end()
     }
-    let raw = ''
+    // Joined before it is read as text: a chunk can end in the middle of a letter.
+    const chunks = []
+    let size = 0
+    const limit = forSkills ? MAX_SKILL_BODY : MAX_BODY
     req.on('data', chunk => {
-      raw += chunk
-      if (raw.length > 64 * 1024) req.destroy()
+      size += chunk.length
+      if (size <= limit) return chunks.push(chunk)
+      // A skill text that is too long is read to its end and thrown away, so that the window gets an answer it has
+      // words for; a connection that is cut reads there as a service that doesn't answer. Nothing endless is read.
+      chunks.length = 0
+      if (!forSkills || size > 16 * limit) req.destroy()
     })
     req.on('end', async () => {
       let status = 200
       let payload
       try {
-        const body = raw ? JSON.parse(raw) : null
-        ;[status, payload] = await host.handle(req.method ?? 'GET', req.url ?? '/', body)
+        if (size > limit) {
+          status = 413
+          payload = { ok: false, error: 'too-long' }
+        } else {
+          const body = size > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
+          ;[status, payload] = await host.handle(req.method ?? 'GET', req.url ?? '/', body)
+        }
       } catch (error) {
         status = 500
         payload = { ok: false, error: String(error?.message ?? error) }
@@ -418,8 +455,10 @@ export async function startExtensionHost(rootUrl) {
     isNewExtension: id => host?.isNewToUser(id) ?? false,
   })
   const voidSettings = createVoidSettings({ whatsNewFile: path.join(root, 'whats-new.json') })
-  host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew, voidSettings })
-  listen(host)
+  const skills = createSkills()
+  host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew, voidSettings, skills })
+  // Only the server that holds the port works on the skills; a second one must not take back what the first is doing.
+  listen(host).once('listening', () => void skills.start())
   await host.load()
   // After the extensions put their current files in place, which the other programs are pointed at.
   runtime.refreshRegistrations()

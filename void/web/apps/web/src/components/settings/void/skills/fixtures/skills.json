@@ -1,0 +1,1037 @@
+{
+  "GET /v1/skills": {
+    "ok": true,
+    "setup": {
+      "state": "open",
+      "backupAt": null
+    },
+    "totals": {
+      "skills": 19,
+      "on": 15,
+      "tokens": 159,
+      "plugins": 4,
+      "pluginsOn": 3,
+      "pluginTokens": 485
+    },
+    "skills": [
+      {
+        "id": "library:bread-baking",
+        "name": "bread-baking",
+        "description": "Plans a sourdough schedule backwards from the time the bread should be ready.",
+        "source": "library",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": 14,
+        "lastUsedAt": 1798027200000,
+        "tokens": 22,
+        "sizeBytes": 5120,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:garden-planner",
+        "name": "garden-planner",
+        "description": "Plans beds and sowing dates for a small garden. Use when the user asks what to plant now.",
+        "source": "library",
+        "on": false,
+        "shared": true,
+        "loaded": false,
+        "link": false,
+        "uses": 0,
+        "lastUsedAt": null,
+        "tokens": 26,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:robot-arm",
+        "name": "robot-arm",
+        "description": "Moves the workshop robot arm over its command line.",
+        "source": "library",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": true,
+        "uses": 3,
+        "lastUsedAt": 1796472000000,
+        "tokens": 15,
+        "sizeBytes": 18900,
+        "editable": false,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:stamp-album",
+        "name": "stamp-album",
+        "description": "Sorts scans of stamps by country and year.",
+        "source": "library",
+        "on": true,
+        "shared": false,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 13,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:star-map",
+        "name": "star-map",
+        "description": "Draws the night sky for a place and a time.",
+        "source": "library",
+        "on": false,
+        "shared": false,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 13,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:tide-table",
+        "name": "tide-table",
+        "description": "Reads the tides for a harbour. Claude's own settings keep it out of Claude.",
+        "source": "library",
+        "on": true,
+        "shared": true,
+        "loaded": false,
+        "link": false,
+        "uses": 0,
+        "lastUsedAt": null,
+        "tokens": 21,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-own:bird-calls",
+        "name": "bird-calls",
+        "description": "Names a bird from a description of its call.",
+        "source": "claude-own",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": 1,
+        "lastUsedAt": 1792929600000,
+        "tokens": 14,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-own:choir rehearsal plan",
+        "name": "choir rehearsal plan",
+        "description": "Plans rehearsals up to a concert.",
+        "source": "claude-own",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 13,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-own:find-skills",
+        "name": "find-skills",
+        "description": "Finds and installs skills from the web.",
+        "source": "claude-own",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": 0,
+        "lastUsedAt": null,
+        "tokens": 13,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-own:route-notes",
+        "name": "route-notes",
+        "description": "Turns a hiking track into short notes for each stretch.",
+        "source": "claude-own",
+        "on": false,
+        "shared": true,
+        "loaded": false,
+        "link": false,
+        "uses": 0,
+        "lastUsedAt": null,
+        "tokens": 17,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-cloud:chrome-browser",
+        "name": "chrome-browser",
+        "description": "Steers the browser when the Claude app asks for it.",
+        "source": "claude-cloud",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": 2,
+        "lastUsedAt": 1795262400000,
+        "tokens": 21,
+        "sizeBytes": 2400,
+        "editable": false,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-cloud:club-newsletter",
+        "name": "club-newsletter",
+        "description": "Writes the monthly newsletter of the chess club in its usual layout.",
+        "source": "claude-cloud",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": 5,
+        "lastUsedAt": 1797422400000,
+        "tokens": 25,
+        "sizeBytes": 2400,
+        "editable": false,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-cloud:docx",
+        "name": "docx",
+        "description": "Creates, reads and edits Word documents.",
+        "source": "claude-cloud",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": 7,
+        "lastUsedAt": 1797768000000,
+        "tokens": 15,
+        "sizeBytes": 61440,
+        "editable": false,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-cloud:phone-widget-builder",
+        "name": "phone-widget-builder",
+        "description": "Builds home screen widgets for the Claude app on phones.",
+        "source": "claude-cloud",
+        "on": false,
+        "shared": true,
+        "loaded": false,
+        "link": false,
+        "uses": 0,
+        "lastUsedAt": null,
+        "tokens": 23,
+        "sizeBytes": 2400,
+        "editable": false,
+        "duplicateOf": null
+      },
+      {
+        "id": "claude-cloud:watch-widget-builder",
+        "name": "watch-widget-builder",
+        "description": "Builds widgets for watches in the Claude app.",
+        "source": "claude-cloud",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": 0,
+        "lastUsedAt": null,
+        "tokens": 21,
+        "sizeBytes": 2400,
+        "editable": false,
+        "duplicateOf": null
+      },
+      {
+        "id": "codex:changelog-writer",
+        "name": "changelog-writer",
+        "description": "Writes a changelog from the commits since the last tag.",
+        "source": "codex",
+        "on": true,
+        "shared": false,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 18,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "antigravity:bird-calls",
+        "name": "bird-calls",
+        "description": "Names a bird from its call and lists similar ones.",
+        "source": "antigravity",
+        "on": true,
+        "shared": false,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 15,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": "claude-own:bird-calls"
+      },
+      {
+        "id": "gemini-cli:sheet-music",
+        "name": "sheet-music",
+        "description": "Transposes sheet music into another key.",
+        "source": "gemini-cli",
+        "on": true,
+        "shared": false,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 13,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "opencode:release-check",
+        "name": "release-check",
+        "description": "Checks a repository before a release.",
+        "source": "opencode",
+        "on": true,
+        "shared": false,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 13,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      }
+    ],
+    "plugins": [
+      {
+        "id": "token-optimizer@void-code",
+        "name": "Token Optimizer",
+        "description": "Finds what fills the context window.",
+        "on": true,
+        "managed": true,
+        "skills": ["health", "quick", "token-coach"],
+        "mcpServers": [],
+        "hooks": ["PostToolUse", "SessionStart"],
+        "uses": 4,
+        "tokens": 130
+      },
+      {
+        "id": "paint-box@market",
+        "name": "Paint Box",
+        "description": "Draws small pictures for documents.",
+        "on": false,
+        "managed": false,
+        "skills": ["paint-box"],
+        "mcpServers": [],
+        "hooks": [],
+        "uses": 0,
+        "tokens": 24
+      },
+      {
+        "id": "bookshop@synced",
+        "name": "bookshop",
+        "description": "Orders, stock and invoices of a bookshop.",
+        "on": true,
+        "managed": false,
+        "skills": ["invoice", "order-status", "stock-check"],
+        "mcpServers": ["mail", "warehouse"],
+        "hooks": [],
+        "uses": 0,
+        "tokens": 310
+      },
+      {
+        "id": "door-guard@synced",
+        "name": "Door Guard",
+        "description": "Checks every command before it runs.",
+        "on": true,
+        "managed": false,
+        "skills": ["door-guard"],
+        "mcpServers": [],
+        "hooks": ["PreToolUse", "Stop"],
+        "uses": 0,
+        "tokens": 45
+      }
+    ],
+    "archived": [
+      {
+        "name": "seed-catalog",
+        "source": "claude-own",
+        "at": 1798027200000,
+        "changeId": "c3"
+      },
+      {
+        "name": "tide-tables",
+        "source": "library",
+        "at": 1795600000000,
+        "changeId": "c1"
+      }
+    ],
+    "scannedAt": 1798200000000,
+    "usageAt": 1798199940000,
+    "operation": null,
+    "problems": [
+      {
+        "source": "claude-own",
+        "name": "old-link",
+        "code": "broken-link"
+      }
+    ]
+  },
+  "GET /v1/skills (counting, while skills are being taken over)": {
+    "ok": true,
+    "setup": {
+      "state": "running",
+      "backupAt": 1798200000000
+    },
+    "totals": {
+      "skills": 3,
+      "on": 2,
+      "tokens": 37,
+      "plugins": 1,
+      "pluginsOn": 1,
+      "pluginTokens": 130
+    },
+    "skills": [
+      {
+        "id": "library:bread-baking",
+        "name": "bread-baking",
+        "description": "Plans a sourdough schedule backwards from the time the bread should be ready.",
+        "source": "library",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 22,
+        "sizeBytes": 5120,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:garden-planner",
+        "name": "garden-planner",
+        "description": "Plans beds and sowing dates for a small garden. Use when the user asks what to plant now.",
+        "source": "library",
+        "on": false,
+        "shared": true,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 26,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:robot-arm",
+        "name": "robot-arm",
+        "description": "Moves the workshop robot arm over its command line.",
+        "source": "library",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": true,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 15,
+        "sizeBytes": 18900,
+        "editable": false,
+        "duplicateOf": null
+      }
+    ],
+    "plugins": [
+      {
+        "id": "token-optimizer@void-code",
+        "name": "Token Optimizer",
+        "description": "Finds what fills the context window.",
+        "on": true,
+        "managed": true,
+        "skills": ["health", "quick", "token-coach"],
+        "mcpServers": [],
+        "hooks": ["PostToolUse", "SessionStart"],
+        "uses": null,
+        "tokens": 130
+      }
+    ],
+    "archived": [],
+    "scannedAt": 1798200000000,
+    "usageAt": null,
+    "operation": {
+      "kind": "setup",
+      "phase": "running",
+      "done": 1,
+      "total": 3,
+      "current": "claude-own:bird-calls",
+      "results": [
+        {
+          "id": "claude-own:route-notes",
+          "ok": true,
+          "error": null
+        }
+      ],
+      "startedAt": 1798199998000,
+      "finishedAt": null
+    },
+    "problems": []
+  },
+  "GET /v1/skills (the uses could not be counted, after a take-over of which one failed)": {
+    "ok": true,
+    "setup": {
+      "state": "done",
+      "backupAt": 1798200000000
+    },
+    "totals": {
+      "skills": 3,
+      "on": 2,
+      "tokens": 37,
+      "plugins": 1,
+      "pluginsOn": 1,
+      "pluginTokens": 130
+    },
+    "skills": [
+      {
+        "id": "library:bread-baking",
+        "name": "bread-baking",
+        "description": "Plans a sourdough schedule backwards from the time the bread should be ready.",
+        "source": "library",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 22,
+        "sizeBytes": 5120,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:garden-planner",
+        "name": "garden-planner",
+        "description": "Plans beds and sowing dates for a small garden. Use when the user asks what to plant now.",
+        "source": "library",
+        "on": false,
+        "shared": true,
+        "loaded": false,
+        "link": false,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 26,
+        "sizeBytes": 2400,
+        "editable": true,
+        "duplicateOf": null
+      },
+      {
+        "id": "library:robot-arm",
+        "name": "robot-arm",
+        "description": "Moves the workshop robot arm over its command line.",
+        "source": "library",
+        "on": true,
+        "shared": true,
+        "loaded": true,
+        "link": true,
+        "uses": null,
+        "lastUsedAt": null,
+        "tokens": 15,
+        "sizeBytes": 18900,
+        "editable": false,
+        "duplicateOf": null
+      }
+    ],
+    "plugins": [
+      {
+        "id": "token-optimizer@void-code",
+        "name": "Token Optimizer",
+        "description": "Finds what fills the context window.",
+        "on": true,
+        "managed": true,
+        "skills": ["health", "quick", "token-coach"],
+        "mcpServers": [],
+        "hooks": ["PostToolUse", "SessionStart"],
+        "uses": null,
+        "tokens": 130
+      }
+    ],
+    "archived": [],
+    "scannedAt": 1798200060000,
+    "usageAt": null,
+    "operation": {
+      "kind": "setup",
+      "phase": "done",
+      "done": 3,
+      "total": 3,
+      "current": null,
+      "results": [
+        {
+          "id": "claude-own:route-notes",
+          "ok": true,
+          "error": null
+        },
+        {
+          "id": "claude-own:bird-calls",
+          "ok": false,
+          "error": "in-use"
+        },
+        {
+          "id": "claude-cloud:club-newsletter",
+          "ok": true,
+          "error": null
+        }
+      ],
+      "startedAt": 1798199998000,
+      "finishedAt": 1798200004000
+    },
+    "problems": [
+      {
+        "source": "usage",
+        "name": "usage.json",
+        "code": "usage-failed"
+      },
+      {
+        "source": "antigravity",
+        "name": "skills.json",
+        "code": "not-connected"
+      }
+    ]
+  },
+  "GET /v1/skills/item?id=claude-own%3Abird-calls": {
+    "ok": true,
+    "skill": {
+      "id": "claude-own:bird-calls",
+      "name": "bird-calls",
+      "description": "Names a bird from a description of its call.",
+      "source": "claude-own",
+      "on": true,
+      "shared": true,
+      "loaded": true,
+      "link": false,
+      "uses": 1,
+      "lastUsedAt": 1792929600000,
+      "tokens": 14,
+      "sizeBytes": 2400,
+      "editable": true,
+      "duplicateOf": null
+    },
+    "markdown": "---\r\nname: bird-calls\r\ndescription: Names a bird from a description of its call.\r\n---\r\n\r\n# Bird calls\r\n\r\nAsk for the place and the season first.\r\n",
+    "hash": "3274789d3582bac237a2eb0254e76e390d5843ceb308bfdcb516a68a93491278",
+    "files": [
+      {
+        "path": "SKILL.md",
+        "size": 146
+      },
+      {
+        "path": "references/songbirds.md",
+        "size": 2254
+      }
+    ],
+    "history": [
+      {
+        "id": "c2",
+        "at": 1798113600000,
+        "kind": "edited",
+        "canUndo": true
+      },
+      {
+        "id": "c1",
+        "at": 1797940800000,
+        "kind": "switched-off",
+        "canUndo": false
+      }
+    ]
+  },
+  "POST /v1/skills/switch": {
+    "ok": true,
+    "results": [
+      {
+        "id": "library:garden-planner",
+        "ok": true,
+        "error": null
+      },
+      {
+        "id": "claude-own:bird-calls",
+        "ok": false,
+        "error": "in-use"
+      }
+    ]
+  },
+  "POST /v1/skills/switch (an id that is not there, status 404)": {
+    "ok": false,
+    "error": "unknown-id"
+  },
+  "POST /v1/skills/share": {
+    "ok": true
+  },
+  "POST /v1/skills/share (Claude has another skill of that name, status 409)": {
+    "ok": false,
+    "error": "name-taken"
+  },
+  "POST /v1/skills/save": {
+    "ok": true,
+    "hash": "0b7f7a1c5e0c9d8b4a39d1c0f2f9b6a7e3b0c1d2e4f5a6978899aabbccddeeff",
+    "changeId": "c3"
+  },
+  "POST /v1/skills/save (changed meanwhile, status 409)": {
+    "ok": false,
+    "error": "changed"
+  },
+  "POST /v1/skills/save (too long, status 413)": {
+    "ok": false,
+    "error": "too-long"
+  },
+  "POST /v1/skills/undo": {
+    "ok": true,
+    "id": "claude-own:bird-calls",
+    "changeId": "c4"
+  },
+  "POST /v1/skills/archive": {
+    "ok": true,
+    "changeId": "c5"
+  },
+  "POST /v1/skills/open-folder": {
+    "ok": true
+  },
+  "GET /v1/skills/setup": {
+    "ok": true,
+    "state": "open",
+    "groups": [
+      {
+        "source": "claude-own",
+        "items": [
+          {
+            "id": "claude-own:bird-calls",
+            "name": "bird-calls",
+            "source": "claude-own",
+            "on": true,
+            "uses": 1,
+            "suggestion": "adopt",
+            "reason": "own",
+            "conflict": "different",
+            "keep": "claude-own:bird-calls"
+          },
+          {
+            "id": "claude-own:choir rehearsal plan",
+            "name": "choir rehearsal plan",
+            "source": "claude-own",
+            "on": true,
+            "uses": null,
+            "suggestion": "adopt",
+            "reason": "own",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "claude-own:find-skills",
+            "name": "find-skills",
+            "source": "claude-own",
+            "on": true,
+            "uses": 0,
+            "suggestion": "keep",
+            "reason": "replaced",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "claude-own:route-notes",
+            "name": "route-notes",
+            "source": "claude-own",
+            "on": false,
+            "uses": 0,
+            "suggestion": "adopt",
+            "reason": "own",
+            "conflict": null,
+            "keep": null
+          }
+        ]
+      },
+      {
+        "source": "claude-cloud",
+        "items": [
+          {
+            "id": "claude-cloud:chrome-browser",
+            "name": "chrome-browser",
+            "source": "claude-cloud",
+            "on": true,
+            "uses": 2,
+            "suggestion": "hide",
+            "reason": "claude-app-needs-it",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "claude-cloud:club-newsletter",
+            "name": "club-newsletter",
+            "source": "claude-cloud",
+            "on": true,
+            "uses": 5,
+            "suggestion": "adopt",
+            "reason": "made-by-you",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "claude-cloud:docx",
+            "name": "docx",
+            "source": "claude-cloud",
+            "on": true,
+            "uses": 7,
+            "suggestion": "keep",
+            "reason": "kept-up-to-date",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "claude-cloud:phone-widget-builder",
+            "name": "phone-widget-builder",
+            "source": "claude-cloud",
+            "on": false,
+            "uses": 0,
+            "suggestion": "keep",
+            "reason": "already-off",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "claude-cloud:watch-widget-builder",
+            "name": "watch-widget-builder",
+            "source": "claude-cloud",
+            "on": true,
+            "uses": 0,
+            "suggestion": "off",
+            "reason": "claude-app-only",
+            "conflict": null,
+            "keep": null
+          }
+        ]
+      },
+      {
+        "source": "codex",
+        "items": [
+          {
+            "id": "codex:changelog-writer",
+            "name": "changelog-writer",
+            "source": "codex",
+            "on": true,
+            "uses": null,
+            "suggestion": "adopt",
+            "reason": "own",
+            "conflict": null,
+            "keep": null
+          }
+        ]
+      },
+      {
+        "source": "antigravity",
+        "items": [
+          {
+            "id": "antigravity:bird-calls",
+            "name": "bird-calls",
+            "source": "antigravity",
+            "on": true,
+            "uses": null,
+            "suggestion": "adopt",
+            "reason": "own",
+            "conflict": "different",
+            "keep": "claude-own:bird-calls"
+          }
+        ]
+      },
+      {
+        "source": "gemini-cli",
+        "items": [
+          {
+            "id": "gemini-cli:sheet-music",
+            "name": "sheet-music",
+            "source": "gemini-cli",
+            "on": true,
+            "uses": null,
+            "suggestion": "adopt",
+            "reason": "own",
+            "conflict": null,
+            "keep": null
+          }
+        ]
+      },
+      {
+        "source": "opencode",
+        "items": [
+          {
+            "id": "opencode:release-check",
+            "name": "release-check",
+            "source": "opencode",
+            "on": true,
+            "uses": null,
+            "suggestion": "adopt",
+            "reason": "own",
+            "conflict": null,
+            "keep": null
+          }
+        ]
+      },
+      {
+        "source": "library",
+        "items": [
+          {
+            "id": "library:bread-baking",
+            "name": "bread-baking",
+            "source": "library",
+            "on": true,
+            "uses": 14,
+            "suggestion": "keep",
+            "reason": "in-library",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "library:garden-planner",
+            "name": "garden-planner",
+            "source": "library",
+            "on": false,
+            "uses": 0,
+            "suggestion": "keep",
+            "reason": "in-library",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "library:robot-arm",
+            "name": "robot-arm",
+            "source": "library",
+            "on": true,
+            "uses": 3,
+            "suggestion": "keep",
+            "reason": "in-library",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "library:stamp-album",
+            "name": "stamp-album",
+            "source": "library",
+            "on": true,
+            "uses": null,
+            "suggestion": "keep",
+            "reason": "in-library",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "library:star-map",
+            "name": "star-map",
+            "source": "library",
+            "on": false,
+            "uses": null,
+            "suggestion": "keep",
+            "reason": "in-library",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "library:tide-table",
+            "name": "tide-table",
+            "source": "library",
+            "on": true,
+            "uses": 0,
+            "suggestion": "keep",
+            "reason": "in-library",
+            "conflict": null,
+            "keep": null
+          }
+        ]
+      },
+      {
+        "source": "plugin",
+        "items": [
+          {
+            "id": "paint-box@market",
+            "name": "Paint Box",
+            "source": "plugin",
+            "on": false,
+            "uses": 0,
+            "suggestion": "keep",
+            "reason": "already-off",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "bookshop@synced",
+            "name": "bookshop",
+            "source": "plugin",
+            "on": true,
+            "uses": 0,
+            "suggestion": "off",
+            "reason": "unused",
+            "conflict": null,
+            "keep": null
+          },
+          {
+            "id": "door-guard@synced",
+            "name": "Door Guard",
+            "source": "plugin",
+            "on": true,
+            "uses": 0,
+            "suggestion": "keep",
+            "reason": "has-hooks",
+            "conflict": null,
+            "keep": null
+          }
+        ]
+      }
+    ]
+  },
+  "POST /v1/skills/setup": {
+    "ok": true,
+    "operation": {
+      "kind": "setup",
+      "phase": "running",
+      "done": 0,
+      "total": 3,
+      "current": "claude-own:route-notes",
+      "results": [],
+      "startedAt": 1798199998000,
+      "finishedAt": null
+    }
+  },
+  "POST /v1/skills/setup (nothing chosen)": {
+    "ok": true,
+    "operation": null
+  },
+  "POST /v1/skills/setup (while one is running, status 409)": {
+    "ok": false,
+    "error": "busy"
+  },
+  "POST /v1/skills/setup/later": {
+    "ok": true
+  },
+  "POST /v1/skills/setup/undo": {
+    "ok": true,
+    "operation": {
+      "kind": "undo",
+      "phase": "running",
+      "done": 0,
+      "total": 2,
+      "current": "claude-own:route-notes",
+      "results": [],
+      "startedAt": 1798199998000,
+      "finishedAt": null
+    }
+  }
+}

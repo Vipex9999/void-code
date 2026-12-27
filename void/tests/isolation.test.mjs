@@ -7,12 +7,14 @@ import assert from 'node:assert/strict'
 import fs, { writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 
 const account = os.userInfo().homedir
 
 test('the environment of a test names only throwaway folders', () => {
   assert.equal(os.homedir(), home)
-  for (const name of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'VOIDCODE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME']) {
+  for (const name of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'VOIDCODE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'XDG_CONFIG_HOME']) {
     assert.ok(process.env[name] === home || process.env[name].startsWith(home + path.sep), `${name}=${process.env[name]}`)
   }
   assert.equal(process.env.VOIDCODE_HOME, voidHome)
@@ -20,7 +22,7 @@ test('the environment of a test names only throwaway folders', () => {
 })
 
 test("a write in one of the user's real folders throws before it happens", () => {
-  for (const folder of ['.void', '.t3', '.claude', '.codex', '.gemini']) {
+  for (const folder of ['.void', '.t3', '.claude', '.codex', '.gemini', '.agents', path.join('.config', 'opencode')]) {
     const file = path.join(account, folder, 'void-test-must-not-exist')
     // The check itself first: should it ever fail, nothing below runs.
     assert.throws(() => assertOutsideRealFolders(file), /user's own folder/, folder)
@@ -29,9 +31,79 @@ test("a write in one of the user's real folders throws before it happens", () =>
     assert.throws(() => fs.mkdirSync(path.join(account, folder, 'void-test-must-not-exist', 'deep'), { recursive: true }), /user's own folder/)
     assert.throws(() => fs.promises.writeFile(file, 'x'), /user's own folder/)
     assert.throws(() => fs.renameSync(path.join(root, 'nothing'), file), /user's own folder/)
+    assert.throws(() => fs.symlinkSync(root, file, 'junction'), /user's own folder/)
+    assert.throws(() => fs.promises.symlink(root, file, 'junction'), /user's own folder/)
+    assert.throws(() => fs.promises.rmdir(file), /user's own folder/)
+    assert.throws(() => fs.openSync(file, 'a'), /user's own folder/)
+    assert.throws(() => fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT), /user's own folder/)
+    assert.throws(() => fs.promises.open(file, 'w'), /user's own folder/)
+    assert.throws(() => fs.open(file, 'r+', () => {}), /user's own folder/)
+    assert.throws(() => fs.mkdtempSync(file), /user's own folder/)
     assert.equal(fs.existsSync(file), false)
   }
+  assert.throws(() => assertOutsideRealFolders(path.join(account, '.claude.json')), /user's own folder/)
   fs.writeFileSync(path.join(root, 'ok'), 'x')
+})
+
+test("a link never leads a write into the user's folders, and removing a link is allowed", () => {
+  // The check itself first: should it ever fail, no link is made.
+  const agents = path.join(account, '.agents', 'skills')
+  assert.throws(() => assertOutsideRealFolders(path.join(agents, 'x')), /user's own folder/)
+  assert.throws(() => fs.symlinkSync(agents, path.join(root, 'to-agents'), 'junction'), /user's own folder/)
+  assert.equal(fs.existsSync(path.join(root, 'to-agents')), false)
+  const target = path.join(root, 'target')
+  fs.mkdirSync(target)
+  fs.writeFileSync(path.join(target, 'keep'), 'x')
+  fs.symlinkSync(target, path.join(root, 'link'), 'junction')
+  fs.writeFileSync(path.join(root, 'link', 'new'), 'x')
+  fs.unlinkSync(path.join(root, 'link'))
+  assert.deepEqual(fs.readdirSync(target).sort(), ['keep', 'new'])
+})
+
+test("removing, moving or linking a folder above the user's folders is stopped too, making one is not", () => {
+  for (const folder of [account, path.join(account, '.config'), path.join(account, 'AppData', 'Roaming'), path.parse(account).root]) {
+    assert.throws(() => assertOutsideRealFolders(folder, { whole: true }), /user's own folder/, folder)
+    assert.doesNotThrow(() => assertOutsideRealFolders(folder), folder)
+  }
+  // Calls that could not do anything to a folder with something in it, should the check ever fail.
+  assert.throws(() => fs.rmSync(account), /user's own folder/)
+  assert.throws(() => fs.rmdirSync(account), /user's own folder/)
+  assert.throws(() => fs.promises.rm(account), /user's own folder/)
+  assert.throws(() => fs.renameSync(account, path.join(account, 'x')), /user's own folder/)
+  assert.throws(() => fs.symlinkSync(account, path.join(root, 'to-home'), 'junction'), /user's own folder/)
+  assert.equal(fs.existsSync(path.join(root, 'to-home')), false)
+})
+
+test("a write through a link that is there already throws, with a throwaway folder in the place of the user's", () => {
+  const real = path.join(root, 'pretend-real')
+  fs.mkdirSync(real)
+  const link = path.join(root, 'leads-there')
+  fs.symlinkSync(real, link, 'junction')
+  const script = path.join(root, 'through-a-link.mjs')
+  fs.writeFileSync(script, `
+    import ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, 'lib', 'isolate.mjs')).href)}
+    import fs from 'node:fs'
+    const attempt = write => { try { write(); return 'written' } catch (error) { return /user's own folder/.test(error.message) ? 'stopped' : error.message } }
+    const link = ${JSON.stringify(link)}
+    console.log(attempt(() => fs.writeFileSync(link + '/file', 'x')), attempt(() => fs.mkdirSync(link + '/a/b', { recursive: true })), attempt(() => fs.unlinkSync(link)))
+  `)
+  const run = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, VOIDCODE_HOME: real } })
+  assert.equal(run.stdout.trim(), 'stopped stopped written', run.stderr)
+  assert.deepEqual(fs.readdirSync(real), [])
+})
+
+test('reading is allowed and changes nothing', () => {
+  // A file that is not there: the answer comes from the disk, not from the check.
+  const file = path.join(account, '.agents', 'void-test-must-not-exist')
+  assert.throws(() => fs.openSync(file, 'r'), { code: 'ENOENT' })
+  assert.throws(() => fs.openSync(file), { code: 'ENOENT' })
+  assert.throws(() => fs.readFileSync(file), { code: 'ENOENT' })
+  assert.equal(fs.existsSync(file), false)
+  const own = path.join(root, 'own')
+  fs.writeFileSync(own, 'x')
+  const fd = fs.openSync(own, 'r')
+  assert.equal(fs.readFileSync(fd, 'utf8'), 'x')
+  fs.closeSync(fd)
 })
 
 test('every test that loads or starts a module of Void Code isolates itself before anything else', () => {
