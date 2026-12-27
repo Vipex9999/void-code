@@ -32,6 +32,60 @@ namespace VoidCode.ComputerUse
             }
         }
 
+        /// A mouse without a screen: what the engine and the user do with it goes through the rules as Windows asks them.
+        class Mouse
+        {
+            public Point At;
+            public long Ms = 1000;
+            public bool Holds;
+            public int Arrivals;
+            public readonly UserPointer Hand;
+
+            /// What of the user was taken back to be made again, and where the pointer has to be for it.
+            public readonly Queue<KeyValuePair<long, Point>> Again = new Queue<KeyValuePair<long, Point>>();
+
+            public Mouse(Point at, bool? names = null)
+            {
+                At = at;
+                Hand = new UserPointer(() => At, to => At = to, () => Holds, () => Ms) { Names = names };
+            }
+            public bool Take(int x, int y) { bool put; return Hand.Take(new Point(x, y), out put); }
+            public LastLook Look(Func<Point, bool> free = null)
+            {
+                long began = Ms;
+                var look = new LastLook(free ?? (at => true), () => Ms - began, () => Arrivals++);
+                Hand.Press(look);
+                return look;
+            }
+            /// Whether it is taken back, as all of these.
+            public bool Engine(long what) { return Hand.Takes(what, By.Engine, At, null); }
+            public bool User(long what) { return Comes(what, By.Mouse, At); }
+            /// to: the place Windows gave it before it asked.
+            public bool Comes(long what, By by, Point to)
+            {
+                return Hand.Takes(what, by, to, there => { Again.Enqueue(new KeyValuePair<long, Point>(what, there)); return true; });
+            }
+            /// Makes it again, as the thread of the hook does. Where it arrives.
+            public Point Make()
+            {
+                var next = Again.Dequeue();
+                Is(Hand.Ready(next.Value, false) && next.Value == At, "the pointer is there");
+                Is(!Hand.Takes(next.Key, By.Again, At, null), "it passes");
+                var there = At;
+                Hand.Made();
+                return there;
+            }
+            /// A press of the user's: where it arrives.
+            public Point Press(long button = Down) { var to = At; return Comes(button, By.Mouse, to) ? Make() : to; }
+            public bool Moves(int dx, int dy) { return MovesTo(At.X + dx, At.Y + dy); }
+            public bool MovesTo(int x, int y)
+            {
+                bool taken = Comes(Move, By.Mouse, new Point(x, y));
+                if (!taken) At = new Point(x, y);
+                return taken;
+            }
+        }
+
         /// Windows as a list, front to back; what is at a point is the innermost part of the first one there.
         class Desk : IElementSource
         {
@@ -600,111 +654,379 @@ namespace VoidCode.ComputerUse
                         {
                             int asked = 0;
                             bool now = free;
-                            var spot = new Point(7, 9);
-                            var look = new LastLook(at => { asked++; return now && at == spot; }, new UserPointer(spot), () => 5);
-                            Is(!look.Takes(Move, true, spot, spot) && !look.Takes(Wheel, false, spot, spot) && !look.Takes(Up, false, spot, spot) && asked == 0 && !look.Held, "a move, the user's wheel, or a button let go");
-                            Same(look.Takes(Down, true, spot, spot) + "", !free + "");
+                            var mouse = new Mouse(new Point(7, 9));
+                            var look = mouse.Look(at => { asked++; return now && at == mouse.At; });
+                            Is(!mouse.Engine(Move) && !mouse.User(Wheel) && !mouse.User(Up) && asked == 0 && !look.Held, "a move, the user's wheel, or a button let go");
+                            Same(mouse.Engine(Down) + "", !free + "");
                             now = !now; // what the press itself does changes nothing about its letting go
-                            Same(look.Takes(Up, true, spot, spot) + " " + asked + " " + look.Held, !free + " 1 " + !free);
+                            Same(mouse.Engine(Up) + " " + asked + " " + look.Held, !free + " 1 " + !free);
                             Is(!look.Theirs, "nobody else pressed");
                         }
                         // The pointer is not where it was put: the press would land there.
-                        Is(new LastLook(at => at.X == 10, new UserPointer(new Point()), () => 0).Takes(Down, true, new Point(300, 20), new Point()), "moved away");
+                        Is(new LastLook(at => at.X == 10, () => 0).Takes(Down, new Point(300, 20)), "moved away");
                         // No answer is a no, and it must not end the engine.
-                        Is(new LastLook(at => { throw new Exception("broken"); }, new UserPointer(new Point()), () => 0).Takes(Down, true, new Point(), new Point()), "an error");
+                        Is(new LastLook(at => { throw new Exception("broken"); }, () => 0).Takes(Down, new Point()), "an error");
                     } },
-                { "the user's hand is held still from the pointer's arrival to the letting go, never longer than the limit", () =>
+                { "the user's hand is held still from the pointer's arrival until the app has the press, never longer than the limit", () =>
                     {
-                        var spot = new Point(500, 100);
-                        long ms = 0;
-                        var user = new UserPointer(new Point(40, 40));
-                        user.Put(spot, new Point(40, 40));
-                        var look = new LastLook(at => true, user, () => ms);
-                        Is(look.Takes(Move, false, new Point(505, 102), spot), "held back");
-                        Is(!look.Takes(Move, true, spot, spot), "the engine's own never");
-                        ms = 30;
-                        Is(!look.Takes(Down, true, spot, spot) && look.Takes(Move, false, new Point(503, 97), spot), "also between press and letting go");
-                        Is(!look.Takes(Up, true, spot, spot) && !look.Takes(Move, false, new Point(503, 97), spot), "free as soon as it is let go");
-                        ms = 80;
-                        Same(look.HeldMs + " " + user.At, "30 " + new Point(48, 39));
+                        var mouse = new Mouse(new Point(40, 40));
+                        var look = mouse.Look();
+                        mouse.Take(500, 100);
+                        Is(mouse.Moves(5, 2) && mouse.At == new Point(500, 100), "held back");
+                        Is(!mouse.Engine(Move), "the engine's own never");
+                        mouse.Ms += 30;
+                        Is(!mouse.Engine(Down) && mouse.Moves(3, -3) && !mouse.Engine(Up) && mouse.Moves(1, 0), "also between press and letting go, and until the app has it");
+                        look.Release();
+                        mouse.Ms += 50;
+                        Same(look.HeldMs + " " + look.Holds, "30 False");
+                        mouse.Hand.Press(null);
+                        Is(!mouse.Hand.Rests() && mouse.Hand.Moved, "the user has it back");
+                        Same(mouse.At + "", new Point(49, 39) + "");
 
                         // Nothing comes of the press: free again after the limit, by itself.
-                        ms = 0;
-                        look = new LastLook(at => true, user, () => ms);
-                        ms = LastLook.HoldMs - 1;
-                        Is(look.Takes(Move, false, new Point(505, 100), spot), "just before the limit");
-                        ms = LastLook.HoldMs;
-                        Is(!look.Takes(Move, false, new Point(505, 100), spot), "at the limit");
-                        ms = 5000;
+                        mouse = new Mouse(new Point(40, 40));
+                        look = mouse.Look();
+                        mouse.Take(500, 100);
+                        mouse.Ms += LastLook.HoldMs - 1;
+                        mouse.Moves(5, 0);
+                        Same(mouse.At + "", new Point(500, 100) + ""); // just before the limit
+                        mouse.Ms++;
+                        mouse.Moves(5, 0);
+                        Same(mouse.At + "", new Point(50, 40) + ""); // at the limit
+                        Is(!mouse.Moves(5, 0) && mouse.At == new Point(55, 40), "and on with the hand");
+                        mouse.Ms += 5000;
                         Same(look.HeldMs + "", LastLook.HoldMs + "");
-                        // Or when the press failed.
-                        ms = 0;
-                        look = new LastLook(at => true, user, () => ms);
-                        look.Release();
-                        Is(!look.Takes(Move, false, new Point(505, 100), spot) && look.HeldMs == 0, "let go by hand");
-                        look = new LastLook(at => true, user, () => 0);
+                        look = new LastLook(at => true, () => 0);
                         look.Miss();
                         Is(look.Held && look.Missed && !look.Theirs, "taken away by a program");
                     } },
-                { "a button of the user's own always passes and wins: the press of the engine is taken back, the mouse is free", () =>
+                { "while the engine waits with the pointer on a button, the first move of the user takes it back to his hand", () =>
                     {
-                        var spot = new Point(7, 9);
-                        foreach (long button in new long[] { 0x201, 0x204, 0x207, 0x20B })
-                        {
-                            var look = new LastLook(at => true, new UserPointer(spot), () => 5);
-                            Is(!look.Takes(button, false, spot, spot) && look.Theirs, "it passes");
-                            Is(!look.Takes(Move, false, new Point(9, 9), spot), "and so does what the hand does then");
-                            Is(look.Takes(Down, true, spot, spot) && look.Takes(Up, true, spot, spot), "ours is taken back whole");
-                        }
-                        // Their press goes where their hand is, not to the button the pointer was put on; once, and only while it is held.
-                        long ms = 0;
-                        var hand = new UserPointer(new Point(40, 40));
-                        hand.Put(spot, new Point(40, 40));
-                        var went = new List<Point>();
-                        var back = new LastLook(at => true, hand, () => ms, went.Add);
-                        back.Takes(Move, false, new Point(12, 10), spot);
-                        Is(!back.Takes(Down, false, spot, spot) && !back.Takes(Down, false, spot, spot), "both pass");
-                        Same(went.Count + " " + went[0] + " " + hand.At + " " + hand.Moved, "1 " + new Point(45, 41) + " " + new Point(45, 41) + " True");
-                        hand.Saw(new Point(50, 41)); // and on from there
-                        Same(hand.At + "", new Point(50, 41) + "");
-                        went.Clear();
-                        back = new LastLook(at => true, hand, () => ms, went.Add);
-                        back.Takes(Down, true, spot, spot);
-                        back.Takes(Up, true, spot, spot);
-                        back.Takes(Down, false, spot, spot);
-                        back = new LastLook(at => true, hand, () => ms, went.Add);
-                        ms = LastLook.HoldMs;
-                        back.Takes(Down, false, spot, spot);
-                        Same(went.Count + "", "0");
-                        // Ours was there first: it stays whole.
-                        var first = new LastLook(at => true, new UserPointer(spot), () => 5);
-                        Is(!first.Takes(Down, true, spot, spot) && !first.Takes(Down, false, spot, spot) && !first.Takes(Up, true, spot, spot) && !first.Theirs && !first.Held, "ours is let go");
+                        var mouse = new Mouse(new Point(40, 40));
+                        mouse.Take(500, 100);
+                        Is(mouse.Moves(3, 1), "not from the button");
+                        Same(mouse.At + "", new Point(43, 41) + "");
+                        Is(!mouse.Moves(2, 0) && mouse.At == new Point(45, 41), "then he has it");
+                        // The wheel turns what is under his hand as well.
+                        mouse.Take(500, 100);
+                        Is(mouse.User(Wheel) && mouse.Make() == new Point(45, 41), "the wheel");
+                        // Held still it stays there: the engine presses at this moment.
+                        mouse.Look();
+                        mouse.Take(500, 100);
+                        Is(!mouse.User(Wheel) && mouse.At == new Point(500, 100), "not while a press is made");
                     } },
-                { "where the user's pointer belongs after a click: where it was, and on with the hand, for a mouse and for a pen", () =>
+                { "a button of the user's own always passes and goes where his hand is, at any time before the engine presses: that press is taken back", () =>
                     {
-                        Point home = new Point(40, 40), spot = new Point(500, 100);
-                        var user = new UserPointer(home);
-                        user.Put(spot, home);
-                        user.Saw(new Point(501, 100));
-                        Is(!user.Moved && user.At == home, "what Windows rounds is no hand");
-                        // A mouse while an app is waited for, then the pointer is put back, then held.
-                        user = new UserPointer(home);
-                        user.Put(spot, home);
-                        user.Put(spot, new Point(520, 90));
-                        user.Wanted(new Point(506, 100), spot);
-                        user.Wanted(new Point(504, 103), spot);
-                        user.Saw(new Point(497, 100));
-                        Is(user.Moved, "moved");
-                        Same(user.At + "", new Point(40 + 20 + 6 + 4 - 3, 40 - 10 + 3) + "");
-                        // A pen, a tablet or a remote screen names the place itself.
-                        user = new UserPointer(home);
-                        user.Put(spot, home);
-                        user.Wanted(new Point(44, 41), spot);
-                        user.Wanted(new Point(49, 43), spot);
-                        Same(user.At + "", new Point(49, 43) + "");
-                        // In the middle of a drag of its own it stays.
-                        user.Stay(new Point(300, 300));
-                        Is(user.Moved && user.At == new Point(300, 300), "stays");
+                        foreach (long button in new long[] { 0x201, 0x204, 0x207, 0x20B })
+                            foreach (string when in new[] { "waiting", "held", "after the limit" })
+                            {
+                                var mouse = new Mouse(new Point(40, 40));
+                                if (when == "waiting") mouse.Take(500, 100);
+                                var look = mouse.Look();
+                                if (when != "waiting") mouse.Take(500, 100);
+                                if (when == "held") mouse.Moves(5, 1);
+                                if (when == "after the limit") mouse.Ms += 200;
+                                Same(mouse.Press(button) + " " + look.Theirs + " " + mouse.Hand.Moved, (when == "held" ? new Point(45, 41) : new Point(40, 40)) + " True True");
+                                Is(!mouse.Moves(2, 0), "and so does what the hand does then");
+                                Is(mouse.Engine(Down) && mouse.Engine(Up) && mouse.Arrivals == 0, "ours is taken back whole");
+                                // The engine cannot take the pointer while he holds the button, nor right after.
+                                mouse.Holds = true;
+                                mouse.Ms += 500;
+                                Is(!mouse.Take(500, 100), "held down");
+                                mouse.Holds = false;
+                                Is(!mouse.User(button + 1) && mouse.Hand.JustPressed && !mouse.Take(500, 100), "just let go");
+                                mouse.Ms += UserPointer.QuietMs;
+                                Is(!mouse.Hand.JustPressed && mouse.Take(500, 100) && mouse.At == new Point(500, 100), "then it can");
+                            }
+                    } },
+                { "a button of the user's own once the engine has pressed: ours is let go first, on its button, then his goes to his hand", () =>
+                    {
+                        // Between our press and its letting go: the pointer stays until then.
+                        var mouse = new Mouse(new Point(40, 40));
+                        var look = mouse.Look();
+                        mouse.Take(500, 100);
+                        Is(!mouse.Engine(Down) && mouse.User(Down) && !look.Held && !look.Theirs, "taken back to be made again");
+                        mouse.Ms += 50;
+                        Is(mouse.Moves(1, 0) && mouse.User(Up) && mouse.At == new Point(500, 100) && !mouse.Hand.Ready(new Point(40, 40), false), "all that follows waits");
+                        Is(!mouse.Take(600, 200) && mouse.Hand.JustPressed, "and the engine as well");
+                        Is(!mouse.Engine(Up) && mouse.At == new Point(500, 100), "let go on its button");
+                        Is(mouse.Make() == new Point(40, 40) && mouse.Arrivals == 1 && mouse.Make() == new Point(41, 40), "then his, where his hand was each time");
+                        Is(!mouse.User(Down) && mouse.At == new Point(41, 40), "from then on his own pass");
+                        // An engine that never lets go: he does not wait for it for long.
+                        mouse = new Mouse(new Point(40, 40));
+                        mouse.Look();
+                        mouse.Take(500, 100);
+                        mouse.Engine(Down);
+                        mouse.User(Down);
+                        mouse.Ms += LastLook.HoldMs / 2;
+                        Is(!mouse.Hand.Ready(new Point(40, 40), false) && mouse.Hand.Ready(new Point(40, 40), true) && mouse.At == new Point(40, 40), "late");
+                        // Already let go: only that Windows has it.
+                        mouse = new Mouse(new Point(40, 40));
+                        mouse.Look();
+                        mouse.Take(500, 100);
+                        mouse.Engine(Down);
+                        mouse.Engine(Up);
+                        Is(mouse.Press() == new Point(40, 40) && mouse.Arrivals > 0, "let go before");
+                    } },
+                { "a press that has to be made again: what follows it stays behind it", () =>
+                    {
+                        var mouse = new Mouse(new Point(40, 40));
+                        mouse.Take(500, 100);
+                        // It is made late, and the hand is somewhere else by then: the press belongs where it was made.
+                        Is(mouse.User(Down) && mouse.Moves(3, 0) && mouse.User(Up) && mouse.Moves(4, 2), "all of it waits");
+                        Is(!mouse.Hand.Rests() && mouse.Hand.Owes && !mouse.Take(500, 100) && mouse.Again.Count == 2, "the engine as well");
+                        Is(mouse.Make() == new Point(40, 40) && mouse.Moves(1, 0), "pressed where the hand was");
+                        Is(mouse.Make() == new Point(43, 40) && mouse.At == new Point(48, 42), "let go where it was, and it goes on from where it is");
+                        Is(!mouse.Moves(2, 0) && !mouse.Hand.Owes, "free");
+                        // The same for one that was made before the pointer went back.
+                        mouse = new Mouse(new Point(300, 40));
+                        mouse.Take(500, 100);
+                        mouse.Hand.GiveBack();
+                        Is(mouse.Comes(Down, By.Mouse, new Point(500, 100)) && mouse.Moves(5, 5), "late");
+                        Is(mouse.Make() == new Point(300, 40) && mouse.At == new Point(305, 45), "and it goes on");
+                    } },
+                { "a press that is made again very late: the hand is free meanwhile, but its letting go stays behind it, or the button would stay down", () =>
+                    {
+                        var mouse = new Mouse(new Point(40, 40));
+                        mouse.Take(500, 100);
+                        Is(mouse.User(Down) && mouse.Moves(3, 0), "waits");
+                        mouse.Ms += LastLook.HoldMs;
+                        Is(mouse.Hand.Owes && mouse.At == new Point(43, 40) && !mouse.Moves(3, 0) && !mouse.Moves(1, 1), "the moves not for longer");
+                        Same(mouse.At + "", new Point(47, 41) + "");
+                        Is(mouse.User(Up) && mouse.User(Wheel) && !mouse.Moves(2, 0) && !mouse.Take(500, 100), "what follows it does, and the engine");
+                        foreach (long what in new[] { Down, Up, Wheel })
+                        {
+                            var next = mouse.Again.Dequeue();
+                            Same(next.Key + "", what + "");
+                            Is(mouse.Hand.Owes && mouse.Hand.Ready(next.Value, false) && !mouse.Hand.Takes(what, By.Again, mouse.At, null) && mouse.At == new Point(49, 41), "made where the pointer is");
+                            mouse.Hand.Made();
+                        }
+                        Is(!mouse.Hand.Owes && !mouse.User(Down) && !mouse.User(Up), "then his own pass again");
+                        // One that never comes: not for ever.
+                        mouse = new Mouse(new Point(40, 40));
+                        mouse.Take(500, 100);
+                        mouse.User(Down);
+                        mouse.Ms += UserPointer.LostMs;
+                        Is(!mouse.Hand.Owes && !mouse.User(Down) && mouse.At == new Point(40, 40), "lost");
+                    } },
+                { "who sent an event: one of the engine's own is never taken for the user's, also while one of his is made again", () =>
+                    {
+                        const uint own = 0x766F1234;
+                        foreach (bool again in new[] { false, true })
+                        {
+                            Is(UserPointer.Sender(true, own, own, again) == By.Engine, "the engine's");
+                            Is(UserPointer.Sender(true, 0x766F4321, own, again) == By.OtherEngine, "a second engine's");
+                            Is(UserPointer.Sender(true, 0, own, again) == (again ? By.Again : By.Mouse), "of another program, or made again");
+                            Is(UserPointer.Sender(true, 0xFF515702, own, again) == (again ? By.Again : By.Touch), "a finger's, or made again");
+                            Is(UserPointer.Sender(false, 0, own, again) == By.Mouse && UserPointer.Sender(false, 0xFF515780, own, again) == By.Touch, "of the mouse itself, of a finger");
+                            Is(UserPointer.Sender(false, own, own, again) == By.Mouse, "a mouse is never the engine");
+                        }
+                    } },
+                { "a press of the engine that comes so late that the hand is free before it is let go: it is not made, unless nobody moves the mouse", () =>
+                    {
+                        foreach (bool moves in new[] { false, true })
+                        {
+                            var mouse = new Mouse(new Point(40, 40));
+                            var look = mouse.Look();
+                            mouse.Take(500, 100);
+                            if (moves) mouse.Moves(3, 0);
+                            mouse.Ms += LastLook.HoldMs - 10;
+                            Is(mouse.Engine(Down) == moves && mouse.Engine(Up) == moves && look.Missed == moves, "moves: " + moves);
+                        }
+                        // One that Windows hands over so slowly that the limit is over in between: the pointer stays, and it is said.
+                        var slow = new Mouse(new Point(40, 40));
+                        var held = slow.Look();
+                        slow.Take(500, 100);
+                        slow.Engine(Down);
+                        slow.Ms += LastLook.HoldMs + 30;
+                        Is(slow.Moves(3, 0) && slow.At == new Point(500, 100) && !slow.Engine(Up), "until it is let go");
+                        Same(held.HeldMs + "", LastLook.HoldMs + 30 + "");
+                    } },
+                { "after a click the pointer stays until the user wants it: a move or a button takes it back to where he left it, and that is the end", () =>
+                    {
+                        foreach (string what in new[] { "move", "button" })
+                        {
+                            var mouse = new Mouse(new Point(40, 40));
+                            mouse.Take(500, 100);
+                            Is(mouse.Hand.Rests() && !mouse.Hand.Over && !mouse.Hand.Moved && mouse.At == new Point(500, 100), "it stays");
+                            // The next click: still his place, not that of the last click.
+                            Is(mouse.Hand.Begin() && mouse.Take(600, 200) && mouse.Hand.Rests(), "and is lent on");
+                            if (what == "move") mouse.Moves(2, 2); else mouse.Press();
+                            Same(mouse.At + "", (what == "move" ? new Point(42, 42) : new Point(40, 40)) + "");
+                            Is(mouse.Hand.Moved && !mouse.Hand.Over, "what was made before may still come");
+                            mouse.Ms += UserPointer.LateMs;
+                            Is(mouse.Hand.Over && !mouse.Hand.Begin(), "over");
+                        }
+                        // Handed back, or a place that was itself what was asked for.
+                        var other = new Mouse(new Point(40, 40));
+                        other.Take(500, 100);
+                        other.Hand.GiveBack();
+                        Same(other.At + "", new Point(40, 40) + "");
+                        other.Take(500, 100);
+                        other.Hand.Leave();
+                        Is(other.Press() == new Point(500, 100), "left there");
+                        // Told to go elsewhere: there at once, and not on the button without anybody who watches.
+                        other = new Mouse(new Point(40, 40));
+                        other.Take(500, 100);
+                        other.Hand.Leave(new Point(200, 30));
+                        Is(other.Press() == new Point(200, 30), "gone there");
+                        // Nobody took it: nothing is left to watch.
+                        Is(!new Mouse(new Point(40, 40)).Hand.Rests(), "never lent");
+                    } },
+                { "a hand that moves while the pointer is its own is on the mouse as well: after the click it has the pointer again", () =>
+                    {
+                        var mouse = new Mouse(new Point(40, 40));
+                        Is(mouse.Hand.Begin() && !mouse.Moves(5, 1) && mouse.Hand.Moved, "it passes and is noted");
+                        mouse.Take(500, 100);
+                        Is(!mouse.Hand.Rests() && mouse.At == new Point(45, 41), "given back");
+                    } },
+                { "a hand that goes on at random while the engine clicks at random: every press arrives where the hand was, and no move is lost", () =>
+                    {
+                        var random = new Random(3);
+                        int made = 0, gaveWay = 0, ours = 0;
+                        for (int round = 0; round < 400; round++)
+                        {
+                            var mine = new Point(random.Next(300, 700), random.Next(50, 150));
+                            var mouse = new Mouse(mine, false);
+                            var places = new Queue<Point>();
+                            bool pressed = false; // the hand has its button down
+                            LastLook look = null;
+                            int waits = 0;
+                            int step = 0; // of the engine: takes the pointer, waits, holds, presses, lets go, is done
+                            for (int i = 0; i < 80; i++)
+                            {
+                                if (mouse.Again.Count == 0) waits = 0;
+                                int ms = random.Next(0, 9), what = random.Next(12);
+                                mouse.Ms += ms;
+                                // As the thread that makes it again: not later than this.
+                                if (mouse.Again.Count > 0 && (waits += ms) > 15) what = step == 3 ? 11 : 7;
+                                if (what < 6)
+                                {
+                                    int dx = random.Next(-9, 10), dy = random.Next(-5, 6);
+                                    mouse.Moves(dx, dy);
+                                    mine.Offset(dx, dy);
+                                }
+                                else if (what == 6)
+                                {
+                                    var at = mouse.At;
+                                    if (mouse.User(pressed ? Up : Down)) places.Enqueue(mine);
+                                    else Same(at + "", mine + "");
+                                    mouse.Holds = pressed = !pressed;
+                                }
+                                else if (what < 9)
+                                {
+                                    if (mouse.Again.Count > 0 && mouse.Hand.Ready(mouse.Again.Peek().Value, false)) { waits = 0; Same(mouse.Make() + "", places.Dequeue() + ""); made++; }
+                                }
+                                else if (step == 0) { if (mouse.Take(500, 100)) step = 1; }
+                                else if (step == 1) { look = mouse.Look(at => at == new Point(500, 100)); step = mouse.Take(500, 100) ? 2 : 4; }
+                                else if (step == 2)
+                                {
+                                    if (mouse.Engine(Down)) { gaveWay++; step = 4; }
+                                    else { ours++; Is(mouse.At == new Point(500, 100), "ours is on the button"); step = 3; }
+                                }
+                                else if (step == 3) { mouse.Engine(Up); step = 4; }
+                                else { look.Release(); mouse.Hand.Press(null); mouse.Hand.Rests(); mouse.Hand.Begin(); step = 0; }
+                            }
+                            if (step == 3) mouse.Engine(Up);
+                            while (mouse.Again.Count > 0) Same(mouse.Make() + "", places.Dequeue() + "");
+                            mouse.Hand.Press(null);
+                            mouse.Hand.GiveBack();
+                            Same("round " + round + " " + mouse.At, "round " + round + " " + mine);
+                        }
+                        Is(made > 300 && gaveWay > 20 && ours > 300, made + " " + gaveWay + " " + ours);
+                    } },
+                { "a mouse close to what the engine clicks at is still a mouse: none of its way is lost, once it has shown how it counts", () =>
+                    {
+                        // Its first click is far away: there it is plain that it says how far it went, not where it is.
+                        var mouse = new Mouse(new Point(300, 100));
+                        mouse.Look();
+                        mouse.Take(500, 100);
+                        mouse.Moves(4, 1);
+                        mouse.Hand.Press(null);
+                        mouse.Hand.GiveBack();
+                        Same(mouse.At + "", new Point(304, 101) + "");
+                        mouse.At = new Point(497, 100);
+                        mouse.Ms += 1000;
+                        // Also for the next one that watches.
+                        mouse = new Mouse(mouse.At, mouse.Hand.Names);
+                        mouse.Look();
+                        mouse.Take(500, 100);
+                        for (int i = 0; i < 9; i++) mouse.Moves(8, 1);
+                        mouse.Hand.Press(null);
+                        mouse.Hand.GiveBack();
+                        Same(mouse.At + "", new Point(497 + 72, 109) + "");
+                        // A tablet that took over says so with its first place far away.
+                        mouse.Ms += 1000;
+                        mouse.Look();
+                        mouse.Take(100, 100);
+                        mouse.MovesTo(570, 110);
+                        Is(mouse.Hand.Names == true, "a place");
+                        mouse.Hand.Press(null);
+                        mouse.Hand.GiveBack();
+                        Same(mouse.At + "", new Point(570, 110) + "");
+                    } },
+                { "the engine of a second Void Code: its press stays where it is, and ours is not made", () =>
+                    {
+                        var mouse = new Mouse(new Point(40, 40));
+                        var look = mouse.Look();
+                        mouse.Take(500, 100);
+                        Is(!mouse.Comes(Down, By.OtherEngine, mouse.At) && look.Theirs, "it passes");
+                        Same(mouse.At + "", new Point(500, 100) + "");
+                    } },
+                { "what the user did before the pointer went to and fro and what comes after it: nothing is lost, nothing goes to the button", () =>
+                    {
+                        // Made while the pointer was on the button, asked when the engine has just given it back.
+                        var mouse = new Mouse(new Point(300, 40));
+                        mouse.Take(500, 100);
+                        mouse.Hand.GiveBack();
+                        Is(mouse.Comes(Move, By.Mouse, new Point(504, 103)) && mouse.At == new Point(304, 43), "a move");
+                        Is(mouse.Comes(Down, By.Mouse, new Point(500, 100)) && mouse.Make() == new Point(304, 43), "a press");
+                        Is(!mouse.Moves(-2, 1) && mouse.At == new Point(302, 44), "and one of now is one of now");
+                        mouse.Ms += UserPointer.LateMs;
+                        Is(!mouse.MovesTo(504, 103), "later on it is a pen");
+                        // Made while he had it, asked when the engine has just taken it.
+                        mouse = new Mouse(new Point(300, 40));
+                        mouse.Look();
+                        mouse.Take(500, 100);
+                        Is(mouse.Comes(Move, By.Mouse, new Point(304, 43)) && mouse.Comes(Down, By.Mouse, new Point(300, 40)) && mouse.Make() == new Point(304, 43), "the other way round");
+                        // A window that takes nothing from the engine: his own press goes there.
+                        mouse = new Mouse(new Point(300, 40));
+                        mouse.Take(500, 100);
+                        Is(!mouse.Hand.Takes(Down, By.Mouse, mouse.At, there => false) && mouse.At == new Point(300, 40), "not made again");
+                    } },
+                { "where the user's hand is, for a mouse, a pen and a remote screen, also when a program moves the pointer", () =>
+                    {
+                        Func<Mouse, Point> back = mouse => { mouse.Hand.Press(null); mouse.Hand.GiveBack(); return mouse.At; };
+                        var user = new Mouse(new Point(40, 40));
+                        user.Take(500, 100);
+                        user.At = new Point(501, 100);
+                        Is(user.Hand.Rests() && !user.Hand.Moved, "what Windows rounds is no hand");
+                        // A program moves it on (no event says so), then it is put back, then held.
+                        user = new Mouse(new Point(40, 40));
+                        user.Look();
+                        user.Take(500, 100);
+                        user.At = new Point(520, 90);
+                        user.Take(500, 100);
+                        user.Moves(6, 0);
+                        user.Moves(4, 3);
+                        user.At = new Point(497, 100);
+                        Same(back(user) + " " + user.Hand.Moved, new Point(40 + 20 + 6 + 4 - 3, 40 - 10 + 3) + " True");
+                        // A pen, a tablet or a remote screen names the place itself: near the last one, or too far away for a mouse.
+                        user = new Mouse(new Point(40, 40));
+                        user.Look();
+                        user.Take(500, 100);
+                        user.MovesTo(44, 41);
+                        user.MovesTo(49, 43);
+                        Same(back(user) + "", new Point(49, 43) + "");
+                        user = new Mouse(new Point(40, 40));
+                        user.Take(500, 100);
+                        user.MovesTo(900, 700);
+                        Same(user.At + "", new Point(900, 700) + "");
+                        // A finger says so, also right beside the button.
+                        user = new Mouse(new Point(40, 40));
+                        user.Take(500, 100);
+                        user.Comes(Move, By.Touch, new Point(520, 110));
+                        Same(user.At + "", new Point(520, 110) + "");
                     } },
                 { "the points of an element: its middle first, all of them inside, also for tiny ones", () =>
                     {

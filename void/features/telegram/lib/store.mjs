@@ -1235,6 +1235,11 @@ function createStore(db, { clock, randomInt }) {
     return get('outbox', 'SELECT * FROM outbox WHERE id = ?', id)
   }
 
+  /** Every row of a thread still kept, oldest first. */
+  function threadOutbox(threadId) {
+    return all('outbox', 'SELECT * FROM outbox WHERE thread_id = ? ORDER BY id', threadId)
+  }
+
   /**
    * The next row to send now: queued, due (next_at and not_before passed), most important first, then oldest.
    * Per-chat pacing and 429 windows are the outbox module's job; pass chatId to look at one chat only.
@@ -1664,6 +1669,7 @@ function createStore(db, { clock, randomInt }) {
     // outbox
     enqueue,
     getOutbox,
+    threadOutbox,
     nextOutbox,
     nextOutboxAt,
     claimOutbox,

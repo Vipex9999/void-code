@@ -15,7 +15,7 @@ import {
   mainWindow, makeProject, nulFile, pasteProblems, powershellsStarted, prepareDatabase, versionProblems,
 } from '../../tools/lib/native-probes.mjs'
 import { isThrowaway } from '../../tools/lib/throwaway.mjs'
-import { clipboardFiles, closeWindow, setClipboardFiles, setClipboardText, watchPrograms, windowsOf } from '../../tools/lib/windows-desk.mjs'
+import { bringToFront, clipboardFiles, closeWindow, rightClick, setClipboardFiles, setClipboardText, watchPrograms, windowsOf } from '../../tools/lib/windows-desk.mjs'
 
 const windows = process.platform === 'win32'
 const onGitHub = isThrowaway()
@@ -208,7 +208,7 @@ test('the watch over programs sees one that lives for a moment, and who started 
 })
 
 test('nothing clicks, closes or touches the clipboard on a computer in use', { skip: onGitHub && 'this is a throwaway machine' }, () => {
-  for (const act of [() => closeWindow(1), () => setClipboardText('x'), () => clipboardFiles()]) assert.throws(act, /only on a throwaway machine/)
+  for (const act of [() => closeWindow(1), () => bringToFront(1, 1), () => rightClick(1, 0, 0), () => setClipboardText('x'), () => clipboardFiles()]) assert.throws(act, /only on a throwaway machine/)
 })
 
 test('a file on Windows\' clipboard is read with its real name', { skip: !(windows && onGitHub) && 'only on GitHub, on Windows' }, t => {

@@ -116,6 +116,15 @@ const SAVE = () => el('e1', 'button', 'Save', 200, 100)
 
 // ---- one test per rule: broken, there is no click ----
 
+test('a double click of which only the first press was made says so', async () => {
+  let made = 1
+  await closing(await screen([SAVE()], { answers: { click: () => ({ pressed: true, made }) } }), async cu => {
+    assert.match(words(await cu.run('double_click', { target: 'e1' })), /; only 1 of its 2 presses was made, because the user pressed a button in between/)
+    made = 2
+    assert.doesNotMatch(words(await cu.run('double_click', { target: 'e1' })), /only/)
+  })
+})
+
 test('a click by name or number goes to the middle of what the engine found, with the real mouse', async () => {
   await closing(await screen([SAVE()]), async cu => {
     for (const target of ['e1', { name: 'Save' }, { name: 'save', role: 'button' }, 'Save', '{"name":"Save"}']) {
@@ -544,7 +553,8 @@ test('an app that is late with its answer once is asked again; one that hangs is
 
 test("a hand on the mouse during a click: the pointer goes on from where that hand has got to, and stays the user's", async () => {
   let user = null
-  const cu = await screen([SAVE()], { answers: { click: () => (Object.assign(cu.pointer, user), { pressed: true, reason: null, heldMs: 20, user }) } })
+  const refused = {}
+  const cu = await screen([SAVE()], { answers: { click: () => (Object.assign(cu.pointer, refused.x ? refused : user), { pressed: !refused.x, reason: refused.x ? 'user' : null, heldMs: 20, user }) } })
   const { pointer } = cu
   const click = async () => {
     assert.equal((await cu.run('left_click', { target: 'e1' })).isError, undefined)
@@ -557,11 +567,44 @@ test("a hand on the mouse during a click: the pointer goes on from where that ha
     const before = moves()
     assert.deepEqual(await click(), [77, 88])
     assert.equal(moves(), before, 'the engine puts it back itself: by now that hand is somewhere else, or drags something')
-    // Later clicks bring it back there as well, also when the hand rests.
+    // Later clicks bring it back there as well, also when the hand rests: the engine is asked to, an older one is helped.
     user = null
     assert.deepEqual(await click(), [77, 88])
+    assert.deepEqual(cu.calls.filter(c => c.cmd === 'click').map(c => c.back), [undefined, undefined, true])
+    // A click that was not made because he was pressing a button himself: his hand is on its way, and nothing moves it.
+    const old = moves()
+    Object.assign(refused, { x: 300, y: 310 })
+    await cu.run('left_click', { target: 'e1' })
+    assert.deepEqual([pointer.x, pointer.y, moves()], [300, 310, old])
+    delete refused.x
+    // The same when only the wheel is turned.
+    user = { x: 60, y: 61 }
+    cu.answers.scroll = () => (Object.assign(cu.pointer, user), { heldMs: 3, user })
+    const before2 = moves()
+    assert.equal((await cu.run('scroll', { target: 'e1', scroll_direction: 'down' })).isError, undefined)
+    assert.deepEqual([pointer.x, pointer.y, moves()], [60, 61, before2])
     await cu.svc.release('test')
-    assert.deepEqual([pointer.x, pointer.y], [77, 88])
+    assert.deepEqual([pointer.x, pointer.y], [60, 61])
+  })
+})
+
+test('a click that is not made leaves the pointer with the user: that is no hand on the mouse, and the next click stays where it was made', async () => {
+  let pressed = false
+  const home = [77, 88]
+  const cu = await screen([SAVE()], { answers: { click: () => {
+    if (!pressed) [cu.pointer.x, cu.pointer.y] = home
+    return { pressed, reason: pressed ? null : 'window', heldMs: 0, user: null }
+  } } })
+  await closing(cu, async () => {
+    await cu.svc.release('test')
+    ;[cu.pointer.x, cu.pointer.y] = home
+    cu.calls.length = 0
+    assert.equal((await cu.run('left_click', { target: 'e1' })).isError, true)
+    assert.deepEqual([cu.pointer.x, cu.pointer.y], home)
+    pressed = true
+    assert.equal((await cu.run('left_click', { target: 'e1' })).isError, undefined)
+    assert.deepEqual([cu.pointer.x, cu.pointer.y], [240, 110], 'menus stay open')
+    assert.equal(cu.calls.filter(c => c.cmd === 'move').length, 0)
   })
 })
 

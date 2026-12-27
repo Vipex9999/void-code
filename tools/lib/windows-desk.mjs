@@ -27,6 +27,8 @@ function act(command, args, ms) {
 export const windowsOf = pid => [run('windows', { pid })].flat()
 export const closeWindow = handle => act('close', { handle })
 export const bringToFront = (pid, handle) => act('front', { pid, handle })
+/** The right button of the real mouse, at a place in the window: pixels from the corner of what it shows. */
+export const rightClick = (handle, x, y) => act('right-click', { handle, x: Math.round(x), y: Math.round(y) })
 /** The program's icon in the notification area: { host, id }, id -1 when Explorer knows none, host null without any. */
 export const trayIcon = pid => run('tray', { pid })
 export const clickTray = (pid, icon, button) => act('tray-click', { pid, ...icon, button })

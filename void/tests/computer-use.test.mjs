@@ -450,11 +450,11 @@ test('Esc in the middle of typing, when the engine answers before its Esc event:
 test('the engine stops typing, held keys, drags, clicks and scrolling at their next step once Esc was pressed', () => {
   const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
   const body = name => {
-    const start = source.search(new RegExp(`static (void|string) ${name}\\(`))
+    const start = source.search(new RegExp(`static (void|string|Dictionary<string, object>) ${name}\\(`))
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
-  for (const name of ['TypeText', 'KeyCombo', 'Drag', 'ClickFor', 'PressOn', 'Scroll']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
+  for (const name of ['TypeText', 'KeyCombo', 'Drag', 'Borrowing', 'ClickFor', 'PressOn', 'Scroll']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
   // A button that is down always comes up again.
   assert.match(body('Button'), /if \(action != "up"\) ThrowIfStopped\(\);/)
   assert.match(body('KeyCombo'), /PauseUnlessStopped\(/)
@@ -470,14 +470,43 @@ test('a click meant for a window is pressed only through the last look, and that
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
   // The second press of a double click does not get what the first one opened.
-  assert.match(body('static string ClickFor('), /PressOn\(user, meant, x, y, f\)[\s\S]*if \(meant != 0 && !InFront\(meant, x, y\)\) break;[\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*InFront\(meant, x, y\)/)
+  assert.match(body('static string ClickFor('), /PressOn\(user, meant, x, y, button\)[\s\S]*if \(meant != 0 && !InFront\(meant, x, y\)\) break;[\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*InFront\(meant, x, y\)/)
   assert.doesNotMatch(body('static string ClickFor('), /Send\(/)
   // The app is waited for before the user's mouse is held still.
   assert.match(body('static string PressOn('), /InTheWay\([\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[^\n]*Near\(Pointer\(\), x, y\)\)\);\n\s*if \(!look\.Held\) return null;/)
-  assert.match(body('static LastLook Press('), /new LastLook\([\s\S]*using \(new MouseHook\(look\)\)[\s\S]*if \(UserHolds\(\)\) look\.GiveWay\(\);\s*else if \(Borrow\([^\n]*!Stays\(x, y\)\) look\.Miss\(\);[\s\S]*Send\([\s\S]*finally \{ look\.Release\(\); \}/)
-  assert.doesNotMatch(body('static LastLook Press('), /InTheWay|Listens|UntilLetGo/)
+  const press = body('static LastLook Press(UserPointer user, int x, int y, Native.INPUT[]')
+  assert.match(press, /new LastLook\([\s\S]*user\.Press\(look\);[\s\S]*if \(!user\.Take\([^\n]*\) look\.GiveWay\(\);\s*else if \([^\n]*!Stays\(x, y\)\) look\.Miss\(\);[\s\S]*Send\([\s\S]*finally\s*\{\s*look\.Release\(\);\s*user\.Press\(null\);/)
+  assert.doesNotMatch(press, /InTheWay|Listens|UntilLetGo/)
   // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
-  assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)
+  assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*hook = Hook\(\)[\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)[\s\S]*IntPtr Hook\(\) \{ return Native\.SetWindowsHookEx\(/)
+})
+
+test('the pointer is borrowed only while the mouse hook watches, so that what the user presses goes where his hand is', () => {
+  const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
+  const body = name => {
+    const start = source.indexOf(name)
+    assert.ok(start >= 0, name)
+    return source.slice(start, source.indexOf('\n        }\n', start))
+  }
+  // Every click and scroll: the hook is there before anything else happens, and an error or Esc gives the pointer back.
+  assert.match(body('static Dictionary<string, object> Borrowing('), /Watch\(\);[\s\S]*try \{ not = work\(user\); \}\s*catch \(Exception\) \{ Unwatch\(true\); throw; \}/)
+  for (const name of ['Click', 'Scroll']) assert.match(body(`static Dictionary<string, object> ${name}(`), /(return|answer =) Borrowing\(r, user =>/)
+  for (const name of ['static Dictionary<string, object> Click(', 'static string ClickFor(', 'static string PressOn(', 'static LastLook Press(UserPointer user, int x, int y, string', 'static LastLook Press(UserPointer user, int x, int y, Native.INPUT[]', 'static Dictionary<string, object> Scroll(']) {
+    assert.doesNotMatch(body(name), /MoveTo\(|SetCursorPos|ToUser/, `${name} moves the pointer only through UserPointer`)
+  }
+  // What is meant to leave the pointer somewhere ends the watching first; handing the screen back ends it as well.
+  assert.match(source, /case "move":\s*\{[^}]*Unwatch\(false, new Point\(x, y\)\);\s*MoveTo\(x, y\);/)
+  assert.match(body('static void Button('), /Unwatch\(false\);[\s\S]*Send\(/)
+  assert.match(body('static void Drag('), /Unwatch\(false, new Point\(fx, fy\)\);\s*MoveTo\(fx, fy\)/)
+  assert.match(body('static void Arm('), /else Unwatch\(true\);/)
+  assert.match(body('static void Unwatch('), /watch\.Dispose\(\);/)
+  // Windows can have taken it away silently since the last time.
+  assert.match(body('static UserPointer Watch('), /borrowed\.Begin\(\)\)\s*\{\s*watch\.Renew\(\);/)
+  // The hook ends by itself with the first thing the user does after the engine is done.
+  assert.match(body('class MouseHook'), /user\.Takes\([\s\S]*if \(user\.Over\) End\(\);/)
+  // The lock that the hook waits for is never held while an event is sent, which would wait for the hook.
+  assert.match(source, /new UserPointer\(Pointer, ToUser, UserHolds, /)
+  assert.match(source, /static void ToUser\(Point at\) \{ Native\.SetCursorPos\(at\.X, at\.Y\); \}/)
 })
 
 test('the engine never makes a window vanish: every change of how one is shown goes through the call that looks whether it is there', () => {

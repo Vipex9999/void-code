@@ -634,105 +634,372 @@ namespace VoidCode.ComputerUse
         }
     }
 
-    /// Where the user's pointer belongs while the engine borrows it for a click: where it was, and on with every move of
-    /// the user's own mouse since, also the ones that were held back.
+    /// Who an event of the mouse comes from. A finger or a pen says where it is, a mouse how far it went. Again: a press of the
+    /// user that the engine makes again for him. OtherEngine: a second Void Code clicks as well.
+    enum By { Engine, Mouse, Touch, Again, OtherEngine }
+
+    /// The one pointer of Windows, which the user and the engine share: the engine borrows it for a click, and this knows
+    /// where the user's hand is meanwhile. Every event of the mouse goes through here (Takes) from before the pointer is
+    /// taken until the user has it back, also while it only stays where the engine clicked last. A button the user presses
+    /// always goes where his hand is, never on what the engine aims at, and the first move of his mouse takes the pointer
+    /// back there. Only for the moment of a press his moves are held back (LastLook).
+    ///
+    /// The pointer goes to and fro only under one lock, so nothing can come between a look and what follows from it. The engine
+    /// may send no event there: its hook would wait for the same lock.
+    ///
+    /// Windows gives an event its place before it asks the hook, and looks for the window that gets it afterwards. So a press
+    /// of the user that is to go somewhere else has to be taken back and made again there, and an event can still come with a
+    /// place from before the pointer was put elsewhere. Made again it is by somebody else (MouseHook): Windows does one event
+    /// after the other, so an event sent while the hook is asked would wait for the answer to this one.
     class UserPointer
     {
         const int Rounding = 2; // pixels between where the pointer was put and where Windows says it is
+        const int Reach = 150;  // pixels a mouse can go in one event
+        const int Beside = 20;  // so close to each other two places are the same for a move: it could come from both
+        const int Apart = 60;   // pixels between the hand and the pointer, from which on a move shows what it counts from
+        public const int Astray = 3; // pixels the pointer may be beside the point
+        /// So long after a button of the user went down or up the pointer stays with him: Windows takes the place of a press
+        /// after the hook has seen it, and an app may ask where the pointer is when it opens a menu there.
+        public const long QuietMs = 40;
+        /// So long after the pointer went back events can come that were made before.
+        public const long LateMs = 200;
+        /// So long the buttons of the user stay one behind the other when Windows does not take what is made again.
+        public const long LostMs = 1000;
         readonly object gate = new object();
-        Point at, put;
-        /// Whether the user moved it at all.
+        readonly Func<Point> where;
+        readonly Action<Point> place;
+        readonly Func<bool> holds;
+        readonly Func<long> clock;
+        Point at, spot; // where the hand is while the pointer is lent, and where the engine put the pointer
+        Point passed;             // where the last move of the user went that was let through
+        bool lent, done, over;
+        int waiting;              // events of the user that were taken back and are not made again yet
+        long pressed = -1000, passedAt = -1000, returned = -1000, held; // held: since when moves wait for those events
+        LastLook look;
+
+        /// where: the pointer is; place: puts it there; holds: the user has a button down.
+        public UserPointer(Func<Point> where, Action<Point> place, Func<bool> holds, Func<long> clock)
+        {
+            this.where = where;
+            this.place = place;
+            this.holds = holds;
+            this.clock = clock;
+        }
+
+        /// Who sent it. made: a program did. mark: what goes along with it; own: with what this engine sends. again: right now
+        /// an event of this kind is made again for the user. The engine's own come first, because one of them can be on its
+        /// way at that very moment: taken for the user's, it would get past the last look and land where his hand is.
+        public static By Sender(bool made, uint mark, uint own, bool again)
+        {
+            if (made && mark >> 16 == 0x766F) return mark == own ? By.Engine : By.OtherEngine;
+            if (made && again) return By.Again;
+            return (mark & 0xFFFFFF00) == 0xFF515700 ? By.Touch : By.Mouse;
+        }
+
+        /// The user used the mouse since the engine began.
         public bool Moved { get; private set; }
         /// The longest that moves were held back at a time.
         public long HeldMs { get; set; }
+        /// The user's mouse says where it is, as a tablet or a remote screen does, and not how far it went. Null: not known
+        /// yet, because that shows only while the pointer is far from his hand.
+        public bool? Names { get; set; }
+        /// Nothing is left to watch: the engine is done, and the user has had the pointer for a while. From then on it is over.
+        public bool Over { get { lock (gate) return over = over || done && !lent && !Waits() && clock() - returned >= LateMs; } }
+        public bool JustPressed { get { lock (gate) return Waits() || clock() - pressed < QuietMs; } }
+        /// Something of the user's is still to be made again.
+        public bool Owes { get { lock (gate) return Waits(); } }
 
-        public UserPointer(Point now) { at = put = now; }
-        public Point At { get { lock (gate) return at; } }
-
-        /// The engine puts the pointer to a place; now: where it is before that.
-        public void Put(Point place, Point now) { lock (gate) { Saw(now); put = place; } }
-
-        /// The pointer is there now, although the engine put it somewhere else.
-        public void Saw(Point now) { lock (gate) { if (Far(now, put) > Rounding) Follow(now, put); put = now; } }
-
-        /// The user's mouse wanted to go there from where the pointer is, and it was held back.
-        public void Wanted(Point to, Point from) { lock (gate) Follow(to, from); }
-
-        /// The pointer goes back to the user before the click is over; to that place.
-        public Point Back() { lock (gate) { Moved = true; return put = at; } }
-
-        /// The user has a button down: the pointer belongs where it is.
-        public void Stay(Point now) { lock (gate) { at = put = now; Moved = true; } }
-
-        /// A mouse says how far it went, a pen or a remote screen where it is. That is near where it was before, and not
-        /// near where the engine put the pointer.
-        void Follow(Point to, Point from)
+        /// The engine wants to do something. False when this one is over.
+        public bool Begin()
         {
-            if (to == from) return;
-            at = Far(to, at) < Far(to, from) ? to : new Point(at.X + to.X - from.X, at.Y + to.Y - from.Y);
+            lock (gate)
+            {
+                if (over) return false;
+                done = Moved = false;
+                HeldMs = 0;
+                return true;
+            }
+        }
+
+        /// The engine borrows the pointer. False while the user presses something. put: it was elsewhere.
+        public bool Take(Point to, out bool put)
+        {
+            lock (gate)
+            {
+                put = false;
+                if (Waits() || clock() - pressed < QuietMs || holds()) return false;
+                var here = where();
+                if (lent) Saw(here);
+                else
+                {
+                    // What the user moved last may be on its way: Windows puts the pointer there after the hook has seen it.
+                    var wait = System.Diagnostics.Stopwatch.StartNew();
+                    while (here != passed && clock() - passedAt < 20 && wait.ElapsedMilliseconds < 3) { Thread.Yield(); here = where(); }
+                    at = here;
+                }
+                put = Far(here, to) > Astray;
+                spot = put ? to : here;
+                lent = true;
+                if (put) place(to);
+                return true;
+            }
+        }
+
+        /// From now on it goes along with this press; null: with none.
+        public void Press(LastLook look) { lock (gate) this.look = look; }
+
+        /// The engine is done. True when the pointer stays where it is until the user wants it: he did not touch the mouse, and
+        /// a menu that opened under it stays open.
+        public bool Rests()
+        {
+            lock (gate)
+            {
+                if (lent) Saw(where());
+                if (lent && Moved) Return();
+                done = true;
+                return lent && !Waits();
+            }
+        }
+
+        /// The engine is done, and the user has it back, moved or not.
+        public void GiveBack()
+        {
+            lock (gate)
+            {
+                if (lent) { Saw(where()); Return(); }
+                done = true;
+            }
+        }
+
+        /// It stays where it is, or goes to that place, and that is the user's place now.
+        public void Leave(Point? to = null)
+        {
+            lock (gate)
+            {
+                if (lent && to != null) place(to.Value);
+                lent = false;
+            }
+        }
+
+        /// What was taken back is made again now, there: the pointer goes to that place. False while the press of the engine is
+        /// not let go; late: it does not wait for that any longer.
+        public bool Ready(Point there, bool late)
+        {
+            lock (gate)
+            {
+                if (look != null && look.Pressing && !late) return false;
+                if (look != null) look.Arrived();
+                // After too long the user has the pointer already.
+                if (Waits() && lent) place(spot = there);
+                return true;
+            }
+        }
+        /// After the last one the pointer goes on to where his hand has got to meanwhile.
+        public void Made()
+        {
+            lock (gate)
+            {
+                if (waiting > 0 && --waiting == 0 && lent) Return();
+            }
+        }
+
+        /// Whether something of the user's is still to be made again. His moves wait for that, but not for long. Another button
+        /// stays behind it even then: a letting go before its press would leave the button down.
+        bool Waits()
+        {
+            if (waiting > 0 && lent && clock() - held >= LastLook.HoldMs) GoBack();
+            if (waiting > 0 && clock() - held >= LostMs) waiting = 0;
+            return waiting > 0;
+        }
+
+        /// Whether this event of the mouse is taken back. what: its message; to: where it happens, for a move where the pointer
+        /// would go; again: has a button or a turn of the wheel made again at this place, false when it cannot be.
+        public bool Takes(long what, By by, Point to, Func<Point, bool> again)
+        {
+            if (by == By.Engine)
+            {
+                var press = look;
+                if (press == null || what == LastLook.Move) return false;
+                // The user's hand would be free again before it is let go, and take the pointer away in between.
+                if (Moved && press.Late) press.Miss();
+                return press.Takes(what, to);
+            }
+            // Every mouse of the computer waits for this answer: whatever happens, not for long.
+            if (!Monitor.TryEnter(gate, 100)) return false;
+            try
+            {
+                bool move = what == LastLook.Move, down = LastLook.Down(what), up = LastLook.Up(what);
+                if (down || up) pressed = clock();
+                if (by == By.Again) return false;
+                // Also when it only goes through: his hand is on the mouse.
+                Moved = true;
+                if (down && look != null) look.GiveWay();
+                bool waits = Waits(); // before the look at the pointer: it may move it
+                var here = where();
+                if (by == By.OtherEngine && !move)
+                {
+                    // It has put the pointer where it clicks.
+                    if (lent) Return(here);
+                    return false;
+                }
+                if (waits && lent)
+                {
+                    // One after the other: the letting go must not come before its press, and that is where the hand was when it
+                    // pressed, however far it is by now.
+                    Saw(here);
+                    if (!move) return Again(again, at);
+                    if (by == By.Mouse) Learn(to, here);
+                    Follow(to, here, by == By.Touch);
+                    return true;
+                }
+                // The pointer is his again, only this one was not made yet.
+                if (waits && !move) return Again(again, here);
+                if (!lent) return by == By.Mouse && IsLate(move, to, here) && (move || down && Again(again, here));
+                if (up) return false;
+                Saw(here);
+                if (move && by == By.Mouse) Learn(to, here);
+                if (move) Follow(to, here, by == By.Touch);
+                // While the engine presses, the pointer stays. A turn of the wheel does not disturb that.
+                if (look != null && (look.Pressing || look.Holds && !down))
+                {
+                    if (move) look.Kept();
+                    return move || down && Again(again, at);
+                }
+                bool taken = move || Again(again, at);
+                Return();
+                return taken;
+            }
+            finally { Monitor.Exit(gate); }
+        }
+
+        bool Again(Func<Point, bool> again, Point there)
+        {
+            if (!again(there)) return false;
+            if (waiting++ > 0) return true;
+            held = clock() - (look != null && look.Holds ? look.HeldMs : 0);
+            if (!lent)
+            {
+                lent = true;
+                at = spot = there;
+            }
+            return true;
+        }
+
+        /// The user has the pointer, but this was made before: for a move that means from where the engine had put the pointer,
+        /// and it is made from where the pointer is.
+        bool IsLate(bool move, Point to, Point here)
+        {
+            if (!move) return Far(to, here) > Rounding;
+            if (clock() - returned >= LateMs || Far(here, spot) <= Beside || Far(to, spot) >= Far(to, here))
+            {
+                passed = to;
+                passedAt = clock();
+                return false;
+            }
+            place(new Point(here.X + to.X - spot.X, here.Y + to.Y - spot.Y));
+            return true;
+        }
+
+        void Return() { Return(at); }
+        void Return(Point there)
+        {
+            at = there;
+            if (waiting == 0) GoBack(); // else when what he pressed is made again (Made)
+        }
+        void GoBack()
+        {
+            if (look != null) look.Arrived();
+            lent = false;
+            returned = clock();
+            place(at);
+        }
+
+        /// The pointer is there now. Another program moved it, or Windows had a move of the user's under way.
+        void Saw(Point here)
+        {
+            if (Far(here, spot) > Rounding) Follow(here, spot, Far(here, at) < Far(here, spot));
+            spot = here;
+        }
+
+        /// A mouse says how far it went, a tablet or a remote screen where it is. That is near where it was before, and not
+        /// near where the engine put the pointer, or further from there than a mouse goes at once. With the hand right beside
+        /// that spot it looks the same: there counts what the mouse did before (Names), or a part of its way would be lost.
+        void Follow(Point to, Point from, bool exact)
+        {
             Moved = true;
+            bool named = exact || Far(to, from) > Reach || Names != false && Far(to, at) < Far(to, from);
+            at = named ? to : new Point(at.X + to.X - from.X, at.Y + to.Y - from.Y);
+        }
+
+        void Learn(Point to, Point from)
+        {
+            int went = Far(to, from), beside = Far(to, at);
+            if (Far(at, from) > Apart && Math.Max(went, beside) > 2 * Math.Min(went, beside)) Names = beside < went;
         }
 
         static int Far(Point a, Point b) { return Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)); }
     }
 
-    /// Goes along with one press of the engine, from before the pointer is put there until Windows has taken its letting go.
-    /// Until then the moves of every other mouse are held back, or a hand that is on the mouse would take the pointer away
-    /// again; never for longer than HoldMs, whatever else happens. When Windows is about to hand the press over, `free` is
-    /// asked once, with the place where it would land, and one that would land elsewhere is taken back whole, with its
-    /// letting go. Buttons and wheel of the user always pass, and other programs' (remote control, a mouse shared between
-    /// computers): a button of theirs ends the holding, and the press of the engine is taken back. Before their press goes on,
-    /// `toUser` puts the pointer where their hand is: they mean what is there, not the button the engine was about to press.
+    /// Goes along with one press of the engine, from before the pointer is put there until the app has it. Until then the
+    /// moves of every other mouse are held back, or a hand that is on the mouse would take the pointer away again; not for
+    /// longer than HoldMs: a press that comes too late for that is not made (Late). When Windows is about to hand the press
+    /// over, `free` is asked once, with the place where it would land, and one that would land elsewhere is taken back whole,
+    /// with its letting go. Buttons and wheel of the user always get through (UserPointer): before the press of the engine
+    /// they take its place, after it they wait until it is let go.
     class LastLook
     {
         public const long HoldMs = 120;
-        const long Move = 0x200;
+        const long PressMs = 20;
+        public const long Move = 0x200;
         readonly Func<Point, bool> free;
-        readonly UserPointer user;
         readonly Func<long> clock; // milliseconds since the holding began
-        readonly Action<Point> toUser;
-        long over = -1;
-        bool looked;
+        readonly Action arrived;
+        long over = -1, kept;
+        bool looked, down, up;
         public bool Held { get; private set; }
         /// The user pressed a button first.
         public bool Theirs { get; private set; }
-        /// How long moves were held back.
-        public long HeldMs { get { return Math.Min(over < 0 ? clock() : over, HoldMs); } }
+        /// Moves of the user are held back.
+        public bool Holds { get { return over < 0 && clock() < HoldMs; } }
+        /// How long they were.
+        public long HeldMs { get { return Math.Max(kept, Math.Min(over < 0 ? clock() : over, HoldMs)); } }
+        /// One was held back now. Between a press and its letting go that happens after the limit as well.
+        public void Kept() { kept = Math.Max(kept, clock()); }
+        /// Too little of the limit is left for a press and its letting go.
+        public bool Late { get { return !looked && clock() >= HoldMs - PressMs; } }
 
-        public LastLook(Func<Point, bool> free, UserPointer user, Func<long> clock, Action<Point> toUser = null) { this.free = free; this.user = user; this.clock = clock; this.toUser = toUser; }
-
-        /// Whether this event of the mouse is taken back. what: its message; ours: the engine sent it; at: where it happens,
-        /// for a move where the pointer would go; now: where the pointer is.
-        public bool Takes(long what, bool ours, Point at, Point now)
+        /// arrived: waits until Windows has handed over the letting go.
+        public LastLook(Func<Point, bool> free, Func<long> clock, Action arrived = null)
         {
-            if (what == Move)
-            {
-                if (ours || over >= 0 || clock() >= HoldMs) return false;
-                user.Wanted(at, now);
-                return true;
-            }
-            if (!ours)
-            {
-                if (!Down(what)) return false;
-                bool first = !looked && over < 0 && clock() < HoldMs;
-                if (!looked) GiveWay();
-                Release();
-                if (first && toUser != null) toUser(user.Back());
-                return false;
-            }
+            this.free = free;
+            this.clock = clock;
+            this.arrived = arrived ?? (() => { });
+        }
+
+        /// Whether this press of the engine, its letting go or its turn of the wheel is taken back.
+        public bool Takes(long what, Point at)
+        {
             if (!looked)
             {
                 looked = true;
                 // Without an answer nothing is pressed; and an error here would end the whole engine.
-                try { Held = Theirs || !free(at); }
+                try { Held = Held || !free(at); }
                 catch (Exception) { Held = true; }
             }
-            if (!Down(what)) Release();
-            return Held;
+            if (Held) return true;
+            if (Down(what)) { down = true; return false; }
+            up = true;
+            return false;
         }
 
+        /// The press is through and not let go yet.
+        public bool Pressing { get { return down && !up; } }
+
+        /// The pointer goes away now: not before what was pressed is let go here, or it would be let go elsewhere.
+        public void Arrived() { if (down) arrived(); }
+
         /// The user has a button down: this press is not made.
-        public void GiveWay() { Theirs = Held = true; }
+        public void GiveWay() { if (!looked) Theirs = Held = true; }
 
         /// Something takes the pointer away although the moves are held back: this press is not made.
         public void Miss() { Missed = Held = true; }
@@ -741,7 +1008,8 @@ namespace VoidCode.ComputerUse
         /// The user's mouse is free again.
         public void Release() { if (over < 0) over = clock(); }
 
-        static bool Down(long what) { return what == 0x201 || what == 0x204 || what == 0x207 || what == 0x20B; }
+        public static bool Down(long what) { return what == 0x201 || what == 0x204 || what == 0x207 || what == 0x20B; }
+        public static bool Up(long what) { return what == 0x202 || what == 0x205 || what == 0x208 || what == 0x20C; }
     }
 
     /// Runs work on a thread of its own and waits only so long for it: an app that hangs holds that thread, not the engine.

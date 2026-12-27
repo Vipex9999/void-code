@@ -816,6 +816,15 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     // talks to over Telegram answers there too, even while the PC still counts the user as here.
     const away = p !== 'here' || onTelegram({ link: before, info, involvedSlackMs: T.involvedSlackMs })
     const inv = involvement({ link: before, info, runId: e.runId, durationMs: e.durationMs, away, longRunMs: T.longRunMs, involvedSlackMs: T.involvedSlackMs })
+    // T3 stopped going on by itself after a usage limit. Said once, and not when the thread has moved on meanwhile.
+    const gaveUp = e.outcome === 'limit' && Boolean(e.limit?.gaveUp)
+    if (gaveUp) {
+      if (info && (info.archived || info.deleted || info.live || info.runId !== e.runId || info.latestUserMessageAt > e.completedAt)) return skip('moved_on')
+      if (alreadySaid(threadId, e.runId)) return skip('same_limit')
+      // Whoever was told of this limit hears how it ended, whatever this short refused run alone would count for.
+      withdrawPromise(threadId, [e.runId, ...e.limit.gaveUp])
+      if (limitTold(threadId, e.limit.gaveUp, at)) inv.involved = true
+    }
     // "Immer" means every finished run reaches the phone and rings, also of threads the user only works in at the PC
     // (found in use: with the default doneMode 'involved' nothing of those ever arrived).
     if (s.mode === 'always' && !inv.involved) {
@@ -826,7 +835,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     if (s.mode === 'followed' && before?.follow !== true) return skip('not_followed')
     if (s.doneMode === 'none' && e.outcome === 'completed') return skip('done_off')
     if (!inv.involved && s.doneMode !== 'all') return skip('not_involved')
-    if (e.limit?.refused && limitTold(threadId, e.limit.refused, at)) return skip('same_limit')
+    if (!gaveUp && e.limit?.refused && limitTold(threadId, e.limit.refused, at)) return skip('same_limit')
 
     const link = ensureLink(threadId)
     const thread = threadRef(threadId, link)
@@ -837,6 +846,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     let softQuestion = null
     let preview = ''
     let spoken = null
+    let extra = null
     if (e.outcome === 'completed') {
       let text = ''
       let level = detail
@@ -866,7 +876,12 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       } catch {}
       msg = errorCard({ lang: s.lang, thread, errorClass: e.error?.errorClass ?? undefined, message, detail, view: s.view, loud: inv.involved })
     } else {
-      msg = limitCard({ lang: s.lang, thread, resetAt: e.limit?.resetAt ?? undefined, autoResume: e.limit?.autoResume === true, now: at, timeZone: s.timeZone, view: s.view, loud: inv.involved })
+      const card = { lang: s.lang, thread, resetAt: e.limit?.resetAt ?? undefined, now: at, timeZone: s.timeZone, view: s.view, loud: inv.involved }
+      const autoResume = e.limit?.autoResume === true
+      msg = limitCard({ ...card, autoResume, gaveUp })
+      // A card that promises keeps its text without the promise, for when T3 gives up.
+      if (gaveUp) extra = { gaveUp: true }
+      else if (autoResume) extra = { promise: { runId: e.runId, without: limitCard(card).text } }
     }
     // The answer to a message from Telegram quotes that message, so one sees at once what it answers.
     const quoted = inv.reasons.includes('telegram') ? link.last_in_mid : null
@@ -886,6 +901,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       image: null,
       compose,
       quoted,
+      extra,
       // Nothing is read for a text that stays on the PC or a question back: their card would not show it.
       facts: compose && read && !softQuestion && spoken.level !== 'hint' ? readFacts({ threadId, runId: e.runId, provider: info?.provider, model: info?.model }, { read, limits, clock: { now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }, timing }) : null,
       then: null,
@@ -909,6 +925,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     // The voice comes after the card, so it waits with it.
     if (spoken) item.then = () => speakAnswer(item, spoken, { info, quoted })
     event('done', threadId, { run: e.runId, outcome: e.outcome, loud, reasons: inv.reasons })
+    if (gaveUp) event('limit_gave_up', threadId, { run: e.runId })
     sendResult(item, loud, at)
 
     function skip(reason) {
@@ -926,6 +943,45 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         .some(({ action, detail }) => action === 'done' && detail?.outcome === 'limit' && runIds.includes(detail.run))
     } catch {
       return false // a card too many is better than none
+    }
+  }
+
+  function alreadySaid(threadId, runId) {
+    try {
+      return store.listEvents({ threadId, since: now() - 7 * 24 * 60 * 60_000, limit: 1000 })
+        .some(({ action, detail }) => action === 'limit_gave_up' && detail?.run === runId)
+    } catch {
+      return false
+    }
+  }
+
+  /** The limit cards of these runs no longer say that it goes on by itself: a waiting one is changed, a sent one edited. */
+  function withdrawPromise(threadId, runIds) {
+    const o = owner()
+    if (!o) return
+    for (const row of store.threadOutbox(threadId)) {
+      const { promise, ...payload } = row.payload_json ?? {}
+      if (!promise || !runIds.includes(promise.runId)) continue
+      if (row.state === 'queued') {
+        const changed = { ...payload, params: { ...payload.params, text: promise.without } }
+        store.enqueue({ chat_id: row.chat_id, kind: row.kind, dedupe_key: row.dedupe_key, payload_json: changed })
+        // A card waiting out the grace period is put again when the user leaves: with the new text.
+        const held = graceDone.get(row.dedupe_key)
+        if (held) graceDone.set(row.dedupe_key, { ...held, payload_json: changed })
+        continue
+      }
+      const messageId = row.result_mids_json?.at(-1)
+      if (row.state !== 'sent' || !messageId) continue
+      put(outboxRow({ chatId: row.chat_id, kind: 'edit', method: 'editMessageText', params: { message_id: messageId, text: promise.without, parse_mode: payload.params.parse_mode }, priority: PRIORITY.card, dedupeKey: `limit:${row.chat_id}:${messageId}`, threadId, topicId: row.topic_id }))
+    }
+  }
+
+  /** The user went on, or put the thread away, before the notice left: it is not sent any more. */
+  function dropGaveUp(threadId) {
+    for (const row of store.threadOutbox(threadId)) {
+      if (row.state !== 'queued' || !row.payload_json?.gaveUp) continue
+      store.cancelOutbox({ id: row.id })
+      graceDone.delete(row.dedupe_key)
     }
   }
 
@@ -988,6 +1044,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     if (!o) return
     let row = outboxRow({ chatId: o.chat_id, kind: 'done', params: item.msg, record: { ...item.record, loud }, loud, priority: PRIORITY.done, dedupeKey, threadId: item.threadId, notBefore, topicId: item.link?.topic_id ?? null })
     if (item.image) row = photoRow(row, item.image)
+    if (item.extra) row = { ...row, payload_json: { ...row.payload_json, ...item.extra } }
     put(row)
     // Only a grace delay is pulled forward on leaving; a capped row keeps waiting for its hour.
     if (due && due === item.notBefore) graceDone.set(dedupeKey, row)
@@ -1142,6 +1199,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     /** Feeds one watcher event. Never throws: a bug here must not stop the watcher's other listeners. */
     handleEvent(e) {
       try {
+        if (['user.message', 'run.started', 'thread.archived', 'thread.removed'].includes(e?.type)) dropGaveUp(e.threadId)
         switch (e?.type) {
           case 'run.finished':
             handleFinish(e)

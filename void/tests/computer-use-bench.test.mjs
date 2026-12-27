@@ -35,11 +35,13 @@ const MOVE_MS = 10 // so often the user's hand moves the mouse, and presses at e
  * The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere;
  * `vanishes`: the first window an engine shows is gone (Windows' rule for programs that were started without a window);
  * `drifts`: a click lands where the user moved the mouse meanwhile; `swallows`: what the user presses during a click is lost;
- * `clings`: it holds the user's mouse for too long.
+ * `clings`: it holds the user's mouse for too long; `grabs`: while it waits with the pointer on a button, the user's hand and
+ * presses go on from there; `forgets`: after a click the pointer is where it clicked, and so is what the user presses;
+ * `sticks`: the engine's presses are never let go.
  */
-function desktop({ misses = false, vanishes = false, drifts = false, swallows = false, clings = false } = {}) {
+function desktop({ misses = false, vanishes = false, drifts = false, swallows = false, clings = false, grabs = false, forgets = false, sticks = false } = {}) {
   const open = [] // back to front
-  let holding = null // what a click of the engine keeps of the user's hand: { moved, theirs }
+  let loan = null // while the engine has the pointer: { home: where the user's hand is, held: its moves are held back, moved }
   let last = 100, refs = 0, focus = null
   let pointer = [5, 5]
   const inside = ([x, y, w, h], [px, py]) => px >= x && py >= y && px < x + w && py < y + h
@@ -71,13 +73,14 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     tell(w, 'dialog', { hwnd: dialog.hwnd })
   }, OPENS_MS)
 
-  function press(point) {
+  function press(point, { button = 'left', ...who } = {}) {
     if (misses) point = [point[0], point[1] + 400]
     const { window: w, part: p } = at(point)
     if (!w) return
     const top = w.owner ?? w
-    tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window'), x: point[0], y: point[1], ms: performance.now() })
-    if (!p || p.id === 'disabled' || w.blocked) return
+    tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window'), x: point[0], y: point[1], ms: performance.now(), button, engine: false, hand: null, ...who })
+    if (!sticks || !who.engine) tell(top, 'up', { button, engine: false, hand: null, ...who })
+    if (!p || p.id === 'disabled' || w.blocked || button !== 'left') return
     if (/^(textbox|document)$/.test(p.role)) focus = p
     else if (p.id === 'menu-entry') { if (!w.parts.some(x => x.id === 'DropDown')) w.parts.push(part(w, ['DropDown', 'menuitem', 'New entry...', [0, 20, 100, 20]])) }
     else if (p.id === 'DropDown') {
@@ -132,6 +135,8 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     }
   }
 
+  const handBack = () => { [pointer, loan] = [loan.home, null] }
+
   /** TestWindow.exe --hand: moves the mouse on and on around its place, and presses. */
   function handOn(w) {
     const hand = { on: false, clicks: false, mine: [0, 0], moves: 0, kept: 0, longest: 0, presses: 0, step: 7 }
@@ -148,21 +153,26 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
       if (hand.mine[0] < w.place[0]) hand.step = 7
       if (hand.mine[0] > w.place[0] + w.place[2]) hand.step = -7
       hand.moves++
-      hand.mine[0] += hand.step
-      if (holding && !drifts) {
-        holding.moved += hand.step
-        if (kept !== holding) [kept, since] = [holding, hand.moves]
-        hand.kept++
-        hand.longest = Math.max(hand.longest, (hand.moves - since) * MOVE_MS)
-      } else {
-        pointer = drifts ? [...hand.mine] : [pointer[0] + hand.step, pointer[1]]
-      }
-      if (!hand.clicks || hand.moves % 7) return
-      hand.presses++
-      if (holding) holding.theirs = true
-      const goal = holding ? [holding.from[0] + holding.moved, holding.from[1]] : pointer
-      tell(w, 'press', { x: goal[0], y: goal[1], ms: performance.now() })
-      if (!holding || !swallows) press(goal)
+      hand.go(hand.step)
+      if (hand.clicks && hand.moves % 7 === 0) hand.press()
+    }
+    hand.go = step => {
+      hand.mine[0] += step
+      if (drifts) return void (pointer = [...hand.mine])
+      if (!loan) return void (pointer = [pointer[0] + step, pointer[1]])
+      loan.home = [loan.home[0] + step, loan.home[1]]
+      loan.moved = true
+      if (grabs && !loan.held) return void (pointer = [pointer[0] + step, pointer[1]])
+      if (!loan.held) return handBack()
+      if (kept !== loan) [kept, since] = [loan, hand.moves]
+      hand.kept++
+      hand.longest = Math.max(hand.longest, (hand.moves - since) * MOVE_MS)
+    }
+    hand.press = () => {
+      tell(w, 'press', { n: ++hand.presses, x: hand.mine[0], y: hand.mine[1], ms: performance.now() })
+      const held = loan?.held
+      if (loan && !(grabs && !held)) handBack()
+      if (!held || !swallows) press(pointer, { hand: hand.presses })
     }
     return hand
   }
@@ -182,22 +192,28 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     foreground: () => ({ window: describe(open.findLast(w => !w.dead && !w.overlay)) }),
     at: a => ({ window: describe(at([a.x, a.y]).window) }),
     cursor: () => ({ x: pointer[0], y: pointer[1] }),
-    move: a => ((pointer = [a.x, a.y]), {}),
+    move: a => ((pointer = [a.x, a.y]), (loan = null), {}),
     // As VoidComputer.cs does it: an app that is busy is waited for, but its click is not made without another look.
     click: async a => {
       const moving = open.find(w => w.hand?.on && !w.dead)?.hand
-      await moving?.after(30) // it looks at the app first, and the hand is free
-      const from = pointer
-      pointer = [a.x, a.y]
+      const lend = held => {
+        loan ??= { home: pointer }
+        loan.held = held
+        pointer = [a.x, a.y]
+      }
+      const ours = () => { for (let i = 0; i < (a.count ?? 1); i++) press(drifts ? pointer : [a.x, a.y], { button: a.button, engine: true }) }
       if (moving) {
-        const mine = (holding = { from, moved: 0, theirs: false })
-        await moving.after(clings ? 200 : 12)
-        holding = null
-        const said = { heldMs: clings ? 200 : 12, user: { x: from[0] + mine.moved, y: from[1] } }
-        if (!mine.theirs) press(pointer)
-        pointer = [said.user.x, said.user.y]
-        if (mine.theirs) return { pressed: false, reason: 'user', ...said }
-        return { pressed: true, reason: null, ...said }
+        lend(false)
+        await moving.after(30) // it waits until the app rests, and the hand is free
+        if (grabs) loan.home = [...moving.mine]
+        lend(true)
+        const mine = loan
+        const heldMs = clings ? 200 : 12
+        await moving.after(heldMs)
+        const theirs = loan !== mine
+        if (!theirs) ours()
+        if (loan) handBack()
+        return { pressed: !theirs, reason: theirs ? 'user' : null, heldMs, user: { x: pointer[0], y: pointer[1] } }
       }
       const meant = a.hwnd && open.find(w => w.hwnd === a.hwnd)
       if (meant?.silent) {
@@ -205,8 +221,24 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
         if (!drifts) return { pressed: false, reason: meant.silent ? 'busy' : 'late' }
       }
       if (meant && at([a.x, a.y]).window !== meant) return { pressed: false, reason: 'window' }
-      press(drifts ? pointer : [a.x, a.y])
-      return { pressed: true, reason: null }
+      ours()
+      if (!drifts) lend(false) // it stays there until the hand wants it
+      if (forgets) loan = null
+      if (loan && a.back) handBack()
+      return { pressed: true, reason: null, heldMs: 0, user: a.back && !loan ? { x: pointer[0], y: pointer[1] } : null }
+    },
+    scroll: async a => {
+      const moving = open.find(w => w.hand?.on && !w.dead)?.hand
+      for (let i = 0; i < a.amount; i++) {
+        tell(at([a.x, a.y]).window, 'wheel', { x: a.x, y: a.y, engine: true })
+        await moving?.after(10)
+      }
+      if (moving) return { heldMs: 1, user: { x: pointer[0], y: pointer[1] } }
+      loan ??= { home: pointer }
+      pointer = [a.x, a.y]
+      if (forgets) loan = null
+      if (loan && a.back) handBack()
+      return { heldMs: 0, user: a.back && !loan ? { x: pointer[0], y: pointer[1] } : null }
     },
     // A Tab leads from Title to Password, as late as "lag" says; the app answers nothing meanwhile.
     type: a => {
@@ -270,7 +302,7 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     }
     open.push(w)
     const save = () => w.parts.find(p => p.id === 'save')
-    const parts = Object.fromEntries(w.parts.map(p => [p.id, p.place]))
+    const parts = Object.fromEntries([...w.parts.map(p => [p.id, p.place]), ['rows', shift(w, [540, 90, 290, 330])]])
     setTimeout(() => tell(w, 'ready', { hwnd: w.hwnd, ...(w.parts.length ? { parts } : { place: w.place }) }), 5)
     const send = command => {
       const [what, value] = command.split(' ')
@@ -282,6 +314,8 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
         }
         if (what === 'move') Object.assign(hand, { on: value === 'on', mine: [...pointer] })
         if (what === 'clicks') hand.clicks = value === 'on'
+        if (what === 'press') hand.press()
+        if (what === 'nudge') hand.go(Number(value.split(',')[0]))
       }
       if (what === 'wander') w.wander = value === 'on'
       if (what === 'slow') w.silent = value === 'on'
@@ -386,7 +420,11 @@ test('an engine that lets a moving hand take the pointer along, swallows its pre
   const error = async (id, options) => (await bench({ only: [id] }, desktop(options))).json.results[0].error
   assert.match(await error('hand', { drifts: true }), /^expected: all of them are on Save, none on Delete; got .*"first-delete"/)
   assert.match(await error('hand', { clings: true }), /^expected: never held for longer than 120 ms/)
-  assert.match(await error('wins', { swallows: true }), /^expected: every press of the user \(\d+\) and ours \(\d+\) arrives, and no other/)
+  assert.match(await error('wins', { swallows: true }), /^expected: every press of the user \(\d+\) and ours \(\d+\) arrives once, and no other/)
+  assert.match(await error('kinds', { sticks: true }), /^expected: every press is let go by the one who pressed, before the next; got /)
+  // As the engine was: the pointer waits on Save, and the presses of the user go there.
+  assert.match(await error('late', { grabs: true }), /^expected: no press of the user is on what Computer Use aimed at; got .*"part":"save"/)
+  assert.match(await error('resting', { forgets: true }), /^expected: after left_click and "press" the pointer is where the hand is/)
 })
 
 test('the whole task in one call of the service: a click that goes elsewhere fails the case, with what the service said', async () => {

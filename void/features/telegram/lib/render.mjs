@@ -1625,8 +1625,8 @@ export function errorCard(o) {
 
 /**
  * A usage limit: "⏸ <b>Login-Refactor</b> · Limit", "Wieder frei ca. 16:00." and, when T3 resumes on its own, a line
- * saying so.
- * @param {{ lang?: string, thread: ThreadRef, resetAt?: number|string|Date, autoResume?: boolean, now?: number|Date,
+ * saying so. `gaveUp`: the notice that T3 stopped trying, under the same first line.
+ * @param {{ lang?: string, thread: ThreadRef, resetAt?: number|string|Date, autoResume?: boolean, gaveUp?: boolean, now?: number|Date,
  *   timeZone?: string, view?: 'flat'|'topic', loud?: boolean }} o
  */
 export function limitCard(o) {
@@ -1635,7 +1635,9 @@ export function limitCard(o) {
   const when = formatWhen(o.resetAt, o.now, { lang, timeZone: o.timeZone })
   return assemble({
     head: [headLine(o.thread, view, '⏸', { add: [t(lang, 'sx.limit')], short: t(lang, 'intent.limit') })],
-    body: [when && ht(lang, 'l.freeAt', { time: when }), o.autoResume && ht(lang, 'l.autoResume')].filter(Boolean),
+    body: o.gaveUp
+      ? [ht(lang, 'l.gaveUp')]
+      : [when && ht(lang, 'l.freeAt', { time: when }), o.autoResume && ht(lang, 'l.autoResume')].filter(Boolean),
     foot: [metaLine(o.thread, { view, isCard: false })],
     loud: o.loud ?? true,
   })
