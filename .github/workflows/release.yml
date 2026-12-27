@@ -246,6 +246,44 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # T3 Code's tests for the fixes that skip themselves everywhere but on Windows: reading its process list without
+  # PowerShell, and a checkpoint next to a file called NUL. Before Void Code's own changes, as in the build.
+  windows-fixes:
+    name: Fixes only Windows can test
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+          sparse-checkout: void/backports
+      - name: T3 Code source with the patches
+        shell: bash
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+          node overlay/void/apply-backports.mjs src
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          working-directory: src
+          run-install: false
+      - run: vp install
+        working-directory: src
+      - working-directory: src/apps/server
+        shell: bash
+        run: |
+          vp test run src/process/windowsProcessEnvironment.test.ts src/terminal/Manager.test.ts src/vcs/GitVcsDriver.test.ts -t '(through FFI without PowerShell|via FFI without spawning PowerShell|holds a file named NUL)'
+
   build:
     name: Build installer
     needs: [check, monitor]
@@ -691,7 +729,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [check, build, windows-tests, smoke, update]
+    needs: [check, build, windows-tests, windows-fixes, smoke, update]
     # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
     if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04

@@ -1,0 +1,34 @@
+diff --git a/apps/web/src/markdown/wordsHast.ts b/apps/web/src/markdown/wordsHast.ts
+index 6bb2f96461fc5e986a82efd6c3047f6dd6c7ef89..a02a91c9a6414a5c13f9f262cdbc3df858fcb863 100644
+--- a/apps/web/src/markdown/wordsHast.ts
++++ b/apps/web/src/markdown/wordsHast.ts
+@@ -786,8 +786,10 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
+   let offset = 0;
+   for (const { index, path } of absoluteFilePathMatches(value)) {
+     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
++    // A path in prose holds no escapes: `%20` in it is part of the file's name.
++    const href = path.replaceAll("%", "%25");
+     // A drive path links as a Markdown link to it does.
+-    parts.push(link(isWindowsDrivePath(path) ? driveFileUrl(path) : path, path));
++    parts.push(link(isWindowsDrivePath(path) ? driveFileUrl(href) : href, path));
+     offset = index + path.length;
+   }
+   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
+diff --git a/packages/shared/src/markdownPipeline.ts b/packages/shared/src/markdownPipeline.ts
+index 1088ac3fdb1f2363b7a11eb16a5306b1e44da467..dcb371e6576065db33f3387e2f74b74c547c5ea0 100644
+--- a/packages/shared/src/markdownPipeline.ts
++++ b/packages/shared/src/markdownPipeline.ts
+@@ -396,7 +396,12 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
+         let offset = 0;
+         for (const { index, path } of absoluteFilePathMatches(child.value)) {
+           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
+-          parts.push({ type: "link", url: path, children: [{ type: "text", value: path }] });
++          parts.push({
++            type: "link",
++            // A path in prose holds no escapes: `%20` in it is part of the file's name.
++            url: path.replaceAll("%", "%25"),
++            children: [{ type: "text", value: path }],
++          });
+           offset = index + path.length;
+         }
+         if (offset === 0) return [child];

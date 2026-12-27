@@ -147,23 +147,30 @@ export function applyBackports(root, { dir = BACKPORTS, only, upto, say = () => 
   return list
 }
 
-/** How T3 Code's test files are started: [folder, arguments of vp] per app. */
+/** How T3 Code's test files are started: [folder, arguments of vp] per app and kind. */
 export function testRuns(files) {
   const groups = new Map()
   for (const file of new Set(files)) {
     // The server's and the web app's settings only count in their own folder; every other file goes from the top.
     const app = /^apps\/(?:server|web)(?=\/)/.exec(file)?.[0] ?? '.'
-    groups.set(app, [...(groups.get(app) ?? []), app === '.' ? file : file.slice(app.length + 1)])
+    // The web app has two kinds: plain ones and those that show its parts in a real page. A page on a busy machine can
+    // be late for once; a fix that is broken fails every time.
+    const project = app !== 'apps/web' ? [] : IN_A_PAGE.test(file) ? ['--project', 'browser', '--retry=2'] : ['--project', 'unit']
+    const key = [app, ...project].join(' ')
+    if (!groups.has(key)) groups.set(key, [app, ['test', 'run', ...project]])
+    groups.get(key)[1].push(app === '.' ? file : file.slice(app.length + 1))
   }
-  return [...groups].map(([app, list]) => [app, ['test', 'run', ...(app === 'apps/web' ? ['--project', 'unit'] : []), ...list]])
+  return [...groups.values()]
 }
+const IN_A_PAGE = /\.browser\.test\.[jt]sx?$/
 
 /**
  * Some of T3 Code's tests drive a real page in Playwright's headless browser. It is no package: `vp install` leaves it
- * out, so it is fetched before them, in the version this checkout's Playwright asks for.
+ * out, so it is fetched before them, in the version this checkout's Playwright asks for: the web app has the package
+ * playwright, the server playwright-core.
  */
-export const BROWSER = ['exec', 'playwright-core', 'install', 'chromium-headless-shell']
-export const drivesBrowser = (folder, files) => files.some(file => fs.statSync(path.join(folder, file), { throwIfNoEntry: false })?.isFile() && /\bchromium\s*\.launch\(/.test(fs.readFileSync(path.join(folder, file), 'utf8')))
+export const browserInstall = folder => ['exec', fs.existsSync(path.join(folder, 'node_modules/playwright')) ? 'playwright' : 'playwright-core', 'install', 'chromium-headless-shell']
+export const drivesBrowser = (folder, files) => files.some(file => IN_A_PAGE.test(file) || fs.statSync(path.join(folder, file), { throwIfNoEntry: false })?.isFile() && /\bchromium\s*\.launch\(/.test(fs.readFileSync(path.join(folder, file), 'utf8')))
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2)
@@ -195,7 +202,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
             if (r.error) throw r.error
             return r.status === 0
           }
-          if (drivesBrowser(cwd, vp) && !start(BROWSER)) throw new Error("The browser for T3 Code's tests could not be fetched.")
+          if (drivesBrowser(cwd, vp) && !start(browserInstall(cwd))) throw new Error("The browser for T3 Code's tests could not be fetched.")
           if (!start(vp)) failed++
         }
       } finally {
