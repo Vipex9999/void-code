@@ -2396,6 +2396,138 @@
         "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0174",
+      "pr": 53006,
+      "commit": "013b4b8d2fb90c2f197e042d11ca351e0b7c0cd6",
+      "kind": "fix",
+      "title": "fix(server): settle scheduled checks that return no reply",
+      "why": "A scheduled check that has nothing to report settles by itself instead of staying open in the thread list.",
+      "needs": [
+        "0039"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ProjectionSettlement.test.ts",
+        "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0175",
+      "pr": 55005,
+      "commit": "b8650b548c0d96a991dd2f6d0856ec25f8c63d1c",
+      "kind": "fix",
+      "title": "fix(web): Tasks panel no longer shows a finished run's step as running",
+      "why": "The Tasks panel no longer shows a step of a finished answer as still running.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/session-logic.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0176",
+      "pr": 51708,
+      "commit": "14479b1e6aec668c2df997a3e898cd060f271d03",
+      "kind": "fix",
+      "title": "fix(chat): a long answer no longer folds when one tool call runs before the sign-off",
+      "why": "A long answer no longer folds away just because one tool ran before its short closing sentence.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+        "packages/client-runtime/src/turnFoldReplies.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0177",
+      "pr": 62249,
+      "commit": "d5aa8249a5de1b2f0c81226d6d3c69bfb44e06b5",
+      "kind": "fix",
+      "title": "fix(server): keep queued messages paused when answering a question card",
+      "why": "Answering a question card reaches the agent even while your other queued messages are paused.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/runtimeLayer.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0178",
+      "pr": 62372,
+      "commit": "accb1d6e923f3794f3e289e601c701b3971b4dbf",
+      "kind": "fix",
+      "title": "fix(server): threads no longer fail to start when several new worktrees are made at once",
+      "why": "Threads no longer fail to start when several new worktrees are made at the same time.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+        "apps/server/src/vcs/VcsProcess.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0179",
+      "pr": 55326,
+      "commit": "cf5f2d06ae9c859303f98543109b2e6fed24c595",
+      "kind": "fix",
+      "title": "fix(server): keep threads open while restart recovery is pending",
+      "why": "A thread no longer settles by itself while its work is still waiting to continue after a restart.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/RemoteDelegatedTask.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0180",
+      "pr": 65696,
+      "commit": "f8e38a8de7cde3c849f4cb7e624a7149ea5710ee",
+      "kind": "fix",
+      "title": "fix(server): preview navigate and evaluate return when the page opens a dialog",
+      "why": "An agent no longer gets stuck in the browser preview when a page opens a dialog.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/preview/ServerBrowser.test.ts",
+        "apps/server/src/preview/ServerBrowserPage.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0181",
+      "pr": 65685,
+      "commit": "19e820cfd864b3a22f0673a49231e010acdff305",
+      "kind": "fix",
+      "title": "fix(server): preview_wait_for finds text inside iframes",
+      "why": "An agent that waits for a text in the browser preview finds it inside embedded frames too.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/preview/ServerBrowserPage.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0182",
+      "pr": 65533,
+      "commit": "1985c32c842cdbdb19adebb16d0bfec778a92262",
+      "kind": "fix",
+      "title": "perf(shared): repeat thread history reads no longer go back to disk",
+      "why": "Long threads open faster the second time, because the database keeps more of them in memory.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "packages/shared/src/nodeSqliteClient.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

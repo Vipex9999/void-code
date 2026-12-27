@@ -1,0 +1,154 @@
+diff --git a/apps/server/src/preview/ServerBrowser.ts b/apps/server/src/preview/ServerBrowser.ts
+index c4249faba18c08e18a0a5c70a68e945c3ee489c9..8789ad58c7d813de8dce54085f8e284bb0c5aa0a 100644
+--- a/apps/server/src/preview/ServerBrowser.ts
++++ b/apps/server/src/preview/ServerBrowser.ts
+@@ -2541,6 +2541,11 @@ const make = Effect.gen(function* () {
+     const startedAt = performance.now();
+     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
+     await leaveBusyPage(tab, tab.cdp, timeout / 2);
++    if (tab.dialog)
++      throw new BrowserControlInterrupted({
++        message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
++        reason: "dialogPending",
++      });
+     const navigation = settleOnAuth(tab, () =>
+       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
+     );
+@@ -2557,7 +2562,7 @@ const make = Effect.gen(function* () {
+         .catch((cause: unknown) => {
+           if (!(cause instanceof Error && cause.name === "TimeoutError")) throw cause;
+         });
+-    await navigation
++    const loaded = navigation
+       .then(() => {
+         if (tab.dialog?.type !== "auth") return settleOnAuth(tab, ready);
+       })
+@@ -2577,6 +2582,7 @@ const make = Effect.gen(function* () {
+         }
+         throw ServerBrowserPage.toOperationError(cause, timeout);
+       });
++    await ServerBrowserPage.orDialog(tab.page, loaded, constVoid);
+     assertNavigationSucceeded(tab);
+   };
+ 
+@@ -3061,8 +3067,8 @@ const make = Effect.gen(function* () {
+         return tab.control.agent(
+           request.agentSessionId,
+           async () => {
+-            // A new tab's first page may already be asking for sign-in; report it.
+-            if (tab.dialog && (existing || tab.dialog.type !== "auth"))
++            // A new tab's first page may already show a dialog; report it.
++            if (tab.dialog && existing)
+               throw new BrowserControlInterrupted({
+                 message:
+                   "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+@@ -3074,10 +3080,11 @@ const make = Effect.gen(function* () {
+               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
+               await Promise.resolve(tab.initialNavigation)
+                 .then(async () => {
+-                  if (url && tab.dialog?.type !== "auth") {
+-                    await settleOnAuth(tab, () =>
++                  if (url && !tab.dialog) {
++                    const loaded = settleOnAuth(tab, () =>
+                       tab.page.waitForLoadState("load", { timeout: navigationTimeout }),
+-                    ).catch(constVoid);
++                    );
++                    await ServerBrowserPage.orDialog(tab.page, loaded, constVoid).catch(constVoid);
+                   }
+                   assertNavigationSucceeded(tab);
+                 })
+@@ -3383,6 +3390,7 @@ const make = Effect.gen(function* () {
+         );
+       case "evaluate":
+         return ServerBrowserPage.evaluate(
++          tab.page,
+           tab.cdp,
+           input as PreviewAutomationEvaluateInput,
+           request.timeoutMs,
+diff --git a/apps/server/src/preview/ServerBrowserPage.ts b/apps/server/src/preview/ServerBrowserPage.ts
+index 5bc03a39a7580d6b7318aaa6c5321bdbd7323297..9bc559aa2854919c5ce974107abfe25d7a733480 100644
+--- a/apps/server/src/preview/ServerBrowserPage.ts
++++ b/apps/server/src/preview/ServerBrowserPage.ts
+@@ -887,7 +887,22 @@ export const snapshot = (input: SnapshotInput) =>
+ export const snapshotMetadata = (input: SnapshotInput) =>
+   runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
+ 
+-/** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
++/** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
++export const orDialog = async <A, B>(
++  page: Page,
++  work: Promise<A>,
++  onDialog: () => B,
++): Promise<A | B> => {
++  const { promise: opened, resolve } = Promise.withResolvers<void>();
++  const listener = () => resolve();
++  page.once("dialog", listener);
++  try {
++    return await Promise.race([work, opened.then(onDialog)]);
++  } finally {
++    page.off("dialog", listener);
++  }
++};
++
+ export const click = async (
+   page: Page,
+   input: PreviewAutomationClickInput,
+@@ -959,16 +974,7 @@ const clickTarget = async (
+     locator === null
+       ? page.mouse.click(point.x, point.y, options)
+       : locator.click({ ...options, timeout: timeout() });
+-  let onDialog = constVoid;
+-  const dialogOpened = new Promise<"dialog">((resolve) => {
+-    onDialog = () => resolve("dialog");
+-    page.once("dialog", onDialog);
+-  });
+-  try {
+-    if ((await Promise.race([clicked, dialogOpened])) === "dialog") void clicked.catch(constVoid);
+-  } finally {
+-    page.off("dialog", onDialog);
+-  }
++  await orDialog(page, clicked, constVoid);
+   return point;
+ };
+ 
+@@ -1330,15 +1336,16 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
+ 
+ /** Terminate expired page scripts so a hung expression cannot block the tab's control queue. */
+ export const evaluate = async (
++  page: Page,
+   cdp: CDPSession,
+   input: PreviewAutomationEvaluateInput,
+   timeoutMs: number,
+ ) => {
+   let timer: ReturnType<typeof setTimeout> | undefined;
+-  let timedOut = false;
++  let abandoned = false;
+   const expired = new Promise<never>((_, reject) => {
+     timer = setTimeout(() => {
+-      timedOut = true;
++      abandoned = true;
+       // Stops a busy script; an awaited promise is abandoned and settles unread.
+       void cdp.send("Runtime.terminateExecution").catch(constVoid);
+       reject(
+@@ -1363,12 +1370,19 @@ export const evaluate = async (
+       failure?.exception?.className === "SyntaxError" &&
+       failure.scriptId !== undefined &&
+       failure.stackTrace === undefined;
+-    return unparsed && !timedOut && input.expression.includes("await")
++    return unparsed && !abandoned && input.expression.includes("await")
+       ? cdp.send("Runtime.evaluate", { ...params, replMode: true })
+       : classic;
+   });
+   void evaluation.catch(constVoid);
+-  const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
++  // A dialog also ends the deadline: stopping the script would discard what it does with the answer.
++  const result = await orDialog(page, Promise.race([evaluation, expired]), () => {
++    abandoned = true;
++    throw new BrowserControlInterrupted({
++      message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
++      reason: "dialogPending",
++    });
++  }).finally(() => clearTimeout(timer));
+   if (result.exceptionDetails) {
+     throw new ServerBrowserOperationError({
+       tag: "PreviewAutomationExecutionError",

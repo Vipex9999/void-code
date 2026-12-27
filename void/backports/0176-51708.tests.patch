@@ -1,0 +1,47 @@
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
+index 6bbde96c911c130d9ac8622c8b217c766cbf427d..2e521869e1288afce686d184eb1c64acbd0e67c6 100644
+--- a/apps/server/src/orchestration-v2/ProjectionStore.test.ts
++++ b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
+@@ -15273,6 +15273,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
+             yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, `${i}:${largeBody}`),
+           );
+         }
++        // Two commands keep all four large replies in the fold before the short sign-off.
++        yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
+         yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
+         yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, "Budget run finished.");
+         const budgetSnap = yield* store.getThreadSnapshotWindow(budgetThread, {
+diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+index 5995e6996fbbd0e5ff2f8479de360b5a34f0b5c5..b8005391da7a9a63b07debde11afdb65b7c6ccd5 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+@@ -463,7 +463,9 @@ describe("MessagesTimeline work rows", () => {
+         message(`Earlier context ${index}`, {}, `context-${index}`),
+       ),
+       message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
++      // Two tools keep the long progress message folded so the heading is visible at the bottom.
+       work("work-step", { runId, label: "Ran check", tone: "tool" }),
++      work("work-test", { runId, label: "Ran tests", tone: "tool" }),
+       message("Done", { role: "assistant", runId }, "final"),
+     ];
+     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
+diff --git a/packages/client-runtime/src/turnFoldReplies.test.ts b/packages/client-runtime/src/turnFoldReplies.test.ts
+index 4ac5e8c47472d938c31f134ae049be92b0d8dfbd..9493d5017a231f3265c898fa941cb71f7cb70168 100644
+--- a/packages/client-runtime/src/turnFoldReplies.test.ts
++++ b/packages/client-runtime/src/turnFoldReplies.test.ts
+@@ -63,6 +63,15 @@ describe("turnFoldReplies", () => {
+         ),
+       ).toEqual(["answer"]);
+     });
++    it("keeps a long answer when one tool call separates them", () => {
++      const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
++      const edit = { kind: "work" } as const;
++      expect(retained(longAnswer, edit)).toEqual(["answer"]);
++      // Server paging sees a long reply as this placeholder and must agree.
++      expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
++      expect(retained(longAnswer, edit, edit)).toEqual([]);
++      expect(retained(answer, edit)).toEqual([]);
++    });
+     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
+       const asyncNote: TurnFoldReplyEntry = {
+         kind: "assistant",

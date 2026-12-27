@@ -1,0 +1,53 @@
+diff --git a/apps/web/src/session-logic.ts b/apps/web/src/session-logic.ts
+index fc7448334c6de61ed8e8023a9a10dbc50e75a9ad..97537f9ba98973b9dd710009b1c9753e6c6290b3 100644
+--- a/apps/web/src/session-logic.ts
++++ b/apps/web/src/session-logic.ts
+@@ -15,6 +15,7 @@ import {
+   type ToolActivitySource,
+   type ThreadId,
+   type TurnItemId,
++  type OrchestrationV2RunStatus,
+ } from "@t3tools/contracts";
+ import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+ import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
+@@ -241,7 +242,18 @@ export function derivePendingUserInputs(
+ 
+ export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+ 
++const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
++  "preparing",
++  "queued",
++  "starting",
++  "running",
++  "waiting",
++]);
++
+ // Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
++// The server never closes a todo list when its run ends, so a step of an ended run that was
++// still running is shown as not started. A later turn can update a list an earlier run wrote, and
++// the list does not name that run, so it counts as live while any run that has started is.
+ export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+   if (projection === null) return null;
+   const runOrdinals = new Map<RunId | null, number>(
+@@ -257,7 +269,20 @@ export function findLatestTaskList(projection: ThreadStructure | null): TaskList
+       latest = plan;
+     }
+   }
+-  return latest === null || latest.steps.length === 0 ? null : latest;
++  if (latest === null || latest.steps.length === 0) return null;
++  const { runId } = latest;
++  if (!projection.runs.some((run) => run.id === runId)) return latest;
++  const isLive = (run: { readonly id: RunId; readonly status: OrchestrationV2RunStatus }) =>
++    run.id === runId
++      ? TASK_LIST_LIVE_RUN_STATUSES.has(run.status)
++      : run.status === "running" || run.status === "waiting";
++  if (projection.runs.some(isLive)) return latest;
++  return {
++    ...latest,
++    steps: latest.steps.map((step) =>
++      step.status === "running" ? { ...step, status: "pending" } : step,
++    ),
++  };
+ }
+ 
+ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([

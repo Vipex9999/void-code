@@ -1,0 +1,169 @@
+diff --git a/apps/server/src/preview/ServerBrowser.test.ts b/apps/server/src/preview/ServerBrowser.test.ts
+index bd237f20ed81c72270b85ce4ae4ae58cfaf80d95..5efe44c847a516ee3969ce61a5dd9662023f51f5 100644
+--- a/apps/server/src/preview/ServerBrowser.test.ts
++++ b/apps/server/src/preview/ServerBrowser.test.ts
+@@ -2627,13 +2627,13 @@ it.effect("reports a pending dialog without evaluating the page and resolves it
+         return resolvedEvaluation.promise;
+       });
+       const blockedAction = yield* broker
+-        .invoke({
++        .invoke<void>({
+           scope,
+           tabId,
+           operation: "evaluate",
+           input: { expression: 'confirm("Delete row?")' },
+         })
+-        .pipe(Effect.forkScoped);
++        .pipe(Effect.flip, Effect.forkScoped);
+       yield* Effect.addFinalizer(() =>
+         Effect.sync(() => resolvedEvaluation.resolve({ result: { value: true } })),
+       );
+@@ -2651,6 +2651,10 @@ it.effect("reports a pending dialog without evaluating the page and resolves it
+         dismiss: vi.fn(async () => {}),
+       };
+       page.emit("dialog", dialog);
++      expect(yield* Fiber.join(blockedAction)).toMatchObject({
++        _tag: "PreviewAutomationControlInterruptedError",
++        reason: "dialogPending",
++      });
+       page.title.mockClear();
+       const status = yield* broker.invoke<PreviewAutomationStatus>({
+         scope,
+@@ -2679,7 +2683,6 @@ it.effect("reports a pending dialog without evaluating the page and resolves it
+       });
+       expect(page.goto).toHaveBeenCalledTimes(1);
+       yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: true } });
+-      expect(yield* Fiber.join(blockedAction)).toBe(true);
+       expect(dialog.accept).toHaveBeenCalledTimes(1);
+       const resolved = yield* broker.invoke<PreviewAutomationStatus>({
+         scope,
+@@ -3298,6 +3301,79 @@ it.live("a click on a native select offers its options to the viewer and takes i
+   ).pipe(Effect.provide(layer)),
+ );
+ 
++it.live.each([
++  {
++    operation: "navigate" as const,
++    input: { url: "http://preview.test/next" },
++    dialog: "beforeunload",
++  },
++  { operation: "evaluate" as const, input: { expression: "alert('hi')" }, dialog: "alert" },
++])("$operation returns when the page opens a dialog", ({ operation, input, dialog }) =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const chromiumBrowser = yield* Effect.acquireRelease(
++        Effect.promise(() => chromium.launch({ headless: true })),
++        (launched) => Effect.promise(() => launched.close()),
++      );
++      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
++      realContextOverride = context;
++      const { broker, tabId } = yield* ready;
++      const page = context.pages()[0]!;
++      yield* Effect.promise(async () => {
++        await context.route("http://preview.test/**", (route) =>
++          route.fulfill({
++            contentType: "text/html",
++            body: "<input><script>onbeforeunload = (event) => event.preventDefault()</script>",
++          }),
++        );
++        await page.goto("http://preview.test/");
++        // Chromium only asks before leaving a page the user has interacted with.
++        await page.locator("input").press("a");
++      });
++      const outcome = yield* broker
++        .invoke({ scope, tabId, operation, input, timeoutMs: 2_000 })
++        .pipe(Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "returned" }));
++      const status = yield* broker.invoke<PreviewAutomationStatus>({
++        scope,
++        tabId,
++        operation: "status",
++        input: {},
++      });
++      expect(status.dialog?.type).toBe(dialog);
++      expect(outcome).not.toBe("PreviewAutomationTimeoutError");
++    }),
++  ).pipe(Effect.provide(layer)),
++);
++
++it.live("opening a new tab returns when its page opens a dialog", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const chromiumBrowser = yield* Effect.acquireRelease(
++        Effect.promise(() => chromium.launch({ headless: true })),
++        (launched) => Effect.promise(() => launched.close()),
++      );
++      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
++      realContextOverride = context;
++      yield* Effect.promise(() =>
++        context.route("http://preview.test/**", (route) =>
++          route.fulfill({ contentType: "text/html", body: "<script>alert('hi')</script>" }),
++        ),
++      );
++      const broker = yield* Broker.PreviewAutomationBroker;
++      yield* Effect.yieldNow;
++      const opened = yield* broker
++        .invoke<PreviewAutomationStatus>({
++          scope,
++          operation: "open",
++          input: { url: "http://preview.test/", show: false },
++          timeoutMs: 30_000,
++        })
++        .pipe(Effect.timeout("10 seconds"));
++      expect(opened.dialog).toMatchObject({ type: "alert", message: "hi" });
++    }),
++  ).pipe(Effect.provide(layer)),
++);
++
+ it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
+   Effect.scoped(
+     Effect.gen(function* () {
+diff --git a/apps/server/src/preview/ServerBrowserPage.test.ts b/apps/server/src/preview/ServerBrowserPage.test.ts
+index 41a076e95077c9474ecb9c4c5ebb4f63fd08b735..e6633e947fbe00bd83f5578e9a6c4313a26c5cb2 100644
+--- a/apps/server/src/preview/ServerBrowserPage.test.ts
++++ b/apps/server/src/preview/ServerBrowserPage.test.ts
+@@ -16,6 +16,7 @@ import {
+   vi,
+ } from "vite-plus/test";
+ 
++import * as NodeEvents from "node:events";
+ import * as NodeVM from "node:vm";
+ 
+ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+@@ -97,7 +98,12 @@ describe("server browser capture deadlines", () => {
+           outcome = cause;
+         });
+       const evaluation = control.agent("agent", () =>
+-        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
++        ServerBrowserPage.evaluate(
++          new NodeEvents.EventEmitter() as unknown as Page,
++          cdp,
++          { expression: "document.title" },
++          1_000,
++        ),
+       );
+ 
+       await vi.advanceTimersByTimeAsync(3_000);
+@@ -432,6 +438,7 @@ describe("server browser element refs", () => {
+   it("evaluates top-level await and returns the last expression's value", async () => {
+     await page.setContent("<title>Ready</title>");
+     const result = await ServerBrowserPage.evaluate(
++      page,
+       cdp,
+       { expression: "await Promise.resolve(); document.title" },
+       5_000,
+@@ -441,6 +448,7 @@ describe("server browser element refs", () => {
+ 
+   it("still awaits the promise an async function returns", async () => {
+     const result = await ServerBrowserPage.evaluate(
++      page,
+       cdp,
+       { expression: "(async () => { await 0; return 1 })()" },
+       5_000,
+@@ -456,6 +464,7 @@ describe("server browser element refs", () => {
+     });
+     await page.goto("http://preview.test/");
+     const evaluation = ServerBrowserPage.evaluate(
++      page,
+       cdp,
+       {
+         expression:
