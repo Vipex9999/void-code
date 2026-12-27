@@ -633,7 +633,7 @@ function AnewButton({ onAgreed }: { readonly onAgreed: () => void }) {
   const gt = useGT();
   const ask = async () => {
     const agreed = await ensureLocalApi().dialogs.confirm(
-      gt`Start anew in this cloud? What has been saved there so far can then no longer be read. Your threads on this PC and on the others stay. Your other PCs need the new password afterwards.`,
+      gt`Start anew in this cloud? What has been saved there so far is deleted and can no longer be read. Your threads on this PC and on the others stay. Your other PCs need the new password afterwards.`,
       { variant: "destructive" },
     );
     if (agreed) onAgreed();

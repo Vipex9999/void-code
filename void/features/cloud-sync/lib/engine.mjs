@@ -328,12 +328,17 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           try {
             await run.remote.remove(place)
           } catch (error) {
-            // One that stays does no harm.
-            if (!(error instanceof CloudSyncError) || ENDS.has(error.code)) throw error
+            // One that stays does no harm, for example one another user of a shared drive has put there.
+            if (error instanceof CloudSyncError && (!ENDS.has(error.code) || error.code === 'forbidden' || error.code === 'unexpected')) continue
+            throw error
           }
         }
       }
-      await Promise.all(Array.from({ length: REMOVALS_AT_ONCE }, next))
+      // Whatever ends one of them ends them all: nothing goes on behind a run that is over.
+      await Promise.all(Array.from({ length: REMOVALS_AT_ONCE }, () => next().catch(error => {
+        rest.length = 0
+        throw error
+      })))
       run.at('old:removed')
     }
     state.set('old', null)
@@ -713,8 +718,9 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           if (!replaceVault && (await remote.list('devices')).length > 0) fail('vault_missing', 'vault.json has not arrived yet')
           const made = await createVault(password)
           // Everything there now is sealed with the old key. Written down before the new vault takes its place, and only
-          // for this one: whatever happens in between, no file of a vault that still counts is taken away.
-          if (replaceVault) state.set('old', { vault: made.id, files: (await Promise.all(['devices', 'blobs'].map(place => remote.list(place)))).flat().map(({ path: place }) => place) })
+          // for this one: whatever happens in between, no file of a vault that still counts is taken away. Nor one whose
+          // vault.json is not here, or not whole: it may still be on its way, and then that one stays the vault.
+          if (replaceVault && isWholeVault(file)) state.set('old', { vault: made.id, files: (await Promise.all(['devices', 'blobs'].map(place => remote.list(place)))).flat().map(({ path: place }) => place) })
           at('connect:listed')
           const placed = await placeVault(remote, made.file, { replace: replaceVault, ...wait })
           created = placed.ours
@@ -839,4 +845,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   }
 }
 
+function isWholeVault(file) {
+  try {
+    return file !== null && Boolean(readVault(file))
+  } catch {
+    return false
+  }
+}
 const hashOf = value => crypto.createHash('sha256').update(value).digest('hex')

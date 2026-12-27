@@ -41,6 +41,7 @@ function world({ access } = {}) {
         openRemote: (access, signal) => {
           const remote = openAccess(access, signal)
           return Object.fromEntries(Object.entries(remote).map(([name, call]) => [name, name === 'close' ? call : async (...args) => {
+            if (me.refuses?.(name, ...args)) throw cloudError('forbidden', 'not yours')
             const gone = me.offlineAt !== null && me.offlineAt-- <= 0
             // The first one still gets through, and only the answer to it does not.
             const answer = !gone || me.offlineAt === -1 ? await call(...args) : null
@@ -983,6 +984,49 @@ test('the power goes while a cloud is started anew: what the old password still 
   await assertSame(a, b)
   assert.deepEqual(b.titles(), { 'thread:1': ['Anfang'] })
   await w.close()
+})
+
+test('starting anew while the key of the other PC is still on its way: its files stay, and with the key they count again', async () => {
+  for (const [late, code] of [[() => null, 'vault_missing'], [file => file.subarray(0, 100), 'truncated']]) {
+    const w = world()
+    const a = await w.pc('Laptop'), b = await w.pc('Heim-PC', { connect: false })
+    a.say('thread:1', 'nur noch in der Cloud')
+    await a.run('save')
+    const folder = path.join(w.cloud, 'Void Code'), vault = path.join(folder, 'vault.json'), key = fs.readFileSync(vault)
+    const list = () => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile() && entry.name !== 'vault.json').map(entry => path.join(entry.parentPath, entry.name))
+    const theirs = list(), part = late(key)
+    fs.rmSync(vault)
+    if (part) fs.writeFileSync(vault, part)
+    await assert.rejects(b.join(), { code })
+
+    b.say('thread:2', 'am Heim-PC')
+    await b.engine.connect({ access: w.way, password: 'eine neue Passphrase', deviceName: 'Heim-PC', replaceVault: true })
+    await b.run('save')
+    for (const file of theirs) assert.ok(fs.existsSync(file), path.basename(file))
+    // The program of the cloud finds two, and the one that was there first stays. The Laptop is long gone.
+    fs.renameSync(vault, path.join(folder, 'vault-Heim-PC.json'))
+    fs.writeFileSync(vault, key)
+    assert.equal((await b.engine.sync()).error, 'other_vault')
+    await b.join()
+    await b.run('sync')
+    assert.deepEqual(b.titles(), { 'thread:1': ['nur noch in der Cloud'], 'thread:2': ['am Heim-PC'] })
+    await w.close()
+  }
+})
+
+both('starting anew where one may write but not delete what others have put there: everything else goes on', async w => {
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  for (const id of ['thread:1', 'thread:2', 'thread:3']) a.say(id, 'Anfang', { attachment: id })
+  await assertSame(a, b)
+  await a.engine.connect({ access: w.way, password: 'eine neue Passphrase', deviceName: 'Laptop', replaceVault: true })
+  const asked = []
+  a.refuses = (call, place) => call === 'remove' && asked.push(place) > 0
+  await a.run('save')
+  assert.ok(asked.length > 3)
+  a.refuses = null
+  await b.join('eine neue Passphrase')
+  assert.deepEqual((await b.run('sync')).warnings, [])
+  await assertSame(a, b)
 })
 
 test('a database from a backup, and then another cloud: what the backup lacks is no part of what it has', async () => {
