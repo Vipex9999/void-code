@@ -44,6 +44,7 @@ const STAGING = 'staging'
 const MANIFEST_EVERY_MS = 5 * 60_000
 const ATTEMPTS = 3
 const TURN_MS = 15
+const REMOVALS_AT_ONCE = 8
 /** Nobody waits longer for a Nextcloud that does not answer. */
 const TAKE_BACK_MS = 15_000
 
@@ -303,12 +304,39 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         }
       } catch (error) {
         if (!(error instanceof CloudSyncError) || ENDS.has(error.code)) throw error
+        // This vault was looked at a moment ago, so this comes from before somebody started anew. Nobody can read it any
+        // more, and nobody is behind it who could save there again.
+        if (error.code === 'other_vault') continue
         // One PC that cannot be read must not keep the others from it.
         run.report.warn(`device_${error.code === 'too_new' || error.code === 'rolled_back' ? error.code : 'damaged'}`, { device: names[id] ?? null })
       }
     }
     state.set('devices', names)
     state.set('projects', Object.fromEntries(run.cloudProjects))
+  }
+
+  /** What lay in the cloud when this PC started anew there: nobody has its key any more, and it only takes up space. */
+  async function removeOld(run) {
+    const old = state.get('old')
+    if (!old) return
+    if (old.vault === state.get('vault')) {
+      let done = 0
+      const rest = [...old.files], next = async () => {
+        for (let place; (place = rest.shift()) !== undefined;) {
+          await run.pace()
+          run.progress('read', done++, old.files.length)
+          try {
+            await run.remote.remove(place)
+          } catch (error) {
+            // One that stays does no harm.
+            if (!(error instanceof CloudSyncError) || ENDS.has(error.code)) throw error
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: REMOVALS_AT_ONCE }, next))
+      run.at('old:removed')
+    }
+    state.set('old', null)
   }
 
   const isSelected = info => {
@@ -576,12 +604,14 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   // ---- what others call ----
 
   const save = (options = {}) => perform('save', options, async run => {
+    await removeOld(run)
     await readCloud(run, { others: false })
     await look(run)
     await saveAll(run)
   })
   const fetch = (options = {}) => perform('fetch', options, fetchAll)
   const sync = (options = {}) => perform('sync', options, async run => {
+    await removeOld(run)
     await fetchAll(run)
     await saveAll(run)
   })
@@ -682,6 +712,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           // Files of other PCs and no vault.json: the folder is still catching up. A new one would lock them all out.
           if (!replaceVault && (await remote.list('devices')).length > 0) fail('vault_missing', 'vault.json has not arrived yet')
           const made = await createVault(password)
+          // Everything there now is sealed with the old key. Written down before the new vault takes its place, and only
+          // for this one: whatever happens in between, no file of a vault that still counts is taken away.
+          if (replaceVault) state.set('old', { vault: made.id, files: (await Promise.all(['devices', 'blobs'].map(place => remote.list(place)))).flat().map(({ path: place }) => place) })
+          at('connect:listed')
           const placed = await placeVault(remote, made.file, { replace: replaceVault, ...wait })
           created = placed.ours
           vault = created ? made : await openVault(placed.file, password)
@@ -690,10 +724,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         // What was agreed with another cloud means nothing in this one. The folders of the projects still do, and what each
         // thread was before. Before the access, so that these notes never meet the new cloud, wherever the power goes.
         if (state.get('vault') !== vault.id) state.atomically(() => {
-          const selection = state.get('selection', { all: true }), backup = state.get('backup')
+          const selection = state.get('selection', { all: true }), backup = state.get('backup'), old = state.get('old')
           forgetCloud(state)
           state.set('selection', selection)
           state.set('backup', backup)
+          if (old?.vault === vault.id) state.set('old', old)
         })
         at('connect:forgotten')
         const former = (stored ?? await secrets.load().catch(() => null))?.access

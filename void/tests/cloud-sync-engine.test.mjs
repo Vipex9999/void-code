@@ -925,6 +925,66 @@ test('starting anew after a forgotten password makes no copy of a thread only on
   await w.close()
 })
 
+both('starting anew leaves nothing of the old vault behind, and no PC is told about a damaged one', async w => {
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  for (const id of ['thread:1', 'thread:2']) a.say(id, 'Anfang', { attachment: id })
+  await assertSame(a, b)
+  const all = async () => {
+    const remote = openAccess(w.way)
+    const list = (await Promise.all(['devices', 'blobs'].map(place => remote.list(place)))).flat().map(({ path: place }) => place)
+    remote.close()
+    return list
+  }
+  const old = await all()
+  assert.ok(old.length > 3)
+  await a.engine.connect({ access: w.way, password: 'eine neue Passphrase', deviceName: 'Laptop', replaceVault: true })
+  // The other PC comes before anything has been saved and cleared away.
+  await b.join('eine neue Passphrase')
+  for (const pc of [a, b]) {
+    const { report } = await pc.engine.preview('fetch')
+    assert.deepEqual(report.warnings, [], pc.name)
+    assert.equal(somethingWaits(report), false)
+  }
+  // The power goes when it is all gone, and before that is written down.
+  a.stopAt = step => step === 'old:removed'
+  await assert.rejects(a.engine.save(), PowerGone)
+  await a.restart()
+  assert.deepEqual((await a.run('save')).warnings, [])
+  assert.deepEqual((await b.run('sync')).warnings, [])
+  await assertSame(a, b)
+  const now = await all()
+  assert.deepEqual(old.filter(place => now.includes(place)), [])
+  for (const words of Object.values(b.titles())) assert.deepEqual(words, ['Anfang'])
+})
+
+test('the power goes while a cloud is started anew: what the old password still opens stays', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await a.run('save')
+  const anew = { access: w.way, password: 'eine neue Passphrase', deviceName: 'Laptop', replaceVault: true }
+  a.stopAt = step => step === 'connect:listed'
+  await assert.rejects(a.engine.connect(anew), PowerGone)
+  await a.restart()
+  await a.run('sync')
+  await b.run('fetch')
+  assert.deepEqual(b.titles(), { 'thread:1': ['Anfang'] })
+
+  // The new vault is there, and only the answer to that got lost.
+  const old = fs.readdirSync(path.join(w.cloud, 'Void Code', 'devices')).filter(id => id !== b.engine.status().device.id)
+  a.offlineAt = 3
+  await assert.rejects(a.engine.connect(anew), { code: 'offline' })
+  a.offlineAt = null
+  assert.equal((await a.engine.sync()).error, 'other_vault')
+  await a.join('eine neue Passphrase')
+  await a.run('save')
+  for (const id of old) assert.deepEqual(fs.readdirSync(path.join(w.cloud, 'Void Code', 'devices', id)), [])
+  await b.join('eine neue Passphrase')
+  await assertSame(a, b)
+  assert.deepEqual(b.titles(), { 'thread:1': ['Anfang'] })
+  await w.close()
+})
+
 test('a database from a backup, and then another cloud: what the backup lacks is no part of what it has', async () => {
   const w = world()
   const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
