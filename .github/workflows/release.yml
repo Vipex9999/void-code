@@ -384,6 +384,15 @@ jobs:
           node apps/server/scripts/cli.ts build-exe
           node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --resource-monitor-dir "$RUNNER_TEMP/monitor" --output-dir "$RUNNER_TEMP/cli"
           node scripts/smoke-cli-archive.ts --archive "$RUNNER_TEMP/cli/t3-$VERSION-linux-x64.tar.gz" --expect-version "$VERSION"
+          # Which Node the finished command line runs on, said by the program itself: it loads this file before its own
+          # code. The Windows app runs on the Node inside Electron (tools/native-windows.mjs asks that one).
+          mkdir -p "$RUNNER_TEMP/cli-node"
+          tar -xzf "$RUNNER_TEMP/cli/t3-$VERSION-linux-x64.tar.gz" -C "$RUNNER_TEMP/cli-node"
+          echo 'process.stdout.write(process.versions.node); process.exit(0)' > "$RUNNER_TEMP/cli-node/ask.cjs"
+          said="$(NODE_OPTIONS="--require $RUNNER_TEMP/cli-node/ask.cjs" "$(find "$RUNNER_TEMP/cli-node" -name t3 -type f -perm -u+x -print -quit)" --version)"
+          wanted="$(jq -r .watch.node ../overlay/void/backports/backports.json)"
+          echo "The command line for WSL and Linux runs on Node $said (wanted: $wanted)." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$said" = "$wanted"
       - uses: actions/download-artifact@v8
         with:
           name: monitor-win
