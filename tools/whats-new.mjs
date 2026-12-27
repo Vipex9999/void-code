@@ -12,15 +12,15 @@
 //   node tools/whats-new.mjs notes <whats-new.json> <version> <upstream tag> <previous upstream tag> <t3 notes.md>
 //     prints the release notes, in T3 Code's own shape so its update window reads them too: a stats line, bullets,
 //     "### Plus N more …", then the full changelog under <details>. Void Code's points come first. When this
-//     release moves to another T3 Code version, T3 Code's notes follow word for word; otherwise a line says it is
-//     the same T3 Code as before.
+//     release moves to another T3 Code version, T3 Code's notes follow word for word; otherwise the first
+//     line names the T3 Code it is based on.
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 const UPSTREAM = 'pingdotgg/t3code'
 // GitHub's limit for a release text is 125,000 characters; a little room stays free.
 export const MAX_BODY = 124000
-const DISCLAIMER ='Unofficial fork. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The installer is not signed.'
+const DISCLAIMER = 'Unofficial, independent project. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The installer is not signed.'
 
 export function stamp(data, version, upstream) {
   const released = Array.isArray(data.released) ? [...data.released] : []
@@ -85,7 +85,7 @@ export function notes({ data, version, upstream, previousUpstream, t3Body }) {
 
   const stats = ours.length ? [count(ours.length)] : []
   if (moved) stats.push(t3?.stats ? `T3 Code ${upstream}: ${t3.stats}` : `now on T3 Code ${upstream}`)
-  else stats.push(`same T3 Code ${upstream}`)
+  else stats.push(`based on T3 Code ${upstream}`)
   const render = (bullets, changelog) => {
     const out = [`**v${version}** · ${stats.join(' · ')}`, '']
     if (ours.length) out.push('### Void Code', '', ...ours.map(itemLine), '')

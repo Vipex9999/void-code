@@ -623,6 +623,19 @@ test('fake: a revoked token answers 401; waitForCall times out with a useful mes
   await assert.rejects(fake.waitForCall('sendVoice', { timeoutMs: 50 }), /no matching call/)
 })
 
+test('fake: a call is only seen once its params are read, so no test finds an empty one', async () => {
+  const body = JSON.stringify({ chat_id: 1, text: 'slow' })
+  const answered = new Promise((resolve, reject) => {
+    const req = http.request(`${fake.baseUrl}/bot${fake.token}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': body.length } }, res => res.resume().on('end', resolve)).on('error', reject)
+    req.write(body.slice(0, 5))
+    setTimeout(() => req.end(body.slice(5)), 150)
+  })
+  await new Promise(resolve => setTimeout(resolve, 75))
+  assert.deepEqual(fake.callsOf('sendMessage'), [])
+  await answered
+  assert.deepEqual(fake.callsOf('sendMessage').map(c => c.params.text), ['slow'])
+})
+
 test('fake: a request still in flight when reset() runs neither changes the new state nor wakes a later waitForCall', async () => {
   fake.inject({ method: 'sendMessage', delayMs: 150 })
   const stale = api.call('sendMessage', { chat_id: 1, text: 'from the last test' }).catch(e => e)

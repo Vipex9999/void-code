@@ -7,3 +7,6 @@
 # Frozen third-party copy: keep it out of the language statistics
 void/features/token-optimizer/plugin/** linguist-vendored
 void/features/telegram/vendor/** linguist-vendored
+
+# Patches on T3 Code, byte for byte as git wrote them
+void/backports/*.patch -text

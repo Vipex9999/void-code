@@ -9,6 +9,9 @@ cd $B/src
 git reset -q --hard
 git clean -fdq -e node_modules
 rm -rf apps/*/dist apps/*/dist-electron release
+# The patches first, then the packages: the folder may still hold those of an earlier list of patches.
+node "$HERE/void/apply-backports.mjs" .
+vp install 2>&1 | tail -3
 # Public sign-in and relay ids, the same ones official preview builds take from .env.example.
 set -a; eval "$(grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example)"; set +a
 t() { local s=$SECONDS; echo "== $1"; shift; "$@"; echo "   took $((SECONDS - s))s"; }

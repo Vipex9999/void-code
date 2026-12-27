@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.webp" alt="Void Code – vpex@void, upstream synced daily, status unofficial" width="100%" />
+  <img src="assets/banner.webp" alt="Void Code – vpex@void, based on T3 Code 0.1.16, status unofficial" width="100%" />
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 <p align="center">
   <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Vipex9999/void-code?style=flat-square&label=release&color=ffc85a&labelColor=111111" alt="Latest release" /></a>
   <a href="https://github.com/pingdotgg/t3code/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FVipex9999%2Fvoid-code%2Fvoid%2Frelease.json&query=%24.upstream&label=based%20on%20T3%20Code&style=flat-square&color=333333&labelColor=111111" alt="Based on T3 Code" /></a>
-  <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=daily%20sync&labelColor=111111" alt="Daily sync" /></a>
+  <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=daily%20check&labelColor=111111" alt="Daily check" /></a>
   <img src="https://img.shields.io/badge/Windows-x64-333333?style=flat-square&labelColor=111111" alt="Windows x64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-free%20to%20use%20%C2%B7%20all%20rights%20reserved-333333?style=flat-square&labelColor=111111" alt="Free to use, all rights reserved" /></a>
 </p>
@@ -112,11 +112,11 @@ place of `t3`.
 
 ## Updates
 
-Updates arrive inside the app. The release notes list what changed in Void Code, and when Void Code moves to a newer
-T3 Code, T3 Code's own notes follow word for word.
+Updates arrive inside the app. The release notes list what changed in Void Code.
 
-Void Code takes a new T3 Code release only after a review. A workflow checks once a day for a new stable T3 Code
-release and writes down what it changes and what it would mean for Void Code; the move follows when it is worth it.
+Void Code stays on T3 Code v0.1.16 and is developed as its own version. When T3 Code fixes something that Void Code has
+too, the fix is taken over one by one; a workflow looks at every new T3 Code release for that.
+
 Every Void Code release is built in public: it runs T3 Code's own tests for the parts Void Code touches, starts the app
 in English and German, updates the previous Void Code to the new build on a clean Windows, data included, and installs
 it next to the official T3 Code. Only when all of that is green is the release published; otherwise you simply stay on
@@ -154,8 +154,8 @@ Not yet. Releases are built and tested for Windows x64, and Computer Use's engin
 <details>
 <summary><strong>Does the T3 Code phone app still work?</strong></summary>
 
-Yes. Void Code speaks the same protocol as the T3 Code version it is built on, so pairing, remote access and the
-phone apps work as before.
+Yes, today. The phone app and Void Code speak the same protocol version. If T3 Code ever changes it, Void Code needs an
+update first; the web page of your PC keeps working.
 </details>
 
 <details>
@@ -186,13 +186,14 @@ folder.
 
 ## Development
 
-Nothing from T3 Code is copied into this repository. Each build checks out a T3 Code release and applies
-[`void/`](void) on top; every edit names the exact place it changes, and a place that moved stops the build instead of
-shipping something half-done.
+Apart from single fixes taken over as patches ([`void/backports/`](void/backports)), nothing from T3 Code is copied into
+this repository. Each build checks out T3 Code v0.1.16, applies those patches and then [`void/`](void) on top; every edit
+names the exact place it changes, and a place that moved stops the build instead of shipping something half-done.
 
 | Path | Purpose |
 |---|---|
 | `void/brand.json`, `void/apply-source.mjs`, `void/rename-texts.mjs` | name, update source and branding, every translation kept |
+| `void/backports/`, `void/apply-backports.mjs`, `tools/t3-backport.mjs` | single fixes and features from newer T3 Code versions, as patches, and the tool that takes one over |
 | `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Void Code's own screens, built from T3 Code's UI parts, with their German |
 | `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | the extension host, added after the build |
 | `void/identity-source.mjs`, `void/names-source.mjs`, `void/desktop/`, `void/assets/installer/` | Void Code's own data folder, app identity, links and command, and the one-time move from `~/.t3` |
@@ -250,9 +251,11 @@ Void Code © 2026 VpexZ. All rights reserved. Under the [Void Code License](LICE
 - **Everything here** is Void Code's own work under the Void Code License, also in folders added later, except:
 - **Parts by others**, which keep their own licence file in their folder. Today that is
   `void/features/token-optimizer` (with its copy of the plugin in `plugin/`), a modified work based on Token Optimizer
-  by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE).
-- **T3 Code** is not part of this repository. The app built from it contains T3 Code © 2026 T3 Tools Inc. under the
-  [MIT License](LICENSE-T3-CODE).
+  by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE), and
+  `void/backports`, single fixes from newer versions of T3 Code as patches, by T3 Tools Inc. and contributors under the
+  [MIT License](void/backports/LICENSE).
+- **T3 Code** itself is not part of this repository. The app built from it contains T3 Code © 2026 T3 Tools Inc. under
+  the [MIT License](LICENSE-T3-CODE).
 
 No licence here covers names or logos. "Void Code" and its logo are VpexZ's. "T3 Code" and "T3 Connect" are marks of
 T3 Tools, Inc. and are used here only to say what this project is based on.

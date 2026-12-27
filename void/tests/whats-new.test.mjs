@@ -237,8 +237,9 @@ test('notes: T3 Code\'s own notes word for word when the release moves to a new 
 test('notes: the same T3 Code says so and leaves its notes out', () => {
   const data = stamp({ next: [item('Ticks')], released: [] }, '0.1.13-void.10', 'v0.1.13')
   const text = notes({ data, version: '0.1.13-void.10', upstream: 'v0.1.13', previousUpstream: 'v0.1.13', t3Body: T3_BODY })
-  assert.ok(text.startsWith('**v0.1.13-void.10** · 1 change in Void Code · same T3 Code v0.1.13\n'))
+  assert.ok(text.startsWith('**v0.1.13-void.10** · 1 change in Void Code · based on T3 Code v0.1.13\n'))
   assert.ok(!text.includes('Workflow subjects'))
+  assert.ok(text.trimEnd().endsWith('Unofficial, independent project. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The installer is not signed.'))
   assert.ok(!text.includes('<details>'))
   // A new T3 Code alone: only T3 Code's notes.
   const t3only = notes({ data: stamp({ next: [], released: [] }, '0.1.14-void.1', 'v0.1.14'), version: '0.1.14-void.1', upstream: 'v0.1.14', previousUpstream: 'v0.1.13', t3Body: T3_BODY })

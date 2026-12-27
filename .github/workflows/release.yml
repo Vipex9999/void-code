@@ -1,22 +1,19 @@
 name: T3 Code sync and release
 run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily T3 Code evaluation' || 'Manual run' }}
 
+# Void Code stays on one T3 Code version, the base in void/backports/backports.json. Single fixes and features from newer
+# ones are patches in void/backports, applied to T3 Code before anything of Void Code (void/apply-backports.mjs).
 # Once a day (started by clock.yml; the schedule is only the reserve): is there a stable T3 Code release newer than the
-# base in release.json? Then the daily run builds nothing: it opens one issue per version with the commits sorted ahead
-# (tools/t3-evaluate.mjs, label t3-auswertung), a Void Code task on the owner's PC writes the assessment, and only the
-# owner's OK switches the base: a manual run with upstream=v0.1.x. Manual runs build, test and publish as before; without
-# upstream they build the base. Anything red stops before publishing; in an automatic run an issue tells the owner.
+# base? Then the daily run builds nothing: it opens one issue per version with the commits sorted ahead
+# (tools/t3-evaluate.mjs, label t3-auswertung), and a Void Code task on the owner's PC writes the assessment. Manual runs
+# build, test and publish. Anything red stops before publishing; in an automatic run an issue tells the owner.
 on:
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
-      upstream:
-        description: "T3 Code version to switch to (empty: the current base from release.json)"
-        type: string
-        default: ""
       force:
-        description: "Build even if this T3 Code version was already released (new features)"
+        description: "Build the next Void Code version (without it only the very first one is built)"
         type: boolean
         default: false
       publish:
@@ -61,18 +58,17 @@ jobs:
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.upstream }}
           FORCE: ${{ inputs.force || false }}
           EVALUATE: ${{ inputs.evaluate || false }}
           AUTOMATIC: ${{ github.event_name == 'schedule' || github.actor == 'github-actions[bot]' }}
         run: |
           set -euo pipefail
           stable='^v[0-9]+\.[0-9]+\.[0-9]+$'
-          # The base: the T3 Code version of the last release. Only a manual run with upstream moves away from it.
-          base="$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/release.json?ref=$GITHUB_SHA" --jq .upstream)"
-          [[ "$base" =~ $stable ]] || { echo "No stable base in release.json: $base" >&2; exit 1; }
-          tag="${INPUT_TAG:-$base}"
-          [[ "$tag" =~ $stable ]] || { echo "Not a stable tag: $tag" >&2; exit 1; }
+          # The base: the T3 Code version Void Code stays on, and the commit its patches are made for.
+          base="$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/void/backports/backports.json?ref=$GITHUB_SHA" --jq '.base | "\(.tag) \(.commit)"')"
+          read -r base commit <<<"$base"
+          [[ "$base" =~ $stable && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "No stable base in void/backports/backports.json: $base $commit" >&2; exit 1; }
+          tag="$base"
           latest="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"
           [[ "$latest" =~ $stable ]] || { echo "Not a stable tag: $latest" >&2; exit 1; }
           # The stable release just before this one, for the tests next to T3 Code. All pages: T3 Code publishes several
@@ -81,6 +77,7 @@ jobs:
           # Without it those tests cannot run; stop here instead of after the whole build.
           [[ -n "$previous" ]] || { echo "No stable T3 Code release before $tag found upstream." >&2; exit 1; }
           sha="$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)"
+          [[ "$sha" == "$commit" ]] || { echo "T3 Code's tag $tag is at $sha now, the patches are made for $commit." >&2; exit 1; }
           # Highest void.N so far, from the releases and from the git tags. Tags survive even if releases are ever lost,
           # so the number never falls back below a version that is already installed.
           last="$({ gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name'; gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/${tag}-void." --jq '.[].ref | ltrimstr("refs/tags/")'; } | grep -E "^${tag//./\\.}-void\.[0-9]+$" | sed 's/.*\.//' | sort -n | tail -1 || true)"
@@ -217,6 +214,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - run: git config --global core.longpaths true
+      # Only the patches on T3 Code and the tool that applies them (it lies one folder up and comes along).
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+          sparse-checkout: void/backports
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
       # Plain git: actions/checkout fails on the submodule entries inside T3 Code's reference repos.
       - name: T3 Code source
         shell: bash
@@ -228,6 +233,7 @@ jobs:
           git -C src sparse-checkout set --no-cone 'native/resource-monitor/'
           git -C src checkout -q "$TAG"
           test "$(git -C src rev-parse HEAD)" = "$SHA"
+          node overlay/void/apply-backports.mjs src --only native/resource-monitor
       # Outside the checkout: cargo cannot read a partial clone.
       - shell: bash
         run: |
@@ -268,6 +274,9 @@ jobs:
           git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
           git -C src checkout -q "$TAG"
           test "$(git -C src rev-parse HEAD)" = "$SHA"
+      # First of all: a patch may change the packages and the Node version that the next steps install.
+      - name: Fixes and features taken over from newer T3 Code versions
+        run: node overlay/void/apply-backports.mjs src
       - uses: voidzero-dev/setup-vp@v1
         with:
           node-version-file: package.json
@@ -276,6 +285,10 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libsecret-1-dev pkg-config patchelf libatomic1 build-essential python3
       - run: vp install
         working-directory: src
+      # Before Void Code's own changes: here every text and path is still named as in T3 Code.
+      - name: T3 Code's own tests for the fixes taken over
+        working-directory: src
+        run: node ../overlay/void/apply-backports.mjs . --tests
       - name: Public T3 Code sign-in and relay ids
         working-directory: src
         run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_ENV"
@@ -305,11 +318,12 @@ jobs:
           # Usage data: Void Code sends none, whatever the environment says (Z5). T3 Code's own AnalyticsService tests
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/computer-use.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/telegram-botapi.test.mjs ../overlay/void/tests/telegram-store.test.mjs ../overlay/void/tests/telegram-render.test.mjs ../overlay/void/tests/telegram-router.test.mjs ../overlay/void/tests/telegram-pairing.test.mjs ../overlay/void/tests/telegram-t3client.test.mjs ../overlay/void/tests/telegram-poller.test.mjs ../overlay/void/tests/telegram-notifier.test.mjs ../overlay/void/tests/telegram-responder.test.mjs ../overlay/void/tests/telegram-service.test.mjs ../overlay/void/tests/telegram-watcher-runs.test.mjs ../overlay/void/tests/telegram-outbox-retry.test.mjs ../overlay/void/tests/telegram-flow.test.mjs ../overlay/void/tests/telegram-images.test.mjs ../overlay/void/tests/telegram-live.test.mjs ../overlay/void/tests/telegram-topics.test.mjs ../overlay/void/tests/telegram-voice.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/telegram-naming.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs
-          # Void Code's own identity: home folder, move, links, registrations, installer (also on Windows, job
-          # windows-tests). New test files of these parts are picked up by their names.
+          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
+          # Void Code's own identity (home folder, move, links, registrations, installer), Telegram Remote, Computer Use,
+          # skills and the settings: also on Windows, job windows-tests. New test files of these parts are picked up by
+          # their names, and a part without tests yet does not stop the others.
           shopt -s nullglob
-          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs)
+          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs)
           shopt -u nullglob
           T3_CHECKOUT="$PWD" node --test "${own[@]}"
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
@@ -328,7 +342,7 @@ jobs:
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
           $LINT apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
           # The T3 Code files our anchors change (format stays T3 Code's: an inserted line may be longer than its width).
-          $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/components/settings/WorktreesSettings.tsx
+          $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/settings/settingsLayout.tsx apps/web/src/components/settings/AdvancedSettings.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/components/settings/WorktreesSettings.tsx
           vp fmt --check apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
       - name: Build
         working-directory: src
@@ -543,8 +557,8 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-  # The parts of Void Code that move files, links and registry entries, on the system they are written for. Only in
-  # temporary folders; the installed app has its own tests below.
+  # The parts of Void Code that move files, links and registry entries or talk to Windows, on the system they are
+  # written for. Only in temporary folders and without the real mouse; the installed app has its own tests below.
   windows-tests:
     name: Tests on Windows
     needs: check
@@ -557,12 +571,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with: { node-version: 24 }
-      - name: Move, home folder, registrations, installer
+      - name: Move, home folder, registrations, installer, Telegram Remote, Computer Use, skills, settings
         shell: bash
         run: |
           shopt -s nullglob
           # The patterns are filled in here, so a part without tests yet does not stop the others.
-          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/void-home.test.mjs void/tests/installer.test.mjs void/tests/isolat*.test.mjs void/tests/names.test.mjs void/tests/ports.test.mjs)
+          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/void-home.test.mjs void/tests/installer.test.mjs void/tests/isolat*.test.mjs void/tests/names.test.mjs void/tests/ports.test.mjs void/tests/telegram-*.test.mjs void/tests/computer-use*.test.mjs void/tests/skills*.test.mjs void/tests/compare-settings*.test.mjs)
           printf '%s\n' "${tests[@]}"
           node --test "${tests[@]}"
 

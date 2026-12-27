@@ -56,11 +56,13 @@ after(async () => {
   fs.rmSync(TMP, { recursive: true, force: true })
 })
 let testNo = 0
+let token = FAKE_TOKEN
 beforeEach(() => {
   // Each test gets its own update ids: a long poll of the test before (cut by its stop()) can still reach the fake
   // after this reset on a slow machine, and its offset must not acknowledge this test's updates.
   fake.reset({ firstUpdateId: 1000 * ++testNo })
-  fake.token = FAKE_TOKEN
+  // And its own token, so that such a request is refused instead of using up what this test injected.
+  token = fake.token = `${FAKE_TOKEN}${testNo}`
   logLines = []
 })
 afterEach(async () => {
@@ -124,7 +126,8 @@ function outbox(s, opts = {}) {
 
 const push = text => fake.pushMessage({ chatId: OWNER, text }).update_id
 const ids = list => list.map(d => d.id)
-const getUpdatesCalls = () => fake.callsOf('getUpdates')
+// Without those of the test before: they come with its token.
+const getUpdatesCalls = () => fake.callsOf('getUpdates').filter(c => c.status !== 401)
 const conflicts409 = () => fake.callsOf('getUpdates').filter(c => c.status === 409).length
 
 // ================================================================== poller
@@ -382,7 +385,7 @@ describe('poller', () => {
     const calls = fake.calls.length
     await sleep(400)
     assert.equal(fake.calls.length, calls, 'nothing is retried with a refused token')
-    fake.token = FAKE_TOKEN
+    fake.token = token
     p.kick('token checked again')
     await until(() => p.state === 'polling', 'polling again')
   })
@@ -486,7 +489,7 @@ describe('poller', () => {
     await until(() => p.state === 'unauthorized', 'unauthorized', { timeoutMs: 3000 })
     await p.stop()
     const everything = [...logLines, JSON.stringify(s.getPollState()), JSON.stringify(p.status()), JSON.stringify(p.states)].join('\n')
-    assert.ok(!everything.includes(FAKE_TOKEN))
+    assert.ok(!everything.includes(token))
     assert.ok(!everything.includes(FAKE_TOKEN.split(':')[1]))
     assert.equal(s.getPollState().state, 'off')
   })
@@ -816,7 +819,7 @@ describe('outbox', () => {
     assert.equal(s.getOutbox(r.ids[0]).state, 'queued')
     await sleep(200)
     assert.equal(fake.callsOf('sendMessage').length, 1)
-    fake.token = FAKE_TOKEN
+    fake.token = token
     o.resume()
     await until(() => fake.sent(OWNER).length === 1, 'sent after resume')
   })

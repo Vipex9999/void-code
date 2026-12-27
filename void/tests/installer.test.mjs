@@ -127,13 +127,13 @@ test('the "void" folder leaves PATH, everything else stays as it was', { skip: p
 })
 
 const release = fs.readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
-test('release.yml: every test here runs, and those of the move, the folders and the installer on Windows too', () => {
+test('release.yml: every test here runs, and those of the parts that touch Windows there too', () => {
   const step = name => release.slice(release.indexOf(`- name: ${name}`)).split(/\n {6}- |\n\n/)[0]
   const run = (part, name) => [...part.matchAll(/void\/tests\/([\w*.-]+\.test\.mjs)/g)].some(m => new RegExp(`^${m[1].replaceAll('.', '\\.').replaceAll('*', '.*')}$`).test(name))
-  const linux = step("T3 Code's own tests for the parts Void Code touches"), windows = step('Move, home folder, registrations, installer')
+  const linux = step("T3 Code's own tests for the parts Void Code touches"), windows = step('Move, home folder, registrations, installer,')
   const all = fs.readdirSync(import.meta.dirname).filter(name => name.endsWith('.test.mjs'))
   assert.deepEqual(all.filter(name => !run(linux, name)), [], 'on Linux')
-  assert.deepEqual(all.filter(name => /^(move|home|void-home|old-home|registrations|links|installer|isolat|names|ports)/.test(name) && !run(windows, name)), [], 'on Windows')
+  assert.deepEqual(all.filter(name => /^(move|home|void-home|old-home|registrations|links|installer|isolat|names|ports|telegram-|computer-use|skills|compare-settings)/.test(name) && !run(windows, name)), [], 'on Windows')
 })
 
 test('release.yml: the fault test says itself that it ran out of time, before GitHub cuts it off', () => {
