@@ -381,6 +381,10 @@ jobs:
           browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
           test -n "$browser"
           if ldd "$browser" | grep '=> not found'; then node apps/web/node_modules/playwright/cli.js install-deps chromium; fi
+          # The tests of the fixes taken over ran in this browser before Void Code was applied, and Vite kept the packages it
+          # had prepared for them. It would prepare the ones only our pages use in the middle of the run and load every
+          # page anew, which fails them all, so it starts afresh.
+          rm -rf apps/web/node_modules/.vite
           (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/settings/LinkEnvironmentDialog.browser.test.tsx src/components/Sidebar.browser.test.tsx)
           # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
           # of the sed, which would also change a log line its test waits for.
