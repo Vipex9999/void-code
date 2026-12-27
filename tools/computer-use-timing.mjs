@@ -70,6 +70,7 @@ export function analyze(calls, [from, to] = [-Infinity, Infinity]) {
   const waitMs = sum(list, c => c.waitMs)
   const engineMs = sum(list, c => c.engineMs)
   const pauseMs = sum(list, c => c.pauseMs)
+  const settleMs = sum(list, c => c.settleMs)
   return {
     rounds: list.length,
     takes: ends.size,
@@ -78,6 +79,7 @@ export function analyze(calls, [from, to] = [-Infinity, Infinity]) {
     waitMs,
     runningMs: callMs - waitMs,
     engineMs,
+    settleMs,
     pauseMs,
     otherMs: Math.max(0, callMs - waitMs - engineMs - pauseMs),
     totalMs: thinkingMs + callMs,
@@ -102,6 +104,7 @@ const ROWS = [
   ['  waiting (wait)', r => timed(r.waitMs, r.totalMs)],
   ['  running', r => timed(r.runningMs, r.totalMs)],
   ['    in the engine', r => seconds(r.engineMs)],
+  ['      waiting for a quiet screen', r => seconds(r.settleMs)],
   ['    own pauses', r => seconds(r.pauseMs)],
   ['    rest', r => seconds(r.otherMs)],
   ['Thinking per round', r => seconds(r.thinkingPerGapMs)],

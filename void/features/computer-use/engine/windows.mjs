@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const EXE = 'VoidComputer.exe'
-const SOURCES = ['VoidComputer.cs']
+const SOURCES = ['VoidComputer.cs', 'Settle.cs']
 const REFERENCES = ['System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'Microsoft.CSharp.dll', 'System.Core.dll']
 
 const userError = (en, de) => Object.assign(new Error(en), { userMessage: { en, de } })

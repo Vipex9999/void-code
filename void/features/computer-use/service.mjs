@@ -17,6 +17,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Engine, ToolError } from './engine/client.mjs'
+import { ownMarks } from './marks.mjs'
 import { createMetrics } from './metrics.mjs'
 import * as policy from './policy.mjs'
 import { servicePort } from '../../extensions/ports.mjs'
@@ -25,6 +26,16 @@ export const PORT = servicePort('computerUse')
 const IDLE_RELEASE_MS = 3 * 60_000
 const WATCH_EVERY_MS = 1000
 const HIDE_SETTLE_MS = 260 // Windows' minimise animation; a screenshot right after would still show it
+const APP_START_MS = 10_000
+
+// Waiting until the screen is quiet, with an engine that can: until nothing changed for firstMs after the action, or for
+// quietMs after the last change, at most timeoutMs. Without `whole` only the app in front counts, with its menus and dialogs.
+const SETTLE = { firstMs: 250, quietMs: 120, timeoutMs: 2000 }
+const SETTLE_APP_START = { firstMs: 250, quietMs: 300, timeoutMs: 2000 } // a new window is often empty at first
+const SETTLE_HIDE = { whole: true, firstMs: 80, quietMs: 80, timeoutMs: 600 }
+// What changes the screen: afterwards the engine waits, and the result brings a new picture.
+const ACTS = new Set(['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'open_application'])
+const LOOKS = new Set(['auto', 'none'])
 const START_MENU_FRESH_MS = 5 * 60_000
 
 const fail = (message, kind) => {
@@ -92,9 +103,12 @@ const NOT_OURS = 'Computer use works only in Void Code threads.'
 // thread what they are. (Windows can leave a window out of all captures or none, not out of ours only.)
 const OWN_MARKS = " The gold frame around the screen, the bar at its top, the gold cursor and a small Void Code window at the top right (when shown) are Void Code's own: ignore them and do not click them."
 
-export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500 }) {
+export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500, sameAnswerMs = 800 }) {
   let compactNow = false
   let sharedNow = false
+  let shownSince = 0
+  // Void Code's own small window, when the pictures show it (compactNow and sharedNow).
+  let ownWindows = []
   const engine = new Engine({
     exe: engineExe,
     launch: spawnEngine,
@@ -180,7 +194,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   function session(thread) {
     let s = sessions.get(thread)
     if (!s) {
-      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, stoppedAt: 0, take: null }
+      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, later: null, seen: 0, answeredAt: 0, stoppedAt: 0, take: null }
       sessions.set(thread, s)
     }
     return s
@@ -269,7 +283,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (!point) return
     const distance = cursor ? Math.hypot(point.x - cursor.x, point.y - cursor.y) : 400
     cursor = { x: point.x, y: point.y }
-    await pause(Math.max(90, Math.min(260, distance * 0.3)))
+    // The cursor goes on gliding while the engine already acts; after the action it waits for a quiet screen anyway.
+    await pause(Math.max(90, Math.min(engine.can.settle ? 120 : 260, distance * 0.3)))
   }
 
   // ---- apps, windows, grants ----
@@ -435,20 +450,22 @@ export function createService({ engineExe, building = () => null, enabled, compa
       compactNow = compact() === true
       // "Show when sharing the screen": the frame and the small window can be seen in screen sharing (overlay.cjs).
       sharedNow = shared() === true
+      shownSince = performance.now()
       broadcast({ type: 'start', compact: compactNow, shared: sharedNow })
       watch()
     }
     // Apps that are not granted step aside, also ones that opened since the last action.
     const ownWindow = w => compactNow && lower(w.path) === lower(process.execPath)
-    const toHide = (await windows())
-      .filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && !grantFor(s, w) && !ownWindow(w))
-      .map(w => w.hwnd)
+    const up = (await windows()).filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE)
+    ownWindows = sharedNow ? up.filter(ownWindow).map(w => w.hwnd) : []
+    const toHide = up.filter(w => !policy.isShellWindow(w) && !grantFor(s, w) && !ownWindow(w)).map(w => w.hwnd)
     exposed = toHide.length > 0 && !engine.can.hideOthers && engine.scope === 'screen'
     if (toHide.length && engine.can.hideOthers) {
       const r = await engine.call('hide', { hwnds: toHide })
       hidden = [...new Set([...hidden, ...(r.hidden ?? [])])]
       saveHidden()
-      await pause(HIDE_SETTLE_MS)
+      if (engine.can.settle) await settle(s, SETTLE_HIDE)
+      else await pause(HIDE_SETTLE_MS)
     }
   }
 
@@ -503,6 +520,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     fail(s.stoppedAt ? STOPPED : 'The computer was handed back before this action finished. Take a screenshot to see where things stand.', s.stoppedAt ? 'stopped' : 'handed-back')
   }
 
+  const stoppedByUser = error => /stopped by the user \(Esc\)/.test(String(error?.message ?? ''))
+
   /**
    * Input that takes a while (typing, held keys, drags). Esc ends it in the engine at its next step; whatever the
    * engine answers, a thread that no longer has the screen is told it was stopped.
@@ -517,10 +536,30 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
     if (s.stoppedAt && holder !== s.thread) fail(STOPPED, 'stopped')
     // The engine's answer can overtake its own "escape" event: its stop error tells the same.
-    if (/stopped by the user \(Esc\)/.test(String(error?.message ?? ''))) fail(STOPPED, 'stopped')
+    if (stoppedByUser(error)) fail(STOPPED, 'stopped')
     if (error) throw error
     stillHolding(s)
     return result
+  }
+
+  const lostScreen = error => error?.kind === 'stopped' || error?.kind === 'handed-back'
+
+  /** Waits until the screen is quiet. True: something still moves. Esc ends it; any other failure never fails the action. */
+  async function settle(s, how = SETTLE) {
+    stillHolding(s)
+    const from = performance.now()
+    try {
+      const v = await view(s)
+      const marks = sharedNow ? { ignore: ownMarks({ display: v.screen, cursor, sinceMs: from - shownSince }), ignoreWindows: ownWindows } : {}
+      const r = await input(s, 'settle', { ...shown(v), ...how, ...marks }, how.timeoutMs + 10_000)
+      return r.settled === false
+    } catch (error) {
+      if (lostScreen(error)) throw error
+      return false
+    } finally {
+      const meter = meters.getStore()
+      if (meter) meter.settleMs += performance.now() - from
+    }
   }
 
   // ---- coordinates ----
@@ -544,7 +583,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   }
 
   async function unchanged(s, p) {
-    const r = await engine.call('patch', { x: p.x, y: p.y, ...shown(s.shot) })
+    const r = await engine.call('patch', { x: p.x, y: p.y, ...shown(s.shot), ...(s.seen ? { seen: s.seen } : {}) })
     if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.', 'screen-changed')
   }
 
@@ -559,30 +598,81 @@ export function createService({ engineExe, building = () => null, enabled, compa
   async function view(s) {
     const screens = (await engine.call('screens')).screens
     const d = screens[s.display] ?? screens[0]
-    if (engine.scope !== 'window') return { display: d.index, w: d.w, h: d.h, title: `Display ${d.index + 1} of ${screens.length}`, note: ' Apps that are not granted are hidden.' }
+    if (engine.scope !== 'window') return { display: d.index, screen: d, w: d.w, h: d.h, title: `Display ${d.index + 1} of ${screens.length}`, note: ' Apps that are not granted are hidden.' }
     const usable = w => w && !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && grantFor(s, w)
     const front = (await engine.call('foreground')).window
     const w = usable(front) ? front : (await windows()).find(usable)
     if (!w) fail('No window of a granted app is open. Use open_application first.', 'not-granted')
-    return { display: d.index, hwnd: w.hwnd, w: w.w, h: w.h, title: `The window of ${label(w)}`, note: '' }
+    return { display: d.index, screen: d, hwnd: w.hwnd, w: w.w, h: w.h, title: `The window of ${label(w)}`, note: '' }
   }
 
   function demandUnexposed() {
     if (exposed) fail('Apps that are not granted are on the screen and cannot be hidden on this computer. Ask the user to close or minimise them, or ask for them with request_access.', 'not-granted')
   }
 
-  async function screenshot(s) {
+  /**
+   * A picture of what the thread sees. An asked one (screenshot) counts at once: coordinates mean it, and clicks are
+   * checked against it. One that comes along with an action (`along`) only once the model has seen it, see noteSeen.
+   */
+  async function capture(s, along = false) {
     await takeover(s)
     demandUnexposed()
     const v = await view(s)
     const size = policy.screenshotSize(v.w, v.h)
+    const number = along ? ++pictures : 0
     // No effect on screen for a screenshot: to the user, Void Code simply sees the screen live.
-    const cap = await engine.call('capture', { ...shown(v), width: size.width, height: size.height, quality: 75 })
-    s.shot = { ...shown(v), x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
+    const cap = await engine.call('capture', { ...shown(v), width: size.width, height: size.height, quality: 75, ...(s.seen ? { seen: s.seen } : {}), ...(along ? { hold: number } : {}) })
+    const shot = { ...shown(v), x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
+    if (along) s.later = { number, shot, takenAt: performance.now() }
+    else {
+      s.shot = shot
+      s.later = null
+    }
     // Said once per thread: the first screenshot that shows the marks names them, later ones need not.
     const marks = sharedNow && !s.toldMarks ? OWN_MARKS : ''
     if (marks) s.toldMarks = true
-    return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`${v.title}, ${cap.width}×${cap.height}.${v.note}${marks}`)]
+    return { image: { type: 'image', data: cap.data, mimeType: 'image/jpeg' }, what: `${v.title}, ${cap.width}×${cap.height}.${v.note}${marks}` }
+  }
+  let pictures = 0
+
+  async function screenshot(s) {
+    const { image, what } = await capture(s)
+    return [image, text(what)]
+  }
+
+  /**
+   * The picture that came along with an earlier action is the one the model means now, unless this call came right on
+   * the heels of the last result (or before it): then it belongs to the same answer of the model, which knew only the
+   * picture before.
+   */
+  function noteSeen(s, arrived) {
+    if (!s.later || arrived < s.later.takenAt || arrived - s.answeredAt < sameAnswerMs) return
+    s.shot = s.later.shot
+    s.seen = s.later.number
+    s.later = null
+  }
+
+  /** The result of an action together with a new picture, so the model need not ask for one. */
+  async function withPicture(s, content, moving = false) {
+    try {
+      stillHolding(s)
+      const { image, what } = await capture(s, true)
+      stillHolding(s)
+      return [image, ...content, text(`New screenshot: ${what}${moving ? ' Something on the screen is still moving.' : ''}`)]
+    } catch (error) {
+      s.later = null
+      if (lostScreen(error)) throw error
+      // The action itself is done; as an error the model would do it again.
+      return [...content, text(`No new screenshot: ${error?.message ?? error} Take a screenshot before you go on.`)]
+    }
+  }
+
+  /** One tool call: the tool, and after an action the quiet screen and its picture (batches do that themselves). */
+  async function perform(s, name, a) {
+    const content = await tools[name](s, a)
+    if (!engine.can.settle) return content
+    if (ACTS.has(name)) return withPicture(s, content, await settle(s, name === 'open_application' ? SETTLE_APP_START : SETTLE))
+    return name === 'wait' && holder === s.thread ? withPicture(s, content) : content
   }
 
   const MOUSE = { left_click: ['left', 1], double_click: ['left', 2], triple_click: ['left', 3], right_click: ['right', 1], middle_click: ['middle', 1] }
@@ -771,7 +861,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
         typeof wanted === 'number' ? wanted - 1 : screens.findIndex(d => lower(d.name).includes(lower(wanted)) || String(d.index + 1) === String(wanted))
       if (!screens[index]) fail(`There are ${screens.length} displays; use a number from 1 to ${screens.length}.`, 'input')
       s.display = index
-      s.shot = null
+      s.shot = s.later = null
       return [text(`Display ${index + 1} selected. Take a screenshot to see it.`)]
     },
 
@@ -810,18 +900,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
       // The user asked to see it: it stays up when the screen is handed back.
       if (a.keep_open === true) keepOpen.add(app.name)
       await show('open', null, { text: app.name })
+      const look = engine.can.settle ? '' : ' Take a screenshot to see it.'
       const mine = list => list.filter(w => grantFor(s, w) === app && !w.minimized)
       const before = await windows()
       const open = before.filter(w => grantFor(s, w) === app)
       if (open.length) {
         await engine.call('activate', { hwnd: open[0].hwnd })
-        return [text(`${app.name} is in front. Take a screenshot to see it.`)]
+        return [text(`${app.name} is in front.${look}`)]
       }
       if (!app.launch) fail(`Void Code does not know how to start ${app.name}. Ask the user to open it.`)
       const known = new Set(before.map(w => w.hwnd))
       await engine.call('launch', { target: app.launch })
-      for (let i = 0; i < 40; i++) {
-        await pause(250)
+      for (const until = performance.now() + APP_START_MS; performance.now() < until; ) {
+        await pause(engine.can.settle ? 50 : 250)
         // Esc while the app starts: stop waiting for it, and do not bring it to the front.
         stillHolding(s)
         const now = await windows()
@@ -837,15 +928,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
         if (fresh.length) {
           await engine.call('activate', { hwnd: fresh[0].hwnd })
           lastActivity = Date.now()
-          return [text(`${app.name} is open. Take a screenshot to see it.`)]
+          return [text(`${app.name} is open.${look}`)]
         }
       }
-      return [text(`${app.name} was started but no window showed up yet. Wait a moment and take a screenshot.`)]
+      return [text(`${app.name} was started but no window showed up yet. Wait a moment${engine.can.settle ? '' : ' and take a screenshot'}.`)]
     },
 
     async computer_batch(s, a) {
       const actions = Array.isArray(a.actions) ? a.actions : fail('actions must be a list of { action, ...arguments }.', 'input')
       if (!actions.length || actions.length > 50) fail('A batch holds 1 to 50 actions.', 'input')
+      const look = a.look ?? 'auto'
+      if (!LOOKS.has(look)) fail('look must be "auto" or "none".', 'input')
+      let acted = false
+      let moving = false
       const done = []
       let last = []
       for (const [i, step] of actions.entries()) {
@@ -854,6 +949,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
         meters.getStore()?.steps.push(name)
         try {
           last = await tools[name](s, step)
+          moving = false
+          if (ACTS.has(name)) {
+            acted = true
+            // The next step finds a quiet screen. Before a wait it is that wait's part, at the end that of the picture.
+            const next = actions[i + 1]?.action
+            if (engine.can.settle && (next ? next !== 'wait' : look !== 'none')) moving = await settle(s)
+          } else if (name === 'wait' && holder === s.thread) acted = true
         } catch (error) {
           if (!(error instanceof ToolError)) throw error
           fail(`Action ${i + 1} (${name}) failed: ${error.message}${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}\nThe rest of the batch did not run.`, error.kind)
@@ -861,14 +963,15 @@ export function createService({ engineExe, building = () => null, enabled, compa
         done.push(`${i + 1}. ${last.filter(c => c.type === 'text').map(c => c.text).join(' ')}`)
       }
       const images = last.filter(c => c.type === 'image')
-      return [...images, text(done.join('\n'))]
+      const content = [...images, text(done.join('\n'))]
+      return engine.can.settle && acted && look !== 'none' && !images.length ? withPicture(s, content, moving) : content
     },
   }
   const BATCHABLE = new Set(['screenshot', 'zoom', 'left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'cursor_position', 'wait'])
 
   /** Runs one tool and records its figures, also when it fails. */
-  async function measured(s, name, tool, args) {
-    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, steps: [] }
+  async function measured(s, name, args) {
+    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, settleMs: 0, steps: [] }
     const at = new Date().toISOString()
     const from = performance.now()
     const held = holder === s.thread
@@ -876,7 +979,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     let content = []
     let error = null
     try {
-      content = await meters.run(meter, () => tool(s, args))
+      content = await meters.run(meter, () => perform(s, name, args))
       return content
     } catch (e) {
       error = e instanceof ToolError ? e.kind : 'internal'
@@ -893,6 +996,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
         engineMs: Math.round(Math.min(ms, meter.engineMs)),
         waitMs: Math.round(meter.waitMs),
         pauseMs: Math.round(meter.pauseMs),
+        // Part of engineMs: waiting for a quiet screen.
+        ...(meter.settleMs ? { settleMs: Math.round(meter.settleMs) } : {}),
         imageBytes: content.reduce((sum, c) => sum + (c.type === 'image' ? Buffer.byteLength(String(c.data ?? ''), 'base64') : 0), 0),
         error,
       })
@@ -901,15 +1006,20 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   async function runTool(thread, name, args) {
     const s = session(thread)
-    const tool = Object.hasOwn(tools, name) ? tools[name] : null
-    if (!tool) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
+    const arrived = performance.now()
+    if (!Object.hasOwn(tools, name)) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
     try {
       if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
-      const content = await serial(() => measured(s, name, tool, args ?? {}))
+      const content = await serial(() => {
+        noteSeen(s, arrived)
+        return measured(s, name, args ?? {})
+      })
       if (holder === thread) lastActivity = Date.now()
       return { content }
     } catch (error) {
       return { isError: true, content: [text(error instanceof ToolError ? error.message : `Computer use failed: ${String(error?.message ?? error)}`)] }
+    } finally {
+      s.answeredAt = performance.now()
     }
   }
 
@@ -1244,6 +1354,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
   async function selfTest() {
     const screens = (await engine.call('screens')).screens
     const shot = await engine.call('capture', { display: 0, width: 64, height: 36, quality: 50 })
+    // During an action a wait that fails is passed over, so here is where it shows. After an Esc the engine refuses to wait
+    // until the next takeover; that is no fault.
+    if (engine.can.settle) {
+      await engine.call('settle', { display: 0, whole: true, firstMs: 80, quietMs: 40, timeoutMs: 400 }).catch(error => {
+        if (!stoppedByUser(error)) throw error
+      })
+    }
     return { screens: screens.length, capture: Boolean(shot.data) }
   }
 

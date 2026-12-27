@@ -14,6 +14,11 @@
 //          userInput   notices when the user moves the mouse or types
 //          clipboard   reads and writes the clipboard
 //          background  works in a window that is not in front
+// settle {display, whole, firstMs, quietMs, timeoutMs, ignore, ignoreWindows} -> {changed, settled, regions}: waits until
+// nothing changed for firstMs from the start or for quietMs after the last change, at most timeoutMs. It looks at the
+// windows of the app in front, with `whole` at the display, without the parts and windows to ignore. Esc ends it.
+// An engine with it also keeps two pictures for `patch`: `hold` in capture is the number of one the model has not
+// answered to yet; `seen` in capture and patch says that it has, and only then clicks are checked against that one.
 // An ability the line does not name is missing, and the service goes the way without it. An engine that names no
 // protocol speaks version 1.
 import fs from 'node:fs'

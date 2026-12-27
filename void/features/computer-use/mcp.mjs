@@ -113,7 +113,7 @@ const TOOLS = [
       ['apps', 'reason'],
     ),
   },
-  { name: 'screenshot', description: 'See the screen. Apps that are not granted are hidden while you work. All coordinates refer to the last screenshot.', inputSchema: object() },
+  { name: 'screenshot', description: 'See the screen, before your first action. Every action and batch already brings a new one. Apps that are not granted are hidden while you work. All coordinates refer to the last screenshot.', inputSchema: object() },
   {
     name: 'zoom',
     description: 'A sharper look at part of the last screenshot, for small text or icons. Coordinates for clicks stay those of the full screenshot.',
@@ -159,7 +159,7 @@ const TOOLS = [
   { name: 'cursor_position', description: 'Where the pointer is, in pixels of the last screenshot.', inputSchema: object() },
   { name: 'read_clipboard', description: 'The text on the clipboard. Needs its own grant.', inputSchema: object() },
   { name: 'write_clipboard', description: 'Put text on the clipboard. Needs its own grant.', inputSchema: object({ text: { type: 'string' } }, ['text']) },
-  { name: 'wait', description: 'Wait for something to load, up to 30 seconds.', inputSchema: object({ duration: { type: 'number', minimum: 0, maximum: 30, description: 'Seconds.' } }, ['duration']) },
+  { name: 'wait', description: 'Only for something that takes longer (a download, a slow page), up to 30 seconds; brings a new screenshot. Not needed after an action: it already waits until the screen is quiet, up to 2 seconds.', inputSchema: object({ duration: { type: 'number', minimum: 0, maximum: 30, description: 'Seconds.' } }, ['duration']) },
   {
     name: 'switch_display',
     description: 'Work on another monitor. Takes effect with the next screenshot.',
@@ -186,9 +186,12 @@ const TOOLS = [
   {
     name: 'computer_batch',
     description:
-      'Run several actions in one call when you know the steps in advance, e.g. click a field, type, press Return, take a screenshot. Each item is { "action": <tool name>, ...its arguments }. Stops at the first action that fails and says what ran. If the last action is a screenshot or zoom, its image is returned. Allowed: screenshot, zoom, clicks, mouse_move, left_click_drag, left_mouse_down/up, scroll, type, key, hold_key, cursor_position, wait.',
+      'Run several actions in one call when you know the steps in advance, e.g. click a field, type, press Return. Each item is { "action": <tool name>, ...its arguments }. After each action it waits until the screen is quiet, so add no wait and no screenshot: the result brings a new screenshot (or the image of a zoom at the end). Stops at the first action that fails and says what ran. Allowed: screenshot, zoom, clicks, mouse_move, left_click_drag, left_mouse_down/up, scroll, type, key, hold_key, cursor_position, wait.',
     inputSchema: object(
-      { actions: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] } } },
+      {
+        actions: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] } },
+        look: { type: 'string', enum: ['auto', 'none'], description: 'auto (default): a new screenshot at the end. none: no image, when you do not need to see the result.' },
+      },
       ['actions'],
     ),
   },
@@ -201,7 +204,8 @@ When to use it: for desktop apps and tasks no other tool can do. Prefer dedicate
 How it works:
 - First call request_access with every app you need and a short reason. The user approves them on one card, for this thread only.
 - While you act, apps that are not granted are hidden, a gold frame shows the user that you are in control, and the user can stop you with Esc. If a result says the user stopped you, stop using the computer and report where you are.
-- Take a screenshot before you act and after anything that changes the screen. Coordinates are pixels of the last screenshot; use zoom for small text. Clicks are refused when the target changed since the last screenshot.
+- Take a screenshot before your first action. After every action and batch, Void Code waits until the screen is quiet and sends the new screenshot along: do not ask for one, and do not wait unless something takes longer than 2 seconds.
+- Coordinates are pixels of the last screenshot; use zoom for small text. Clicks are refused when the target changed since that screenshot.
 - Group steps you can predict with computer_batch; it saves round trips.
 - When you hand the computer back, apps you opened or brought up are minimised again and the pointer returns to the user, so their desktop looks as before. To leave an app up because the user wants to see it, open it with open_application and keep_open: true.
 - Tiers: full = mouse and keyboard; click = look, scroll and plain left clicks (terminals, code editors, Explorer: run shell commands with your own shell tool instead); read = look only.
