@@ -258,6 +258,30 @@ describe("the details of a skill", () => {
     await vi.waitFor(() => expect(host.asks("POST undo")[0]?.body).toEqual({ changeId: "c5" }));
   });
 
+  it("closes the message about it once the skill is back from the archive", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    const archived = fixtures["POST /v1/skills/archive"];
+    host.answers["POST archive"] = () => {
+      const { changeId } = archived;
+      const entry = { name: "bird-calls", source: "claude-own", at: first.scannedAt, changeId };
+      host.answers["GET "] = { ...first, archived: [entry] };
+      return archived;
+    };
+    host.answers["POST undo"] = fixtures["POST /v1/skills/undo"];
+    const close = vi.spyOn(toastManager, "close").mockImplementation(() => {});
+    try {
+      await using _screen = await openSkill();
+      await button("Put away …").click();
+      await button("Put away").click();
+      await page.getByRole("button", { name: "Archived (1)" }).click();
+      expect(close).not.toHaveBeenCalled();
+      await page.getByRole("button", { name: "Bring back bird-calls", exact: true }).click();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledExactlyOnceWith("toast"));
+    } finally {
+      close.mockRestore();
+    }
+  });
+
   it("only shows a skill from claude.ai", async () => {
     using host = service();
     const docx = first.skills.find(({ name }) => name === "docx")!;
