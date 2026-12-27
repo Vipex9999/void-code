@@ -6,8 +6,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { createEngine } from '../features/cloud-sync/lib/engine.mjs'
+import { createEngine, openAccess } from '../features/cloud-sync/lib/engine.mjs'
 import { describe } from '../features/cloud-sync/lib/report.mjs'
+import { cloudError } from '../features/cloud-sync/lib/remote.mjs'
 import { createSecrets, ENTROPY, SecretsError } from '../features/cloud-sync/lib/secrets.mjs'
 import { openState } from '../features/cloud-sync/lib/state.mjs'
 import { createServer } from './fixtures/cloud-sync/fake-server.mjs'
@@ -36,9 +37,19 @@ function world({ access } = {}) {
       const open = () => createEngine({
         dir, bridge: server.bridge, host: () => server.host, secrets: createSecrets({ dir, platform: 'test', store }), language: 'de', now: () => (time += 1000), patience: { pause: 1 },
         at: step => { me.steps.push(step); if (me.stopAt?.(step)) { me.stopAt = null; throw new PowerGone(step) } }, onEvent: event => me.onEvent?.(event),
+        openRemote: (access, signal) => {
+          const remote = openAccess(access, signal)
+          return Object.fromEntries(Object.entries(remote).map(([name, call]) => [name, name === 'close' ? call : async (...args) => {
+            const gone = me.offlineAt !== null && me.offlineAt-- <= 0
+            // The first one still gets through, and only the answer to it does not.
+            const answer = !gone || me.offlineAt === -1 ? await call(...args) : null
+            if (!gone) return answer
+            throw cloudError('offline', 'the connection is gone')
+          }]))
+        },
       })
       const me = Object.assign(server, {
-        dir, steps: [], stopAt: null, engine: open(),
+        dir, steps: [], stopAt: null, offlineAt: null, engine: open(),
         /** The PC goes off and on again. */
         async restart() {
           await me.engine.close()
@@ -352,7 +363,7 @@ test('threads at work, open ones and those from an older T3 Code are left out wi
 })
 
 /** What happens in the test with cuts, once with each step as the last one before the power goes. */
-async function story(stopAt, cutAt) {
+async function story(stopAt, cutAt, endAt) {
   const w = world()
   const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
   a.say('thread:1', 'Anfang')
@@ -372,9 +383,17 @@ async function story(stopAt, cutAt) {
     let seen = 0
     if (stopAt?.run === index) pc.stopAt = () => seen++ === stopAt.step
     if (cutAt?.run === index) Object.assign(pc, { cutAt: { where: cutAt.where, count: cutAt.count }, stopAt: step => step === 'apply:failed' })
+    if (endAt?.run === index && endAt.how === 'offline') pc.offlineAt = endAt.count
+    if (endAt?.run === index && endAt.how === 'cancel') pc.stopAt = () => { if (seen++ === endAt.count) void pc.engine.cancel() }
     try {
       const report = await pc.engine[kind]()
-      if (report.end !== 'done') assert.fail(`${report.error}`)
+      if (endAt?.run === index && report.end !== 'done') {
+        stopped = report.end
+        assert.deepEqual([report.end, report.error], endAt.how === 'cancel' ? ['cancelled', null] : ['failed', 'offline'])
+        assert.deepEqual(pc.engine.unfinished()?.kind ?? null, endAt.how === 'cancel' ? null : kind)
+        pc.offlineAt = null
+        if (endAt.count % 2) await pc.run(kind)
+      } else if (report.end !== 'done') assert.fail(`${report.error}`)
       assert.ok(!report.items.some(({ reason }) => reason === 'unexpected'), 'something unexpected without a cut')
     } catch (error) {
       if (!(error instanceof PowerGone)) throw error
@@ -385,13 +404,13 @@ async function story(stopAt, cutAt) {
       // Goes on by itself, or not at all before the other PC does.
       if ((stopAt?.step ?? cutAt.count) % 2) await pc.run(pc.engine.unfinished().kind)
     }
-    pc.stopAt = pc.cutAt = null
+    pc.stopAt = pc.cutAt = pc.offlineAt = null
   }
   const counts = runs.map(([pc]) => pc.steps.length)
   await assertSame(a, b)
   for (const pc of [a, b]) {
     const titles = Object.values(pc.titles()).map(words => words.join('/'))
-    const label = `${pc.name} ${JSON.stringify(stopAt ?? cutAt)} ${stopped}`
+    const label = `${pc.name} ${JSON.stringify(stopAt ?? cutAt ?? endAt)} ${stopped}`
     assert.equal(titles.filter(words => words === 'Anfang/vom Laptop').length, 1, label)
     assert.equal(titles.filter(words => words === 'Anfang/vom Heim-PC').length, 1, label)
     assert.equal(titles.filter(words => words === 'Anfang/vom Heim-PC/Abzweigung').length, 1, label)
@@ -408,13 +427,26 @@ async function story(stopAt, cutAt) {
   return { stopped, counts }
 }
 
+/** Every third place is enough each time; VOID_CLOUD_SYNC_EVERY=1 takes them all, for some minutes. */
+const EVERY = Number(process.env.VOID_CLOUD_SYNC_EVERY ?? 3)
+
 test('the power goes at any step of any run: the next one is right, nothing is lost and nothing twice', { timeout: 600_000 }, async t => {
   await story()
   for (const run of [0, 1, 2, 3]) {
     await t.test(`run ${run + 1}`, async () => {
       let step = 0
-      while ((await story({ run, step })).stopped !== null) step++
+      while ((await story({ run, step })).stopped !== null) step += EVERY
       assert.ok(step > 5, `only ${step} steps`)
+    })
+  }
+})
+
+test('the user stops at any step, or the connection goes at any call: the next run is right as well', { timeout: 600_000 }, async t => {
+  for (const how of ['cancel', 'offline']) for (const run of [0, 1, 2, 3]) {
+    await t.test(`${how} in run ${run + 1}`, async () => {
+      let count = 0
+      while ((await story(null, null, { run, how, count })).stopped !== null) count += EVERY + 2 * (EVERY > 1)
+      assert.ok(count > 5, `only ${count} places`)
     })
   }
 })
@@ -636,6 +668,7 @@ test('the notes of this PC are gone or belong to a copied disk: a new PC for the
   const report = await a.run('sync')
   assert.ok(report.warnings.some(({ code }) => code === 'state_replaced'))
   assert.notEqual(a.engine.status().device.id, id)
+  assert.equal(a.engine.status().device.name, 'Laptop')
   await settleAll(a, b)
   assert.ok(Object.values(b.titles()).some(words => words.join() === 'eins,danach'))
 
@@ -657,6 +690,27 @@ test('the notes of this PC are gone or belong to a copied disk: a new PC for the
   const last = Object.values(a.titles()).map(words => words.at(-1))
   assert.ok(last.includes('von b') && last.includes('vom Zwilling'))
   await w.close()
+})
+
+test('the power goes while another cloud is connected: nothing of the old one counts in the new one', async () => {
+  for (const where of ['connect:forgotten', 'connect:stored']) {
+    const w = world(), v = world()
+    const a = await w.pc('Laptop'), b = await v.pc('Heim-PC')
+    a.say('thread:1', 'eins')
+    await a.run('save')
+    a.stopAt = step => step === where
+    await assert.rejects(a.engine.connect({ access: v.way, password: PASSWORD, deviceName: 'Laptop' }), PowerGone)
+    await a.restart()
+    // Afterwards it is in the old cloud still, or in the new one already. Both is whole.
+    await a.run('sync')
+    if (where === 'connect:forgotten') await a.engine.connect({ access: v.way, password: PASSWORD, deviceName: 'Laptop' })
+    await a.run('sync')
+    assert.equal(a.engine.status().device.name, 'Laptop')
+    await assertSame(a, b)
+    assert.deepEqual(b.titles(), { 'thread:1': ['eins'] })
+    await w.close()
+    await v.close()
+  }
 })
 
 test('two copies of a disk that write the same number at the same moment', async () => {

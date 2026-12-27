@@ -188,6 +188,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       await secrets.save(stored)
     }
     run.keys = deriveKeys(key.id, key.dataKey)
+    // The notes do not know it when they are new ones, or when the power went while the cloud was connected.
+    const { name = run.device.name } = stored
+    if (state.get('vault') === key.id && run.device.name === name) return
+    run.device = { ...run.device, name }
+    state.atomically(() => {
+      state.set('vault', key.id)
+      state.set('device', run.device)
+      state.set('cloud', { kind: access.kind })
+    })
   }
 
   /** Whether this PC is still the only one that writes under its id, and which manifests there are. */
@@ -615,18 +624,21 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           created = placed.ours
           vault = created ? made : await openVault(placed.file, password)
         }
-        const next = { access, vault: { id: vault.id, dataKey: vault.dataKey.toString('base64'), revision: vault.revision } }
+        const next = { access, vault: { id: vault.id, dataKey: vault.dataKey.toString('base64'), revision: vault.revision }, name: String(deviceName ?? '').trim().slice(0, 60) || 'PC' }
+        // What was agreed with another cloud means nothing in this one. The folders of the projects still do. Before the
+        // access, so that these notes never meet the new cloud, wherever the power goes.
+        if (state.get('vault') !== vault.id) state.atomically(() => {
+          const selection = state.get('selection', { all: true }), backup = state.get('backup')
+          state.forget()
+          state.set('selection', selection)
+          state.set('backup', backup)
+        })
+        at('connect:forgotten')
         await secrets.save(next)
+        at('connect:stored')
         state.atomically(() => {
-          // What was agreed with another cloud means nothing in this one. The folders of the projects still do.
-          if (state.get('vault') !== vault.id) {
-            const selection = state.get('selection', { all: true }), backup = state.get('backup')
-            state.forget()
-            state.set('selection', selection)
-            state.set('backup', backup)
-          }
           state.set('vault', vault.id)
-          state.set('device', { ...device(), name: String(deviceName ?? '').trim().slice(0, 60) || 'PC' })
+          state.set('device', { ...device(), name: next.name })
           state.set('cloud', { kind: access.kind })
         })
         stored = next
