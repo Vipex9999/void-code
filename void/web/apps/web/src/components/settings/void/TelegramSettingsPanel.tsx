@@ -537,7 +537,7 @@ function PairedSettings({
         <AdvancedSettings targetIds={NO_TARGETS}>
           <ChoiceRow
             title={gt`Finished runs`}
-            description={gt`With "Always" every finished run is reported; "None" turns them off.`}
+            description={gt`With "All" every finished run is reported; "None" turns them off.`}
             value={shown.doneMode}
             onChange={(doneMode) => void save({ doneMode: doneMode as TelegramDoneMode })}
             options={[
