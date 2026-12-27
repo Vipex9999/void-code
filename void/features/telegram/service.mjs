@@ -46,6 +46,7 @@ import { createRequests } from './lib/requests.mjs'
 import { createNotifier, resolveSettings, minutesOf, storeCardInputs, quietEnd, doneToday } from './lib/notifier.mjs'
 import { redactSecrets } from './lib/redact.mjs'
 import { route, conversationPartner, PARTNER_TTL_MS } from './lib/router.mjs'
+import { cardArrived } from './lib/asked.mjs'
 import { createResponder, outboxSink, applySentLink, toRouterRequest, toRouterPending, threadRef } from './lib/responder.mjs'
 import { createPinBar } from './lib/pinbar.mjs'
 import { createImageRenderer } from './lib/imagecards.mjs'
@@ -939,6 +940,10 @@ export function createTelegramService(deps) {
       // until a tap finds the request closed (as in onWatcherEvent).
       if (engine.notifier) engine.notifier.onCardSent(row.request_id, mid)
       else safe(() => engine.requests?.cardSent(row.request_id, mid))
+    }
+    // The request changed while this card was on its way: a yes to it does not count, and it is brought up to date.
+    if (row.kind === 'card' && /^send/.test(row.payload_json?.method ?? '') && safe(() => cardArrived(store, row, (info?.messageIds ?? []).at(-1)), false)) {
+      engine.notifier?.refreshCard(row.request_id)
     }
   }
 

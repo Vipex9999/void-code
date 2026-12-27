@@ -17,6 +17,7 @@
 // latestOpenCard and cleanup rely on them.
 import { REQUEST_STATES } from './store.mjs'
 import { parseRequestKey, requestKey } from './watcher.mjs'
+import { noteChange } from './asked.mjs'
 
 const MINUTE = 60_000
 /** A soft question (5.6) counts for 24 h at most. */
@@ -186,11 +187,19 @@ export function createRequests({ store, clock = { now: () => Date.now() }, log, 
       return row ? [{ type: 'opened', request: row, detail: d, created: false, reopened: true }] : []
     }
     // Questions can change while open (T3 re-sends the item): keep the steps current.
-    let row = request
     if (d.cls === 'question' && JSON.stringify(request.steps_json ?? []) !== JSON.stringify(d.questions ?? [])) {
-      row = store.updateRequest(request.id, { steps_json: d.questions ?? [] })
+      const row = newQuestions(request, d)
+      // It changed while the service was away: a card on the phone still shows the old question.
+      return [request.state === 'created' ? { type: 'opened', request: row, detail: d, created: false, reopened: false } : { type: 'changed', request: row, detail: d }]
     }
-    return [{ type: 'opened', request: row, detail: d, created: false, reopened: false }]
+    return [{ type: 'opened', request, detail: d, created: false, reopened: false }]
+  }
+
+  /** Other questions: the answers given so far belonged to the old ones. */
+  function newQuestions(req, d) {
+    const row = store.updateRequest(req.id, { steps_json: d.questions ?? [], step_index: 0, answers_json: null })
+    noteChange(store, req, row)
+    return row
   }
 
   function onChanged(e) {
@@ -198,14 +207,12 @@ export function createRequests({ store, clock = { now: () => Date.now() }, log, 
     const req = store.requestByT3(d.source, e.threadId, d.t3Id)
     if (!req || !REQUEST_STATES.open.includes(req.state)) return onOpened(e)
     const patch = rowFor(e.threadId, d)
-    const row = store.updateRequest(req.id, {
-      kind: patch.kind,
-      blocking: patch.blocking,
-      // Approvals and plans keep the card inputs the notifier stored (notifier.cardInputs); only questions carry
-      // their steps here.
-      ...(d.cls === 'question' ? { steps_json: patch.steps_json } : {}),
-      allowed_decisions_json: patch.allowed_decisions_json,
-    })
+    // Approvals and plans keep the card inputs the notifier stored (notifier.cardInputs); only questions carry
+    // their steps here.
+    if (d.cls === 'question' && JSON.stringify(req.steps_json ?? []) !== JSON.stringify(patch.steps_json)) newQuestions(req, d)
+    const before = store.getRequest(req.id)
+    const row = store.updateRequest(req.id, { kind: patch.kind, blocking: patch.blocking, allowed_decisions_json: patch.allowed_decisions_json })
+    noteChange(store, before, row)
     return [{ type: 'changed', request: row, detail: d }]
   }
 

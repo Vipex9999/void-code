@@ -27,7 +27,7 @@
 // - Sent messages are recorded in sent_msg (kind, excerpt, topic_id, thread/request, part_group, loud) in the same
 //   transaction that marks the row sent, so routing (router level 3) can resolve replies to them.
 //
-// Payloads stored in outbox.payload_json: { method, params, file?, record? }. chat_id (and message_thread_id for
+// Payloads stored in outbox.payload_json: { method, params, file?, record?, asked? }. chat_id (and message_thread_id for
 // sends into a topic) are added at send time from the row, so a row cannot address a different chat than its
 // chat_id column says.
 import crypto from 'node:crypto'
@@ -163,6 +163,7 @@ function autoKey(send, chatId) {
  * @property {string} [threadId]
  * @property {number} [requestId]
  * @property {number} [notBefore]  ms; not sent earlier ("Immer" mode: cards wait 45 s)
+ * @property {string} [asked]  what a request card asks for (lib/asked.mjs); kept in the row, not sent
  * @property {{ kind?: string, excerpt?: string, partGroup?: string } | false} [record]  sent_msg recording;
  *   false = do not record. Edits are recorded only when record is given (to refresh kind/excerpt).
  *
@@ -287,6 +288,7 @@ export function createOutbox({
           payload_json: {
             method: send.method, params: send.params, ...(send.file ? { file: send.file } : {}), record,
             ...(send.image ? { image: send.image } : {}), ...(send.fallback ? { fallback: send.fallback } : {}),
+            ...(entry.asked ? { asked: entry.asked } : {}),
           },
           loud,
           priority,

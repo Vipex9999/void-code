@@ -44,6 +44,7 @@ import { createLiveCards } from './livecards.mjs'
 import { classifySoftQuestion } from './router.mjs'
 import { classOf, createRequests, DEFAULT_DECISIONS } from './requests.mjs'
 import { redactSecrets, shownAnswer } from './redact.mjs'
+import { askedOf, isOlder, noteChange, stampCard } from './asked.mjs'
 import {
   approvalCard,
   awayLine,
@@ -273,13 +274,16 @@ export function cardInputs(detail) {
   }
 }
 
-/** Stores cardInputs(detail) on the request when they changed. Never throws. */
+/** Stores cardInputs(detail) on the request when they changed; cards that showed other ones are older ones then. Never throws. */
 export function storeCardInputs(store, request, detail) {
   try {
     const inputs = cardInputs(detail)
     if (!inputs || !request?.id) return request
     if (JSON.stringify(request.steps_json ?? null) === JSON.stringify(inputs)) return request
-    return store.updateRequest(request.id, { steps_json: inputs }) ?? request
+    const next = store.updateRequest(request.id, { steps_json: inputs }) ?? request
+    // The first inputs of a new request are no change: nothing was shown before.
+    if (request.steps_json != null) noteChange(store, request, next)
+    return next
   } catch {
     return request
   }
@@ -353,11 +357,12 @@ export function involvement({ link, info, runId, durationMs, away, longRunMs = D
 /**
  * One outbox row. payload_json is what the outbox sends:
  *   { method: 'sendMessage'|'editMessageText', params: {text, parse_mode, disable_notification?, reply_markup?,
- *     message_id? (edits), reply_parameters? (nudges)}, record?: {kind, thread_id, request_id, excerpt, loud} }
+ *     message_id? (edits), reply_parameters? (nudges)}, record?: {kind, thread_id, request_id, excerpt, loud},
+ *     asked?: what a request card asks for (lib/asked.mjs) }
  * The outbox adds chat_id (and message_thread_id from topic_id) to params, and after a successful send stores
  * `record` with store.recordSent({chat_id, message_id, topic_id, ...record}).
  */
-export function outboxRow({ chatId, kind, method = 'sendMessage', params, record = null, loud = false, priority, dedupeKey = null, threadId = null, requestId = null, notBefore = null, topicId = null }) {
+export function outboxRow({ chatId, kind, method = 'sendMessage', params, record = null, loud = false, priority, dedupeKey = null, threadId = null, requestId = null, notBefore = null, topicId = null, asked = null }) {
   const p = { ...params }
   if (method === 'editMessageText') delete p.disable_notification
   else p.disable_notification = !loud
@@ -365,7 +370,7 @@ export function outboxRow({ chatId, kind, method = 'sendMessage', params, record
     chat_id: chatId,
     topic_id: topicId ?? null,
     kind,
-    payload_json: { method, params: p, ...(record ? { record } : {}) },
+    payload_json: { method, params: p, ...(record ? { record } : {}), ...(asked ? { asked } : {}) },
     loud: Boolean(loud),
     priority,
     dedupe_key: dedupeKey,
@@ -658,6 +663,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       requestId: r.id,
       notBefore,
       topicId: link.topic_id,
+      asked: askedOf(store.getRequest(r.id)),
     }))
     if (notBefore) graceUntil.set(r.id, notBefore)
     else graceUntil.delete(r.id)
@@ -734,24 +740,35 @@ export function createNotifier({ store, requests, watcher = null, clock = global
 
   // ---- closing and refreshing cards ----
 
-  function editCard(r, params, dedupeKey) {
+  function editCard(r, params, dedupeKey, asked = null) {
     const o = owner()
     if (!o || !r.card_message_id) return
     const link = store.getThreadLink(r.thread_id)
     const p = { message_id: r.card_message_id, text: params.text, parse_mode: params.parse_mode ?? 'HTML' }
     if (params.reply_markup) p.reply_markup = params.reply_markup
-    put(outboxRow({ chatId: o.chat_id, kind: 'edit', method: 'editMessageText', params: p, loud: false, priority: PRIORITY.card, dedupeKey, threadId: r.thread_id, requestId: r.id, topicId: link?.topic_id ?? null }))
+    put(outboxRow({ chatId: o.chat_id, kind: 'edit', method: 'editMessageText', params: p, loud: false, priority: PRIORITY.card, dedupeKey, threadId: r.thread_id, requestId: r.id, topicId: link?.topic_id ?? null, asked }))
+  }
+
+  /** The card on the phone shows what the request asks for now. */
+  function refreshCard(r, detail) {
+    const card = renderRequestCard(r, detail, cfg(), store.getThreadLink(r.thread_id))
+    if (classOf(r) === 'approval' || card.redacted) req.markRedacted(r.id, card.redacted)
+    const asked = askedOf(store.getRequest(r.id))
+    editCard(r, isOlder(store, r.id, r.card_message_id) ? stampCard(card.msg, asked) : card.msg, `edit:${r.id}`, asked)
   }
 
   function applyEffect(eff) {
     if (!eff?.request) return
     const r = eff.request
     if (eff.type === 'opened') {
+      let now = r
       if (eff.detail) {
         details.set(r.id, eff.detail)
-        storeCardInputs(store, r, eff.detail)
+        now = storeCardInputs(store, r, eff.detail)
       }
       if (eff.created || eff.reopened || r.state === 'created') considerCard(r, { detail: eff.detail })
+      // It changed while the service was away.
+      else if (r.state === 'open' && r.card_message_id && askedOf(now) !== askedOf(r)) refreshCard(now, eff.detail)
       return
     }
     if (eff.type === 'changed') {
@@ -759,12 +776,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         details.set(r.id, eff.detail)
         storeCardInputs(store, r, eff.detail)
       }
-      if (r.state === 'open' && r.card_message_id) {
-        const s = cfg()
-        const card = renderRequestCard(r, eff.detail, s, store.getThreadLink(r.thread_id))
-        if (classOf(r) === 'approval' || card.redacted) req.markRedacted(r.id, card.redacted)
-        editCard(r, card.msg, `edit:${r.id}`)
-      } else if (r.state === 'queued' && store.cancelOutbox({ dedupe_key: `card:${r.id}` }) > 0) {
+      if (r.state === 'open' && r.card_message_id) refreshCard(r, eff.detail)
+      else if (r.state === 'queued' && store.cancelOutbox({ dedupe_key: `card:${r.id}` }) > 0) {
         considerCard(r, { detail: eff.detail, force: true })
       }
       return
@@ -1228,6 +1241,16 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       } catch (err) {
         logger('error', `notifier: card sent bookkeeping failed: ${err?.message ?? err}`)
         return null
+      }
+    },
+
+    /** A card arrived that shows what its request asked for before (lib/asked.mjs cardArrived): bring it up to date. */
+    refreshCard(requestId) {
+      try {
+        const r = store.getRequest(requestId)
+        if (r?.state === 'open' && r.card_message_id) refreshCard(r, details.get(r.id) ?? null)
+      } catch (err) {
+        logger('error', `notifier: updating a card failed: ${err?.message ?? err}`)
       }
     },
 
