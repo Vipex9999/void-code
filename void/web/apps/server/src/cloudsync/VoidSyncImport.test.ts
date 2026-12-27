@@ -830,6 +830,10 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
               yield* send(mainThreadId, "Only PC A heard this.");
               const copy = yield* bringIn(a, source, { copy: { title: "From PC B" } });
               assert.notDeepEqual(copy.threadId, mainThreadId);
+              // A copy of PC A's own version has another third turn.
+              const mine = yield* takeOut(a);
+              yield* bringIn(a, mine, { copy: { title: "From PC A" } });
+              assert.equal(yield* untouched(bringIn(a, fork, { sources: [mine] })), "source_missing");
               const placed = yield* bringIn(a, fork, { sources: [source] });
               assert.equal(placed.threadId, forkId);
               assert.isFalse(placed.same);

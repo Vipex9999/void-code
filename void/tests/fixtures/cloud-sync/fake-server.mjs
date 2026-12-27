@@ -15,6 +15,7 @@ const THREADS = 'orchestration_v2_projection_threads', RUNS = 'orchestration_v2_
 const HEADS = ['title', 'titleRenamed', 'archivedAt', 'pinnedAt', 'settledOverride', 'settledAt', 'unsettledAt', 'snoozedUntil', 'snoozedAt', 'tags', 'group']
 const sha = (...parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 const uuid = seed => `${seed.slice(0, 8)}-${seed.slice(8, 12)}-4${seed.slice(13, 16)}-8${seed.slice(17, 20)}-${seed.slice(20, 32)}`
+const copyOfMessage = (seed, id) => `message:${sha(seed, id).slice(0, 20)}`
 const copyId = (seed, id) => `thread:copy-${sha(seed, id).slice(0, 24)}`
 
 /** Of all PCs together: no two changes are at the same moment. */
@@ -182,6 +183,11 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
     const nameOf = id => names.get(id) ?? id
     // A turn is named after its thread, so it gets a new name with it.
     const runOf = (id, map) => { for (const [from, to] of map) if (id.startsWith(`run:${from}:`)) return id.replace(from, to); return id }
+    // By the turn's name here: the message it has to have, also when it is a copy's.
+    const shown = new Map(Object.entries(header.shown).map(([run, message]) => {
+      const source = sources.find(({ threadIds }) => threadIds.some(id => !header.threadIds.includes(id) && run.startsWith(`run:${id}:`)))
+      return source ? [runOf(run, sourceNames), message && copyOfMessage(source.fingerprint, message)] : [run, message]
+    }))
     const id = nameOf(header.threadId)
     const incoming = new Map()
     for (const [table, row] of rows) {
@@ -193,7 +199,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
         const { worktreePath, providerInstanceId, ...rest } = payload
         const fork = payload.fork && { thread: sourceNames.get(payload.fork.thread) ?? nameOf(payload.fork.thread), runs: payload.fork.runs.map(run => runOf(runOf(run, sourceNames), names)) }
         incoming.set(row.thread_id, { ...rest, id: next.thread_id, parent: payload.parent && nameOf(payload.parent), fork, worktree: worktreePath, account: providerInstanceId, deleted: row.deleted_at !== null, runs: [], busy: null, native: copy ? uuid(sha(seed, payload.native)) : payload.native })
-      } else if (table === RUNS) incoming.get(row.thread_id).runs.push({ id: runOf(row.run_id, names), message: copy ? `message:${sha(seed, payload.userMessageId).slice(0, 20)}` : payload.userMessageId, status: row.status })
+      } else if (table === RUNS) incoming.get(row.thread_id).runs.push({ id: runOf(row.run_id, names), message: copy ? copyOfMessage(seed, payload.userMessageId) : payload.userMessageId, status: row.status })
       else {
         const run = incoming.get(row.thread_id).runs.at(-1)
         Object.assign(run, { text: payload.text }, payload.attachment ? { attachment: copy ? sha(seed, payload.attachment).slice(0, 20) : payload.attachment } : {})
@@ -214,7 +220,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
         if (!source) refuse(id, 'source_missing', fork.thread)
         for (const run of fork.runs) {
           const found = source.runs.find(other => other.id === run)
-          if (!found || (sourceNames.size === 0 && header.shown[run] !== undefined && header.shown[run] !== found.message)) refuse(id, 'source_missing', run)
+          if (!found || (shown.get(run) ?? found.message) !== found.message) refuse(id, 'source_missing', run)
         }
       }
     }

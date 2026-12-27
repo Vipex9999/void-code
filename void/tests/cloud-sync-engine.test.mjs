@@ -728,6 +728,34 @@ test('a source that came in only for its fork goes at the next run, also when th
   }
 })
 
+test('a fork shows the turns it came from, also when the source here went on with others', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Quelle')
+  await assertSame(a, b)
+  a.say('thread:1', 'vom Laptop')
+  a.fork('thread:1', 2, 'thread:fork', 'Abzweigung')
+  a.remove('thread:1')
+  b.say('thread:1', 'vom Heim-PC')
+  b.fork('thread:1', 2, 'thread:fork-b', 'andere Abzweigung')
+  await a.run('save')
+  await b.run('sync')
+  assert.deepEqual(b.shown('thread:fork'), ['Quelle', 'vom Laptop', 'Abzweigung'])
+  assert.deepEqual(b.shown('thread:1'), ['Quelle', 'vom Heim-PC'])
+  assert.equal(b.live().length, 3)
+  await a.run('sync')
+  assert.deepEqual(a.shown('thread:fork-b'), ['Quelle', 'vom Heim-PC', 'andere Abzweigung'])
+  assert.deepEqual(a.live().map(({ id }) => id).sort(), ['thread:fork', 'thread:fork-b'])
+  await assertSameForks(a, b)
+  await w.close()
+
+  async function assertSameForks(...pcs) {
+    await settleAll(...pcs)
+    for (const pc of pcs) for (const [id, text] of [['thread:fork', 'vom Laptop'], ['thread:fork-b', 'vom Heim-PC']]) assert.equal(pc.shown(id)[1], text)
+    for (const pc of pcs) assert.deepEqual((await pc.run('sync')).items, [], pc.name)
+  }
+})
+
 test('another account of the same agent goes on with a thread, and the first PC finds its own again', async () => {
   const w = world()
   const a = await w.pc('Laptop', { account: 'claude-arbeit' }), b = await w.pc('Heim-PC')

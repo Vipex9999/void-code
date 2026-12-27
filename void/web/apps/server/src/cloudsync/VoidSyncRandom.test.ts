@@ -312,14 +312,16 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     side.said = now;
   });
 
+  /** What was left out because the user was writing, and what waits for it. */
+  const LATER = ["busy", "changed", "source_missing"];
   const complain = (side: Side, report: Report) => {
     assert.equal(report.end, "done", `${side.name}: ${report.error}`);
     for (const { what, thread, reason, detail } of report.items) {
       log.push(`  ${side.name}: ${what} ${thread} ${reason ?? ""} ${detail ?? ""}`.trimEnd());
     }
-    // Everything rests and everything has arrived: there is nothing else to leave one out for.
+    // That everything has come in the end is checked there.
     const odd = report.items.filter(
-      ({ reason }) => reason !== undefined && !["busy", "changed"].includes(reason),
+      ({ reason }) => reason !== undefined && !LATER.includes(reason),
     );
     assert.deepEqual(odd, []);
     assert.deepEqual(report.warnings, []);

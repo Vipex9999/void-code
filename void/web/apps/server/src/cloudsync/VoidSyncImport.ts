@@ -598,8 +598,14 @@ const readPackage = Effect.fn("VoidSyncImport.readPackage")(function* <E, R>(
     threadIds: header.threadIds.map(nameHere),
     needs: header.needs.map((id) => remap.ids.get(id) ?? id),
     awaits: header.awaits.map((id) => remap.ids.get(id) ?? id),
-    // A turn that has a new id is only in the copy it was given it for.
-    shown: new Map(Object.entries(header.shown).filter(([id]) => !remap.ids.has(id))),
+    // Another copy of the same thread can have another turn of that number.
+    shown: new Map(
+      Object.entries(header.shown).map(([id, message]) =>
+        remap.ids.has(id)
+          ? [remap.ids.get(id)!, message === null ? null : remap.messageOf(id, message)]
+          : [id, message],
+      ),
+    ),
     gone: new Set([...gone].map(nameHere)),
     renamed,
   };

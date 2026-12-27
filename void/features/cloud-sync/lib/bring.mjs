@@ -157,6 +157,8 @@ async function bringCopy(run, version, { own = null } = {}) {
   const place = st && !st.header.place.own ? { ...st.header.place, former: [] } : await newPlace(run, version.info, version.fingerprint)
   const { map } = foldersOf(run, place)
   const { header } = pack
+  // Only for a fork that shows its turns.
+  const isShell = header.deleted === true
   const title = copyTitle(run, version)
   const clock = copyClock(version.fingerprint)
   const info = { ...version.info, title, titleRenamed: true, by: version.info.by, stamps: {}, past: [], copied: [], copyOf: version.fingerprint, deleted: undefined }
@@ -167,8 +169,8 @@ async function bringCopy(run, version, { own = null } = {}) {
     state.putCopy(version.fingerprint, result.threadId, { fingerprint: header.fingerprint, threadIds: header.threadIds, sessions: header.sessions })
     if (result.deletedHere.includes(result.threadId)) return
     if (result.rows === 0) return
-    run.report.add('copied', { thread: result.threadId, title, from: version.info.by?.name ?? null, original: version.info.title ?? null, missing })
-    state.putThread(result.threadId, { clock, fingerprint: version.fingerprint, local: null, revision: result.revision, info, header: { threadIds: [], runs: [], place, accounts: named, files: {}, kept: [] } })
+    run.report.add(isShell ? 'needed' : 'copied', { thread: result.threadId, title, from: version.info.by?.name ?? null, original: version.info.title ?? null, missing })
+    state.putThread(result.threadId, { clock, fingerprint: version.fingerprint, local: null, revision: result.revision, info, header: { threadIds: [], runs: [], place, accounts: named, files: {}, kept: [] }, deleted: isShell ? 'shell' : null })
   })
   const result = await apply(run, pack, {
     projectId: place.project, copy: { title }, base: null, place: placing(run, null), fromPackage: fromPackage({ map, names, id: header.threadId, free: place.own }),
@@ -189,7 +191,8 @@ async function bringCopy(run, version, { own = null } = {}) {
   })
   if (result.rows === 0) record(result)
   if (result.deletedHere.includes(result.threadId)) return state.copy(version.fingerprint).version
-  run.listed.set(result.threadId, { threadId: result.threadId, title, deleted: false, revision: result.revision })
+  run.listed.set(result.threadId, { threadId: result.threadId, title, deleted: isShell, revision: result.revision })
+  if (isShell) return state.copy(version.fingerprint).version
   if (result.rows > 0) {
     const out = await takeOut(run, result.threadId)
     note(run, out)
@@ -433,6 +436,12 @@ export async function settle(run, id, options = {}) {
         await replace(run, id, winner, pack, { clock, heads, past: plan.past, copied })
       } catch (error) {
         if (!isRefused(error, 'changed', 'fork')) throw error
+        // It was deleted here, and a fork still shows other turns of it.
+        if (!isHere(run, id)) {
+          if (options.needed) throw error
+          await bringCopy(run, winner)
+          return plan
+        }
         copied = await roomFor()
         await replace(run, id, winner, pack, { clock, heads, past: plan.past, copied })
       }
@@ -446,21 +455,43 @@ export async function settle(run, id, options = {}) {
 }
 
 /**
- * A fork can show turns of a thread the user deleted here, and T3 Code threw them away when no fork here showed them.
- * Then that thread comes in with the fork and goes again: from now on T3 Code keeps what the fork shows.
- * @param {string[]} sources  the deleted ones, those that others need first
+ * A fork that shows turns this PC does not have, and that no version it could still get would bring:
+ *   - The user deleted the source here, and T3 Code threw its turns away when no fork here showed them. The source comes
+ *     in with the fork and goes again: from now on T3 Code keeps what the fork shows.
+ *   - Both PCs went on with the source, and the other one has deleted its version. That one comes in as a copy nobody
+ *     sees. So does one that would push turns out that another fork here shows.
+ * @param {string[]} needs  its sources, those that others need first
  */
-export async function settleWithDeleted(run, id, sources, options) {
+export async function settleWithSources(run, id, needs, options) {
   const { state } = run
-  try {
-    for (const source of sources) {
+  const back = []
+  const come = async (source, bring) => {
+    try {
       state.begin(`again:${source}`)
-      await settle(run, source, { explicit: true, needed: true })
+      back.unshift(source)
+      await bring()
       run.at('again:here')
+      return true
+    } catch (error) {
+      if (run.over() || !reasonOf(error)) throw error
+      return false
+    }
+  }
+  try {
+    for (const need of needs) {
+      const gone = run.listed.get(need)?.deleted === true
+      if (gone && await come(need, () => settle(run, need, { explicit: true, needed: true }))) continue
+      for (const version of run.cloud.get(need) ?? []) {
+        if (version.info.deleted) await bringCopy(run, version)
+        else if (gone && !state.copy(version.fingerprint)) {
+          await bringCopy(run, version)
+          await come(state.copy(version.fingerprint).thread, () => {})
+        }
+      }
     }
     return await settle(run, id, options)
   } finally {
-    if (!run.over()) for (const source of sources.toReversed()) await deleteAgain(run, source)
+    if (!run.over()) for (const source of back) await deleteAgain(run, source)
   }
 }
 
@@ -468,7 +499,8 @@ export async function settleWithDeleted(run, id, sources, options) {
 export async function deleteAgain(run, id) {
   const { state, bridge } = run
   const st = state.thread(id)
-  if (isHere(run, id) && isKnown(st) && st.sent && st.revision === await bridge.revision(id)) {
+  const untouched = isKnown(st) && (st.sent || (st.info.copyOf && st.highest === 0))
+  if (isHere(run, id) && untouched && st.revision === await bridge.revision(id)) {
     if (await bridge.isViewed(id) || await bridge.quietState(id)) return
     await bridge.deleteThread(id)
     run.at('again:deleted')

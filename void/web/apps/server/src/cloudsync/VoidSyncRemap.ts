@@ -59,6 +59,8 @@ export interface VoidSyncRemap {
   /** Of `ids` the files in the attachments folder. */
   readonly attachments: ReadonlyMap<string, string>;
   readonly row: (table: string, row: VoidSyncRow) => VoidSyncRow;
+  /** The id a message has in the copy that a turn of a source is shown from, by the turn's old id. */
+  readonly messageOf: (runId: string, messageId: string) => string | null;
 }
 
 /** What somebody wrote, or what is only shown. */
@@ -191,6 +193,7 @@ export const makeVoidSyncRemap = Effect.fn("VoidSyncRemap.make")(function* (
   const ids = new Map<string, string>();
   const attachments = new Map<string, string>();
   const refs = new Map<string, string>();
+  const namers = new Map<string, (id: string) => string>();
 
   // A side chat names the thread it is in, which is no source: that one keeps its name.
   const own = new Set((rows.get(VOID_SYNC_THREADS) ?? []).map((row) => row.thread_id));
@@ -204,7 +207,10 @@ export const makeVoidSyncRemap = Effect.fn("VoidSyncRemap.make")(function* (
     const theirs = new Set(version.threadIds);
     for (const [threadId, named] of sourceIds(rows)) {
       if (!theirs.has(threadId) || own.has(threadId)) continue;
-      for (const id of named) ids.set(id, name(id));
+      for (const id of named) {
+        ids.set(id, name(id));
+        namers.set(id, name);
+      }
     }
   }
 
@@ -316,5 +322,10 @@ export const makeVoidSyncRemap = Effect.fn("VoidSyncRemap.make")(function* (
     return next;
   };
 
-  return { ids, attachments, row } satisfies VoidSyncRemap;
+  return {
+    ids,
+    attachments,
+    row,
+    messageOf: (runId, messageId) => namers.get(runId)?.(messageId) ?? null,
+  } satisfies VoidSyncRemap;
 });

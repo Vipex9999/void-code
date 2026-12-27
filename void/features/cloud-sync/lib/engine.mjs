@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { backUp, tidyBackups } from './backups.mjs'
 import { blobPath } from './blobs.mjs'
-import { decide, deleteAgain, finishRest, reasonOf, settle, settleRest, settleWithDeleted } from './bring.mjs'
+import { decide, deleteAgain, finishRest, reasonOf, settle, settleRest, settleWithSources } from './bring.mjs'
 import { CloudSyncError, deriveKeys, fail } from './crypto.mjs'
 import { advance, isHere, isKnown, lookAtAll, markSeen, note } from './look.mjs'
 import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPath, parseManifestPath, sealManifest } from './manifest.mjs'
@@ -52,7 +52,10 @@ function skipReason(error) {
   const refused = reasonOf(error)
   if (refused) return refused
   if (isDiskFull(error)) return null
-  if (!(error instanceof CloudSyncError)) return { reason: 'unexpected', detail: typeof error?.code === 'string' ? error.code : null }
+  if (!(error instanceof CloudSyncError)) {
+    if (process.env.VOID_TEST_CLOUD_SYNC) console.error(error)
+    return { reason: 'unexpected', detail: typeof error?.code === 'string' ? error.code : null }
+  }
   if (ENDS.has(error.code)) return null
   return { reason: error.code === 'truncated' ? 'waiting' : DAMAGED.has(error.code) ? 'damaged' : error.code, detail: null }
 }
@@ -341,15 +344,14 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           if (run.over()) throw error
           const why = skipReason(error)
           if (!why) throw error
-          if (why.reason === 'unexpected' && process.env.VOID_TEST_CLOUD_SYNC) console.error(error)
-          if (why.reason === 'source_missing') again.push({ id, info, why })
+          if (why.reason === 'source_missing') again.push({ id, info })
           else if (why.reason !== 'deleted') skip(run, id, info, why)
         }
         done++
         run.at('settled')
       }
       if (!moved || again.length === 0) {
-        for (const { id, info, why } of again) await fetchWithDeleted(run, id, info, why, { explicit: explicit?.has(id) === true, needed: needed.has(id) })
+        for (const { id, info } of again) await fetchWithSources(run, id, info, { explicit: explicit?.has(id) === true, needed: needed.has(id) })
         break
       }
       left = again.map(({ id }) => id)
@@ -359,18 +361,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     run.progress('fetch', ids.length, ids.length)
   }
 
-  /** What it needs was deleted here. Nothing else is left to try. */
-  async function fetchWithDeleted(run, id, info, why, options) {
-    const sources = inOrder(run, [id]).ids.filter(source => source !== id && run.listed.get(source)?.deleted)
-    if (sources.length > 0) {
-      try {
-        return void await settleWithDeleted(run, id, sources, options)
-      } catch (error) {
-        if (run.over() || !skipReason(error)) throw error
-        why = skipReason(error)
-      }
+  /** When nothing else that comes in brings what a fork shows. */
+  async function fetchWithSources(run, id, info, options) {
+    try {
+      const { ids } = inOrder(run, [id])
+      await settleWithSources(run, id, ids.slice(0, ids.indexOf(id)), options)
+    } catch (error) {
+      if (run.over() || !skipReason(error)) throw error
+      skip(run, id, info, skipReason(error))
     }
-    skip(run, id, info, why)
   }
 
   const skip = (run, id, info, { reason, detail, other = null }) => {
@@ -433,7 +432,6 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         if (run.over()) throw error
         const why = skipReason(error)
         if (!why) throw error
-        if (why.reason === 'unexpected' && process.env.VOID_TEST_CLOUD_SYNC) console.error(error)
         skip(run, id, st.info, why)
       }
       run.at('saved')
@@ -476,7 +474,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
 
   /** The empty rest of a deleted thread, for a fork that shows its turns. */
   async function saveShell(run, id) {
-    if (state.thread(id)?.deleted === 'shell') return
+    if (state.thread(id)?.deleted === 'shell' && state.thread(id).entry) return
     try {
       const out = await takeOut(run, id, { known: null, includeDeleted: true })
       if (state.begun(`shell:${id}`)?.fingerprint === out.header.fingerprint) return
