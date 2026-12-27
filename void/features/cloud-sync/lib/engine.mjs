@@ -310,6 +310,14 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
 
   // ---- fetch ----
 
+  /** What this PC itself has in the cloud and its database does not, when that was set back: maybe no other PC has it. */
+  function addOwn(run) {
+    for (const { id, entry, lost, deleted } of state.threads()) {
+      if (!entry || entry.info.deleted || deleted || run.cloud.has(id) || !(lost || !run.listed.has(id))) continue
+      run.cloud.set(id, [{ clock: entry.clock, fingerprint: entry.fingerprint, info: entry.info, entry, writtenAt: null }])
+    }
+  }
+
   /** Those that are needed come along and first. @returns {{ ids: string[], needed: Set<string> }} */
   function inOrder(run, wanted) {
     const ids = [], needed = new Set(), seen = new Set()
@@ -332,6 +340,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   async function fetchAll(run) {
     await readCloud(run)
     await look(run)
+    addOwn(run)
     await tidyBackups(dir, now())
     for (const { name } of state.allBegun()) {
       if (!name.startsWith('rest:')) continue
@@ -558,6 +567,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     const report = await perform(kind === 'save' ? 'preview_save' : 'preview_fetch', {}, async run => {
       if (kind === 'fetch') await readCloud(run)
       await look(run)
+      if (kind === 'fetch') addOwn(run)
       const projectOf = info => info.project ? { id: info.project, title: run.cloudProjects.get(info.project)?.title ?? run.projects.find(({ projectId }) => projectId === info.project)?.title ?? '' } : null
       if (kind === 'save') {
         for (const [id, listed] of run.listed) {

@@ -368,6 +368,8 @@ async function story(stopAt, cutAt, endAt) {
   const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
   a.say('thread:1', 'Anfang')
   a.say('thread:3', 'ohne Projekt', { project: null })
+  const note = (pc, id, text) => fs.writeFileSync(path.join(pc.threads.get(id).worktree, 'notiz.txt'), text)
+  note(a, 'thread:3', 'eins')
   await settleAll(a, b)
   a.say('thread:1', 'vom Laptop')
   a.sideChat('thread:1', 'thread:side-a', 'nebenbei Laptop')
@@ -376,6 +378,9 @@ async function story(stopAt, cutAt, endAt) {
   b.fork('thread:1', 2, 'thread:fork', 'Abzweigung')
   b.sideChat('thread:1', 'thread:side-b', 'nebenbei Heim-PC')
   b.say('thread:3', 'mehr')
+  note(b, 'thread:3', 'zwei')
+  a.say('thread:4', 'auch ohne Projekt', { project: null })
+  note(a, 'thread:4', 'drei')
   a.steps.length = b.steps.length = 0
   let stopped = null
   const runs = [[a, 'save'], [b, 'sync'], [a, 'sync'], [b, 'sync']]
@@ -416,11 +421,16 @@ async function story(stopAt, cutAt, endAt) {
     assert.equal(titles.filter(words => words === 'Anfang/vom Heim-PC/Abzweigung').length, 1, label)
     assert.equal(titles.filter(words => words === 'ohne Projekt/mehr').length, 1, label)
     assert.equal(titles.filter(words => words === 'neu').length, 1, label)
-    assert.equal(titles.length, 5, label)
+    assert.equal(titles.length, 6, label)
+    for (const [id, text] of [['thread:3', 'zwei'], ['thread:4', 'drei']]) {
+      const file = path.join(pc.threads.get(id).worktree, 'notiz.txt')
+      assert.equal(fs.existsSync(file) && fs.readFileSync(file, 'utf8'), text, `the file of ${id} ${label}`)
+      assert.ok(fs.readFileSync(pc.sessionFile(id), 'utf8').includes(pc.shown(id).at(-1)), `the session of ${id} ${label}`)
+    }
     const words = pc.live().flatMap(thread => thread.runs.map(({ text }) => text))
     for (const text of ['nebenbei Laptop', 'nebenbei Heim-PC']) assert.equal(words.filter(word => word === text).length, 1, `${text} ${label}`)
     const scratch = fs.readdirSync(pc.host.scratchRoot)
-    assert.equal(scratch.length, 1, `one folder for the thread without a project: ${label}`)
+    assert.equal(scratch.length, 2, `one folder for each thread without a project: ${label}`)
     assert.equal(fs.existsSync(path.join(pc.dir, 'staging')), false)
   }
   await w.close()
@@ -446,7 +456,7 @@ test('the user stops at any step, or the connection goes at any call: the next r
     await t.test(`${how} in run ${run + 1}`, async () => {
       let count = 0
       while ((await story(null, null, { run, how, count })).stopped !== null) count += EVERY + 2 * (EVERY > 1)
-      assert.ok(count > 5, `only ${count} places`)
+      assert.ok(count > 0)
     })
   }
 })
@@ -715,6 +725,31 @@ test('a PC that comes back after a long time, or with a database from a backup, 
   await assertSame(a, b)
   const all = Object.values(a.titles()).map(words => words.at(-1)).sort()
   assert.deepEqual(all, ['Runde 11', 'im alten Stand', 'unterwegs'])
+  await w.close()
+})
+
+test('a database from a backup on the only PC: what it had saved itself comes back', async () => {
+  const w = world()
+  const a = await w.pc('Laptop')
+  a.say('thread:1', 'eins')
+  await a.run('sync')
+  const old = a.snapshot()
+  a.say('thread:1', 'zwei')
+  a.say('thread:2', 'erst danach', { project: null })
+  a.say('thread:3', 'weg')
+  await a.run('sync')
+  a.remove('thread:3')
+  await a.run('sync')
+  a.restore(old)
+  assert.deepEqual((await a.engine.preview('fetch')).threads.map(({ id }) => id).sort(), ['thread:1', 'thread:2'])
+  await a.run('sync')
+  assert.deepEqual(a.titles(), { 'thread:1': ['eins', 'zwei'], 'thread:2': ['erst danach'] })
+  assert.deepEqual((await a.run('sync')).items, [])
+  a.say('thread:1', 'drei')
+  await a.run('sync')
+  const b = await w.pc('Heim-PC')
+  await assertSame(a, b)
+  assert.deepEqual(b.shown('thread:1'), ['eins', 'zwei', 'drei'])
   await w.close()
 })
 

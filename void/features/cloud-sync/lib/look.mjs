@@ -50,6 +50,8 @@ function finishImport(run, out, st) {
     })
   }
   if (!holds(out.runs, runs) || (isKnown(st) && holds(st.header.runs, runs))) return st
+  // Its session and its files come after the database, so they are not here yet (finishRest in bring.mjs).
+  if (arrived.entry.parts.some(({ role }) => role === 'session' || role === 'file')) state.begin(`rest:${id}`, { fingerprint: arrived.fingerprint })
   return state.putThread(id, { ...arrived, header: headerOf(out, arrived.header), sent: 1, deleted: null, lost: 0 })
 }
 

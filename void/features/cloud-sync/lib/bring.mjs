@@ -124,6 +124,8 @@ async function placeRest(run, id, pack, place) {
 /** What of a thread was cut off after its rows were written. Only while nobody has gone on with it. */
 export async function finishRest(run, id) {
   const { state, bridge } = run
+  // At work now: whether somebody goes on with it shows the next look.
+  if (run.refused.has(id)) return
   const begun = state.begun(`rest:${id}`), st = state.thread(id)
   if (!isHere(run, id) || st?.fingerprint !== begun.fingerprint || !st.entry || (st.local !== null && st.revision !== await bridge.revision(id))) return state.finish(`rest:${id}`)
   if (await bridge.quietState(id) || await bridge.isViewed(id)) return
