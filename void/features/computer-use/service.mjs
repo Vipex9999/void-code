@@ -219,16 +219,29 @@ export function createService({ engineExe, building = () => null, enabled, compa
   fs.mkdirSync(dataDir, { recursive: true })
   const token = crypto.randomBytes(24).toString('hex')
 
-  /**
-   * Once, when this service has its port, and before it answers anybody. Until then the server from before a restart may
-   * still answer there and work: its token has to stay the one in the file, and what it put aside is its own.
-   */
-  function takeOver() {
+  function writeToken() {
     try {
       fs.writeFileSync(tokenFile, token, { mode: 0o600 })
     } catch (error) {
       console.error('[void] computer-use: the token could not be written:', error?.message ?? error)
     }
+  }
+
+  /** Agents read the file before each request. While it does not say ours (it could not be written then), none gets in. */
+  function healToken() {
+    let there = null
+    try {
+      there = fs.readFileSync(tokenFile, 'utf8')
+    } catch {}
+    if (there !== token) writeToken()
+  }
+
+  /**
+   * Once, when this service has its port, and before it answers anybody. Until then the server from before a restart may
+   * still answer there and work: its token has to stay the one in the file, and what it put aside is its own.
+   */
+  function takeOver() {
+    writeToken()
     takes = Math.max(takes, metrics.lastTake)
     const exe = engineExe()
     if (exe && fs.existsSync(exe)) void serial(restoreLeftovers)
@@ -1737,7 +1750,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
   async function handle(req, res, url, body) {
     const json = (status, value) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value))
     if (url.pathname === '/v1/health') return json(200, { ok: true, enabled: enabled(), active: Boolean(holder) })
-    if (req.headers['x-void-token'] !== token) return json(401, { ok: false, error: 'token' })
+    if (req.headers['x-void-token'] !== token) {
+      healToken()
+      return json(401, { ok: false, error: 'token' })
+    }
 
     if (req.method === 'GET' && url.pathname === '/v1/overlay') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })

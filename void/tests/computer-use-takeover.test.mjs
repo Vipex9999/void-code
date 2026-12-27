@@ -113,6 +113,25 @@ test("the agents' files and the engine are the old server's until the port is fr
   await eventually('the new engine', () => built.length === 1 && !fs.existsSync(engine))
 })
 
+test('a token file that does not say ours is put right by the first agent that is refused, not only by a restart', async t => {
+  const { svc, close } = setup({ options: { dataDir: path.join(root, 'healed') } })
+  const server = svc.listen(0)
+  await listening(server)
+  t.after(async () => {
+    server.closeAllConnections()
+    server.close()
+    await close()
+  })
+  const file = path.join(root, 'healed', 'token')
+  // As mcp.mjs does it: the file is read before each request.
+  const ask = async () => (await fetch(`http://127.0.0.1:${server.address().port}/v1/thread`, { method: 'POST', headers: { 'x-void-token': fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '' }, body: '{"thread":"t"}' })).status
+  assert.equal(await ask(), 200)
+  for (const spoil of [() => fs.writeFileSync(file, 'of another server'), () => fs.rmSync(file)]) {
+    spoil()
+    assert.deepEqual([await ask(), await ask()], [401, 200])
+  }
+})
+
 test('with a free port all of it is in place when the extension has started', { skip: process.platform !== 'win32' }, async () => {
   const probe = http.createServer().listen(0, '127.0.0.1')
   await listening(probe)
