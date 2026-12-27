@@ -53,6 +53,7 @@ const CIPHER = 'aes-256-gcm'
  *   not_ours        not a file of Cloud Sync
  *   too_large       more than one file may hold
  *   invalid         the caller handed over something the format does not allow
+ * The connection to the cloud adds its own, see remote.mjs.
  */
 export class CloudSyncError extends Error {
   /** @param {string} code @param {string} message @param {{ cause?: unknown }} [opts] */
@@ -88,6 +89,14 @@ export const LIMITS = Object.freeze({
   content: Object.freeze({ plain: 8_000_000, file: 8 * 1024 * 1024 }),
   manifest: Object.freeze({ plain: 64_000_000, file: 64 * 1024 * 1024 }),
 })
+
+/** So much of a file is enough for wholeSize(). */
+export const SIZE_BYTES = 12
+
+/** How long a sealed file has to be, from its first 12 bytes; null when they are not those of this format. */
+export const wholeSize = start => start.length >= SIZE_BYTES && start.subarray(0, MAGIC.length).equals(MAGIC) && start[4] === VERSION
+  ? HEADER_BYTES + start.readUInt32BE(8) + TAG_BYTES
+  : null
 
 const kindOf = kind => Object.hasOwn(KIND, kind) ? KIND[kind] : fail('invalid', `unknown kind of file: ${kind}`)
 const placeOf = path => crypto.createHash('sha256').update(path, 'utf8').digest()
