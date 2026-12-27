@@ -1,0 +1,36 @@
+diff --git a/apps/web/src/lib/incrementalHighlighting.test.ts b/apps/web/src/lib/incrementalHighlighting.test.ts
+index 73daa47635d5e58347c4f90d2e2566e051442aa9..78fb9ed40364e6a3283361b7348b313b6ec39a1f 100644
+--- a/apps/web/src/lib/incrementalHighlighting.test.ts
++++ b/apps/web/src/lib/incrementalHighlighting.test.ts
+@@ -44,6 +44,31 @@ describe.each(["shiki-wasm", "highlights"] as const)(
+             );
+           }
+           highlight.dispose();
++          // A streaming fence ends its open line with a newline, as the chat's markdown does.
++          const fenced = createIncrementalHighlightedDocument(highlighter, language, theme);
++          let previousLines: unknown[] = [];
++          for (let end = 0; end <= code.length; end++) {
++            const text = code.slice(0, end).replace(/(?<!\n)$/, "\n");
++            const document = fenced(text);
++            expect(toHtml(document), `${theme}, fenced prefix ${end}`).toBe(
++              highlighter.codeToHtml(text, { lang: language, theme }),
++            );
++            const pre = document.children[0];
++            const codeElement = pre?.type === "element" ? pre.children[0] : undefined;
++            const lines =
++              codeElement?.type === "element"
++                ? codeElement.children.filter((node) => node.type === "element")
++                : [];
++            expect(lines).toHaveLength(text.split("\n").length);
++            // Everything before the open line and the empty line after it stays the same node.
++            for (let index = 0; index < previousLines.length - 2; index++) {
++              expect(lines[index], `${theme}, fenced prefix ${end}, line ${index}`).toBe(
++                previousLines[index],
++              );
++            }
++            previousLines = lines;
++          }
++          fenced.dispose();
+         }
+       },
+     );

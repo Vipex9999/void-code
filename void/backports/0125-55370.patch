@@ -1,0 +1,28 @@
+diff --git a/apps/web/src/state/v2ItemSupport.ts b/apps/web/src/state/v2ItemSupport.ts
+index e7fec1123cdf177dfe218b26f040228e95806dd0..bcd3025bcf02faf70fab7576bc784ea63a960a0a 100644
+--- a/apps/web/src/state/v2ItemSupport.ts
++++ b/apps/web/src/state/v2ItemSupport.ts
+@@ -36,7 +36,7 @@ const itemSupportAtomFamily = Atom.family((key: string) => {
+   const ref = scopeThreadRef(target.environmentId, target.threadId);
+   let previous = EMPTY_V2_ITEM_SUPPORT;
+   return Atom.make((get): V2ItemSupport => {
+-    const scoped = get(environmentThreadDetails.threadAtom(ref));
++    const scoped = get(environmentThreadDetails.quietThreadAtom(ref));
+     if (scoped === null) return EMPTY_V2_ITEM_SUPPORT;
+     const next = resolveV2ItemSupport(scoped.projection, target.itemId);
+     if (v2ItemSupportEqual(previous, next)) return previous;
+diff --git a/packages/client-runtime/src/state/itemSupport.ts b/packages/client-runtime/src/state/itemSupport.ts
+index 6d5b22ac31e5b2bc074c32d69b291a0f20571e1d..901d86bfeda24e68fd08d52d8c8e4e837acebddb 100644
+--- a/packages/client-runtime/src/state/itemSupport.ts
++++ b/packages/client-runtime/src/state/itemSupport.ts
+@@ -1,6 +1,8 @@
+-import type { OrchestrationV2ThreadProjection, TurnItemId } from "@t3tools/contracts";
++import type { TurnItemId } from "@t3tools/contracts";
++import type { ThreadStructure } from "./models.ts";
+ 
+-type Projection = OrchestrationV2ThreadProjection;
++// Support never needs streamed text, so the structure that holds through it is enough.
++type Projection = ThreadStructure;
+ 
+ export interface V2ItemSupport {
+   readonly item: Projection["turnItems"][number] | null;

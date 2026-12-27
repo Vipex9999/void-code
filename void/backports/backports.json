@@ -1751,6 +1751,118 @@
       "adapted": false,
       "testFiles": [],
       "tests": "own"
+    },
+    {
+      "id": "0125",
+      "pr": 55370,
+      "commit": "8b56fc1097692d8d358b51b173efa2c94832a641",
+      "kind": "fix",
+      "title": "perf(web): fork buttons no longer resolve item support on every streamed delta",
+      "why": "Long threads do less work while an answer is being written.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0126",
+      "pr": 55390,
+      "commit": "f0dd1944431251ec88d855861ff3ee0cebc87ca1",
+      "kind": "fix",
+      "title": "perf(web): the revert dialog host no longer re-renders on every tool update",
+      "why": "The chat does less work with every step an agent takes.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0127",
+      "pr": 55396,
+      "commit": "ffc7dcabec2822c85f94fd717fe76ad7d6ea6823",
+      "kind": "fix",
+      "title": "perf(web): typing no longer re-renders the composer's file, skill and model chips",
+      "why": "Typing stays smooth when the message holds files, skills or model names as chips.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0128",
+      "pr": 55411,
+      "commit": "30519f1ecde3b60c17ebf72b6c10857319230b99",
+      "kind": "fix",
+      "title": "perf(web): tool updates no longer re-render the composer",
+      "why": "The message field is no longer drawn again with every step an agent takes.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0129",
+      "pr": 55431,
+      "commit": "895cf9dbf2a99ede7d446c9f9f6ae0781e0801ea",
+      "kind": "fix",
+      "title": "perf(web): streaming code blocks keep incremental highlighting between chunks",
+      "why": "Long code blocks are coloured piece by piece while they are written, instead of from the start with every line.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/lib/incrementalHighlighting.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0130",
+      "pr": 55447,
+      "commit": "14130ae63d549db158223959a6988f24a99fef96",
+      "kind": "fix",
+      "title": "fix(web): keep text selected and preserve code wrapping when a reply finishes",
+      "why": "Text you selected stays selected and code keeps its line wrapping when the answer finishes.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/chat/markdownRenderer.test.tsx"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0131",
+      "pr": 55462,
+      "commit": "ccf6d99fded53044789ae972dedcf6f7cee700e4",
+      "kind": "fix",
+      "title": "perf(web): thread links, chips and read rows no longer re-render on streaming shell ticks",
+      "why": "Chats with links to other threads do less work while those threads are busy.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0132",
+      "pr": 55797,
+      "commit": "dfd6cd6aee258d641414502de6132644ed678e31",
+      "kind": "fix",
+      "title": "fix(web): undoing past a citation comment no longer wipes the composer draft",
+      "why": "Ctrl+Z in the comment field of a quote no longer wipes the draft in the message field.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0133",
+      "pr": 56024,
+      "commit": "9abb728717417a38820e9b8b804f5e7c32766dd0",
+      "kind": "fix",
+      "title": "fix(web): open files follow a branch switch",
+      "why": "An open file shows the content of the new branch after a branch switch.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
     }
   ]
 }

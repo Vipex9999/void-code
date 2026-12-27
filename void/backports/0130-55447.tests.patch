@@ -1,0 +1,34 @@
+diff --git a/apps/web/src/components/ChatMarkdown.browser.test.tsx b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+index f8f3b28e2e56fe94de1c987dc66c66ddd42b9d24..4845293d9b2f88bdb2a0f7882a16f568b0e11cc6 100644
+--- a/apps/web/src/components/ChatMarkdown.browser.test.tsx
++++ b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+@@ -203,11 +203,13 @@ import {
+ it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
+   const markdown =
+     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
+-  await using _screen = await render(
++  const reply = (isStreaming: boolean) => (
+     <div ref={readAloudHighlightRoot("reply")}>
+-      <ChatMarkdown cwd={undefined} text={markdown} />
+-    </div>,
++      <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
++    </div>
+   );
++  await using screen = await render(reply(true));
++  await screen.rerender(reply(false));
+   const reading = readAloudController.start("reply", markdown, {
+     ...DEFAULT_READ_ALOUD_SETTINGS,
+     provider: "system",
+diff --git a/apps/web/src/components/chat/markdownRenderer.test.tsx b/apps/web/src/components/chat/markdownRenderer.test.tsx
+index 627a2800802a9f58221649b5e28a5294d5990b1b..b47ec2101d14b062e2639238f01627e13fc20c8a 100644
+--- a/apps/web/src/components/chat/markdownRenderer.test.tsx
++++ b/apps/web/src/components/chat/markdownRenderer.test.tsx
+@@ -15,7 +15,7 @@ describe("createMarkdownRenderer", () => {
+   const render = (text: string) => renderer.element(renderer.parse(text));
+   const renderAndRemember = (text: string) => {
+     const entry = renderer.parse(text);
+-    renderer.remember(text, entry);
++    renderer.remember(entry);
+     return renderer.element(entry);
+   };
+ 

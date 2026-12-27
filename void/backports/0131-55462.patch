@@ -1,0 +1,75 @@
+diff --git a/apps/web/src/components/ThreadContextChip.tsx b/apps/web/src/components/ThreadContextChip.tsx
+index 5954a20eaab68b2ad1b146b3b78e1995a03e2dd3..5408928d02b7b0853fb8602e9ade0f865392941e 100644
+--- a/apps/web/src/components/ThreadContextChip.tsx
++++ b/apps/web/src/components/ThreadContextChip.tsx
+@@ -8,7 +8,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
+ import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+ import { textDirection } from "~/textDirection";
+ import { buildThreadRouteParams } from "~/threadRoutes";
+-import { useProject, useThreadShell } from "~/state/entities";
++import { useProject, useQuietThreadShell } from "~/state/entities";
+ import { orchestrationEnvironment } from "~/state/orchestration";
+ import { useEnvironmentQuery } from "~/state/query";
+ import { ContextChip, ContextChipLabel } from "./ContextChip";
+@@ -25,7 +25,7 @@ export function ThreadContextChip(props: {
+ }) {
+   const gt = useGT();
+   const { environmentId, threadId } = props.record;
+-  const shell = useThreadShell({ environmentId, threadId });
++  const shell = useQuietThreadShell({ environmentId, threadId });
+   const lookup = useEnvironmentQuery(
+     shell === null && props.projectId === undefined
+       ? orchestrationEnvironment.threadLinkMetadata({
+diff --git a/apps/web/src/components/chat/MarkdownThreadLink.tsx b/apps/web/src/components/chat/MarkdownThreadLink.tsx
+index 3e2fdc2847a471b4ccbdc112322968e32df92625..2aacee0440c8a1ae8f066d1e112e8daddbb83172 100644
+--- a/apps/web/src/components/chat/MarkdownThreadLink.tsx
++++ b/apps/web/src/components/chat/MarkdownThreadLink.tsx
+@@ -12,7 +12,7 @@ import { unknownThreadLinkLabel } from "@t3tools/shared/threadLinksCopy";
+ import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
+ 
+ import { configuredHostedAppUrl } from "../../hostedPairing";
+-import { useThreadRefs, useThreadShell } from "../../state/entities";
++import { useQuietThreadShell, useThreadRefs } from "../../state/entities";
+ import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
+ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+ import { openLinkedThreadRead } from "../../lib/sideChatPane";
+@@ -39,7 +39,7 @@ export function MarkdownThreadLink(props: {
+   const panelRef = props.threadRef ?? null;
+   const candidates = threadLinkCandidates(props.link, props.environmentId);
+   const writtenRef = candidates[0]!;
+-  const written = useThreadShell(writtenRef);
++  const written = useQuietThreadShell(writtenRef);
+   const saved = useEnvironmentIdentities().some(
+     (environment) => environment.environmentId === writtenRef.environmentId,
+   );
+@@ -83,7 +83,7 @@ export function MarkdownThreadLink(props: {
+         refs.filter((ref) => ref.environmentId !== writtenRef.environmentId),
+       )
+     : null;
+-  const remote = useThreadShell(remoteRef);
++  const remote = useQuietThreadShell(remoteRef);
+   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
+   if (linked && linkedLabel !== undefined) {
+     const knownTitle = props.label ?? written?.title ?? null;
+diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+index 1fed6242cb64a320551d29260c273cf99c60e5d0..16161d5b8ef79c22141290406aa39e91df57ed10 100644
+--- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
++++ b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+@@ -56,7 +56,7 @@ import { Button, InlineButton } from "../ui/button";
+ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+ import { useAssetUrls } from "../../assets/assetUrls";
+ import { observeResize } from "../../lib/observeResize";
+-import { useThreadShell } from "../../state/entities";
++import { useQuietThreadShell } from "../../state/entities";
+ import { useAtomValue } from "@effect/atom-react";
+ import { AsyncResult, Atom } from "effect/reactivity";
+ import { environmentPresentations } from "../../state/presentation";
+@@ -112,7 +112,7 @@ export function useThreadReadTarget(
+     (environment) => environment?.connection.phase ?? null,
+   );
+   const connected = connectionPhase === "connected";
+-  const shell = useThreadShell(canNavigate ? ref : null);
++  const shell = useQuietThreadShell(canNavigate ? ref : null);
+   const titles = useEnvironmentQuerySelector(
+     canNavigate && ref && shell === null && (!remote || connected)
+       ? orchestrationEnvironment.threadTitles({
