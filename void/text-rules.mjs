@@ -142,3 +142,114 @@ export function leftoverT3(text) {
 
 /** A `t3 …` command that should read `void …` after renaming (a plain text or the JSON of a catalog entry). */
 export const leftoverCommand = (text, english = text) => namesOurCommand(english) && renameCommand(text) !== text
+
+// ---- Ways through the settings. T3 Code's hints name its own pages ("Settings → Labs"); here a page is a tab in one of
+// seven areas (VOID_AREAS in void/web/…/settings/void/voidSettingsPlaces.ts), in English and in German. The other
+// languages keep theirs: the menu has no words of its own in them.
+
+/** T3 Code's name for a page, in either language → the area and the tab. Its older names are in some hints still. */
+const WAYS = {
+  Settings: {
+    'Labs': ['System', 'Experiments'],
+    'Environments': ['Connections', 'Other computers'],
+    'Connections': ['Connections', 'Other computers'],
+    'Sharing & access': ['Connections', 'Sharing & access'],
+    'Source control & issues': ['Projects & Git', 'Git & issues'],
+    'Source control': ['Projects & Git', 'Git & issues'],
+    'Worktrees': ['Projects & Git', 'Folders & worktrees'],
+    'Storage': ['Projects & Git', 'Folders & worktrees'],
+    'Providers': ['Agents', 'Providers'],
+    'Integrations > Devices': ['Agents', 'Test devices'],
+    'Voice': ['General', 'Voice'],
+    'SnapShots': ['General', 'SnapShots'],
+    'About': ['System', 'About Void Code'],
+  },
+  Einstellungen: {
+    'Labs': ['System', 'Experimente'],
+    'Umgebungen': ['Verbindungen', 'Andere Rechner'],
+    'Verbindungen': ['Verbindungen', 'Andere Rechner'],
+    'Freigabe & Zugriff': ['Verbindungen', 'Freigabe & Zugriff'],
+    'Versionskontrolle & Issues': ['Projekte & Git', 'Git & Issues'],
+    'Versionskontrolle': ['Projekte & Git', 'Git & Issues'],
+    'Worktrees': ['Projekte & Git', 'Ordner & Worktrees'],
+    'Anbieter': ['Agenten', 'Anbieter'],
+    'Spracheingabe': ['Allgemein', 'Diktieren & Vorlesen'],
+    'SnapShots': ['Allgemein', 'SnapShots'],
+    'Info': ['System', 'Über Void Code'],
+  },
+}
+const AREAS = ['General', 'Appearance', 'Chat', 'Agents', 'Projects & Git', 'Connections', 'System',
+  'Allgemein', 'Aussehen', 'Agenten', 'Projekte & Git', 'Verbindungen']
+const literal = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// Longer names first ("Source control & issues" before "Source control").
+const oneOf = names => [...names].sort((a, b) => b.length - a.length).map(literal).join('|')
+const ARROW = String.raw`\s+(?:→|->|>)\s+`
+
+// Another computer may run the original T3 Code: a hint about its settings names a page that is called the same in both,
+// or both names. Every hint tells it by its own words: whole source files go through here too, not only single texts.
+const LINKED = String.raw`(?<!'s )` // "in {computer}'s Settings → …"; in German "… → … von {computer}"
+const THERE = [
+  String.raw`\s+→\s+Authorized`, String.raw`\s+→\s+Autorisierte`, // "Create a link on {computer}: … → Authorized clients"
+  String.raw` or run\b`, String.raw` oder führe\b`, // "On {computer}, check … or run `void connect status`"
+  String.raw` and (?:approve|turn T3 Connect on)\b`, String.raw` und (?:genehmige|aktiviere T3 Connect)\b`,
+  String.raw` or with\b`, String.raw` oder mit\b`, // "Create a pairing code on {computer}, in its … or with …"
+  ', where it can be revoked', // "It shows up there under Authorized clients in …"
+].join('|')
+
+const LABS = {
+  Settings: [/((?:'s|\bolder\b[^."]*? in its) Settings (?:→|>) Labs)(?! or\b)/g, '$1 or Experiments'],
+  Einstellungen: [/(Einstellungen (?:→|>) Labs)(?= von\b)/g, '$1 oder Experimente'],
+}
+/** Hints that name a page without the word "Settings" before it. */
+const SENTENCES = [
+  [/\bin its Labs settings\b/g, 'in its settings under Labs or Experiments'],
+  [/\bin den Labs-Einstellungen\b/g, 'in den Einstellungen unter Labs oder Experimente'],
+  [/\b(boring sidebar|Turn it on) in Labs\b/g, '$1 under System → Experiments'],
+  [/(Seitenleiste|Schalte es) unter Labs\b/g, '$1 unter System → Experimente'],
+  [/\bOpen Labs\b/g, 'Open Experiments'],
+  [/\bLabs öffnen\b/g, 'Experimente öffnen'],
+  [/\bSwitch it on again in Environments\b/g, 'Switch it on again in Settings → Connections → Other computers'],
+  [/\bSchalte ihn unter Umgebungen wieder ein\b/g, 'Schalte ihn unter Einstellungen → Verbindungen → Andere Rechner wieder ein'],
+  [/\bAdd them under Environments first\b/g, 'Add them under Connections → Other computers first'],
+  [/\bzuerst unter „Umgebungen“ hinzu/g, 'zuerst unter Verbindungen → Andere Rechner hinzu'],
+  [/\bon the sidebar thread card in Appearance\b/g, 'on the sidebar thread card under Appearance → Sidebar'],
+  [/\bin „Darstellung“ auf der Thread-Karte\b/g, 'unter Aussehen → Seitenleiste auf der Thread-Karte'],
+  [/\badded in Devices\b/g, 'added under Agents → Test devices'],
+  [/\bhinzugefügt unter Geräte\b/g, 'hinzugefügt unter Agenten → Testgeräte'],
+  [/\bOpen Source Control settings\b/g, 'Open Settings → Projects & Git → Git & issues'],
+  [/\bÖffne die Einstellungen zur Versionskontrolle\b/g, 'Öffne Einstellungen → Projekte & Git → Git & Issues'],
+  [/\bin den Spracheingabe-Einstellungen\b/g, 'unter Einstellungen → Allgemein → Diktieren & Vorlesen'],
+  [/\bin About(?= → Update track)/g, 'in System → About Void Code'],
+  [/\bunter Info(?= → Update-Kanal)/g, 'unter System → Über Void Code'],
+].map(([pattern, to]) => [new RegExp(pattern.source.replace(/ /g, String.raw`\s+`).replace(/^\\bÖ/, String.raw`(?<!\p{L})Ö`), 'gu'), to])
+
+const GENERIC = Object.entries(WAYS).map(([settings, pages]) => {
+  const tabs = oneOf(Object.values(pages).map(([, tab]) => tab))
+  // Not the start of a way as it is now ("Settings → General → Voice"). Connections, T3 Code's old name for its page of
+  // other computers, is an area here: whatever follows it.
+  const now = String.raw`${ARROW}(?:${tabs})(?!\w)|(?<=Connections|Verbindungen)${ARROW}`
+  return [
+    new RegExp(String.raw`${LINKED}\b(${settings})(${ARROW})(${oneOf(Object.keys(pages))})(?!\w|${now}|${THERE}| (?:or Experiments|oder Experimente|von)\b)`, 'gu'),
+    (_, word, arrow, page) => [word, ...pages[page]].join(arrow),
+  ]
+})
+
+/** The text, or a whole source file, with today's ways through the settings. */
+export const renameWays = text =>
+  [...Object.values(LABS), ...SENTENCES, ...GENERIC].reduce((s, [pattern, to]) => s.replace(pattern, to), text)
+
+const isComment = (source, at) => /^\s*(?:\/\/|\*|\/\*)/.test(source.slice(source.lastIndexOf('\n', at) + 1, at))
+/** The same for a source file, whose comments stay. */
+export const renameWaysInSource = source =>
+  [...Object.values(LABS), ...SENTENCES, ...GENERIC].reduce((s, [pattern, to]) =>
+    s.replace(pattern, (...args) => {
+      const [at, all] = args.slice(-2)
+      if (isComment(all, at)) return args[0]
+      return typeof to === 'function' ? to(...args) : to.replace('$1', () => args[1])
+    }), source)
+
+// A way that starts with none of the seven areas and is not one of the known ones about another computer or program.
+const ANY_WAY = new RegExp(String.raw`(?<!'s )(?<!\b(?:System|Windows|Xcode)[ -])\b(?:Settings|Einstellungen)${ARROW}(?!(?:${oneOf(AREAS)})(?:${ARROW}|(?!\w))|MCP\b|(?:Labs|Verbindungen) (?:or|oder|von)\b|(?:Sharing & access|Freigabe & Zugriff)(?:${THERE}))\p{Lu}.{0,40}`, 'u')
+/** What a text still says of a page as T3 Code calls it, or null. */
+export const leftoverWay = text =>
+  ANY_WAY.exec(text)?.[0] ?? /\b(?:in|under|unter|from|of) Labs\b(?! or| oder)/.exec(text)?.[0] ?? (renameWays(text) === text ? null : text)

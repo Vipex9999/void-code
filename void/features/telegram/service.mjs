@@ -2158,7 +2158,7 @@ export function createTelegramService(deps) {
       await reconcile()
     },
 
-    /** Settings → Extensions: "Einrichten" opens the wizard in the panel (it polls GET state and sees this). */
+    /** Settings → Connections → Telegram Remote: "Einrichten" opens the wizard in the panel (it polls GET state and sees this). */
     requestWizard(kind = 'setup') {
       wizardRequest = { kind, at: now() }
       touchSetup()

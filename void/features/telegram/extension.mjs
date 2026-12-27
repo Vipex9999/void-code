@@ -8,7 +8,7 @@
 //   lib/          Bot API client, store, routing, pairing, T3 client, notifier, responder, commands
 //
 // Settings live in <data>/config.json (written by the panel through the service). The host's two on/off options
-// below are mirrored into it, so the panel and Settings → Extensions always show the same values; config.json
+// below are mirrored into it, so the panel and Settings → Connections → Telegram Remote always show the same values; config.json
 // is the source of truth when both were set.
 import { createTelegramService } from './service.mjs'
 

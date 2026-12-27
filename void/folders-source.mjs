@@ -1,4 +1,4 @@
-// Void Code: project folders (Settings → Worktrees → Project folders). Read by apply-source.mjs, which calls it with
+// Void Code: project folders (Settings → Projects & Git → Folders & worktrees → Project folders). Read by apply-source.mjs, which calls it with
 // its edit(). New projects and No project threads get their folders where the user says (empty: T3 Code's places in
 // the data folder), a No project thread turned into a project moves into the projects folder, and one button moves
 // what still lives in the data folder. The logic is ours (void/web/apps/server/src/project/VoidProjectFolders.ts,
@@ -154,7 +154,7 @@ it.effect("offers a Scratch folder when Git is not installed", () =>
     // A failed git check (say, a timeout on a busy machine) is not an answer; ask again next time.
     Exit.match({ onSuccess: () => Duration.infinity, onFailure: () => Duration.zero }),
   );
-`, `  // Void Code: the folders come from Settings → Worktrees → Project folders (VoidProjectFolders.ts); empty
+`, `  // Void Code: the folders come from Settings → Projects & Git → Folders & worktrees → Project folders (VoidProjectFolders.ts); empty
   // settings keep T3 Code's places in the data folder.
   const voidSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const voidHome = yield* HostProcess.HomeDirectory;
@@ -256,7 +256,7 @@ it.effect("offers a Scratch folder when Git is not installed", () =>
       'import * as ProjectService from "./ProjectService.ts";\nimport { newProjectFolderName } from "@t3tools/shared/path";\nimport * as ServerConfig from "../config.ts";\nimport * as ServerSettings from "../serverSettings.ts";\nimport { readVoidFormerHome } from "./VoidMovedMark.ts";\nimport {\n  voidDetachSessions,\n  voidFolderRoots,\n  voidFreeFolder,\n  voidMoveFolder,\n  voidRepointThread,\n} from "./VoidProjectFolders.ts";\n'],
     ['  const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });\n',
       `  const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
-  // Void Code: Settings → Worktrees → Project folders (VoidProjectFolders.ts).
+  // Void Code: Settings → Projects & Git → Folders & worktrees → Project folders (VoidProjectFolders.ts).
   const voidConfig = yield* ServerConfig.ServerConfig;
   const voidSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const voidRoots = Effect.gen(function* () {
@@ -352,7 +352,7 @@ it.effect("offers a Scratch folder when Git is not installed", () =>
     ['        [WS_METHODS.projectsCreateFromThread]: (input) =>\n          threadWorkspace\n            .promote(input)\n',
       '        [WS_METHODS.voidPlanFolders]: () =>\n          voidRelocateFoldersRpc(\n            { projects: projectService, threads: threadManagement, managedFolders },\n            { dryRun: true },\n          ).pipe(\n            Effect.mapError(\n              (cause) =>\n                new OrchestrationDispatchCommandError({\n                  message: "Could not read the project folders.",\n                  cause,\n                }),\n            ),\n          ),\n        [WS_METHODS.voidRelocateFolders]: (input) =>\n          voidRelocateFoldersRpc(\n            { projects: projectService, threads: threadManagement, managedFolders },\n            input,\n          ).pipe(\n            Effect.mapError(\n              (cause) =>\n                new OrchestrationDispatchCommandError({\n                  message:\n                    cause instanceof Error && cause.message.trim() !== ""\n                      ? cause.message\n                      : "Could not move the folders.",\n                  cause,\n                }),\n            ),\n          ),\n        [WS_METHODS.projectsCreateFromThread]: (input) =>\n          threadWorkspace\n            .promote(input)\n'])
 
-  // Settings → Worktrees: the section, and its rows in the settings search.
+  // Settings → Projects & Git → Folders & worktrees: the section, and its rows in the settings search.
   edit('apps/web/src/components/settings/WorktreesSettings.tsx',
     ['import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";\n',
       'import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";\nimport { VoidProjectFoldersSection } from "./void/VoidProjectFolders";\n'],

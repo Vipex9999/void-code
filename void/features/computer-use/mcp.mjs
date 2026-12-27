@@ -54,7 +54,7 @@ async function service(pathname, body, signal) {
   try {
     res = await fetch(BASE + pathname, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-void-token': token() }, body: JSON.stringify({ thread: THREAD, ...body }), signal })
   } catch {
-    throw new Error('Void Code is not running, or its computer use is not set up (Settings → Extensions → Computer Use).')
+    throw new Error('Void Code is not running, or its computer use is not set up (Settings → Agents → Computer Use).')
   }
   if (res.status === 401) throw new Error('Void Code was restarted since this thread started; try again in a moment.')
   return res.json()

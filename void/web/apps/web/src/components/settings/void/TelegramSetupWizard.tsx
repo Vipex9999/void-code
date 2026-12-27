@@ -1,4 +1,4 @@
-// Void Code: setting up Telegram in three steps (plan 4.5), opened from Settings → Extensions in place of the
+// Void Code: setting up Telegram in three steps (plan 4.5), opened from its settings page in place of the
 // plain setup dialog: 1 the bot (token, a new bot from BotFather, or a file), 2 pairing with the user's Telegram,
 // 3 done. Every step talks to the Telegram service; the token goes there once and never comes back (the window
 // sees "123456:••••" at most).

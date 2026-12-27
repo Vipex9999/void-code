@@ -470,7 +470,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   // ---- taking and giving back the screen ----
 
   async function takeover(s) {
-    if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).', 'disabled')
+    if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Agents → Computer Use).', 'disabled')
     if (!s.apps.length) fail('No app is granted in this thread yet. Call request_access with the apps you need first.', 'not-granted')
     if (holder && holder !== s.thread) fail('Another Void Code thread is using the computer right now. Wait until it is done, or tell the user.', 'busy')
     if (await stoppedStill(s)) fail(STOPPED, 'stopped')
@@ -1535,7 +1535,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     const arrived = performance.now()
     if (!Object.hasOwn(tools, name)) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
     try {
-      if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
+      if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Agents → Computer Use).')
       const content = await serial(async () => {
         noteSeen(s, arrived)
         s.ended = ended
@@ -1712,7 +1712,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       return json(200, url.pathname === '/v1/tool' ? { isError: true, content: [{ type: 'text', text: NOT_OURS }] } : { ok: false, error: NOT_OURS })
     }
     if (url.pathname === '/v1/ask') {
-      if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
+      if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Agents → Computer Use).' })
       const card = parseAskCard(body.card)
       if (!card) return json(400, { ok: false, error: 'card' })
       sweepAsks()
@@ -1755,7 +1755,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
     if (url.pathname === '/v1/tool') return json(200, await runTool(thread, String(body.name ?? ''), body.args, { lost: () => res.destroyed }))
     if (url.pathname === '/v1/resolve') {
-      if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
+      if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Agents → Computer Use).' })
       try {
         const names = (Array.isArray(body.apps) ? body.apps : []).map(String).filter(Boolean).slice(0, 20)
         // The approval card shows in Void Code's window, which is hidden while a thread has the screen.

@@ -104,7 +104,7 @@ export function missingLimitsNote(entry) {
   if (!entry) return null
   const usage = entry.usage
   if (usage?.unavailable?.message) return usage.unavailable.message
-  if (usage?.needsUsageAccess) return `Void Code needs your permission to read ${entry.label}'s limits (Settings → Providers).`
+  if (usage?.needsUsageAccess) return `Void Code needs your permission to read ${entry.label}'s limits (Settings → Agents → Providers).`
   if (usage?.unavailable?.reason === 'unsupported') return `${entry.label} does not report usage limits.`
   if (usage?.unavailable?.reason === 'probeFailed') return `Void Code could not read ${entry.label}'s limits.`
   if (usage) return null
@@ -112,7 +112,7 @@ export function missingLimitsNote(entry) {
   // Only Antigravity: for other providers an older version says nothing about whether they would report limits.
   if (entry.driver !== 'antigravity') return null
   if (entry.version && older(entry.version, ANTIGRAVITY_USAGE_MIN)) {
-    return `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN} or newer to see its limits; ${entry.version} is installed (Settings → Providers → Antigravity).`
+    return `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN} or newer to see its limits; ${entry.version} is installed (Settings → Agents → Providers → Antigravity).`
   }
   const c = entry.compatibility
   if (c && c.status && c.status !== 'supported' && c.recommendedRange) {

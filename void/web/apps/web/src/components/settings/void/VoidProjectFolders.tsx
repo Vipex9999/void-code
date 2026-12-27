@@ -1,4 +1,4 @@
-// Void Code: Settings → Worktrees → Project folders. Where new projects and threads without a project get their
+// Void Code: Settings → Projects & Git → Folders & worktrees → Project folders. Where new projects and threads without a project get their
 // folders, and one button that moves what still lives in the Void Code data folder. The server side is
 // apps/server/src/project/VoidProjectFolders.ts; it only exists in Void Code, so the section shows only for an
 // environment that answers the request.

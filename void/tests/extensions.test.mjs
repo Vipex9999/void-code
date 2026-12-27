@@ -185,7 +185,7 @@ test('the page sees the new checks the moment a step is done, even with slow che
   assert.fail('the step did not finish')
 })
 
-test('Settings → Extensions opens at once: old checks are renewed in the background, not before the answer', async () => {
+test('the settings pages of the features open at once: old checks are renewed in the background, not before the answer', async () => {
   // The real checks take seconds (the Claude CLI, the self-test); every visit to the page used to wait for them.
   const { host } = fixture(
     DEMO.replace('async checks() {', 'async checks() {\n    globalThis.demo.checks = (globalThis.demo.checks ?? 0) + 1\n    await new Promise(r => setTimeout(r, globalThis.demo.slow ?? 0))'),

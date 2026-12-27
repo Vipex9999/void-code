@@ -1,5 +1,5 @@
 // Void Code's extension host. Runs inside Void Code's own server, starts every extension and answers the
-// Settings → Extensions page over a small local web service (127.0.0.1 only).
+// settings pages of the features over a small local web service (127.0.0.1 only).
 //
 // An extension is a folder under void/features with
 //   feature.json   name, description, author, licence, homepage (texts as { en, de })
@@ -43,7 +43,7 @@ import { createSkills } from './skills/index.mjs'
 export const PORT = servicePort('extensions')
 const STATE_FILE = path.join(runtime.paths.void, 'extensions.json')
 const CHECKS_FRESH_MS = 60_000
-// The first checks run a little after start, so Settings → Extensions opens at once without slowing the start.
+// The first checks run a little after start, so the settings pages open at once without slowing the start.
 const WARM_UP_MS = 15_000
 const LOG_LINES = 200
 const MAX_BODY = 64 * 1024
