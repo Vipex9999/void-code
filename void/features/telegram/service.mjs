@@ -780,6 +780,8 @@ export function createTelegramService(deps) {
       commands: { handle: (...a) => commands.handle(...a) },
       cards: { fullAnswer: sendFullAnswer },
       pinRequired: () => false,
+      detail: detailOf,
+      fullAccess: threadId => safe(() => engine.watcher?.thread(threadId)?.runtimeMode) === 'full-access',
       timeZone,
     })
     commands = createCommands({
@@ -1237,6 +1239,12 @@ export function createTelegramService(deps) {
     }
   }
 
+  /** How much of a thread's text may leave the PC: its own setting, else the general one. */
+  function detailOf(threadId) {
+    const own = store.getThreadLink(threadId)?.detail
+    return ['full', 'summary', 'hint'].includes(own) ? own : notifierSettings().detail
+  }
+
   // ---- "📄 Ganze Antwort" on a done card ----
 
   /**
@@ -1250,7 +1258,7 @@ export function createTelegramService(deps) {
     if (!to || !engine.outbox) return { ok: false }
     const link = safe(() => store.getThreadLink(threadId))
     const s = notifierSettings()
-    const detail = ['full', 'summary', 'hint'].includes(link?.detail) ? link.detail : s.detail
+    const detail = detailOf(threadId)
     const fail = (key, reason) => {
       reply(to, notice({ lang: lang(), key }))
       return { ok: false, reason }

@@ -621,6 +621,35 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     }
   })
 
+  test('text that stays on the PC also stays there when /threads shows the card again, and "Ganze Antwort" follows it too', async t => {
+    const h = await harness(t, { paired: true, threads: [{ ...waitingThread('thread-1', { id: 'a-1', kind: 'command' }), runtimeMode: 'full-access' }] })
+    h.fake.setProjection('thread-1', approvalProjection('a-1'))
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false }, imageCards: false, detail: 'hint' } })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card', timeoutMs: 10_000 })
+    // The pinned line has an overview button too: ⇄ Wechseln.
+    const isThread = d => d?.kind === CB.overview && /^h/.test(d.choice)
+    bot.pushMessage({ chatId: OWNER, fromId: OWNER, text: '/threads' })
+    const list = await until(() => bot.sent(OWNER).find(m => buttonOf(m, isThread)), { what: 'the overview' })
+    const tapThread = () => {
+      const n = cardsOfKind(CB.approval).length
+      bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: list.message_id, data: buttonOf(list, isThread).callback_data })
+      return until(() => cardsOfKind(CB.approval)[n], { what: 'the card shown again' })
+    }
+    const hint = await tapThread()
+    assert.match(hint.text, /am PC entscheiden/)
+    assert.ok(!sentTexts().some(s => /db:migrate/.test(s)), 'the command never left the PC')
+    await h.api('POST', '/v1/telegram/settings', { body: { detail: 'full' } })
+    const full = await tapThread()
+    assert.match(full.text, /db:migrate/)
+    assert.match(full.text, /Vollzugriff/, 'the warning is on every card, not only the first')
+    // The whole answer reads the same setting.
+    h.fake.setProjection('thread-1', { messages: [{ id: 'msg-a', role: 'assistant', runId: 'run-1', text: 'Die ganze Antwort', createdAt: iso(Date.now()) }] })
+    bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: full.message_id, data: `v1|${CB.finished}|${h.svc._store.getThreadLink('thread-1').handle}|full` })
+    await until(() => sentTexts().some(s => /Die ganze Antwort/.test(s)), { what: 'the whole answer' })
+  })
+
   test('a crash between saving an update and handling it: handled exactly once after the restart', async t => {
     const { home, fake, services } = await sharedHome(t)
     fake.setSnapshot({ threads: [waitingThread('thread-1', { id: 'a-1', kind: 'command' })], projects: [sampleProject()] })

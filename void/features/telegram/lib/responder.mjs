@@ -516,6 +516,8 @@ export function contextOf(update, fallbackChatId = null) {
  * @param {{ handle(target:any, ctx:Ctx, extra?:object): Promise<any>, stop?(threadId:string, ctx:Ctx, base:string): Promise<any> }} [deps.commands]
  * @param {{ reshow?(request:any, o:object): any, details?(request:any, o:object): any }} [deps.cards]
  * @param {'flat'|'topic'} [deps.view]
+ * @param {(threadId: string) => 'full'|'summary'|'hint'} [deps.detail]  how much of a thread's text may leave the PC
+ * @param {(threadId: string) => boolean} [deps.fullAccess]  the thread runs in full-access mode
  * @param {string|(() => string|undefined)} [deps.timeZone]
  * @param {ReturnType<typeof createRequests>} [deps.requests]  the request lifecycle shared with the notifier
  */
@@ -1087,7 +1089,16 @@ export function createResponder(deps) {
     return { action: 'stale' }
   }
 
+  /** 'hint' keeps the content on the PC, also when a card is shown again. */
+  function detailOf(req) {
+    try { return deps.detail?.(req.thread_id) } catch { return 'hint' }
+  }
+
   async function showDetails(req, ctx) {
+    if (detailOf(req) === 'hint') {
+      toast(ctx, rt(lang(), 'toast.atPc'))
+      return { action: 'refused', requestId: Number(req.id) }
+    }
     toast(ctx)
     if (deps.cards?.details) {
       await deps.cards.details(req, { chatId: ctx.chatId })
@@ -1116,7 +1127,7 @@ export function createResponder(deps) {
       const step = req.step_index ?? 0
       msg = questionCard({ lang: lang(), thread, cardId: String(req.id), questions: state.questions, step, answers: state.questions.map((q, i) => answerLabels([q], [state.answers[i]])[0]), selected: state.selected[step] ?? [], view })
     } else if (cls === 'plan') {
-      msg = planCard({ lang: lang(), thread, cardId: String(req.id), markdown: String(approvalDetailsOf(req).markdown ?? ''), view })
+      msg = planCard({ lang: lang(), thread, cardId: String(req.id), markdown: String(approvalDetailsOf(req).markdown ?? ''), detail: detailOf(req), view })
     } else if (cls === 'secret') {
       msg = secretNotice({ lang: lang(), thread })
     } else {
@@ -1126,7 +1137,7 @@ export function createResponder(deps) {
         reason: d.reason, prompt: d.prompt, files: d.files, appName: d.appName, options: allowed(req).map(decision => ({ decision })),
         // The request's own flag also stands for a cut card: it still forbids Allow, but says nothing about secrets.
         supportsFeedback: d.supportsFeedback !== false, redacted: d.redacted === true, pcOnly: !!Number(req.redacted),
-        detail: d.detail, fullAccess: d.fullAccess, shownInFull, repeat, view,
+        detail: detailOf(req), fullAccess: deps.fullAccess?.(req.thread_id) === true, shownInFull, repeat, view,
       })
     }
     return sendMsg(chatId, msg, {
