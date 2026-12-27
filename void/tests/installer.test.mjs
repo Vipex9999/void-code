@@ -165,7 +165,7 @@ test('release.yml: the versions the update tests install are never taken down', 
 
 test('the tools that install and remove the real app refuse to run on a computer in use', () => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'GITHUB_ACTIONS'))
-  for (const tool of ['update-test-windows', 'beside-t3-windows', 'move-faults-windows']) {
+  for (const tool of ['update-test-windows', 'beside-t3-windows', 'move-faults-windows', 'native-windows']) {
     const out = path.join(os.tmpdir(), `void-refused-${process.pid}`)
     const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '..', '..', 'tools', `${tool}.mjs`), 'a.exe', 'b.exe', 'c.sqlite', out, '1.0.0'], { encoding: 'utf8', env })
     assert.notEqual(r.status, 0)

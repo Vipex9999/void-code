@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
+import { ask } from './lib/ask.mjs'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges } from './lib/isolated-app.mjs'
 import { HEIGHT, VIEWS, WIDTHS, germanTexts, languageFindings, serverTexts, shotName, textMatcher } from './lib/screens.mjs'
 import { AREAS, EXTENSION_WORD, OLD_LINKS, OWN_PAGES, READ_MENU, SCOPE_SENTENCE, SETTINGS_TEXT, featureIcon, menuProblems, openLink, openTab, walkAreas } from './lib/settings-menu.mjs'
@@ -27,7 +28,7 @@ const LANG = process.argv[5] ?? 'de'
 fs.mkdirSync(outDir, { recursive: true })
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-smoke-'))
 const realBefore = realAppState()
-const { env, userdata, ports, isolatedPorts } = await isolatedEnv(root)
+const { env, voidHome, userdata, ports, isolatedPorts } = await isolatedEnv(root)
 const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`
 console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 3}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
@@ -71,20 +72,31 @@ const child = spawn(exe, ['--remote-debugging-port=0', ...PAINT_WHILE_HIDDEN], {
 let log = ''
 for (const s of [child.stdout, child.stderr]) s.on('data', b => { log += b })
 const until = async (what, fn, ms = 60_000) => {
+  let last = ''
   for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 400))) {
-    const v = await Promise.resolve().then(fn).catch(() => null)
+    const v = await Promise.resolve().then(fn).catch(error => { last = ` (${String(error?.message ?? error).slice(0, 200)})`; return null })
     if (v) return v
     if (child.exitCode !== null) throw new Error(`the app exited (${child.exitCode}) while ${what}`)
   }
-  throw new Error(`timeout while ${what}`)
+  throw new Error(`timeout while ${what}${last}`)
 }
+/** What one of the copy's services says, as { error } when it says nothing: each question has its time limit. */
+const service = async (url, init, ms) => {
+  try {
+    const { status, body } = await ask(url, init, ms)
+    return body ?? { error: `the answer ${status} of ${new URL(url).pathname} is no JSON` }
+  } catch (error) {
+    return { error: String(error?.message ?? error) }
+  }
+}
+const FROM_WINDOW = { headers: { Origin: 't3code://app' } }
 
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'OK  ' : 'FAIL'} ${name} ${detail}`) }
 let ws
 try {
   const port = await until('waiting for DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1])
-  const page = await until('waiting for the window', async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page' && !t.url.startsWith('devtools')))
+  const page = await until('waiting for the window', async () => (await ask(`http://127.0.0.1:${port}/json`, {}, 10_000)).body?.find(t => t.type === 'page' && !t.url.startsWith('devtools')))
   ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
   let id = 0
@@ -111,16 +123,19 @@ try {
   // Its texts may name T3 Code (what changed there), so it is closed before the check for visible "T3 Code".
   const newTitle = LANG === 'de' ? 'Neu in Void Code' : 'New in Void Code'
   const newDialog = `[...document.querySelectorAll('[role=dialog]')].find(d => d.innerText.includes(${JSON.stringify(newTitle)}))`
-  const expected = await until('asking the extension host what is new', () => fetch(`${EXT}/v1/whats-new`).then(r => r.json()).then(j => (j.ok ? j : null)), 60_000).catch(() => ({}))
-  check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 120))
+  const expected = await until('asking the extension host what is new', async () => {
+    const { body } = await ask(`${EXT}/v1/whats-new`)
+    return body?.ok ? body : null
+  }, 60_000).catch(error => ({ error: String(error?.message ?? error) }))
+  check('the extension host knows what is new', expected.ok && typeof expected.current === 'string', JSON.stringify(expected).slice(0, 300))
   if (expected.entries?.length) {
     const shown = await until('waiting for "New in Void Code"', () => js(`!!${newDialog}`), 45_000).catch(() => false)
     await shot('whats-new.png')
     check('"New in Void Code" shows what this version brings', shown, expected.current)
     await js(`[...${newDialog}.querySelectorAll('button')].find(b => ['Got it', 'Verstanden'].includes(b.textContent.trim()))?.click()`)
     const closed = await until('closing "New in Void Code"', () => js(`!${newDialog}`), 10_000).catch(() => false)
-    const after = await fetch(`${EXT}/v1/whats-new`).then(r => r.json()).catch(() => ({}))
-    check('and stays closed once seen', closed && after.ok && after.entries.length === 0, JSON.stringify(after).slice(0, 120))
+    const after = await service(`${EXT}/v1/whats-new`)
+    check('and stays closed once seen', closed && after.ok && after.entries.length === 0, JSON.stringify(after).slice(0, 300))
   } else {
     console.log(`INFO "New in Void Code" has nothing to show: ${JSON.stringify(expected).slice(0, 160)}`)
   }
@@ -177,23 +192,23 @@ try {
   const usageDisplay = await openTab(js, '/settings/token-optimizer')
   const listed = await until('opening Token Optimizer', () => js(`!!document.querySelector('[data-void-extension-page="token-optimizer"]')`), 20_000).catch(() => false)
   check('Chat → Usage display opens Token Optimizer', listed && usageDisplay?.active === '/settings/token-optimizer', JSON.stringify(usageDisplay))
-  const hosted = await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(e => ({ error: String(e) }))
+  const hosted = await service(`${EXT}/v1/extensions`)
   // Found by id: the list is sorted by folder name, and more extensions come along.
   const byId = (list, id) => list?.extensions?.find(e => e.id === id)
   check('extension host answers', hosted.ok && byId(hosted, 'token-optimizer'), JSON.stringify(hosted).slice(0, 200))
   // Computer Use: listed and off, its service answers, and its engine builds with the C# compiler of Windows.
   const computerUse = byId(hosted, 'computer-use')
   check('Computer Use is listed and off by default', computerUse && computerUse.enabled === false && !computerUse.loadError, JSON.stringify({ loadError: computerUse?.loadError ?? null, checks: computerUse?.checks?.map(c => `${c.id}:${c.state}`) ?? null }))
-  const cuHealth = await fetch(`${CU}/v1/health`).then(r => r.json()).catch(e => ({ error: String(e) }))
+  const cuHealth = await service(`${CU}/v1/health`)
   check('Computer Use service answers', cuHealth.ok && cuHealth.enabled === false && cuHealth.active === false, JSON.stringify(cuHealth))
-  const cuView = () => fetch(`${EXT}/v1/extensions/computer-use`).then(r => r.json()).then(r => r.extension)
-  await fetch(`${EXT}/v1/extensions/computer-use/actions/build-engine`, { method: 'POST' }).catch(() => null)
+  const cuView = async () => (await ask(`${EXT}/v1/extensions/computer-use`)).body?.extension
+  const cuAsked = await service(`${EXT}/v1/extensions/computer-use/actions/build-engine`, { method: 'POST' })
   const cuBuilt = await until('building the Computer Use engine', async () => {
     const v = await cuView()
     return v?.operation?.phase && v.operation.phase !== 'running' ? v : null
-  }, 180_000).catch(() => null)
+  }, 180_000).catch(error => { console.log(`INFO ${error.message}`); return null })
   const engineCheck = cuBuilt?.checks?.find(c => c.id === 'engine')
-  check('the Computer Use engine builds on Windows', engineCheck?.state === 'ok', `${cuBuilt?.operation?.phase} ${(cuBuilt?.operation?.log ?? []).slice(-3).join(' / ')}`)
+  check('the Computer Use engine builds on Windows', engineCheck?.state === 'ok', `${cuAsked.error ?? ''} ${cuBuilt?.operation?.phase} ${(cuBuilt?.operation?.log ?? []).slice(-3).join(' / ')}`)
   const selftest = cuBuilt?.checks?.find(c => c.id === 'selftest')
   // The real engine starts, counts the screens, takes a picture and waits for a quiet screen (service.mjs, selfTest).
   check('the Computer Use engine passes its self-test', selftest?.state === 'ok', `${selftest?.state} ${JSON.stringify(selftest?.detail ?? null)} ${JSON.stringify(selftest?.notes ?? [])}`)
@@ -215,7 +230,11 @@ try {
   const dialog = await js(`!!${setupDialog}`)
   await shot(dialog ? 'token-optimizer-setup.png' : 'token-optimizer-on.png')
   const button = (...labels) => `[...${setupDialog}.querySelectorAll('button')].find(b => ${JSON.stringify(labels)}.includes(b.textContent.trim()))`
-  const extensionOn = async () => byId(await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(() => ({})), 'token-optimizer')?.enabled
+  const extensionOn = async () => {
+    const list = await service(`${EXT}/v1/extensions`)
+    if (list.error) console.log(`INFO ${list.error}`)
+    return byId(list, 'token-optimizer')?.enabled
+  }
   if (dialog) {
     check('the setup dialog opens', true)
     // Everything happens in this run's own home folder: Claude Code installs the plugin there, not for the user.
@@ -238,8 +257,8 @@ try {
   {
     await clickSwitch()
     await new Promise(r => setTimeout(r, 2000))
-    const off = await fetch(`${EXT}/v1/extensions`).then(r => r.json()).catch(() => ({}))
-    check('and off again', byId(off, 'token-optimizer')?.enabled === false)
+    const off = await service(`${EXT}/v1/extensions`)
+    check('and off again', byId(off, 'token-optimizer')?.enabled === false, off.error ?? '')
     check('and grey again', (await until('the symbol turning grey', async () => (await iconState()) === 'off', 10_000).catch(() => false)))
     check('and the dot is gone', (await until('the dot going', async () => (await tabMark('/settings/token-optimizer')) === null, 10_000).catch(() => false)))
   }
@@ -295,13 +314,18 @@ try {
   await new Promise(r => setTimeout(r, 2500))
   const text = settingsText + String.fromCharCode(10) + (await js(`document.body.innerText`) ?? '')
   check('no visible "T3 Code"', !/T3 Code/.test(text), (text.match(/.{0,30}T3 Code.{0,30}/) ?? [''])[0])
-  const status = await fetch(`${BAR}/status`, { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(e => ({ error: String(e) }))
+  const status = await service(`${BAR}/status`, FROM_WINDOW)
   check('bar service answers', status.ok, JSON.stringify(status).slice(0, 160))
-  const pics = await fetch(`${BAR}/clawd.json`, { headers: { Origin: 't3code://app' } }).then(r => r.json()).catch(() => ({}))
-  check('pictures ship with the app', Object.keys(pics).length > 80, `${Object.keys(pics).length}`)
+  const pics = await service(`${BAR}/clawd.json`, FROM_WINDOW)
+  check('pictures ship with the app', Object.keys(pics).length > 80, pics.error ?? `${Object.keys(pics).length}`)
   check('window can read the service', await js(`fetch(${JSON.stringify(`${BAR}/status`)}).then(r => r.ok, () => false)`))
   // The switch decides whether the bar is there. This copy's own services answer here, also next to the user's app.
-  const setSwitch = on => fetch(`${EXT}/v1/extensions/token-optimizer/enabled`, { method: 'POST', body: JSON.stringify({ enabled: on }) }).then(r => r.json()).catch(() => ({}))
+  // Turning it on goes through every check again, so it may take longer than a question.
+  const setSwitch = async on => {
+    const answer = await service(`${EXT}/v1/extensions/token-optimizer/enabled`, { method: 'POST', body: JSON.stringify({ enabled: on }) }, 120_000)
+    if (answer.error) console.log(`INFO switching Token Optimizer ${on ? 'on' : 'off'}: ${answer.error}`)
+    return answer
+  }
   const barShown = () => js(`!!document.querySelector('[data-void-token-bar]')`)
   const pause = ms => new Promise(r => setTimeout(r, ms))
   const key = async (key, code, vk, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, modifiers }) }
@@ -688,6 +712,9 @@ try {
   ws?.close()
   fs.writeFileSync(path.join(outDir, 'app.log'), log)
   if (fs.existsSync(path.join(userdata, 'logs'))) fs.cpSync(path.join(userdata, 'logs'), path.join(outDir, 'logs'), { recursive: true })
+  // What the extension host noted: what it started, what took long, which program did not answer (extensions/log.mjs).
+  const hostLog = path.join(voidHome, 'void', 'host.log')
+  if (fs.existsSync(hostLog)) fs.copyFileSync(hostLog, path.join(outDir, 'host.log'))
   // Only our own process tree, by PID; the user's running T3 Code has other PIDs.
   try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
   await new Promise(r => setTimeout(r, 2000))
