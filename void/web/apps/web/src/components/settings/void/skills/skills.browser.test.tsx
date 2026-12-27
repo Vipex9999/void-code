@@ -389,4 +389,26 @@ describe("taking skills over", () => {
     await button("Later").click();
     expect(closed).toHaveBeenCalledOnce();
   });
+
+  it("counts what a plugin brings in words that fit one skill, and none", async () => {
+    const bringing = async (skills: string[]) => {
+      using _host = service({
+        "GET ": {
+          ...open,
+          plugins: open.plugins.map((plugin) =>
+            plugin.id === "bookshop@synced" ? { ...plugin, skills } : plugin,
+          ),
+        },
+        "GET setup": proposal,
+      });
+      await using _screen = await render(<SkillsPanel desktop />);
+      const words =
+        skills.length === 0
+          ? "Plugin: connections to mail, warehouse"
+          : "Plugin: 1 skill, connections to mail, warehouse";
+      await expect.element(dialog.getByText(words, { exact: true })).toBeVisible();
+    };
+    await bringing(["orders"]);
+    await bringing([]);
+  });
 });

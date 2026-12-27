@@ -489,7 +489,7 @@ function ChoiceRow({
     conflict: gt`In several places with different contents: ${{ sources }}`,
     cloud: gt`Created by you on claude.ai and copied to here. After that there are no more updates from claude.ai.`,
     plugins: `${plugins.length === 1 ? gt`Plugin` : gt`Plugins`}: ${[
-      gt`${{ count: skills }} skills`,
+      ...(skills === 0 ? [] : [skills === 1 ? gt`1 skill` : gt`${{ count: skills }} skills`]),
       ...(services.length === 0 ? [] : [gt`connections to ${{ services: names.short(services) }}`]),
     ].join(", ")}`,
     "cloud-off": gt`From claude.ai, and still there afterwards`,
