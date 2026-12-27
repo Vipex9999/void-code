@@ -1635,6 +1635,122 @@
         "packages/shared/src/shell.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0116",
+      "pr": 54718,
+      "commit": "618ec8a30f3316cd80d38c6ba1dd460694a93f22",
+      "kind": "fix",
+      "title": "fix(web): streamed replies keep text inside details blocks",
+      "why": "Text inside a collapsible section no longer disappears while an answer is still being written.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/chat/markdownStreamBlocks.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0117",
+      "pr": 54780,
+      "commit": "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
+      "kind": "fix",
+      "title": "fix(web): a shrinking question panel no longer jumps the followed chat to an earlier turn",
+      "why": "The chat stays at its end when the question panel below it gets smaller, instead of jumping to an earlier answer.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0118",
+      "pr": 54784,
+      "commit": "a38e8c9583b4bb2df00a1e20a63a7aacf254f116",
+      "kind": "fix",
+      "title": "fix(web): keep chat pinned to end when panels resize during a turn",
+      "why": "The chat stays at its end when a panel beside it opens or changes its width during an answer.",
+      "needs": [
+        "0117"
+      ],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0119",
+      "pr": 54811,
+      "commit": "103f22442cd8c9c3d5eec3b5b74547450c584a48",
+      "kind": "fix",
+      "title": "fix(shared): long runs of \"]\" no longer freeze the server during Find in thread",
+      "why": "A text with a very long row of closing square brackets no longer freezes the app or the search in a thread.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0120",
+      "pr": 54822,
+      "commit": "79a907358466f5610f1c80ba1295c12ba32651ec",
+      "kind": "fix",
+      "title": "fix(web): keep queued follow-ups in order between turns",
+      "why": "Messages queued one after another keep their order, also in the short pause before the next answer starts.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/ChatView.logic.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0121",
+      "pr": 54962,
+      "commit": "74a760e0f11cd1a4d5f27f5400b18f3bed262ed1",
+      "kind": "fix",
+      "title": "perf(web): skip redundant sidebar row renders as threads stream",
+      "why": "The sidebar does less work while agents write, because a row is drawn again only when something in it changed.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0122",
+      "pr": 55087,
+      "commit": "d6f205312c575ebbb3653c8d1ff706997478588b",
+      "kind": "fix",
+      "title": "perf(web): switching threads no longer re-renders every sidebar row",
+      "why": "Switching threads is faster with many threads, because the sidebar no longer draws every row again.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0123",
+      "pr": 55259,
+      "commit": "c88b175b7c605e94a32493b1043c66a0c6bfd786",
+      "kind": "fix",
+      "title": "fix(web): warn when a draft image edit cannot be saved",
+      "why": "If an edited picture in a draft cannot be saved, the message field says so, and the last saved picture is kept.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/composerDraftStore.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0124",
+      "pr": 55318,
+      "commit": "19b1183dcd9ee060b0faed668935ce567c9c9dc1",
+      "kind": "fix",
+      "title": "perf(web): typing in an open draft no longer re-renders the sidebar's drafts",
+      "why": "Typing in a draft no longer makes the sidebar draw all drafts again with every character.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
     }
   ]
 }

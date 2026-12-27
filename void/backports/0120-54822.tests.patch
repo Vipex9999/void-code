@@ -1,0 +1,15 @@
+diff --git a/apps/web/src/components/ChatView.logic.test.ts b/apps/web/src/components/ChatView.logic.test.ts
+index c938de868d0890e77761c25988938ebe1c87362a..96b8f88a58ef5aae45612da89fdeb6a72b6b829e 100644
+--- a/apps/web/src/components/ChatView.logic.test.ts
++++ b/apps/web/src/components/ChatView.logic.test.ts
+@@ -725,6 +725,10 @@ describe("planComposerTurn", () => {
+     expect(planComposerTurn({ ...running, dispatchMode: "queue" }).shouldQueueBehindActiveRun).toBe(
+       true,
+     );
++    expect(
++      planComposerTurn({ ...running, phase: "connecting", dispatchMode: "queue" })
++        .shouldQueueBehindActiveRun,
++    ).toBe(true);
+     expect(planComposerTurn({ ...running, dispatchMode: "steer" })).toMatchObject({
+       shouldQueueBehindActiveRun: false,
+       baseBranchForWorktree: null,
