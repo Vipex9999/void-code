@@ -22,6 +22,7 @@ public class DeskProcess { public int pid; public int parent; public string name
 public static class Desk {
   delegate bool EnumProc(IntPtr hwnd, IntPtr arg);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
   [StructLayout(LayoutKind.Sequential)] struct NOTIFYICONIDENTIFIER { public uint cbSize; public IntPtr hWnd; public uint uID; public Guid guidItem; }
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct PROCESSENTRY32 {
     public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID, cntThreads, th32ParentProcessID;
@@ -38,6 +39,9 @@ public static class Desk {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
   [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint a, IntPtr b, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
@@ -86,12 +90,23 @@ public static class Desk {
     AllowSetForegroundWindow(pid);
     keybd_event(0x12, 0, 2, UIntPtr.Zero);
   }
-  public static void Front(long handle, int pid) { LetForeground(pid); SetForegroundWindow(new IntPtr(handle)); }
+  // The Alt pressed for that belongs to the program in front: Void Code opens its own menu on it, which then stands in
+  // the way of the next one. A window that is in front already gets none.
+  public static void Front(long handle, int pid) {
+    if (GetForegroundWindow() == new IntPtr(handle)) return;
+    LetForeground(pid); SetForegroundWindow(new IntPtr(handle));
+  }
   /** Escape, for a menu nobody clicked: it would stay open and take the next click. */
   public static void Escape() { keybd_event(0x1B, 0, 0, UIntPtr.Zero); keybd_event(0x1B, 0, 2, UIntPtr.Zero); }
-  public static void Click(int x, int y) {
+  public static void Click(int x, int y, bool right = false) {
     SetCursorPos(x - 2, y); Thread.Sleep(60); SetCursorPos(x, y); Thread.Sleep(120);
-    mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(60); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(60); mouse_event(right ? 0x10u : 4u, 0, 0, 0, UIntPtr.Zero);
+  }
+  /** The right button of the real mouse, at a place in what the window shows. */
+  public static void RightClick(long handle, int x, int y) {
+    var at = new POINT { x = x, y = y };
+    ClientToScreen(new IntPtr(handle), ref at);
+    Click(at.x, at.y, true);
   }
 
   static long Now() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
@@ -131,6 +146,9 @@ public static class Desk {
 }
 '@
 
+# Places are pixels of the screen, however large Windows shows things.
+[void][Desk]::SetProcessDPIAware()
+
 function Out-Json($value) { [Console]::Out.WriteLine((ConvertTo-Json -InputObject $value -Compress -Depth 6)) }
 
 # The menu a program opened: a new window of it beside the ones in `known`. Its entries come from Windows' accessibility
@@ -159,6 +177,7 @@ switch ($Command) {
   'windows' { Out-Json @([Desk]::Windows($in.pid)) }
   'close' { Out-Json ([Desk]::Close($in.handle)) }
   'front' { [Desk]::Front($in.handle, $in.pid); Out-Json $true }
+  'right-click' { [Desk]::RightClick($in.handle, $in.x, $in.y); Out-Json $true }
   'tray' {
     $hidden = [Desk]::Windows($in.pid) | Where-Object { $_.kind -eq 'Electron_NotifyIconHostWindow' } | Select-Object -First 1
     if (-not $hidden) { Out-Json @{ host = $null; id = -1 } } else { Out-Json @{ host = $hidden.handle; id = [Desk]::TrayIcon($hidden.handle) } }
