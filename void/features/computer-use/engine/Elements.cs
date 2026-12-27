@@ -88,6 +88,12 @@ namespace VoidCode.ComputerUse
             return e.Name.Length > 0 && (Used.Contains(e.Role) || e.Clickable);
         }
 
+        /// A click anywhere in it presses it, whatever is drawn there. A row or a page can have other things to press inside.
+        public static bool Pressed(string role)
+        {
+            return role == "button" || role == "link" || role == "menuitem" || role == "checkbox" || role == "radio" || role == "tab" || role == "columnheader";
+        }
+
         /// By the number the old way of describing an app has for it (MSAA).
         public static string OfOlder(int role)
         {
@@ -574,7 +580,8 @@ namespace VoidCode.ComputerUse
             if (hit.Id != null && Holds(around, target)) return Hit.Target;
             // Many apps name only what holds the thing at the point: for the menus of Windows Forms that is the whole menu,
             // which is not even around the entry. Asked the old way they look there and name the entry itself.
-            if (Same(target, source.Older(point), point)) return Hit.Target;
+            // That counts only against a holder: a button or field that Windows names there is what a click would press.
+            if (!Roles.Usable(hit) && Same(target, source.Older(point), point)) return Hit.Target;
             if (hit.Id == null || target.Id == null) return Hit.Unknown;
             // Only something around the target: the app does not say more.
             if (Holds(Around(target), hit)) return Hit.Unknown;
@@ -614,8 +621,10 @@ namespace VoidCode.ComputerUse
             var hit = source.At(point);
             var around = hit != null ? Around(hit) : new List<ElementInfo>();
             if (window != 0 && WindowOf(around) != window) around = ByPlace(window, point);
-            // Only what holds it was named (a whole menu): asked the old way the app may know the entry.
-            if (around.Count > 0 && !Roles.Usable(around[0]))
+            // Only what holds it was named (a whole menu): asked the old way the app may know the entry. A button that is around
+            // the point stays what is pressed, whatever the app says about the picture or text on it.
+            var pressed = around.Find(Roles.Usable);
+            if (around.Count > 0 && around[0] != pressed && (pressed == null || !Roles.Pressed(pressed.Role)))
             {
                 var older = source.Older(point);
                 if (older != null && older.Frame.Contains(point) && Roles.Usable(older)) around.Insert(0, older);
@@ -625,20 +634,27 @@ namespace VoidCode.ComputerUse
         }
     }
 
-    /// The last look at a press, when Windows is about to hand it over: `free` is asked once, and a press that would land
-    /// elsewhere is taken back whole, with its letting go. What the user does with his own mouse passes.
+    /// The last look at a press, when Windows is about to hand it over: `free` is asked once, with the place where the press
+    /// would land, and one that would land elsewhere is taken back whole, with its letting go. What the user does with his
+    /// own mouse passes, and what other programs do with it (remote control, a mouse shared between computers).
     class LastLook
     {
-        readonly Func<bool> free;
+        readonly Func<Point, bool> free;
         bool looked;
         public bool Held { get; private set; }
-        public LastLook(Func<bool> free) { this.free = free; }
+        public LastLook(Func<Point, bool> free) { this.free = free; }
 
-        /// Whether this event of the mouse is taken back.
-        public bool Takes(bool move, bool byProgram)
+        /// Whether this event of the mouse is taken back. ours: the engine sent it.
+        public bool Takes(bool move, bool ours, Point at)
         {
-            if (move || !byProgram) return false;
-            if (!looked) { looked = true; Held = !free(); }
+            if (move || !ours) return false;
+            if (!looked)
+            {
+                looked = true;
+                // Without an answer nothing is pressed; and an error here would end the whole engine.
+                try { Held = !free(at); }
+                catch (Exception) { Held = true; }
+            }
             return Held;
         }
     }

@@ -469,9 +469,11 @@ test('a click meant for a window is pressed only through the last look, and that
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
-  // A plain press only without a window that was meant, and for the second press of a double click.
+  // A plain press only without a window that was meant, and for the second press of a double click, which what the first
+  // one opened does not get.
+  assert.match(body('static string Click('), /if \(i > 0 && meant != 0 && !InFront\(meant, x, y\)\) break;/)
   assert.match(body('static string Click('), /if \(i > 0 \|\| meant == 0\) Send\([^\n]*\n\s*else if \(\(not = PressOn\(meant, x, y, f\)\) != null\) return not;/)
-  assert.match(body('static string PressOn('), /InTheWay\([\s\S]*new LastLook\([^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[\s\S]*using \(new MouseHook\(look\)\)[\s\S]*Send\([\s\S]*if \(!look\.Held\) return null;/)
+  assert.match(body('static string PressOn('), /if \(!PointerAt\(x, y\)\)[\s\S]*InTheWay\([\s\S]*new LastLook\([^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[\s\S]*using \(new MouseHook\(look\)\)[\s\S]*Send\([\s\S]*if \(!look\.Held\) return null;/)
   // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
   assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)
 })

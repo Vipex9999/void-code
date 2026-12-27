@@ -548,6 +548,27 @@ namespace VoidCode.ComputerUse
                         desk.Windows.Insert(0, new Part { Info = Part.Make("window", "Over", new Rectangle(0, 0, 900, 700), 7) });
                         No(desk.Name("New", "menuitem"), "covered");
                     } },
+                { "another button that Windows names at the point covers it, whatever the app says when it is asked the old way", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        var over = window.Add("button", "Delete", 100, 380, 200, 60);
+                        desk.SaysAt = point => desk.Copy(over);
+                        desk.SaysOlder = point => Said("button", "Save", new Rectangle(120, 400, 80, 20));
+                        No(desk.Name("Save"), "covered");
+                    } },
+                { "what a click at a place would press: a button around the point stays it, whatever the app says about what is drawn on it", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        window.Add("button", "Delete", 300, 300, 100, 40).Add("image", "", 310, 305, 20, 20);
+                        desk.SaysOlder = point => Said("listitem", "Letter", new Rectangle(300, 300, 100, 40));
+                        Same(desk.Look().Under(new Point(315, 310)).Name, "Delete");
+                        // A row can have other things to press in it.
+                        window.Add("listitem", "Invoice", 300, 500, 300, 40).Add("group", "", 320, 505, 100, 30);
+                        desk.SaysOlder = point => Said("button", "Remove", new Rectangle(320, 505, 100, 30));
+                        Same(desk.Look().Under(new Point(350, 520)).Name, "Remove");
+                    } },
                 { "an app that names only the window at the point but knows its button when asked the old way: confirmed", () =>
                     {
                         Part window;
@@ -578,13 +599,18 @@ namespace VoidCode.ComputerUse
                         {
                             int asked = 0;
                             bool now = free;
-                            var look = new LastLook(() => { asked++; return now; });
-                            Is(!look.Takes(true, true) && !look.Takes(false, false) && asked == 0 && !look.Held, "a move or the user");
-                            Same(look.Takes(false, true) + "", !free + "");
+                            var spot = new Point(10, 20);
+                            var look = new LastLook(at => { asked++; return now && at == spot; });
+                            Is(!look.Takes(true, true, spot) && !look.Takes(false, false, spot) && asked == 0 && !look.Held, "a move, the user or another program");
+                            Same(look.Takes(false, true, spot) + "", !free + "");
                             now = !now; // what the press itself does changes nothing about its letting go
-                            Same(look.Takes(false, true) + " " + asked + " " + look.Held, !free + " 1 " + !free);
-                            Is(!look.Takes(false, false), "the user while it is held");
+                            Same(look.Takes(false, true, spot) + " " + asked + " " + look.Held, !free + " 1 " + !free);
+                            Is(!look.Takes(false, false, spot), "the user while it is held");
                         }
+                        // The user moved the mouse meanwhile: the press would land where it is now.
+                        Is(new LastLook(at => at.X == 10).Takes(false, true, new Point(300, 20)), "moved away");
+                        // No answer is a no, and it must not end the engine.
+                        Is(new LastLook(at => { throw new Exception("broken"); }).Takes(false, true, new Point()), "an error");
                     } },
                 { "the points of an element: its middle first, all of them inside, also for tiny ones", () =>
                     {

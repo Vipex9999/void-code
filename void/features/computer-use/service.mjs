@@ -982,6 +982,15 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
   }
 
+  /** The same element again, by its number, which cannot mean another one; refused when it is not as it was. */
+  async function onceMore(s, target, e) {
+    const again = await input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] })
+    const p = pointOf(again)
+    if (!p || !sameAs(e, again)) fail(refusal(target, again.found === true ? { reason: 'changed' } : again, placeIn(s.shot)), 'target')
+    if (e.confirmed === true && again.confirmed !== true) fail(refusal(target, {}), 'target')
+    return { ...again, p }
+  }
+
   /**
    * The spot an action goes to, allowed and checked. kind: what it needs there (policy.NEEDS); sure: the spot has to look
    * as in the last screenshot; also: more kinds that are needed there; glide: shows the action; found: the target, when it
@@ -1020,11 +1029,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (e.confirmed !== true) await unchanged(s, e.p, true)
     if (overlays.size) {
       await glide(e.p)
-      // The cursor took its time to get there: once more, by the number, which cannot mean another one.
-      const again = await input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] })
-      const p = pointOf(again)
-      if (!p || !sameAs(e, again)) fail(refusal(goal.target, again.found === true ? { reason: 'changed' } : again, placeIn(s.shot)), 'target')
-      if (e.confirmed === true && again.confirmed !== true) fail(refusal(goal.target, {}), 'target')
+      // The cursor took its time to get there.
+      const { p } = await onceMore(s, goal.target, e)
       if (!near(p, e.p)) fail(refusal(goal.target, { reason: 'moving' }), 'target')
       inFront(await demandAt(p))
       if (e.confirmed !== true && !sharedNow) await unchanged(s, p, true)
@@ -1056,14 +1062,25 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   /** One checked click with the real mouse; also: what else has to be allowed there. */
   async function press(s, name, a, kind, { button, count, modifiers }, also = [], found = null) {
-    const spot = await aim(s, a, kind, { sure: true, presses: true, also, found, glide: p => show(name, p) })
-    const { p } = spot
-    await notePointer()
-    stillHolding(s)
-    const { pressed, reason } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
-    await afterPointer(p)
-    if (pressed === false) fail(reason === 'busy' ? 'The app is busy and would take the click later, so nothing was pressed. Wait until it answers.' : 'Another window came up at that spot, so nothing was pressed. Look again before clicking.', 'screen-changed')
-    return spot
+    for (let tries = 1; ; tries++) {
+      const spot = await aim(s, a, kind, { sure: true, presses: true, also, found, glide: p => show(name, p) })
+      const { p } = spot
+      await notePointer()
+      stillHolding(s)
+      const { pressed, reason } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
+      await afterPointer(p)
+      if (pressed !== false) return spot
+      // The app was busy for a while and may have moved what is there: all of it is checked again.
+      if (reason === 'late' && tries < 3) found = spot.element && (await onceMore(s, aimOf(a).target, spot.element))
+      else fail(NOT_PRESSED[reason] ?? NOT_PRESSED.window, 'screen-changed')
+    }
+  }
+  const BUSY_CLICK = 'The app is busy and would take the click later, so nothing was pressed. Wait until it answers.'
+  const NOT_PRESSED = {
+    window: 'Another window came up at that spot, so nothing was pressed. Look again before clicking.',
+    busy: BUSY_CLICK,
+    late: BUSY_CLICK,
+    moved: 'The mouse was moved away while the click was made (the user uses it too), so nothing was pressed. Try it once more.',
   }
 
   /**

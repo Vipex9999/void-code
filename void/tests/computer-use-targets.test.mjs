@@ -487,6 +487,40 @@ test('rule: another window came up at the spot between the last look and the cli
   })
 })
 
+test('rule: an app that was busy when the click came: what is there is checked again before the next try, and by its number', async () => {
+  for (const goal of [{ target: 'e1' }, { target: { name: 'Save' } }, { coordinate: [240, 110] }]) {
+    let tries = 0
+    const cu = await screen([SAVE()], { answers: { click: () => ({ pressed: ++tries > 1, reason: 'late' }) } })
+    await closing(cu, async () => {
+      assert.equal((await cu.run('left_click', goal)).isError, undefined)
+      const asked = cu.commands().filter(c => ['locate', 'patch', 'at', 'click'].includes(c))
+      const again = asked.slice(asked.indexOf('click') + 1, asked.lastIndexOf('click'))
+      assert.ok(again.includes(goal.coordinate ? 'patch' : 'locate') && again.includes('at'), asked.join())
+      if (!goal.coordinate) assert.equal(cu.calls.filter(c => c.cmd === 'locate').at(-1).ref, 'e1')
+    })
+  }
+  // While the app was busy the button became another one, or went away.
+  for (const [change, why] of [[e => void (e.name = 'Delete'), /something else now/], [(e, desk) => void (desk.elements = []), /no longer there/]]) {
+    const cu = await screen([SAVE()], { answers: { click: () => { change(cu.desk.elements[0], cu.desk); return { pressed: false, reason: 'late' } } } })
+    await closing(cu, async () => {
+      const result = await cu.run(...click({ name: 'Save' }))
+      assert.equal(result.isError, true)
+      assert.match(words(result), why)
+      assert.equal(cu.calls.filter(c => c.cmd === 'click').length, 1)
+    })
+  }
+  // One that is never ready, and a user who keeps the mouse for himself.
+  for (const [reason, times, why] of [['late', 3, /The app is busy/], ['moved', 1, /The mouse was moved away/]]) {
+    const cu = await screen([SAVE()], { answers: { click: { pressed: false, reason } } })
+    await closing(cu, async () => {
+      const result = await cu.run(...click('e1'))
+      assert.equal(result.isError, true)
+      assert.match(words(result), why)
+      assert.equal(cu.calls.filter(c => c.cmd === 'click').length, times)
+    })
+  }
+})
+
 test('rule: Tab together with another key is refused: that key would go wherever Tab leads', async () => {
   await refused(FORM(), ['key', { text: 'Tab+a' }], /Press Tab on its own/, { before: cu => void (cu.desk.focus = 'e1') })
   await refused(FORM(), ['key', { text: 'Tab+Return' }], /Press Tab on its own/, { before: cu => void (cu.desk.focus = 'e1') })

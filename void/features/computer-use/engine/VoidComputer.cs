@@ -119,6 +119,7 @@ namespace VoidCode.ComputerUse
         [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        [StructLayout(LayoutKind.Sequential)] public struct MOUSEHOOK { public POINT pt; public int mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo; }
         public delegate IntPtr HookProc(int code, IntPtr what, IntPtr info);
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int kind, HookProc proc, IntPtr module, uint thread);
         [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
@@ -633,10 +634,13 @@ namespace VoidCode.ComputerUse
 
         // ---- mouse ----
 
+        // Goes along with every event of the mouse this engine sends, so that MouseHook knows its own ("void").
+        static readonly IntPtr OwnMouse = new IntPtr(0x766F6964);
+
         static Native.INPUT MouseInput(uint flags, int dx, int dy, int data)
         {
             var i = new Native.INPUT { type = Native.INPUT_MOUSE };
-            i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags };
+            i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags, dwExtraInfo = OwnMouse };
             return i;
         }
 
@@ -677,9 +681,11 @@ namespace VoidCode.ComputerUse
         }
 
         const int TakesClickMs = 1000, RestsMs = 150;
+        const int Astray = 3; // pixels the pointer may be beside the point
 
         /// Nothing was pressed: "window" when another one than the one that was meant (hwnd) is at the point now, "busy" when
-        /// its app does not take the click. Null when it was pressed.
+        /// its app does not take the click, "late" when it does again after a while (what is at the point may have changed since
+        /// it was checked), "moved" when the user keeps moving the mouse away. Null when it was pressed.
         static string Click(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
@@ -698,6 +704,9 @@ namespace VoidCode.ComputerUse
                 for (int i = 0; i < count; i++)
                 {
                     ThrowIfStopped();
+                    // What the first press opened there does not get the second one.
+                    if (i > 0 && meant != 0 && !InFront(meant, x, y)) break;
+                    if (i > 0 && meant != 0 && !PointerAt(x, y)) MoveTo(x, y);
                     if (i > 0 || meant == 0) Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
                     else if ((not = PressOn(meant, x, y, f)) != null) return not;
                     if (i + 1 < count) Thread.Sleep(45);
@@ -714,12 +723,15 @@ namespace VoidCode.ComputerUse
         {
             rests = false;
             var clock = Stopwatch.StartNew();
+            bool waited = false;
             while (!Listens(hwnd))
             {
                 ThrowIfStopped();
                 if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
+                waited = true;
                 Thread.Sleep(20);
             }
+            if (waited) return "late";
             uint thread = ThreadOf(hwnd);
             for (clock.Restart(); !(rests = !Busy.Now(thread)) && clock.ElapsedMilliseconds < RestsMs; ) Thread.Sleep(1);
             if (!Listens(hwnd)) return "busy";
@@ -728,20 +740,22 @@ namespace VoidCode.ComputerUse
 
         /// Presses and lets go when nothing is in the way. Windows can take many milliseconds to accept a press, enough for a
         /// dialog to open. It shows every press to a mouse hook right before it hands it over: that is where the last look
-        /// belongs, and there the press can still be taken back.
+        /// belongs, and there the press can still be taken back. The user may have moved the mouse since it was put there.
         static string PressOn(long hwnd, int x, int y, uint[] button)
         {
             uint thread = ThreadOf(hwnd);
+            bool astray = false;
             for (int again = 0; ; again++)
             {
                 ThrowIfStopped();
+                if (!PointerAt(x, y)) { MoveTo(x, y); Thread.Sleep(15); }
                 bool rests;
                 var not = InTheWay(hwnd, x, y, out rests);
                 if (not != null) return not;
-                if (again >= 10) return "window"; // something there comes and goes
+                if (again >= 10) return astray ? "moved" : "window"; // something there comes and goes
                 // An app that is at work each time (a video, a game) gets its press while it works.
                 bool resting = rests && again < 5;
-                var look = new LastLook(() => !(resting && Busy.Now(thread)) && InFront(hwnd, x, y));
+                var look = new LastLook(at => !(astray = !Near(at, x, y)) && !(resting && Busy.Now(thread)) && InFront(hwnd, x, y));
                 using (new MouseHook(look))
                 {
                     try { Send(MouseInput(button[0], 0, 0, 0), MouseInput(button[1], 0, 0, 0)); }
@@ -753,6 +767,9 @@ namespace VoidCode.ComputerUse
 
         /// Whether the window has that spot and takes clicks: while it shows a dialog of its own, it does not.
         static bool InFront(long hwnd, int x, int y) { return RootAt(x, y).ToInt64() == hwnd && UiaSource.Enabled(hwnd); }
+
+        static bool Near(Point at, int x, int y) { return Math.Abs(at.X - x) <= Astray && Math.Abs(at.Y - y) <= Astray; }
+        static bool PointerAt(int x, int y) { Native.POINT p; return !Native.GetCursorPos(out p) || Near(new Point(p.X, p.Y), x, y); }
 
         /// Asks look about every mouse event for as long as it exists. Windows does so on the thread that wanted it, which has to
         /// take messages meanwhile: on the one that presses, a press once got through without an answer.
@@ -786,8 +803,10 @@ namespace VoidCode.ComputerUse
 
             IntPtr Asked(int code, IntPtr what, IntPtr info)
             {
-                // 0x200 is a move; the first bit of the flags, after the place and the wheel, says that a program sent it.
-                bool taken = code >= 0 && look.Takes(what.ToInt64() == 0x200, (Marshal.ReadInt32(info, 12) & 1) != 0);
+                if (code < 0) return Native.CallNextHookEx(IntPtr.Zero, code, what, info);
+                var e = (Native.MOUSEHOOK)Marshal.PtrToStructure(info, typeof(Native.MOUSEHOOK));
+                // 0x200 is a move; the first bit of the flags says that a program sent it.
+                bool taken = look.Takes(what.ToInt64() == 0x200, (e.flags & 1) != 0 && e.dwExtraInfo == OwnMouse, new Point(e.pt.X, e.pt.Y));
                 return taken ? new IntPtr(1) : Native.CallNextHookEx(IntPtr.Zero, code, what, info);
             }
 
