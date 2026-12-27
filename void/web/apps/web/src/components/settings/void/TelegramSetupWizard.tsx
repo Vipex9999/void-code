@@ -25,6 +25,7 @@ import { QRCodeSvg } from "../../ui/qr-code";
 import { Spinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../../ui/wizard";
+import { VoidStepDots } from "../../void/ui/VoidStepDots";
 import { hostText, type ExtensionView } from "./extensions.logic";
 import {
   BOTFATHER_URL,
@@ -102,7 +103,7 @@ export function TelegramSetupWizard({
             step === 0 || step === 2 ? hostText(extension.description, locale) : undefined
           }
         >
-          <StepDots steps={steps} current={step ?? 0} />
+          <VoidStepDots steps={steps} current={step ?? 0} />
         </WizardHeader>
         {step === null ? (
           <WizardPanel>
@@ -142,46 +143,6 @@ export function TelegramSetupWizard({
         )}
       </WizardPopup>
     </Dialog>
-  );
-}
-
-/** ● ○ ○ with names: gold marks the active step and the finished ones (plan 4.8). */
-function StepDots({ steps, current }: { steps: readonly string[]; current: number }) {
-  const gt = useGT();
-  return (
-    <ol
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1"
-      aria-label={gt`Setup progress`}
-    >
-      {steps.map((name, index) => (
-        <li
-          key={name}
-          aria-current={index === current ? "step" : undefined}
-          className={cn(
-            "flex items-center gap-1.5 text-xs",
-            index === current ? "font-medium text-foreground" : "text-muted-foreground",
-          )}
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "grid size-4 place-items-center rounded-full text-2xs",
-              index < current
-                ? "bg-void-gold text-void-gold-ink"
-                : index === current
-                  ? "ring-2 ring-void-gold ring-inset"
-                  : "ring-1 ring-border ring-inset",
-            )}
-          >
-            {index < current ? <CheckIcon className="size-3" /> : index + 1}
-          </span>
-          {name}
-          <span className="sr-only">
-            {index < current ? gt`(done)` : index === current ? gt`(current step)` : ""}
-          </span>
-        </li>
-      ))}
-    </ol>
   );
 }
 

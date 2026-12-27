@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url'
 import { cloudAllowed, createCloudSyncService } from '../features/cloud-sync/service.mjs'
 import { createHost } from '../extensions/host.mjs'
 import { openLog } from '../extensions/log.mjs'
+import { findCloudFolders } from '../features/cloud-sync/lib/cloud-folders.mjs'
 import { openAccess } from '../features/cloud-sync/lib/engine.mjs'
 import { cloudError } from '../features/cloud-sync/lib/remote.mjs'
 import { createSecrets } from '../features/cloud-sync/lib/secrets.mjs'
@@ -172,7 +173,7 @@ test('the way of a user: connect, save, fetch on the second PC, a conflict, the 
   // Which project goes where, and only what the user wants.
   await b.preview('fetch')
   const { projects, withoutProject } = await b.get('projects')
-  assert.deepEqual(projects.map(({ id, title, selected, chosen, suggestions }) => [id, title, selected, chosen, suggestions[0].kind]), [['project-1', 'App', true, null, 'same_id']])
+  assert.deepEqual(projects.map(({ id, title, here, selected, chosen, suggestions }) => [id, title, here, selected, chosen, suggestions[0].kind]), [['project-1', 'App', true, true, null, 'same_id']])
   assert.equal(withoutProject.selected, true)
   await b.post('selection', { projects: [null] })
   assert.equal((await b.get('projects')).projects[0].selected, false)
@@ -612,6 +613,72 @@ test('connecting and a login whose server does not answer can be cancelled', asy
   assert.deepEqual([connected, running, left], [false, null, null])
 })
 
+test('whoever has lost the password can begin anew, and the other PC comes along with the new one', async () => {
+  const base = world()
+  const [laptop, home] = [pcOf(base, 'Laptop'), pcOf(base, 'Heim-PC')]
+  laptop.life.start()
+  home.life.start()
+  const a = start(laptop), b = start(home)
+  await Promise.all([a.turn(), b.turn()])
+  await Promise.all([a.ready(), b.ready()])
+  await a.post('connect', join(base, { deviceName: 'Laptop' }))
+  laptop.say('thread:1', 'vom Laptop')
+  await a.run('save')
+
+  const anew = join(base, { deviceName: 'Heim-PC', password: 'noch eine lange Passphrase' })
+  assert.deepEqual(await b.refused('connect', anew), [409, 'wrong_password', 'string'])
+  assert.equal((await b.post('connect', { ...anew, replaceVault: true })).created, true)
+  home.say('thread:2', 'von daheim')
+  await b.run('sync')
+  // The laptop is told, and brings everything back once it knows the new password.
+  await a.post('run', { kind: 'sync' })
+  const { report } = await until(async () => {
+    const now = await a.get('state')
+    return !now.running && now.report?.end === 'failed' && now
+  })
+  assert.equal(report.error.code, 'other_vault')
+  assert.equal((await a.post('connect', { ...anew, deviceName: 'Laptop' })).created, false)
+  await a.run('sync')
+  assert.deepEqual(Object.keys(laptop.titles()).sort(), ['thread:1', 'thread:2'])
+  await b.run('sync')
+  assert.deepEqual(Object.keys(home.titles()).sort(), ['thread:1', 'thread:2'])
+})
+
+test('the folders of the usual clouds are found by name, without waiting for a drive that is gone', async () => {
+  const place = path.join(world(), 'user'), home = path.join(place, 'ada')
+  const made = (...parts) => {
+    const folder = path.join(...parts)
+    fs.mkdirSync(folder, { recursive: true })
+    return folder
+  }
+  const work = made(home, 'OneDrive - Example Ltd'), own = made(home, 'OneDrive'), dropbox = made(place, 'D', 'Dropbox')
+  const nextcloud = made(home, 'Nextcloud'), google = made(place, 'G', 'Meine Ablage'), proton = made(home, 'Proton Drive', 'ada', 'My files')
+  made(home, 'Nextcloud notes')
+  fs.writeFileSync(path.join(home, 'Dropbox'), 'not a folder')
+  fs.writeFileSync(path.join(made(place, 'roaming', 'Dropbox'), 'info.json'), JSON.stringify({ personal: { path: dropbox }, business: { path: path.join(place, 'gone') } }))
+  const env = { OneDrive: work, OneDriveCommercial: work, OneDriveConsumer: own, APPDATA: path.join(place, 'roaming') }
+  const drives = [path.join(place, 'X'), path.join(place, 'G')]
+  assert.deepEqual(await findCloudFolders({ env, home, drives }), [
+    { name: 'OneDrive', folder: own }, { name: 'OneDrive (Example Ltd)', folder: work }, { name: 'Dropbox', folder: dropbox },
+    { name: 'Nextcloud', folder: nextcloud }, { name: 'Proton Drive', folder: proton }, { name: 'Google Drive', folder: google },
+  ])
+  assert.deepEqual(await findCloudFolders({ env: {}, home: path.join(place, 'nobody'), drives: [] }), [])
+  const look = folder => folder.includes('Ablage') || folder.includes('My Drive') ? new Promise(() => {}) : Promise.resolve(folder === own)
+  assert.deepEqual(await findCloudFolders({ env, home, drives, look, patienceMs: 50 }), [{ name: 'OneDrive', folder: own }])
+
+  // The window gets them; a test copy only those that were made for a test.
+  const pc = pcOf(world(), 'Laptop')
+  pc.life.start()
+  const app = start(pc, { env: { VOID_PORT_BASE: '30000' }, places: { env: {}, home, drives: [] } })
+  await app.turn()
+  await app.listening()
+  assert.deepEqual((await app.get('clouds')).folders.map(({ name }) => name), ['OneDrive', 'OneDrive (Example Ltd)', 'Nextcloud', 'Proton Drive'])
+  const outside = start(pcOf(world(), 'Laptop'), { env: { VOID_PORT_BASE: '30000' }, places: { env: { OneDrive: path.parse(root).root }, home: path.join(place, 'nobody'), drives: [] } })
+  await outside.turn()
+  await outside.listening()
+  assert.deepEqual((await outside.get('clouds')).folders, [])
+})
+
 test('a test copy of the app only reaches a cloud that was made for the test', async () => {
   const env = { VOID_PORT_BASE: '30000' }
   const usual = { kind: 'folder', folder: path.join(path.parse(root).root, 'Nextcloud') }
@@ -649,7 +716,7 @@ test('without a usable port it stays off instead of taking the one of the real a
   assert.deepEqual([service.status(), service.address() ?? null], [null, null])
 })
 
-test('in the app it is off, nobody sees it, and its switch works', { skip: process.platform !== 'win32' && 'Windows only for now' }, async () => {
+test('in the app it is there but off, and its switch works', { skip: process.platform !== 'win32' && 'Windows only for now' }, async () => {
   const features = path.join(import.meta.dirname, '..', 'features')
   const meta = { id: 'cloud-sync', ...JSON.parse(fs.readFileSync(path.join(features, 'cloud-sync', 'feature.json'), 'utf8')) }
   const pc = pcOf(world(), 'Laptop')
@@ -663,8 +730,9 @@ test('in the app it is off, nobody sees it, and its switch works', { skip: proce
   const state = async () => (await fetch(`http://127.0.0.1:${port}/v1/cloud-sync/state`)).json()
   try {
     await host.load()
-    assert.deepEqual((await host.handle('GET', '/v1/extensions'))[1], { ok: true, extensions: [] })
-    assert.equal(await host.isNewToUser('cloud-sync'), false)
+    const [, { extensions }] = await host.handle('GET', '/v1/extensions')
+    assert.deepEqual(extensions.map(({ id, name, panel, enabled }) => [id, name, panel, enabled]), [['cloud-sync', 'Cloud Sync', 'cloud-sync', false]])
+    assert.equal(await host.isNewToUser('cloud-sync'), true)
     assert.equal(fs.existsSync(data), false)
     await assert.rejects(state())
     const [status, { extension }] = await turn(true)

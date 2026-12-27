@@ -53,6 +53,7 @@ const host = (computerUse: Partial<ExtensionView> = {}, telegram: Partial<Extens
   fakeExtensionHost([
     feature("computer-use", "Computer Use", computerUse),
     feature("telegram", "Telegram Remote", telegram),
+    feature("cloud-sync", "Cloud Sync"),
     feature("token-optimizer", "Token Optimizer"),
   ]);
 const BROKEN: Partial<ExtensionView> = {
@@ -204,6 +205,7 @@ describe("what is switched on", () => {
         "Skills & pluginsAgents › Skills & plugins",
         "Computer UseAgents › Computer Use · on",
         "Telegram RemoteConnections › Telegram Remote · needs help",
+        "Cloud SyncConnections › Cloud Sync · off",
         "Token OptimizerChat › Usage display · off",
       ]);
     // The other setting on that tab is not the feature.

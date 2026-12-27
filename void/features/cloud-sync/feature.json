@@ -1,10 +1,36 @@
 {
   "extension": "extension.mjs",
+  "panel": "cloud-sync",
   "port": 24864,
-  "unreleased": true,
-  "name": "Void Code",
+  "name": "Cloud Sync",
+  "description": {
+    "en": "Takes your threads from one PC to the other, through a cloud of your own: a folder of OneDrive, Google Drive or Dropbox, a Nextcloud or another server. Everything is encrypted on this PC before it leaves, with a password only you know. Nothing goes through a server of Void Code.",
+    "de": "Bringt deine Threads von einem PC auf den anderen, über deine eigene Cloud: einen Ordner von OneDrive, Google Drive oder Dropbox, eine Nextcloud oder einen anderen Server. Alles wird schon auf diesem PC verschlüsselt, mit einem Passwort, das nur du kennst. Nichts geht über einen Server von Void Code."
+  },
+  "summary": {
+    "en": "Your threads on several PCs. They lie encrypted in your own cloud, and you go on where you left off.",
+    "de": "Deine Threads auf mehreren PCs. Sie liegen verschlüsselt in deiner eigenen Cloud, und du machst dort weiter, wo du aufgehört hast."
+  },
+  "icon": "cloud",
+  "author": {
+    "name": "VpexZ",
+    "url": "https://github.com/Vipex9999"
+  },
   "license": {
     "name": "Void Code License",
     "url": "https://github.com/Vipex9999/void-code/blob/void/LICENSE"
+  },
+  "homepage": "https://github.com/Vipex9999/void-code",
+  "builtIn": true,
+  "readme": {
+    "order": 17,
+    "text": "Start a thread on one PC and go on with it on the other. Your threads travel encrypted through a cloud that is already yours, whenever you say so.",
+    "points": [
+      "**Your cloud, not ours.** A folder of OneDrive, Google Drive, Dropbox or any other program that keeps a folder in sync, your Nextcloud with a sign-in in the browser, or another server that speaks WebDAV. There is no account and no server of Void Code in between.",
+      "**Readable only for you.** Everything is encrypted on your PC before it leaves, with a password only you know. The cloud sees neither titles nor messages. Without the password nobody gets in again, we included.",
+      "**The whole thread.** Messages, pictures, attachments, side chats and the agent's own memory come along, so Claude or Codex goes on where it stopped. A thread without a project brings its files too. Project folders stay where they are and come from Git as usual.",
+      "**Nothing gets lost.** Did you go on with the same thread on both PCs? Then both versions stay, the other one as a thread of its own with the name of the PC and the time. Before the first fetch Void Code makes a safety copy.",
+      "**You decide what comes.** Save everything or only some projects, see beforehand how much it is, tick the threads to fetch, and say which folder a project has on this PC. You can pause a run, and one that was cut off goes on where it stopped."
+    ]
   }
 }

@@ -64,6 +64,16 @@ Questions, approvals, plans and finished runs of every thread reach you on Teleg
 - **Your bot, your PC.** You create the bot with BotFather, pair it with a QR code in three steps, and the token is kept with Windows' own encryption. Only your Telegram account gets answers; strangers are ignored.
 - **Says when it is gone.** When the PC sleeps or Void Code closes, the chat gets a quiet line and the bot's profile says so, so a silent phone never leaves you guessing.
 
+### Cloud Sync
+
+Start a thread on one PC and go on with it on the other. Your threads travel encrypted through a cloud that is already yours, whenever you say so.
+
+- **Your cloud, not ours.** A folder of OneDrive, Google Drive, Dropbox or any other program that keeps a folder in sync, your Nextcloud with a sign-in in the browser, or another server that speaks WebDAV. There is no account and no server of Void Code in between.
+- **Readable only for you.** Everything is encrypted on your PC before it leaves, with a password only you know. The cloud sees neither titles nor messages. Without the password nobody gets in again, we included.
+- **The whole thread.** Messages, pictures, attachments, side chats and the agent's own memory come along, so Claude or Codex goes on where it stopped. A thread without a project brings its files too. Project folders stay where they are and come from Git as usual.
+- **Nothing gets lost.** Did you go on with the same thread on both PCs? Then both versions stay, the other one as a thread of its own with the name of the PC and the time. Before the first fetch Void Code makes a safety copy.
+- **You decide what comes.** Save everything or only some projects, see beforehand how much it is, tick the threads to fetch, and say which folder a project has on this PC. You can pause a run, and one that was cut off goes on where it stopped.
+
 ### Token Optimizer
 
 A small bar on the edge of the prompt shows a figure for the model of the open thread and its context, prompt cache and usage limits, whatever the provider, plus Token Optimizer's quality score in Claude threads. A tap on the figure opens the details.

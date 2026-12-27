@@ -35,6 +35,7 @@ export interface VoidTab {
 export type VoidSwitchId =
   | "computer-use"
   | "telegram"
+  | "cloud-sync"
   | "token-optimizer"
   | "snap-shot"
   | "devices";
@@ -118,6 +119,7 @@ export const VOID_AREAS: readonly VoidArea[] = [
       { path: "/settings/access" },
       { path: "/settings/connections" },
       { path: "/settings/telegram", switch: "telegram" },
+      { path: "/settings/cloud-sync", switch: "cloud-sync" },
       { path: "/settings/secrets", needs: "secrets" },
     ],
   },

@@ -42,6 +42,7 @@ export const VOID_TAB_LABELS: Readonly<Record<VoidTabPath, string | Msg>> = {
   "/settings/access": msg({ context: "settings tab" })`Sharing & access`,
   "/settings/connections": msg({ context: "settings tab" })`Other computers`,
   "/settings/telegram": msg({ context: "settings tab" })`Telegram Remote`,
+  "/settings/cloud-sync": msg({ context: "settings tab" })`Cloud Sync`,
   "/settings/secrets": msg({ context: "settings tab" })`Secrets`,
   "/settings/maintenance": msg({ context: "settings tab" })`Maintenance`,
   "/settings/labs": msg({ context: "settings tab" })`Experiments`,

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { voidSettingsTexts } from '../settings-pages.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const EXTENSIONS = ['computer-use', 'telegram', 'token-optimizer'].map(id => path.join(ROOT, 'features', id, 'extension.mjs'))
+const EXTENSIONS = ['computer-use', 'telegram', 'cloud-sync', 'token-optimizer'].map(id => path.join(ROOT, 'features', id, 'extension.mjs'))
 
 // "Gemini CLI" is a product name; the Claude CLI is just "Claude" in the window.
 const TECH = /\b(?:python|venv|plugins?|hooks?|mcp|winget|csc|dpapi|json|toml|userdata)\b|~\/|\b(?<!Gemini[ -])CLI\b|\bT3\b/i

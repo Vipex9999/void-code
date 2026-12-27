@@ -1,6 +1,6 @@
-// Void Code: the settings page of one feature: Computer Use, Telegram Remote, Token Optimizer. Built from T3 Code's
+// Void Code: the settings page of one feature: Computer Use, Telegram Remote, Cloud Sync, Token Optimizer. Built from T3 Code's
 // sections and rows like every other page: first the switch, then the feature's settings while it is on, then the setup
-// with what takes the feature out again. Telegram Remote brings its own settings (TelegramSettingsPanel).
+// with what takes the feature out again. Telegram Remote and Cloud Sync bring their own settings (extensionParts.tsx).
 import { useGT, useLocale } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -28,6 +28,7 @@ import { useExtensions, type ExtensionsHandle } from "./useExtensions";
 const PAGE_NAMES: Readonly<Record<ExtensionPageId, string>> = {
   "computer-use": "Computer Use",
   telegram: "Telegram Remote",
+  "cloud-sync": "Cloud Sync",
   "token-optimizer": "Token Optimizer",
 };
 
