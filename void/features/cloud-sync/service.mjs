@@ -11,6 +11,7 @@
 //   GET  projects         projects of this PC and the cloud, with where they go on here
 //   POST login            { address, localHttp? } → { url } for the browser; state.login says how it goes on
 //   POST login/cancel     no longer waits, and gives back what it got
+//   POST look             { access } → { vault }: whether another PC has set up this cloud already. Changes nothing
 //   POST connect          { access, password, deviceName, replaceVault? } → { created }. access: { kind: 'folder', folder },
 //                         { kind: 'webdav', address, name, password, localHttp? } or { kind: 'nextcloud' } after the login
 //   POST disconnect       → { passwordRemoved }
@@ -51,6 +52,8 @@ const TAKE_BACK_MS = 15_000
 const RUNS = new Set(['save', 'fetch', 'sync'])
 /** A run that ended with one of these goes on by itself after a restart; the rest needs the user. */
 const PASSES = new Set(['offline', 'busy', 'truncated'])
+/** The run is in the process of the server. One that ends it each time must not do so at every start. */
+const TRIES = 3
 /** Errors with a sentence of their own. What else may happen is told as `other`. */
 const isSaid = code => typeof code === 'string' && describeError(code) !== describeError('other')
 
@@ -171,7 +174,10 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     }
     say('ready')
     const open = engine.unfinished()
-    if (open && !open.paused && (!open.failed || PASSES.has(open.failed)) && engine.status().connected) begin(open)
+    if (!open || open.paused || open.failed && !PASSES.has(open.failed) || !engine.status().connected) return
+    const tries = (open.tries ?? 0) + 1
+    if (tries > TRIES) return say(`${open.kind} was cut off ${TRIES} times and waits for the user`)
+    begin({ ...open, tries })
   }
 
   async function stopEngine() {
@@ -192,10 +198,10 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
   }
 
   /** Begins a run and leaves it to itself: state and report tell the rest. */
-  function begin({ kind, threads = null, withoutBackup = false }) {
+  function begin({ kind, threads = null, withoutBackup = false, tries = 0 }) {
     preview = null
     say(`${kind} begins`)
-    engine[kind]({ ...(threads ? { threads } : {}), ...(withoutBackup ? { withoutBackup } : {}) }).then(
+    engine[kind]({ ...(threads ? { threads } : {}), ...(withoutBackup ? { withoutBackup } : {}), ...(tries ? { tries } : {}) }).then(
       ({ end, error, items }) => say(`${kind} ${end}${error ? ` (${error})` : ''}, ${items.length} entries`),
       error => sayError(kind, error),
     )
@@ -214,7 +220,8 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     clearTimeout(old.timer)
     old.stop.abort(new CloudSyncError('cancelled', 'the login was cancelled'))
     old.flow?.cancel()
-    giveBack(old)
+    // connect() is using it right now, and gives it back when nothing comes of that.
+    if (!old.used) giveBack(old)
   }
 
   async function beginLogin({ address, localHttp = false, deviceName }) {
@@ -243,29 +250,40 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     return { url: mine.flow.url }
   }
 
-  async function connect({ access, password, deviceName, replaceVault }) {
-    const found = idle()
-    if (typeof password !== 'string') fail('invalid', 'a password is needed')
+  /** The way into a cloud that the window means, for the engine. */
+  function wayInto(access) {
     let way = null
-    const used = login
     if (access?.kind === 'folder' && typeof access.folder === 'string' && path.isAbsolute(access.folder)) way = { kind: 'folder', folder: access.folder }
     if (access?.kind === 'webdav' && [access.address, access.name, access.password].every(value => typeof value === 'string')) {
       way = { kind: 'webdav', address: access.address, name: access.name, password: access.password, localHttp: access.localHttp === true }
     }
     if (access?.kind === 'nextcloud') {
-      if (!used?.granted) fail('no_login', 'nobody has signed in')
-      const { address, name, userId, password: own } = used.granted
-      way = { kind: 'webdav', address: nextcloudFiles(new URL(address), userId), name, password: own, localHttp: used.localHttp, login: address }
+      if (!login?.granted) fail('no_login', 'nobody has signed in')
+      const { address, name, userId, password: own } = login.granted
+      way = { kind: 'webdav', address: nextcloudFiles(new URL(address), userId), name, password: own, localHttp: login.localHttp, login: address }
     }
-    if (!way) fail('invalid', 'not a way into a cloud')
-    const result = await found.connect({ access: way, password, deviceName, replaceVault: replaceVault === true })
-    if (way.login) {
+    return way ?? fail('invalid', 'not a way into a cloud')
+  }
+
+  async function connect({ access, password, deviceName, replaceVault }) {
+    const found = idle()
+    if (typeof password !== 'string') fail('invalid', 'a password is needed')
+    const way = wayInto(access)
+    const used = way.login ? login : null
+    if (used) used.used = true
+    try {
+      const { created } = await found.connect({ access: way, password, deviceName, replaceVault: replaceVault === true })
+      say('connected')
       // The engine has it now.
-      clearTimeout(used.timer)
-      if (login === used) login = null
-    } else dropLogin()
-    say('connected')
-    return { created: result.created }
+      if (used) clearTimeout(used.timer)
+      if (used && login === used) login = null
+      if (!used) dropLogin()
+      return { created }
+    } catch (error) {
+      if (used) used.used = false
+      if (used && login !== used) giveBack(used)
+      throw error
+    }
   }
 
   // ---- what the window sees ----
@@ -305,6 +323,10 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     },
     'POST login': beginLogin,
     'POST login/cancel': () => dropLogin(),
+    'POST look': async ({ access }) => {
+      const { vault } = await idle().look({ access: wayInto(access) })
+      return { vault }
+    },
     'POST connect': connect,
     'POST disconnect': async () => {
       dropLogin()
@@ -344,7 +366,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       const found = ready()
       if (found.status().running) return found.resume()
       const open = found.unfinished()
-      if (open) begin(open)
+      if (open) begin({ ...open, tries: 0 })
     },
     // Not waited for: the window sees it end.
     'POST cancel': () => {
@@ -380,6 +402,8 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
   async function serve(req, res) {
     const { origin } = req.headers
     if (!loopbackHost(req.headers.host) || !windowOrigin(origin, env)) return void res.writeHead(403).end()
+    // A page that opens this address or puts it into an image sends no Origin. The window only ever asks with fetch.
+    if (!['cors', undefined].includes(req.headers['sec-fetch-mode']) || req.headers['sec-fetch-site'] === 'same-origin') return void res.writeHead(403).end()
     const headers = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': origin ?? WINDOW, 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin' }
     if (req.method === 'OPTIONS') return void res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' }).end()
     const send = (status, payload) => void res.writeHead(status, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify(payload))
@@ -426,6 +450,8 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       say(`answers on port ${mine.address().port}`)
       follow()
     })
+    // Neither the port nor a window that keeps its connection open holds up the end of Void Code.
+    mine.on('connection', socket => socket.unref())
     mine.listen(port, '127.0.0.1')
     mine.unref()
     waitForPort(mine, port, { retryMs: deps.retryMs, onBusy: error => say(`port ${port} is not free (${error?.code}); waiting for it`) })

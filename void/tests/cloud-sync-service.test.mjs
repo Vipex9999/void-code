@@ -3,16 +3,20 @@
 // Nothing here is a real cloud, key or chat.
 import { root, voidHome } from './lib/isolate.mjs'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import path from 'node:path'
 import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { cloudAllowed, createCloudSyncService } from '../features/cloud-sync/service.mjs'
 import { createHost } from '../extensions/host.mjs'
 import { openLog } from '../extensions/log.mjs'
 import { openAccess } from '../features/cloud-sync/lib/engine.mjs'
 import { cloudError } from '../features/cloud-sync/lib/remote.mjs'
 import { createSecrets } from '../features/cloud-sync/lib/secrets.mjs'
+import { openState } from '../features/cloud-sync/lib/state.mjs'
 import { createServer } from './fixtures/cloud-sync/fake-server.mjs'
 import { startFakeWebdav } from './fixtures/cloud-sync/fake-webdav.mjs'
 
@@ -142,7 +146,14 @@ test('the way of a user: connect, save, fetch on the second PC, a conflict, the 
   assert.deepEqual([first.connected, first.running, first.unfinished, first.report, first.login], [false, null, null, null, null])
   assert.deepEqual(await a.refused('run', { kind: 'save' }), [409, 'not_connected', 'string'])
   assert.deepEqual(await a.refused('connect', { ...join(base), password: 'zu kurz' }), [409, 'weak_password', 'string'])
+  // Whether to ask for a new password or for the one of the other PC.
+  const { access } = join(base)
+  assert.deepEqual(await a.post('look', { access }), { ok: true, vault: false })
+  assert.deepEqual(fs.readdirSync(access.folder), [])
   assert.equal((await a.post('connect', join(base, { deviceName: 'Laptop' }))).created, true)
+  assert.deepEqual(await b.post('look', { access }), { ok: true, vault: true })
+  assert.equal((await b.get('state')).connected, false)
+  assert.deepEqual(await b.refused('look', { access: { kind: 'folder', folder: path.join(base, 'nowhere') } }), [409, 'offline', 'string'])
   const { connected, cloud, device } = await a.get('state')
   assert.deepEqual([connected, cloud, device], [true, { kind: 'folder' }, { name: 'Laptop' }])
 
@@ -246,6 +257,9 @@ test('only the window of Void Code and this PC get an answer', async () => {
     assert.equal(await raw('OPTIONS', at, { Origin: origin }), 403, origin)
   }
   assert.equal(await raw('GET', at, { Host: `evil.example:${port}` }), 403)
+  // A page that opens the address, or has it as an image or a frame, sends no Origin.
+  for (const headers of [{ 'Sec-Fetch-Mode': 'no-cors' }, { 'Sec-Fetch-Mode': 'navigate' }, { 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-origin' }]) assert.equal(await raw('GET', at, headers), 403, JSON.stringify(headers))
+  assert.equal(await raw('GET', at, { 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'cross-site' }), 200)
   assert.equal(await raw('OPTIONS', at, { Origin: 't3code://app' }), 204)
   assert.equal(await raw('GET', '/'), 404)
   assert.equal(await raw('GET', '/v1/cloud-sync/toString'), 404)
@@ -366,6 +380,66 @@ test('a run can be paused, goes on, is cancelled; one that was paused waits for 
   assert.equal((await app.preview('save')).threads.filter(({ state }) => state === 'saved').length, 4)
 })
 
+test('a window that keeps its connection open does not hold up the end of Void Code', async () => {
+  const script = `import { createCloudSyncService } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../features/cloud-sync/service.mjs')).href)}
+    const service = createCloudSyncService({ dataDir: ${JSON.stringify(path.join(world(), 'data'))}, enabled: () => true, deps: { port: 0, env: {}, bridge: () => undefined } })
+    await service.settle()
+    for (; !service.address(); ) await new Promise(resolve => setTimeout(resolve, 10))
+    console.log(service.address().port)
+    await new Promise(resolve => process.stdin.once('data', resolve))
+    process.stdin.destroy()`
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'ignore'] })
+  const gone = new Promise(resolve => child.once('exit', resolve))
+  const port = Number(await new Promise(resolve => child.stdout.once('data', resolve)))
+  const socket = net.connect(port, '127.0.0.1').on('error', () => {})
+  // Half a request: Node itself would wait a minute for the rest.
+  await new Promise(resolve => socket.write('GET /v1/cloud-sync/st', resolve))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  child.stdin.write('end')
+  const late = setTimeout(() => child.kill(), 20_000)
+  assert.equal(await gone, 0, 'it ends by itself')
+  clearTimeout(late)
+  socket.destroy()
+})
+
+test('a run that ends Void Code each time is not begun for ever', async () => {
+  const base = world()
+  const pc = pcOf(base, 'Laptop')
+  pc.life.start()
+  pc.say('thread:1', 'Hallo')
+  const app = start(pc)
+  await app.turn()
+  await app.ready()
+  await app.post('connect', join(base, { deviceName: 'Laptop' }))
+  await app.turn(false)
+  // Nothing of a crash is left but the notes: they say a run was begun, by hand and then after each start.
+  const cutOff = tries => {
+    const state = openState(pc.dir)
+    state.begin('run', { kind: 'save', threads: null, ...tries })
+    state.close()
+  }
+  const begun = async () => {
+    const next = start(pc)
+    const kinds = []
+    next.onEvent = event => { if (event.type === 'end') kinds.push(event.report.kind) }
+    await next.turn()
+    await next.ready()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    await until(async () => !(await next.get('state')).running)
+    return { next, kinds }
+  }
+  cutOff({ tries: 2 })
+  let { next, kinds } = await begun()
+  assert.deepEqual(kinds, ['save'])
+  await next.turn(false)
+  cutOff({ tries: 3 });
+  ({ next, kinds } = await begun())
+  assert.deepEqual([kinds, (await next.get('state')).unfinished], [[], { kind: 'save', paused: false, failed: null }])
+  await next.post('resume')
+  await until(async () => (await next.get('state')).unfinished === null && !(await next.get('state')).running)
+  assert.deepEqual(kinds, ['save'])
+})
+
 test('a run without a connection says so, goes on after a restart, and one the cloud refuses waits for the user', async () => {
   const base = world()
   const fake = await startFakeWebdav()
@@ -418,11 +492,34 @@ test('a run that lost the connection goes on by itself after the next start', as
   await app.post('connect', join(base, { deviceName: 'Laptop' }))
   online = false
   await app.post('run', { kind: 'save' })
-  assert.equal((await until(async () => {
+  const failed = async () => (await until(async () => {
     const now = await app.get('state')
     return !now.running && now.unfinished
-  })).failed, 'offline')
+  })).failed
+  assert.equal(await failed(), 'offline')
+  // As often as there is no connection.
+  for (let again = 0; again < 5; again++) {
+    const { endedAt } = (await app.get('state')).report
+    await app.turn(false)
+    app = start(pc, { engine })
+    await app.turn()
+    await app.ready()
+    await until(async () => (await app.get('state')).report.endedAt !== endedAt, 'it is tried again')
+    assert.equal(await failed(), 'offline')
+  }
   online = true
+  // Stopping a preview for a moment is not said of the run that waits.
+  const paused = new Promise(resolve => {
+    app.onEvent = () => {
+      app.onEvent = null
+      resolve(app.post('pause'))
+    }
+  })
+  await app.post('preview', { kind: 'save' })
+  await paused
+  assert.deepEqual(await until(async () => (await app.get('state')).running), { ...(await app.get('state')).running, kind: 'preview_save', paused: true })
+  await app.post('cancel')
+  assert.equal((await until(async () => (await app.get('state')).unfinished)).paused, false)
   await app.turn(false)
   app = start(pc, { engine })
   await app.turn()
@@ -464,11 +561,26 @@ test('the login of a Nextcloud: the browser, cancelling it, connecting, and taki
   await app.post('login', { address: fake.url, localHttp: true })
   fake.login.grant = {}
   await stands('granted')
+  assert.deepEqual(await app.post('look', { access: how.access }), { ok: true, vault: false })
   assert.deepEqual(await app.refused('connect', { ...how, password: 'kurz' }), [409, 'weak_password', 'string'])
+  await stands('granted')
+  // Cancelled while it connects: the password goes back when nothing came of it, and not from under a cloud that is set up.
+  fake.inject(() => true, { hang: true })
+  const connecting = app.refused('connect', how)
+  await until(async () => (await app.get('state')).running?.kind === 'connect')
+  await app.post('login/cancel')
+  assert.equal(fake.login.revoked, false)
+  await app.post('cancel')
+  assert.deepEqual(await connecting, [409, 'cancelled', 'string'])
+  await until(() => fake.login.revoked, 'the password is taken back')
+
+  fake.login.revoked = false
+  await app.post('login', { address: fake.url, localHttp: true })
+  fake.login.grant = {}
   await stands('granted')
   assert.equal((await app.post('connect', how)).created, true)
   const state = await app.get('state')
-  assert.deepEqual([state.connected, state.cloud, state.login], [true, { kind: 'webdav' }, null])
+  assert.deepEqual([state.connected, state.cloud, state.login], [true, { kind: 'nextcloud' }, null])
   assert.equal(fake.login.revoked, false)
   pc.say('thread:1', 'Hallo')
   await app.run('save')

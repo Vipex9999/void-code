@@ -36,7 +36,7 @@ import { createReport } from './report.mjs'
 import { createSecrets } from './secrets.mjs'
 import { disconnect as takeBackPassword } from './login-nextcloud.mjs'
 import { openState } from './state.mjs'
-import { createVault, openVault, VAULT_FILE, verifyVault } from './vault.mjs'
+import { createVault, openVault, readVault, VAULT_FILE, verifyVault } from './vault.mjs'
 import { copyClock, short } from './versions.mjs'
 
 const STAGING = 'staging'
@@ -65,6 +65,9 @@ function skipReason(error) {
   return { reason: error.code === 'truncated' ? 'waiting' : DAMAGED.has(error.code) ? 'damaged' : error.code, detail: null }
 }
 const codeOf = error => isDiskFull(error) ? 'disk_full' : ['CloudSyncError', 'SecretsError'].includes(error?.name) ? error.code : 'unexpected'
+
+/** What the page may say about the cloud. */
+const kindOf = access => access.login ? 'nextcloud' : access.kind
 
 /** A way into a cloud from what connect() was given. */
 export const openAccess = (access, signal) => access.kind === 'folder' ? createFolderRemote({ folder: access.folder, signal })
@@ -119,6 +122,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   /** What one run works with, and its end. */
   const perform = (kind, options, work, { connected = true, marked = true } = {}) => alone(kind, async (signal, mine) => {
     const report = createReport(kind, now())
+    mine.marked = marked
     let dead = null, backedUp = null, turn = performance.now()
     const emit = () => onEvent({ type: 'progress', kind, ...mine.progress })
     const run = {
@@ -164,7 +168,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       if (state.replaced && !state.get('told')) report.warn('state_replaced')
       state.set('told', true)
       run.host = await host()
-      if (marked) state.begin('run', { kind, threads: options.threads ?? null, ...(options.withoutBackup ? { withoutBackup: true } : {}) })
+      if (marked) state.begin('run', { kind, threads: options.threads ?? null, ...(options.withoutBackup ? { withoutBackup: true } : {}), ...(options.tries ? { tries: options.tries } : {}) })
       await fs.promises.rm(path.join(dir, STAGING), { recursive: true, force: true })
       await fs.promises.mkdir(run.staging, { recursive: true, mode: 0o700 })
       if (connected) await openCloud(run)
@@ -185,7 +189,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     if (marked && !(closing && report.end === 'cancelled')) {
       // One that failed on its way is still open: whoever has the connection back goes on with it.
       if (report.end !== 'failed') state.finish('run')
-      else mark({ failed: report.error, paused: undefined })
+      else mark({ failed: report.error, paused: undefined, tries: undefined })
       state.set('report', report)
     }
     onEvent({ type: 'end', report })
@@ -222,7 +226,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     state.atomically(() => {
       state.set('vault', key.id)
       state.set('device', run.device)
-      state.set('cloud', { kind: access.kind })
+      state.set('cloud', { kind: kindOf(access) })
     })
   }
 
@@ -632,6 +636,25 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }),
 
     /**
+     * Whether another PC has set up this cloud already, before anybody is asked for a password: a new one, or the one
+     * of the other PC. Changes nothing. @returns {Promise<{ vault: boolean }>}
+     */
+    look: ({ access }) => alone('look', async signal => {
+      const remote = openRemote(access, signal)
+      try {
+        // Alone and first: a password that is refused must go out only once.
+        if (await remote.read(VAULT_FILE) === null) {
+          if ((await remote.list('devices')).length > 0) fail('vault_missing', 'vault.json has not arrived yet')
+          return { vault: false }
+        }
+        await twice(async () => readVault(await remote.read(VAULT_FILE) ?? fail('vault_missing', 'vault.json is not there')), { signal, ...patience })
+        return { vault: true }
+      } finally {
+        remote.close()
+      }
+    }),
+
+    /**
      * Sets up the cloud on this PC, or makes a new vault where there is none.
      * @param {object} how
      * @param {{ kind: 'folder', folder: string }|{ kind: 'webdav', address: string, name: string, password: string, localHttp?: boolean, login?: string }} how.access
@@ -679,7 +702,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         state.atomically(() => {
           state.set('vault', vault.id)
           state.set('device', { ...device(), name: next.name })
-          state.set('cloud', { kind: access.kind })
+          state.set('cloud', { kind: kindOf(access) })
         })
         stored = next
         if (former?.password !== access.password) await forgetLogin(former)
@@ -696,11 +719,12 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     async disconnect() {
       await this.cancel()
       return alone('disconnect', async () => {
-        const access = (stored ?? await secrets.load().catch(() => null))?.access
+        // One that cannot be opened any more cannot be taken back either.
+        const access = (stored ?? await secrets.load().catch(() => null))?.access, had = secrets.exists() && state.get('cloud')?.kind === 'nextcloud'
         await secrets.remove()
         stored = null
         state.finish('run')
-        return { passwordRemoved: await forgetLogin(access) }
+        return { passwordRemoved: access || !had ? await forgetLogin(access) : false }
       })
     },
 
@@ -737,14 +761,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         active.paused = Promise.withResolvers()
         const { paused } = active
         active.controller.signal.addEventListener('abort', () => paused.resolve(), { once: true })
-        mark({ paused: true })
+        // A preview has no notes: those there are belong to a run that waits.
+        if (active.marked) mark({ paused: true })
       }
     },
     resume() {
       if (!active?.paused) return
       active.paused.resolve()
       active.paused = null
-      mark({ paused: undefined })
+      if (active.marked) mark({ paused: undefined })
     },
     /** Ends the run. What is done stays, and nothing is half done. */
     async cancel() {
@@ -753,8 +778,9 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       await mine?.over.catch(() => {})
     },
     /**
-     * A run that a restart or a lost connection cut off: { kind, threads, withoutBackup?, paused?, failed? }, for save(),
-     * fetch() or sync(). paused: the user had stopped it for a while; failed: the code it ended with.
+     * A run that a restart or a lost connection cut off: { kind, threads, withoutBackup?, paused?, failed?, tries? }, for
+     * save(), fetch() or sync(). paused: the user had stopped it for a while; failed: the code it ended with; tries: as
+     * it was given to that run (options.tries), and gone when that one came to an end or Void Code ended as it should.
      */
     unfinished: () => active ? null : state.begun('run'),
     /** The user does not want it to go on. */
@@ -765,6 +791,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     async close() {
       if (closing) return
       closing = true
+      if (active?.marked) mark({ tries: undefined })
       await this.cancel()
       state.close()
     },
