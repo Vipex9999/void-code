@@ -267,7 +267,10 @@ export const makeScriptedClaude = Effect.fn("makeScriptedClaude")(function* (cla
           .pipe(Effect.orDie);
         return { sessionId };
       }
-      return yield* Effect.die(`no session ${input.sessionId} to fork`);
+      return yield* new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+        method: "forkSession",
+        cause: `No conversation found with session ID: ${input.sessionId}`,
+      });
     }),
     subagentLaunchToolUseId: () => Effect.succeed(null),
     subagentModel: () => Effect.succeed(null),

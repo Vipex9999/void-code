@@ -116,6 +116,11 @@ export interface VoidSyncExport {
   readonly awaits: ReadonlyArray<string>;
   /** Threads some context came from. The package is whole without them. */
   readonly sources: ReadonlyArray<string>;
+  /**
+   * The turns of other threads a fork shows, each with the message it began with. Two PCs give the
+   * next turn of a thread the same id, so only the message tells whether it is the same one.
+   */
+  readonly shown: Readonly<Record<string, string | null>>;
   readonly rows: Readonly<Record<string, number>>;
   readonly sections: ReadonlyArray<Omit<VoidSyncSection, "text">>;
   readonly project: VoidSyncRow | null;
@@ -453,6 +458,23 @@ const readReferences = Effect.fn("VoidSyncExport.readReferences")(function* (
   };
 });
 
+/** The turns of other threads the forks among these show, with the message each began with. */
+const readShown = Effect.fn("VoidSyncExport.readShown")(function* (ids: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly id: string; readonly message: string | null }>`
+    SELECT run_id AS id, json_extract(payload_json, '$.userMessageId') AS message
+    FROM orchestration_v2_projection_runs
+    WHERE thread_id NOT IN (SELECT value FROM json_each(${ids})) AND run_id IN (
+      SELECT shown.value FROM orchestration_v2_projection_threads AS fork,
+        json_each(fork.fork_run_ids_json) AS shown
+      WHERE fork.fork_run_ids_json IS NOT NULL
+        AND fork.thread_id IN (SELECT value FROM json_each(${ids}))
+    )
+    ORDER BY run_id
+  `;
+  return Object.fromEntries(rows.map(({ id, message }) => [id, message]));
+});
+
 /** Adds up one hash per row, so the order of the rows does not matter. */
 export const makeFingerprint = () => {
   const LIMIT = 1n << 256n;
@@ -606,6 +628,7 @@ const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, 
   `;
   const revision = yield* readRevision(ids);
   const references = yield* readReferences(threadId, ids);
+  const shown = yield* readShown(ids);
   const place = yield* readPlace(threadId, ids);
   const { keepsFolder, toPackage } = yield* options.place(place);
   const context = { keepsFolder, limits: yield* usageLimits(ids) };
@@ -683,6 +706,7 @@ const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, 
     revision,
     threadIds,
     ...references,
+    shown,
     rows,
     sections: sections.written,
     project: project === undefined ? null : toPackage(VOID_SYNC_PROJECTS, project),

@@ -475,17 +475,20 @@ const without = (value: Json, keys: ReadonlyArray<string>): Json => {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 };
 
+const withoutWatches = (links: unknown) =>
+  Array.isArray(links)
+    ? links.map((link: unknown) =>
+        isJson(link) ? without(link, VOID_SYNC_PULL_REQUEST.local) : link,
+      )
+    : links;
+
 const cleanThread = (row: VoidSyncRow, payload: Json, context: VoidSyncRowContext): Json => {
   const { limitRecovery: _limitRecovery, ...next } = payload;
   const limit = context.limits.get(String(row.thread_id));
   // T3 Code continues such a thread by itself as soon as the limit ends, on every PC that has it.
   // Only this mark, the one it leaves on a settled thread, stops it. A missing one does not.
   if (limit !== undefined) next.limitRecovery = { ...limit, autoResume: false, snooze: false };
-  if (Array.isArray(next.pullRequests)) {
-    next.pullRequests = next.pullRequests.map((link) =>
-      isJson(link) ? without(link, VOID_SYNC_PULL_REQUEST.local) : link,
-    );
-  }
+  if (Array.isArray(next.pullRequests)) next.pullRequests = withoutWatches(next.pullRequests);
   next.worktreePath = context.keepsFolder ? (payload.worktreePath ?? null) : null;
   next.lastVisitedAt = null;
   return next;
@@ -536,6 +539,22 @@ export const voidSyncCleanRow = (
   return next === payload
     ? { row, payload }
     : { row: { ...row, ...columns, payload_json: JSON.stringify(next) }, payload: next };
+};
+
+const NOTHING: VoidSyncRowContext = { keepsFolder: false, limits: new Map() };
+/**
+ * The same for a row that comes in. An export left all of this out already, but it may have been
+ * one of an older Void Code whose lists were shorter: what starts something here, or says that this
+ * PC has a snapshot it does not have, must not depend on that.
+ */
+export const voidSyncGuestRow = (table: string, row: VoidSyncRow): VoidSyncRow => {
+  if (table !== VOID_SYNC_THREADS) return voidSyncCleanRow(table, row, NOTHING).row;
+  const next = { ...without(JSON.parse(String(row.payload_json)) as Json, LOCAL.get(table) ?? []) };
+  if (Array.isArray(next.pullRequests)) next.pullRequests = withoutWatches(next.pullRequests);
+  if (isJson(next.limitRecovery)) {
+    next.limitRecovery = { ...next.limitRecovery, autoResume: false, snooze: false };
+  }
+  return { ...row, payload_json: JSON.stringify(next) };
 };
 
 /** Paths inside of what counts. Like `fileName` they are only shown. */

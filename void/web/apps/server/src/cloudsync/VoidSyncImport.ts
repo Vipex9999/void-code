@@ -22,6 +22,7 @@ import {
   OrchestrationV2ContextTransferJson,
   OrchestrationV2ConversationMessageJson,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
   OrchestrationV2ExecutionNodeJson,
   OrchestrationV2PlanArtifact,
   OrchestrationV2ProviderThreadJson,
@@ -69,9 +70,11 @@ import {
   VOID_SYNC_RUNS,
   VOID_SYNC_TABLES,
   VOID_SYNC_THREADS,
+  VOID_SYNC_TRANSFERS,
   VOID_SYNC_TURN_ITEMS,
   VOID_SYNC_UPGRADES,
   voidSyncContent,
+  voidSyncGuestRow,
   type VoidSyncRow,
   voidSyncStable,
   type VoidSyncTable,
@@ -79,13 +82,14 @@ import {
 } from "./VoidSyncTables.ts";
 
 type Json = Record<string, unknown>;
+type Stored = ReadonlyArray<OrchestrationV2StoredEvent>;
 
 export const VoidSyncImportRefusal = Schema.Literals([
   /** From a newer Void Code. This one has to be updated first. */
   "too_new",
   /** From an older database whose rows cannot be lifted: the other PC has to save once more. */
   "too_old",
-  /** The package does not hold what its header says. */
+  /** The package does not hold what its header says, or what no thread at rest has. */
   "damaged",
   /** The project it should go into is not here. */
   "project_missing",
@@ -129,6 +133,7 @@ export type VoidSyncHeader = Pick<
   | "threadIds"
   | "needs"
   | "awaits"
+  | "shown"
   | "rows"
   | "sessions"
   | "attachments"
@@ -151,7 +156,10 @@ export interface VoidSyncImportOptions<E, R> {
   readonly header: VoidSyncHeader;
   /** The text of every section, in the order the export gave them. */
   readonly sections: Iterable<string>;
-  /** The project here a new thread goes into. One that is here already stays where it is. */
+  /**
+   * The project here a new thread goes into, and one that was deleted along with its project. Any
+   * other that is here already stays where it is.
+   */
   readonly projectId: string;
   /**
    * Writes the placeholders of a row as folders of this PC (`fromPackage` in lib/paths.mjs).
@@ -195,6 +203,8 @@ export interface VoidSyncImport {
   readonly kept: ReadonlyArray<string>;
   /** The same the other way round: the user deleted them here. */
   readonly deletedHere: ReadonlyArray<string>;
+  /** Those the package knows nothing of. The other PC has to hear of them. */
+  readonly onlyHere: ReadonlyArray<string>;
   /** Threads the next message has to read that are not here yet. */
   readonly awaits: ReadonlyArray<string>;
   /** Whether the content is now that of the package. If not, an export tells what it is. */
@@ -335,6 +345,8 @@ const threadColumns = (payload: Json): VoidSyncRow => ({
 interface Merging {
   readonly threadId: string;
   readonly projectId: string;
+  /** The project it was in is gone, and what it had there with it. */
+  readonly moves: boolean;
   /** The last common state of the thread itself. Nothing is known of those below it. */
   readonly info: Readonly<Json> | undefined;
   readonly now: string;
@@ -345,12 +357,12 @@ const mergeRow = (
   { table, fields }: VoidSyncTable,
   row: VoidSyncRow,
   known: VoidSyncRow | undefined,
-  { threadId, projectId, info, now }: Merging,
+  { threadId, projectId, moves, info, now }: Merging,
 ): VoidSyncRow => {
   if (fields === undefined) return row;
   if (known === undefined && table !== VOID_SYNC_THREADS) return row;
   const payload = parse(row);
-  if (known === undefined) {
+  if (known === undefined || (moves && table === VOID_SYNC_THREADS)) {
     // Without a time all that ever ended in it would light up as news.
     const next = { ...payload, projectId, lastVisitedAt: now };
     return { ...row, ...threadColumns(next), payload_json: JSON.stringify(next) };
@@ -404,6 +416,28 @@ const equalRows = (columns: ReadonlyArray<string>, one: VoidSyncRow, other: Void
   });
 
 const TABLES = new Map(VOID_SYNC_TABLES.map((entry) => [entry.table, entry]));
+/** The field of a payload that names the thread the row belongs to, where there is one. */
+const OWNER = new Map([
+  [VOID_SYNC_THREADS, "id"],
+  [VOID_SYNC_PROVIDER_THREADS, "appThreadId"],
+  [VOID_SYNC_TRANSFERS, "targetThreadId"],
+]);
+/** T3 Code writes by the ids in a payload, so they have to be the ones the row was checked by. */
+const namesItself = ({ table, thread, key, fields }: VoidSyncTable, row: VoidSyncRow) => {
+  if (fields === undefined) return true;
+  const payload = parse(row);
+  const owner = OWNER.get(table) ?? "threadId";
+  const named = fields.counts.includes(owner) || fields.travels.includes(owner);
+  return (
+    payload.id === row[key[0]!] && (!named || (payload[owner] ?? null) === (row[thread] ?? null))
+  );
+};
+/** The list of turns a fork shows, or null when it is none. T3 Code reads those of all forks at once. */
+const shownRuns = (row: VoidSyncRow): ReadonlyArray<string> | null => {
+  if (row.fork_run_ids_json == null) return [];
+  const shown: unknown = JSON.parse(String(row.fork_run_ids_json));
+  return Array.isArray(shown) && shown.every((id) => typeof id === "string") ? shown : null;
+};
 const keyOf = ({ key }: VoidSyncTable, row: VoidSyncRow) =>
   key.length === 1 ? String(row[key[0]!]) : JSON.stringify(key.map((column) => row[column]));
 
@@ -431,6 +465,14 @@ const readPackage = Effect.fn("VoidSyncImport.readPackage")(function* <E, R>(
     upgrades.push(upgrade);
   }
 
+  const numbers = new Map<string, ReadonlySet<string>>();
+  for (const { table } of VOID_SYNC_TABLES) {
+    const found = yield* sql<{ readonly name: string }>`
+      SELECT name FROM pragma_table_info(${table}) WHERE type = 'INTEGER'
+    `;
+    numbers.set(table, new Set(found.map(({ name }) => name)));
+  }
+
   const members = new Set(header.threadIds);
   if (header.threadIds[0] !== header.threadId || members.size !== header.threadIds.length) {
     return yield* refuse("damaged", "threads");
@@ -452,17 +494,27 @@ const readPackage = Effect.fn("VoidSyncImport.readPackage")(function* <E, R>(
             const columns = Object.keys(row);
             if (
               columns.length !== entry.columns.length ||
-              !entry.columns.every((column) => {
-                const value = row[column];
-                return value === null || typeof value === "string" || typeof value === "number";
-              })
+              !entry.columns.every((column) => Object.hasOwn(row, column))
             ) {
+              return null;
+            }
+          }
+          const integers = numbers.get(table)!;
+          for (const column of entry.columns) {
+            const value = row[column] ?? null;
+            if (value === null) continue;
+            if (integers.has(column) ? !Number.isSafeInteger(value) : typeof value !== "string") {
               return null;
             }
           }
           const payload = entry.fields === undefined ? undefined : parse(stored);
           if (entry.fields !== undefined && !isJson(payload)) return null;
-          return { entry, row, content: voidSyncContent(table, payload) };
+          if (!namesItself(entry, row) || shownRuns(row) === null) return null;
+          return {
+            entry,
+            row: voidSyncGuestRow(table, row),
+            content: voidSyncContent(table, payload),
+          };
         },
         catch: () => refuse("damaged", "row"),
       });
@@ -531,6 +583,8 @@ const readPackage = Effect.fn("VoidSyncImport.readPackage")(function* <E, R>(
     threadIds: header.threadIds.map(nameHere),
     needs: header.needs.map((id) => remap.ids.get(id) ?? id),
     awaits: header.awaits.map((id) => remap.ids.get(id) ?? id),
+    // A turn that has a new id is only in the copy it was given it for.
+    shown: new Map(Object.entries(header.shown).filter(([id]) => !remap.ids.has(id))),
     gone: new Set([...gone].map(nameHere)),
     renamed,
   };
@@ -563,6 +617,8 @@ const compare = Effect.fn("VoidSyncImport.compare")(function* (
   const [main] = incoming.threadIds;
   const changes: Array<TableChange> = [];
   const touched = new Set<string>();
+  const replaced: Array<string> = [];
+  const sizes = new Map<string, number>();
   const refuse = (reason: typeof VoidSyncImportRefusal.Type, detail: string) =>
     new VoidSyncImportRefused({ threadId: main!, reason, detail });
 
@@ -591,6 +647,10 @@ const compare = Effect.fn("VoidSyncImport.compare")(function* (
         return yield* refuse("too_new", table);
       }
       touch(row);
+      if (table === VOID_SYNC_RUNS && known !== undefined) {
+        // Both PCs name the next turn of a thread the same, and began it with a message of their own.
+        if (parse(known).userMessageId !== parse(merged).userMessageId) replaced.push(key);
+      }
       next.set(key, table === VOID_SYNC_PROVIDER_THREADS ? mark(merged) : merged);
     });
     yield* eachPage(entry, ids, (page) =>
@@ -641,8 +701,13 @@ const compare = Effect.fn("VoidSyncImport.compare")(function* (
       if (move || changed !== undefined) write.push({ key, row: changed, move });
     }
     if (surplus.length > 0 || write.length > 0) changes.push({ entry, surplus, write });
+    if (table === VOID_SYNC_RUNS) replaced.push(...surplus);
+    if (table !== VOID_SYNC_PROVIDER_THREADS) {
+      const owned = [...theirs.values()].filter((row) => live.includes(ownerOf(row)));
+      sizes.set(table, owned.length);
+    }
   }
-  return { changes, touched };
+  return { changes, touched, replaced, sizes, ids };
 });
 
 const writeChanges = Effect.fn("VoidSyncImport.writeChanges")(function* (
@@ -695,6 +760,47 @@ const isKey = (sql: SqlClient.SqlClient, { key }: VoidSyncTable, value: string) 
   return sql.and(key.map((column, index) => sql`${sql(column)} = ${values[index]!}`));
 };
 
+/**
+ * T3 Code does what a turn leaves to do once per turn, by its id. The next turn here gets the id of
+ * one that is gone, and without this it would have no snapshot and not go on after a restart.
+ */
+const forgetEffects = Effect.fn("VoidSyncImport.forgetEffects")(function* (
+  runIds: ReadonlyArray<string>,
+) {
+  if (runIds.length === 0) return;
+  const sql = yield* SqlClient.SqlClient;
+  const effects = ["checkpoint.capture", "restart-continuation"].flatMap((name) =>
+    runIds.map((id) => `effect:${name}:${id}`),
+  );
+  yield* sql`
+    DELETE FROM orchestration_v2_effect_outbox
+    WHERE status NOT IN ('pending', 'running')
+      AND effect_id IN (SELECT value FROM json_each(${JSON.stringify(effects)}))
+  `;
+  const commands = runIds.map((id) => `command:effect:checkpoint.capture:${id}`);
+  yield* sql`
+    DELETE FROM orchestration_command_receipts
+    WHERE command_id IN (SELECT value FROM json_each(${JSON.stringify(commands)}))
+  `;
+});
+
+/** Whether the threads have all rows of the package now, those that were not written included. */
+const isWhole = Effect.fn("VoidSyncImport.isWhole")(function* (
+  sizes: ReadonlyMap<string, number>,
+  ids: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  for (const [table, size] of sizes) {
+    const { thread } = TABLES.get(table)!;
+    const [found] = yield* sql<{ readonly n: number }>`
+      SELECT COUNT(*) AS n FROM ${sql(table)}
+      WHERE ${sql(thread)} IN (SELECT value FROM json_each(${ids}))
+    `;
+    if (found!.n !== size) return false;
+  }
+  return true;
+});
+
 /** Whether every thread this one shows the history of is here, with the turns it shows. */
 const missingSource = Effect.fn("VoidSyncImport.missingSource")(function* (incoming: Incoming) {
   const sql = yield* SqlClient.SqlClient;
@@ -703,19 +809,25 @@ const missingSource = Effect.fn("VoidSyncImport.missingSource")(function* (incom
   if (thread !== undefined) return thread;
   const own = incoming.rows.get(VOID_SYNC_RUNS)!;
   for (const row of incoming.rows.get(VOID_SYNC_THREADS)!.values()) {
-    if (typeof row.fork_run_ids_json !== "string") continue;
-    const shown = JSON.parse(row.fork_run_ids_json) as ReadonlyArray<string>;
-    const foreign = JSON.stringify(shown.filter((id) => !own.has(id)));
-    const [missing] = yield* sql<{ readonly id: string }>`
-      SELECT value AS id FROM json_each(${foreign})
-      WHERE value NOT IN (SELECT run_id FROM ${sql(VOID_SYNC_RUNS)}) LIMIT 1
+    const foreign = (shownRuns(row) ?? []).filter((id) => !own.has(id));
+    if (foreign.length === 0) continue;
+    const found = yield* sql<{ readonly id: string; readonly message: string | null }>`
+      SELECT run_id AS id, json_extract(payload_json, '$.userMessageId') AS message
+      FROM ${sql(VOID_SYNC_RUNS)}
+      WHERE run_id IN (SELECT value FROM json_each(${JSON.stringify(foreign)}))
     `;
-    if (missing !== undefined) return missing.id;
+    const messages = new Map(found.map(({ id, message }) => [id, message]));
+    const missing = foreign.find((id) => {
+      const message = messages.get(id);
+      // Another turn of the same number is as good as none: the fork would show what it never saw.
+      return message === undefined || (incoming.shown.get(id) ?? message) !== message;
+    });
+    if (missing !== undefined) return missing;
   }
   return null;
 });
 
-/** Forks elsewhere that show one of the turns that would go. */
+/** Forks elsewhere that show one of the turns that would go or become another one. */
 const shownElsewhere = Effect.fn("VoidSyncImport.shownElsewhere")(function* (
   runIds: ReadonlyArray<string>,
   threadIds: ReadonlyArray<string>,
@@ -804,13 +916,17 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
   const awaits = Effect.map(threadNodes(incoming.awaits), (found) =>
     incoming.awaits.filter((id) => !found.some((node) => node.id === id)),
   );
-  const untouched = Effect.fnUntraced(function* (kept: ReadonlyArray<string>) {
+  const untouched = Effect.fnUntraced(function* (
+    kept: ReadonlyArray<string>,
+    deletedHere: ReadonlyArray<string> = [],
+  ) {
     return {
       threadId,
       rows: 0,
       revision: yield* readRevision(JSON.stringify(threadIds)),
       kept,
-      deletedHere: [],
+      deletedHere,
+      onlyHere: [],
       awaits: yield* awaits,
       same: false,
     } satisfies VoidSyncImport;
@@ -819,15 +935,32 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
   const before = yield* threadsHere(incoming);
   if (before !== null) {
     // The same version was brought in before, and the user may have gone on in its copy since.
-    if (options.copy !== undefined) return yield* untouched([]);
+    if (options.copy !== undefined) {
+      return yield* untouched([], before.root.deleted === 0 ? [] : [threadId]);
+    }
     // The rest of a deleted thread is only for forks that have nothing else.
     if (options.header.deleted) return yield* untouched([threadId]);
   }
-  const [project] = yield* sql`
-    SELECT 1 FROM projection_projects
-    WHERE project_id = ${options.projectId} AND deleted_at IS NULL
-  `;
-  if (before === null && project === undefined) return yield* refuse("project_missing");
+  /** The project the thread is in here, and whether it is still there. */
+  const home = Effect.gen(function* () {
+    const [found] = yield* sql<{ readonly id: string; readonly there: number }>`
+      SELECT project_id AS id, EXISTS (
+        SELECT 1 FROM projection_projects AS project
+        WHERE project.project_id = thread.project_id AND project.deleted_at IS NULL
+      ) AS there
+      FROM ${sql(VOID_SYNC_THREADS)} AS thread WHERE thread_id = ${threadId}
+    `;
+    return found;
+  });
+  const isHomeless = (here: Here, found: Effect.Success<typeof home>) =>
+    here !== null && here.root.deleted !== 0 && found?.there === 0;
+  if (before === null || (options.restoreDeleted === true && isHomeless(before, yield* home))) {
+    const project = yield* sql`
+      SELECT 1 FROM projection_projects
+      WHERE project_id = ${options.projectId} AND deleted_at IS NULL
+    `;
+    if (project.length === 0) return yield* refuse("project_missing");
+  }
   const source = yield* missingSource(incoming);
   if (source !== null) return yield* refuse("source_missing", source);
   yield* step("checked");
@@ -872,23 +1005,25 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
     const deletedHere = threadIds.filter(
       (id) => !incoming.gone.has(id) && isGone(id) === 1 && options.restoreDeleted !== true,
     );
+    const onlyHere = (here?.ids ?? []).filter((id) => !threadIds.includes(id) && isGone(id) === 0);
     const now = yield* DateTime.now;
-    const [main] = yield* sql<{ readonly project_id: string }>`
-      SELECT project_id FROM ${sql(VOID_SYNC_THREADS)} WHERE thread_id = ${threadId}
-    `;
-    const { changes, touched } = yield* compare(
-      incoming,
-      new Set([...kept, ...deletedHere]),
-      options.fromPackage,
-      {
-        threadId,
-        projectId: main?.project_id ?? options.projectId,
-        info: options.base?.info,
-        now: DateTime.formatIso(now),
-      },
-    );
-    const removed = changes.find(({ entry }) => entry.table === VOID_SYNC_RUNS)?.surplus ?? [];
-    if (yield* shownElsewhere(removed, threadIds)) return yield* refuse("changed", "fork");
+    const found = yield* home;
+    // In a project that is gone nobody would find it again.
+    const moves = isHomeless(here, found);
+    const {
+      changes,
+      touched,
+      replaced,
+      sizes,
+      ids: live,
+    } = yield* compare(incoming, new Set([...kept, ...deletedHere]), options.fromPackage, {
+      threadId,
+      projectId: moves ? options.projectId : (found?.id ?? options.projectId),
+      moves,
+      info: options.base?.info,
+      now: DateTime.formatIso(now),
+    });
+    if (yield* shownElsewhere(replaced, threadIds)) return yield* refuse("changed", "fork");
     const result = {
       threadId,
       rows: changes.reduce(
@@ -898,8 +1033,9 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
       revision,
       kept,
       deletedHere,
+      onlyHere,
       awaits: yield* awaits,
-      same: !incoming.renamed && kept.length === 0 && deletedHere.length === 0,
+      same: !incoming.renamed && [...kept, ...deletedHere, ...onlyHere].length === 0,
     } satisfies VoidSyncImport;
     if (result.rows === 0) return result;
 
@@ -952,6 +1088,13 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
         ),
       );
     let unmute: ReturnType<typeof mute> = [];
+    /** Set when what was written has to go again: only a failure takes it back. */
+    let undone: VoidSyncImportRefused | "again" | undefined;
+    const undo = (why: NonNullable<typeof undone>) =>
+      Effect.suspend(() => {
+        undone = why;
+        return Effect.die(new Error("What Cloud Sync wrote is taken back."));
+      });
     const stored = yield* sink
       .write({
         onlyIf: Effect.gen(function* () {
@@ -961,13 +1104,31 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
           if (lockedIds.some((id) => viewers.isViewed(id))) return false;
           if ((yield* missingSource(incoming)) !== null) return false;
           yield* writeChanges(changes);
+          yield* forgetEffects(replaced);
+          // T3 Code clears away what deleted threads held, row by row and without an event.
+          if (!(yield* isWhole(sizes, live))) return yield* undo("again");
+          // Many rows take a while, and who opened the thread meanwhile was shown the old state.
+          if (lockedIds.some((id) => viewers.isViewed(id))) return yield* undo("again");
+          // With work in it T3 Code would go on with that here when it starts the next time.
+          const left = yield* unfinished(ids);
+          if (left !== null) {
+            return yield* undo(refuse(kept.length === 0 ? "damaged" : "busy", left));
+          }
           // Before the events are out, and only when they will be.
           unmute = mute();
           return true;
         }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
         events,
       })
-      .pipe(Effect.onError(() => Effect.sync(() => unmute.forEach((undo) => undo()))));
+      .pipe(
+        Effect.onError(() => Effect.sync(() => unmute.forEach((unmuted) => unmuted()))),
+        Effect.catchCause(
+          (cause): Effect.Effect<Stored, EventSink.EventSinkV2Error | VoidSyncImportRefused> => {
+            if (undone === undefined) return Effect.failCause(cause);
+            return undone === "again" ? Effect.succeed([]) : Effect.fail(undone);
+          },
+        ),
+      );
     if (stored.length === 0) return null;
     return { ...result, revision: Math.max(...stored.map(({ sequence }) => sequence)) };
   });
