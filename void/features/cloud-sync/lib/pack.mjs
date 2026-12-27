@@ -72,7 +72,8 @@ export function matchAccounts(accounts = [], here, before = {}) {
   const names = new Map(), missing = []
   for (const { id, driver } of accounts) {
     if (here.some(own => own.id === id && own.driver === driver)) continue
-    const own = here.find(account => account.driver === driver && account.id === before[id]) ?? here.find(account => account.driver === driver && account.id === driver) ?? here.find(account => account.driver === driver)
+    const same = here.filter(account => account.driver === driver), ready = same.filter(({ enabled }) => enabled !== false)
+    const own = same.find(account => account.id === before[id]) ?? ready.find(account => account.id === driver) ?? ready[0] ?? same[0]
     if (own) names.set(id, own.id)
     else missing.push(driver)
   }

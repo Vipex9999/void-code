@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import { copyTitle } from '../features/cloud-sync/lib/bring.mjs'
 import { createEngine, openAccess } from '../features/cloud-sync/lib/engine.mjs'
 import { createReport, describe, describeError } from '../features/cloud-sync/lib/report.mjs'
 import { cloudError } from '../features/cloud-sync/lib/remote.mjs'
@@ -157,11 +158,12 @@ both('both went on: the same PC keeps the thread everywhere, the other version i
   const titles = a.titles()
   assert.equal(Object.keys(titles).length, 2)
   const copy = Object.keys(titles).find(title => title !== 'Plan')
-  assert.match(copy, /^Plan \(vom (Laptop|Heim-PC)\)$/)
+  // When it was last changed there: two copies of one thread can be told apart.
+  assert.match(copy, /^Plan \(vom (Laptop|Heim-PC), \d{1,2}\.\d{1,2}\., \d\d:\d\d\)$/)
   assert.deepEqual(new Set(Object.values(titles).map(words => words.join())), new Set(['Anfang,vom Laptop', 'Anfang,vom Heim-PC']))
   assert.equal(titles[copy].at(-1), copy.includes('Laptop') ? 'vom Laptop' : 'vom Heim-PC')
   assert.ok(report.items.some(({ what }) => what === 'copied'))
-  assert.match(describe(report, 'de').lines.map(({ text }) => text).join('\n'), /„Plan“ wurde auf beiden PCs weitergeführt\. Die andere Fassung liegt als „Plan \(vom (Laptop|Heim-PC)\)“ daneben\./)
+  assert.match(describe(report, 'de').lines.map(({ text }) => text).join('\n'), /„Plan“ wurde auf beiden PCs weitergeführt\. Die andere Fassung liegt als „Plan \(vom (Laptop|Heim-PC), [\d., :]+\)“ daneben\./)
 
   // Whoever goes on in the copy, or in the thread, does not make a second one.
   const copyId = a.live().find(({ title }) => title === copy).id
@@ -170,6 +172,63 @@ both('both went on: the same PC keeps the thread everywhere, the other version i
   await assertSame(a, b)
   assert.equal(b.shown(copyId).at(-1), 'mehr in der Kopie')
   assert.equal(Object.keys(a.titles()).length, 2)
+})
+
+test('the title of a copy says from which PC and when, in the language of the user, and stays short', () => {
+  const updatedAt = new Date(2026, 11, 7, 14, 5).toISOString()
+  assert.equal(copyTitle({ title: 'Plan', by: { name: 'Laptop' }, updatedAt }, 'de'), 'Plan (vom Laptop, 7.12., 14:05)')
+  assert.equal(copyTitle({ title: 'Plan', by: { name: 'Laptop' }, updatedAt }, 'en'), 'Plan (from Laptop, Dec 7, 2:05 PM)')
+  assert.equal(copyTitle({ title: 'Plan', by: { name: 'Der alte Rechner im Arbeitszimmer' } }, 'de'), 'Plan (vom Der alte Rechner im Arb…)')
+  assert.equal(copyTitle({ title: null, by: undefined, updatedAt: 'nonsense' }, 'en'), '(from ?)')
+})
+
+test('a run that is cut off by the end of Void Code stays open and goes on, one the user stops does not', async () => {
+  const w = world()
+  const a = await w.pc('Laptop')
+  for (const n of [1, 2, 3]) a.say(`thread:${n}`, 'Hallo')
+  const stopAt = how => { a.onEvent = event => { if (event.phase === 'save' && event.done === 1) { a.onEvent = null; void how() } } }
+  stopAt(() => a.engine.close())
+  assert.equal((await a.engine.save()).end, 'cancelled')
+  await assert.rejects(() => a.engine.save(), { code: 'running' })
+  a.on()
+  assert.deepEqual(a.engine.unfinished(), { kind: 'save', threads: null })
+  // What the user was told last is not covered up by an end nobody asked for.
+  assert.equal(a.engine.status().report, null)
+  stopAt(() => a.engine.cancel())
+  assert.equal((await a.engine.save()).end, 'cancelled')
+  assert.equal(a.engine.unfinished(), null)
+  assert.equal(a.engine.status().report.end, 'cancelled')
+  await a.run('save')
+  await w.close()
+})
+
+test('the password a login of a Nextcloud gave is taken back there when nobody uses it any more', async () => {
+  const w = world()
+  const taken = []
+  const dir = path.join(w.base, 'login', 'data')
+  const access = password => ({ kind: 'webdav', address: 'https://cloud.example.test/files/', name: 'ada', password, login: 'https://cloud.example.test/' })
+  const remote = openAccess(w.way)
+  let answer = async () => true
+  const engine = createEngine({
+    dir, bridge: {}, host: async () => ({}), secrets: createSecrets({ dir, platform: 'test', store }), patience: { pause: 1 }, openRemote: () => ({ ...remote, close() {} }),
+    takeBack: ({ signal, ...login }) => { taken.push(login); return answer() },
+  })
+  const join = how => engine.connect({ access: how, password: PASSWORD, deviceName: 'Laptop' })
+  await join(access('first'))
+  await join(access('first'))
+  assert.deepEqual(taken, [])
+  await join(access('second'))
+  assert.deepEqual(taken, [{ address: 'https://cloud.example.test/', name: 'ada', password: 'first', localHttp: false }])
+  assert.deepEqual(await engine.disconnect(), { passwordRemoved: true })
+  assert.equal(taken.at(-1).password, 'second')
+  assert.equal(engine.status().connected, false)
+  // Without a connection it is forgotten here all the same.
+  await join(access('third'))
+  answer = async () => { throw cloudError('offline', 'no connection') }
+  assert.deepEqual(await engine.disconnect(), { passwordRemoved: false })
+  await join(w.way)
+  assert.deepEqual(await engine.disconnect(), { passwordRemoved: null })
+  await engine.close()
 })
 
 test('both sort out the same conflict at the same moment: one winner, and one copy with a clock of its own', async () => {

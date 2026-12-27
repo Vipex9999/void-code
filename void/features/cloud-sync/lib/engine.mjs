@@ -34,6 +34,7 @@ import { createFolderRemote } from './remote-folder.mjs'
 import { createWebdavRemote } from './remote-webdav.mjs'
 import { createReport } from './report.mjs'
 import { createSecrets } from './secrets.mjs'
+import { disconnect as takeBackPassword } from './login-nextcloud.mjs'
 import { openState } from './state.mjs'
 import { createVault, openVault, VAULT_FILE, verifyVault } from './vault.mjs'
 import { copyClock, short } from './versions.mjs'
@@ -43,6 +44,8 @@ const STAGING = 'staging'
 const MANIFEST_EVERY_MS = 5 * 60_000
 const ATTEMPTS = 3
 const TURN_MS = 15
+/** Nobody waits longer for a Nextcloud that does not answer. */
+const TAKE_BACK_MS = 15_000
 
 /** What ends a whole run. Everything else concerns one thread, and the others go on. */
 const ENDS = new Set(['offline', 'busy', 'full', 'denied', 'forbidden', 'no_cloud', 'certificate', 'insecure', 'insecure_local', 'redirected', 'expired', 'unexpected', 'no_space_for_backup'])
@@ -72,16 +75,17 @@ export const openAccess = (access, signal) => access.kind === 'folder' ? createF
  * @param {object} options
  * @param {string} options.dir       the extension's data folder
  * @param {object} options.bridge    globalThis[Symbol.for('void.cloud-sync.v1')] of the server
- * @param {() => { attachments: string, scratchRoot: string, projectsRoot: string, accounts: { id: string, driver: string, configDir?: string }[] }} options.host
- *   folders and agent accounts of this PC, asked for at the start of each run. configDir: only for Claude
+ * @param {() => object|Promise<object>} options.host  { attachments, scratchRoot, projectsRoot, accounts: [{ id, driver, enabled, configDir? }] }:
+ *   folders and agent accounts of this PC (host() of the bridge), asked for at the start of each run. configDir: only for Claude
  * @param {(event: object) => void} [options.onEvent]
  *   { type: 'progress', kind, phase, done, total, bytes, title } and { type: 'end', report }
- * @param {'de'|'en'} [options.language]  only for the name of a copy
+ * @param {'de'|'en'|(() => 'de'|'en')} [options.language]  only for the name of a copy
+ * @param {(login: object) => Promise<boolean>} [options.takeBack]  ends the app password of a Nextcloud (login-nextcloud.mjs)
  * @param {(name: string) => void} [options.at]  for tests: throws where the PC goes off
  */
-export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir }), openRemote = openAccess, now = Date.now, onEvent = () => {}, language = 'en', at = () => {}, patience = {}, statfs }) {
+export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir }), openRemote = openAccess, now = Date.now, onEvent = () => {}, language = 'en', at = () => {}, patience = {}, statfs, takeBack = takeBackPassword }) {
   const state = openState(dir)
-  let active = null, stored = null
+  let active = null, stored = null, closing = false
 
   const device = () => {
     const known = state.get('device')
@@ -99,7 +103,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   // ---- one at a time ----
 
   async function alone(kind, work) {
-    if (active) fail('running', 'another run is not over yet')
+    if (active || closing) fail('running', 'another run is not over yet')
     const controller = new AbortController()
     const mine = active = { kind, controller, paused: null, progress: { phase: null, done: 0, total: 0, bytes: 0, title: null } }
     mine.over = Promise.resolve().then(() => work(controller.signal, mine)).finally(() => { active = null })
@@ -112,8 +116,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     let dead = null, backedUp = null, turn = performance.now()
     const emit = () => onEvent({ type: 'progress', kind, ...mine.progress })
     const run = {
-      bridge, state, signal, report, language, options, now, count: 0,
-      host: host(), device: device(), staging: path.join(dir, STAGING, crypto.randomBytes(6).toString('hex')),
+      bridge, state, signal, report, language: typeof language === 'function' ? language() : language, options, now, count: 0,
+      host: null, device: device(), staging: path.join(dir, STAGING, crypto.randomBytes(6).toString('hex')),
       have: new Map(), sure: new Set(), cloud: new Map(), cloudProjects: new Map(Object.entries(state.get('projects', {}))),
       patience: { signal, ...patience },
       at(name) {
@@ -153,6 +157,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     try {
       if (state.replaced && !state.get('told')) report.warn('state_replaced')
       state.set('told', true)
+      run.host = await host()
       if (marked) state.begin('run', { kind, threads: options.threads ?? null })
       await fs.promises.rm(path.join(dir, STAGING), { recursive: true, force: true })
       await fs.promises.mkdir(run.staging, { recursive: true, mode: 0o700 })
@@ -170,7 +175,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }
     report.endedAt = now()
     report.bytes = mine.progress.bytes
-    if (marked) {
+    // Void Code ends or Cloud Sync is switched off: nobody has stopped this run, so it goes on next time.
+    if (marked && !(closing && report.end === 'cancelled')) {
       // One that failed on its way is still open: whoever has the connection back goes on with it.
       if (report.end !== 'failed') state.finish('run')
       state.set('report', report)
@@ -180,6 +186,13 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   })
 
   // ---- the cloud ----
+
+  /** Every login of a Nextcloud has a password of its own. One nobody uses any more is taken back there too. */
+  async function forgetLogin(access) {
+    if (!access?.login) return null
+    // Without a connection the user can still do it, in the settings of the Nextcloud.
+    return takeBack({ address: access.login, name: access.name, password: access.password, localHttp: access.localHttp === true, signal: AbortSignal.timeout(TAKE_BACK_MS) }).then(done => done === true, () => false)
+  }
 
   async function openCloud(run) {
     const { vault, access } = await loadAccess()
@@ -614,7 +627,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     /**
      * Sets up the cloud on this PC, or makes a new vault where there is none.
      * @param {object} how
-     * @param {{ kind: 'folder', folder: string }|{ kind: 'webdav', address: string, name: string, password: string, localHttp?: boolean }} how.access
+     * @param {{ kind: 'folder', folder: string }|{ kind: 'webdav', address: string, name: string, password: string, localHttp?: boolean, login?: string }} how.access
+     *   login: the address of the Nextcloud whose login gave this password, which disconnect() takes back there
      * @param {string} how.password    of the vault, at least 12 characters
      * @param {string} how.deviceName  how this PC is called on the others
      * @param {boolean} [how.replaceVault]  put a new vault in the place of one that stays cut off, after asking the
@@ -652,6 +666,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           state.set('backup', backup)
         })
         at('connect:forgotten')
+        const former = (stored ?? await secrets.load().catch(() => null))?.access
         await secrets.save(next)
         at('connect:stored')
         state.atomically(() => {
@@ -660,17 +675,26 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           state.set('cloud', { kind: access.kind })
         })
         stored = next
+        if (former?.password !== access.password) await forgetLogin(former)
         return { created }
       } finally {
         remote.close()
       }
     }),
-    /** Forgets key and access. What this PC and the cloud agreed on stays, for the case that they come together again. */
+    /**
+     * Forgets key and access. What this PC and the cloud agreed on stays, for the case that they come together again.
+     * @returns {Promise<{ passwordRemoved: boolean|null }>}  whether the Nextcloud has forgotten this PC too; null: there
+     *   was no login there
+     */
     async disconnect() {
       await this.cancel()
-      await secrets.remove()
-      stored = null
-      state.finish('run')
+      return alone('disconnect', async () => {
+        const access = (stored ?? await secrets.load().catch(() => null))?.access
+        await secrets.remove()
+        stored = null
+        state.finish('run')
+        return { passwordRemoved: await forgetLogin(access) }
+      })
     },
 
     /** Which threads: { all: true } or { projects: [id of the project in the cloud, null for those without one] } */
@@ -681,7 +705,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     },
     /** Every project of this PC and the cloud, with where its threads go on here. */
     async projects() {
-      const { projectsRoot, scratchRoot } = host()
+      const { projectsRoot, scratchRoot } = await host()
       const own = (await bridge.listProjects()).filter(({ folder }) => !samePath(folder, scratchRoot)).map(({ projectId, title, folder }) => ({ id: projectId, title, root: folder }))
       const mapped = new Map(state.projects().map(project => [project.id, project]))
       const cloud = Object.values(state.get('projects', {}))
@@ -720,7 +744,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     },
     /** A run that a restart or a lost connection cut off: { kind, threads }, for save(), fetch() or sync(). */
     unfinished: () => active ? null : state.begun('run'),
+    /** For the end of Void Code or of the switch. A run stops where it is and stays open for unfinished(). */
     async close() {
+      if (closing) return
+      closing = true
       await this.cancel()
       state.close()
     },

@@ -1,7 +1,7 @@
 // Cloud Sync: how a version from the cloud comes into this PC, and what happens when both PCs went on with a thread.
 //
 // Nothing that somebody wrote may go. So a thread here is only replaced by a version that has all of it, or after its
-// own version went into a thread of its own, the copy "Name (from Laptop)". The rules, and why they are as they are:
+// own version went into a thread of its own, the copy "Name (from Laptop, Dec 27, 2:05 PM)". The rules, and why they are as they are:
 //   - Every PC takes the same version as the winner (versions.mjs) and makes the same copy of the other one: its ids and
 //     its counters come only from what it was made of.
 //   - Forks that show turns of a version that becomes a copy have to show the copy before the turns go.
@@ -142,9 +142,21 @@ const accountsFor = (run, info, before) => {
 
 // ---- a thread of its own ----
 
-const copyTitle = (run, version) => {
-  const from = version.info.by?.name ?? '?'
-  return `${version.info.title ?? ''} ${run.language === 'de' ? `(vom ${from})` : `(from ${from})`}`.trim()
+const SHORT_TIME = {
+  de: new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }),
+  en: new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }),
+}
+/**
+ * "Plan (vom Laptop, 27.12., 14:05)": which PC, and when it last went on there. With the day, because the title stays;
+ * and two copies of the same thread from the same PC are told apart by it.
+ */
+export function copyTitle({ title, by, updatedAt }, language) {
+  const name = by?.name ?? '?'
+  const pc = name.length > 24 ? `${name.slice(0, 23).trimEnd()}…` : name
+  const at = Date.parse(updatedAt ?? '')
+  // Newer versions of Node put a narrow space before "PM", which nobody can search for.
+  const when = Number.isNaN(at) ? '' : `, ${SHORT_TIME[language === 'de' ? 'de' : 'en'].format(at).replace(/[\u202f\u00a0]/g, ' ')}`
+  return `${title ?? ''} (${language === 'de' ? 'vom' : 'from'} ${pc}${when})`.trim()
 }
 
 /** Makes the copy of a version, once. `own`: it is the one that is here. */
@@ -161,7 +173,7 @@ async function bringCopy(run, version, { own = null } = {}) {
   const { header } = pack
   // Only for a fork that shows its turns.
   const isShell = header.deleted === true
-  const title = copyTitle(run, version)
+  const title = copyTitle(version.info, run.language)
   const clock = copyClock(version.fingerprint)
   const info = { ...version.info, title, titleRenamed: true, by: version.info.by, stamps: {}, past: [], copied: [], copyOf: version.fingerprint, deleted: undefined }
   let copyId
