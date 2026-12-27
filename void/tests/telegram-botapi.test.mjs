@@ -30,8 +30,13 @@ after(async () => {
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 /** Once the fake has a call of this method and works on it: on a slow machine that takes longer than any fixed pause. */
-async function arrived(method) {
-  while (!fake.callsOf(method).length) await new Promise(r => setTimeout(r, 5))
+const arrived = method => until(() => fake.callsOf(method).length, `${method} at the fake`)
+async function until(what, name) {
+  const end = Date.now() + 10_000
+  while (!what()) {
+    assert.ok(Date.now() < end, `waited 10 s for ${name}`)
+    await new Promise(r => setTimeout(r, 5))
+  }
 }
 beforeEach(() => {
   fake.reset()
@@ -466,7 +471,7 @@ test('fake: a long poll whose client went away does not count as a second poller
   await arrived('getUpdates')
   ctl.abort()
   await gone.catch(() => {})
-  while (fake.poll) await new Promise(r => setTimeout(r, 5)) // the fake sees that the client is gone
+  await until(() => !fake.poll, 'the fake to see that the client is gone')
   fake.pushMessage({ chatId: 1, text: 'x' })
   assert.equal((await api.call('getUpdates', { timeout: 1 })).length, 1)
 })
