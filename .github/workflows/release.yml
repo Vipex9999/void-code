@@ -343,7 +343,7 @@ jobs:
           browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
           test -n "$browser"
           if ldd "$browser" | grep '=> not found'; then node apps/web/node_modules/playwright/cli.js install-deps chromium; fi
-          (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx)
+          (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/Sidebar.browser.test.tsx)
           # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
           # of the sed, which would also change a log line its test waits for.
           (cd apps/server && vp test run src/orchestration-v2/Adapters/AcpAdapterV2.test.ts -t '^(?!.*projects ACP v2 fidelity updates into first-class orchestration items)')

@@ -317,6 +317,23 @@ edit('apps/web/src/components/Sidebar.tsx',
     'import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";\nimport { voidEnvironmentLabels } from "./void/voidEnvironmentLabels";\n'],
   ['  const environmentLabelById = new Map(\n    environments.map((environment) => [environment.environmentId, environment.label] as const),\n  );\n',
     '  const environmentLabelById = voidEnvironmentLabels(environments);\n'])
+// T3 Code's own test of the cards knows one computer and its name on every card. Here a second one is connected, so
+// the heights it expects stay true; two cases more hold a single computer, where the line without the name folds and
+// the height a card reserves off screen has to fold with it.
+edit('apps/web/src/components/Sidebar.browser.test.tsx',
+  ['    // Threads on two machines show the environment; the long thread lives on the second one.\n',
+    '    {\n      name: "one computer, its name not shown",\n      layout: {},\n      heights: [64, 64, 82, 64, 64],\n      oneComputer: true,\n    },\n'
+    + '    {\n      name: "one computer, a line for its name only",\n      layout: {\n        top: ["projectIcon", "projectName", "spacer", "time"],\n        middle: ["title"],\n        bottom: ["environment:wide"],\n'
+    + '        hidden: ["branch", "terminals", "subagents", "pullRequest", "issues", "agents"],\n      },\n      heights: [64, 64, 64, 64, 64],\n      oneComputer: true,\n    },\n'
+    + '    // Threads on two machines show the environment; the long thread lives on the second one.\n'],
+  ['    const environments = "environments" in row ? row.environments : 1;\n',
+    '    const environments = "environments" in row ? row.environments : 1;\n    const oneComputer = "oneComputer" in row;\n'],
+  ['      ...(environments === 2 ? [{ environmentId: remoteId, label: remoteLabel }] : []),\n',
+    '      ...(oneComputer ? [] : [{ environmentId: remoteId, label: remoteLabel }]),\n'],
+  ['      // The environment shows wherever the layout places it, as on main, even with one machine.\n',
+    '      // The environment shows wherever the layout places it, unless there is only one.\n'],
+  ['      expect(showsEnvironment, `${state}: environment shown`).toBe(placesEnvironment);\n',
+    '      expect(showsEnvironment, `${state}: environment shown`).toBe(\n        placesEnvironment && !oneComputer,\n      );\n'])
 
 // Z5: Void Code sends no product usage data. T3 Code's sending stays off in its server, and neither a setting nor
 // T3CODE_TELEMETRY_ENABLED turns it on. Tested in void/web/apps/server/src/telemetry/VoidTelemetryDefault.test.ts.
