@@ -135,7 +135,17 @@ namespace VoidCode.ComputerUse
                         var threads = new[] { new Thread(() => { waits = GetCurrentThreadId(); GetMessage(new byte[64], IntPtr.Zero, 0, 0); }), new Thread(() => { works = GetCurrentThreadId(); while (!Volatile.Read(ref stop)) { } }) };
                         foreach (var t in threads) { t.IsBackground = true; t.Start(); }
                         Thread.Sleep(300);
-                        try { Is(!Busy.Now(waits) && Busy.Now(works) && !Busy.Now(4294967200), "waits " + Busy.Now(waits) + ", works " + Busy.Now(works)); }
+                        try
+                        {
+                            Is(!Busy.Now(waits) && Busy.Now(works) && !Busy.Now(4294967200), "waits " + Busy.Now(waits) + ", works " + Busy.Now(works));
+                            // Both ways say the same, and the one for a single thread is there and quick.
+                            Is(Busy.Alone(waits) == false && Busy.Alone(works) == true && Busy.Alone(4294967200) == null, "alone");
+                            Is(!Busy.Listed(waits) && Busy.Listed(works) && !Busy.Listed(4294967200), "listed");
+                            var times = new List<double>();
+                            for (int i = 0; i < 100; i++) { var clock = System.Diagnostics.Stopwatch.StartNew(); Busy.Alone(waits); times.Add(clock.Elapsed.TotalMilliseconds); }
+                            times.Sort();
+                            Is(times[50] < 0.2, "the median of asking about one thread takes " + times[50] + " ms");
+                        }
                         finally { Volatile.Write(ref stop, true); }
                     } },
                 { "states: checked, selected, open; nothing where there is no such thing", () =>

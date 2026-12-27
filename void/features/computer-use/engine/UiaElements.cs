@@ -210,10 +210,16 @@ namespace VoidCode.ComputerUse
         public static bool Enabled(long hwnd) { return IsWindowEnabled(new IntPtr(hwnd)); }
     }
 
-    /// Whether a thread does something right now, from Windows' list of all threads.
+    /// Whether a thread does something right now. Windows is asked about that one thread: its list of all of them takes
+    /// milliseconds, enough for an app to begin with a dialog before the answer is there.
     static class Busy
     {
         [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, IntPtr buffer, int size, out int needed);
+        [DllImport("ntdll.dll")] static extern int NtQueryInformationThread(IntPtr thread, int what, IntPtr buffer, int size, out int needed);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint thread);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        const int OneSize = 0x50;
+        static readonly IntPtr one = Marshal.AllocHGlobal(OneSize);
         static IntPtr buffer = IntPtr.Zero;
         static int size = 1 << 20;
 
@@ -221,6 +227,24 @@ namespace VoidCode.ComputerUse
         public static bool Now(uint thread)
         {
             if (IntPtr.Size != 8) return false; // the places below are those of a 64-bit Windows
+            return Alone(thread) ?? Listed(thread);
+        }
+
+        /// Null when Windows does not say.
+        public static bool? Alone(uint thread)
+        {
+            IntPtr handle = OpenThread(0x0800 /* THREAD_QUERY_LIMITED_INFORMATION */, false, thread);
+            if (handle == IntPtr.Zero) return null;
+            int needed;
+            try { return NtQueryInformationThread(handle, 40 /* ThreadSystemThreadInformation */, one, OneSize, out needed) == 0 && Marshal.ReadInt64(one, 0x30) == thread ? Works(one) : (bool?)null; }
+            finally { CloseHandle(handle); }
+        }
+
+        // 5: it waits, 13: for messages.
+        static bool Works(IntPtr thread) { return !(Marshal.ReadInt32(thread, 0x44) == 5 && Marshal.ReadInt32(thread, 0x48) == 13); }
+
+        public static bool Listed(uint thread)
+        {
             if (buffer == IntPtr.Zero) buffer = Marshal.AllocHGlobal(size);
             int needed, status;
             while ((status = NtQuerySystemInformation(5 /* processes and their threads */, buffer, size, out needed)) == unchecked((int)0xC0000004) /* too small */ && size < 1 << 26)
@@ -234,10 +258,9 @@ namespace VoidCode.ComputerUse
                 int next = Marshal.ReadInt32(new IntPtr(process)), threads = Marshal.ReadInt32(new IntPtr(process + 4));
                 for (int i = 0; i < threads; i++)
                 {
-                    long at = process + 0x100 + i * 0x50;
+                    long at = process + 0x100 + i * OneSize;
                     if (Marshal.ReadInt64(new IntPtr(at + 0x30)) != thread) continue;
-                    // 5: it waits, 13: for messages.
-                    return !(Marshal.ReadInt32(new IntPtr(at + 0x44)) == 5 && Marshal.ReadInt32(new IntPtr(at + 0x48)) == 13);
+                    return Works(new IntPtr(at));
                 }
                 if (next == 0) return false;
                 process += next;
