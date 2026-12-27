@@ -1075,7 +1075,8 @@ export function createT3Client({
         const ok = await revokeQuietly(current.sessionId, 'our')
         if (ok && sessionFile) {
           try {
-            fs.rmSync(sessionFile, { force: true })
+            // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+            fs.unlinkSync(sessionFile)
           } catch {}
         }
       }

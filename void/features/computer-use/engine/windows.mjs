@@ -66,7 +66,8 @@ export async function build(root, { run, log = () => {}, built = () => {} }) {
   if (r.code !== 0 || !fs.existsSync(exe)) throw userError(`The engine could not be built (csc exit ${r.code}).`, `Der Motor ließ sich nicht bauen (csc Code ${r.code}).`)
   built()
   for (const old of fs.readdirSync(root)) {
-    if (old !== path.basename(dir)) fs.rmSync(path.join(root, old), { recursive: true, force: true, maxRetries: 2 })
+    // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+    if (old !== path.basename(dir)) await fs.promises.rm(path.join(root, old), { recursive: true, force: true, maxRetries: 2 })
   }
   log(`built ${exe}`)
 }

@@ -191,7 +191,8 @@ export function createSystemVoice({ dir, spawn = nodeSpawn, platform = process.p
         return { file: outFile, voice: used }
       } finally {
         try {
-          fs.rmSync(textFile, { force: true })
+          // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+          fs.unlinkSync(textFile)
         } catch {}
       }
     },

@@ -323,7 +323,7 @@ jobs:
           # skills and the settings: also on Windows, job windows-tests. New test files of these parts are picked up by
           # their names, and a part without tests yet does not stop the others.
           shopt -s nullglob
-          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs)
+          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs)
           shopt -u nullglob
           T3_CHECKOUT="$PWD" node --test "${own[@]}"
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
@@ -586,7 +586,7 @@ jobs:
         run: |
           shopt -s nullglob
           # The patterns are filled in here, so a part without tests yet does not stop the others.
-          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/void-home.test.mjs void/tests/installer.test.mjs void/tests/isolat*.test.mjs void/tests/names.test.mjs void/tests/ports.test.mjs void/tests/telegram-*.test.mjs void/tests/computer-use*.test.mjs void/tests/skills*.test.mjs void/tests/compare-settings*.test.mjs)
+          tests=(void/tests/move*.test.mjs void/tests/home*.test.mjs void/tests/links*.test.mjs void/tests/registrations*.test.mjs void/tests/old-home.test.mjs void/tests/void-home.test.mjs void/tests/installer.test.mjs void/tests/isolat*.test.mjs void/tests/names.test.mjs void/tests/ports.test.mjs void/tests/telegram-*.test.mjs void/tests/computer-use*.test.mjs void/tests/skills*.test.mjs void/tests/compare-settings*.test.mjs void/tests/umlaut*.test.mjs)
           printf '%s\n' "${tests[@]}"
           node --test "${tests[@]}"
 

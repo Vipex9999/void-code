@@ -71,7 +71,7 @@ function updateSessions(home, change) {
       if (error?.code !== 'EEXIST') throw error
       if (tries >= 500) {
         // A run killed while holding the lock (5 s): take it over.
-        fs.rmSync(lock, { recursive: true, force: true })
+        fs.rmdirSync(lock)
         continue
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
@@ -83,7 +83,8 @@ function updateSessions(home, change) {
     writeJsonFile(sessionsFile(home), state)
     return result
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true })
+    // Not rmSync: in Node 24.13 it silently leaves a folder whose path has an umlaut.
+    fs.rmdirSync(lock)
   }
 }
 

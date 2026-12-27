@@ -133,7 +133,7 @@ test('release.yml: every test here runs, and those of the parts that touch Windo
   const linux = step("T3 Code's own tests for the parts Void Code touches"), windows = step('Move, home folder, registrations, installer,')
   const all = fs.readdirSync(import.meta.dirname).filter(name => name.endsWith('.test.mjs'))
   assert.deepEqual(all.filter(name => !run(linux, name)), [], 'on Linux')
-  assert.deepEqual(all.filter(name => /^(move|home|void-home|old-home|registrations|links|installer|isolat|names|ports|telegram-|computer-use|skills|compare-settings)/.test(name) && !run(windows, name)), [], 'on Windows')
+  assert.deepEqual(all.filter(name => /^(move|home|void-home|old-home|registrations|links|installer|isolat|names|ports|telegram-|computer-use|skills|compare-settings|umlaut)/.test(name) && !run(windows, name)), [], 'on Windows')
 })
 
 test('release.yml: the fault test says itself that it ran out of time, before GitHub cuts it off', () => {

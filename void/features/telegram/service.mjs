@@ -1433,7 +1433,8 @@ export function createTelegramService(deps) {
       for (const name of safe(() => fs.readdirSync(dir), []) ?? []) {
         const file = path.join(dir, name)
         try {
-          if (fs.statSync(file).mtimeMs < limit) fs.rmSync(file, { force: true })
+          // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+          if (fs.statSync(file).mtimeMs < limit) fs.unlinkSync(file)
         } catch {}
       }
     }

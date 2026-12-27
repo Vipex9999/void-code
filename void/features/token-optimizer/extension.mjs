@@ -118,13 +118,14 @@ async function claudeJson(ctx, op, claude, args) {
 }
 
 /** ~/.void/void/marketplace: Void Code's Claude Code marketplace with our copy, refreshed when Void Code brings a new one. */
-function prepareMarketplace(ctx) {
+async function prepareMarketplace(ctx) {
   const root = ctx.marketplace.root()
   const target = path.join(root, 'plugins', 'token-optimizer')
   const stamp = path.join(target, 'VENDOR.json')
   const current = ctx.readJson(stamp)
   if (!current || current.commit !== VENDOR.commit || current.version !== VENDOR.version || current.copied !== VENDOR.copied) {
-    fs.rmSync(target, { recursive: true, force: true })
+    // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+    await fs.promises.rm(target, { recursive: true, force: true })
     ctx.copyFolder(PLUGIN, target)
   }
   // Other extensions keep their own entries in the same marketplace.
@@ -140,13 +141,14 @@ function prepareMarketplace(ctx) {
 }
 
 /** Copies the original's history (quality scores, trends, checkpoints) so nothing is lost on the switch. */
-function carryOverData(ctx, op) {
+async function carryOverData(ctx, op) {
   const data = path.join(ctx.paths.claude, 'plugins', 'data')
   const from = path.join(data, 'token-optimizer-alexgreensh-token-optimizer')
   const to = path.join(data, `token-optimizer-${MARKETPLACE}`)
   if (!fs.existsSync(from) || fs.existsSync(to)) return
   op.progress({ en: 'Copying your Token Optimizer history…', de: 'Dein bisheriger Token-Optimizer-Verlauf wird übernommen…' })
-  fs.cpSync(from, to, { recursive: true, errorOnExist: false, force: false })
+  // Not cpSync: in Node 24.13 it ends the whole program without a word when an umlaut is in the path.
+  await fs.promises.cp(from, to, { recursive: true, errorOnExist: false, force: false })
   op.log(`copied ${from} -> ${to}`)
 }
 
@@ -654,10 +656,10 @@ export default {
         const claude = ctx.findClaude()
         if (!claude) throw userError('Claude was not found on this PC.', 'Claude wurde auf diesem PC nicht gefunden.')
         op.progress({ en: 'Getting it ready…', de: 'Wird vorbereitet…' })
-        prepareMarketplace(ctx)
+        await prepareMarketplace(ctx)
         op.progress({ en: 'Connecting it to Claude…', de: 'Wird mit Claude verbunden…' })
         await ctx.marketplace.ensureInClaude(claude, line => op.log(line))
-        carryOverData(ctx, op)
+        await carryOverData(ctx, op)
         op.progress({ en: 'Installing Token Optimizer…', de: 'Token Optimizer wird installiert…' })
         const before = await claudePlugins(ctx, claude)
         if (!before.ours) await claudeJson(ctx, op, claude, ['plugin', 'install', OURS, '--scope', 'user'])

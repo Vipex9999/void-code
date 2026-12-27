@@ -207,7 +207,8 @@ export function createVoice({ t3, systemVoice = null, dir, settings = () => VOIC
       return { file, mime: 'audio/ogg', filename: 'answer.ogg', seconds }
     } finally {
       try {
-        fs.rmSync(wav, { force: true })
+        // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+        fs.unlinkSync(wav)
       } catch {}
     }
   }
@@ -269,7 +270,7 @@ export function createVoice({ t3, systemVoice = null, dir, settings = () => VOIC
       if (!/^answer-.*\.(ogg|mp3|wav|txt)$/.test(name)) continue
       const file = path.join(dir, name)
       try {
-        if (fs.statSync(file).mtimeMs < now() - maxAgeMs) fs.rmSync(file, { force: true })
+        if (fs.statSync(file).mtimeMs < now() - maxAgeMs) fs.unlinkSync(file)
       } catch {}
     }
   }

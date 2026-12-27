@@ -65,7 +65,7 @@ function pluginVersion(ctx) {
   return `1.0.0-${sha(JSON.stringify(mcpServerConfig(ctx))).slice(0, 8)}`
 }
 
-function preparePlugin(ctx) {
+async function preparePlugin(ctx) {
   const root = ctx.marketplace.root()
   const dir = path.join(root, 'plugins', PLUGIN)
   const manifest = {
@@ -74,7 +74,8 @@ function preparePlugin(ctx) {
     description: 'Void Code Computer Use: see and control this PC in Void Code threads, with approval per app.',
     author: { name: 'Void Code' },
   }
-  fs.rmSync(dir, { recursive: true, force: true })
+  // Not rmSync: in Node 24.13 it silently leaves files whose path has an umlaut.
+  await fs.promises.rm(dir, { recursive: true, force: true })
   ctx.writeJson(path.join(dir, '.claude-plugin', 'plugin.json'), manifest)
   ctx.writeJson(path.join(dir, '.mcp.json'), { mcpServers: { [SERVER]: mcpServerConfig(ctx) } })
   ctx.marketplace.put({ name: PLUGIN, source: `./plugins/${PLUGIN}`, version: manifest.version, description: manifest.description, author: manifest.author })
@@ -605,7 +606,7 @@ export default {
         if (!claude) throw userError('Claude was not found on this PC.', 'Claude wurde auf diesem PC nicht gefunden.')
         copyMcpServer(ctx)
         op.progress({ en: 'Connecting it to Claude…', de: 'Wird mit Claude verbunden…' })
-        preparePlugin(ctx)
+        await preparePlugin(ctx)
         await ctx.marketplace.ensureInClaude(claude, line => op.log(line))
         const id = `${PLUGIN}@${ctx.marketplace.name}`
         const before = await ctx.claudePlugin(claude, id)
