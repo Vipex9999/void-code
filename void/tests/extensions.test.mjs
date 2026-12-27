@@ -409,7 +409,7 @@ function several(t, sources, options = {}) {
     features: Object.keys(sources).map(id => ({ id, extension: 'extension.mjs', name: id, description: { en: id } })),
     stateFile,
     ...options,
-    limits: { answer: 10_000, start: 10_000, checks: 10_000, retry: 10_000, ...options.limits },
+    limits: { answer: 10_000, start: 10_000, checks: 10_000, change: 10_000, retry: 10_000, ...options.limits },
   })
   const list = async () => Object.fromEntries((await host.handle('GET', '/v1/extensions'))[1].extensions.map(e => [e.id, e]))
   return { host, stateFile, list }
@@ -503,6 +503,31 @@ test('a program that ended counts, also when something it left running holds its
   t.after(() => process.kill(pid))
   assert.deepEqual([r.code, r.timedOut, r.stdout.trim()], [0, false, 'hello'])
   assert.equal(isRunning(pid), true)
+})
+
+test('what waits in the output is read before a program counts as silent, also when this server was busy for a while', async t => {
+  const before = runtime.runTimings.leftoverMs
+  runtime.runTimings.leftoverMs = 1000
+  t.after(() => (runtime.runTimings.leftoverMs = before))
+  const said = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'void-run-')), 'said')
+  const inner = `setTimeout(() => { require('fs').writeSync(1, 'later'); require('fs').writeFileSync(${JSON.stringify(said)}, '') }, 1500)`
+  const outer = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(inner)}], { stdio: 'inherit', detached: true, windowsHide: true }).unref(); console.log('hello')`
+  const busy = () => {
+    for (const end = Date.now() + 20_000; Date.now() < end && !fs.existsSync(said); ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+  }
+  const r = await runtime.run(process.execPath, ['-e', outer], { timeoutMs: 50_000, onLine: line => line === 'hello' && setTimeout(() => setImmediate(busy), 300) })
+  assert.deepEqual([r.code, r.stdout.split(/\r?\n/)], [0, ['hello', 'later']])
+})
+
+test('a program that ended in time counts, also when this server was too busy to notice before the time limit', async () => {
+  const said = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'void-run-')), 'said')
+  const code = `require('fs').writeSync(1, 'done'); require('fs').writeFileSync(${JSON.stringify(said)}, ''); process.exit(3)`
+  const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+  const running = runtime.run(process.execPath, ['-e', code], { timeoutMs: 200 })
+  for (const end = Date.now() + 30_000; Date.now() < end && !fs.existsSync(said); ) pause(20)
+  pause(1000)
+  const r = await running
+  assert.deepEqual([r.code, r.timedOut, r.stdout], [3, false, 'done'])
 })
 
 test('a check that never ends holds up nobody: the others are there, the page says so, and it is tried again without piling up', async t => {
@@ -600,6 +625,26 @@ test('an extension whose start hangs holds up neither the others nor "New in Voi
   await loading
   const all = await list()
   assert.deepEqual([all.fine.ready, all.stuck.loadError], [true, null])
+})
+
+test('a switch turned while its extension still starts reaches it, and one that hangs over a change still gets its answer', async t => {
+  const { host, stateFile } = several(t, {
+    demo: `
+globalThis.told = []
+export default {
+  start: () => new Promise(r => setTimeout(r, 200)),
+  async checks() { return [] },
+  options: [{ id: 'quiet', label: { en: 'Quiet' }, default: false }],
+  onEnabledChange(ctx, on) { globalThis.told.push(on); return new Promise(() => {}) },
+  onOptionChange() { throw new Error('no') },
+}`,
+  }, { limits: { change: 100 } })
+  const loading = host.load()
+  const [status, { extension }] = await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: true })
+  assert.deepEqual([status, extension.enabled, globalThis.told], [200, true, [true]])
+  await loading
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).extensions.demo.enabled, true)
+  assert.equal((await host.handle('POST', '/v1/extensions/demo/options', { id: 'quiet', value: true }))[0], 200)
 })
 
 test('a taken port is taken over as soon as it is free, with the switches as the other server left them', async t => {

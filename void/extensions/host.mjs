@@ -55,9 +55,11 @@ const WARM_UP_MS = 15_000
  *   start    an extension's start() before the next one starts; it goes on in the background
  *   checks   an extension's checks() before they count as hanging. Every program they run has its own, shorter limit, so
  *            only something unexpected gets here. If they end after all, their result still counts.
+ *   change   the page's request to turn a switch or an option, while the extension puts it into effect. The new value is
+ *            stored by then; what the extension still does goes on. Longer than the programs it runs for that may take.
  *   retry    the first wait before trying again; doubled each time, up to ten times as long
  */
-export const LIMITS = Object.freeze({ answer: 15_000, start: 20_000, checks: 180_000, retry: 30_000 })
+export const LIMITS = Object.freeze({ answer: 15_000, start: 20_000, checks: 180_000, change: 240_000, retry: 30_000 })
 // Checks that never end can not be stopped, only left alone; no more than this many of one extension at a time.
 const MAX_HANGING = 3
 // How often in a row "not ready" is doubted because a program did not answer in time. Then it is shown as it is.
@@ -326,12 +328,14 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     const current = state.extensions[entry.meta.id] ?? {}
     state.extensions[entry.meta.id] = { ...current, used: true, options: { ...current.options, [optionId]: value } }
     saveState()
-    try {
-      await entry.mod?.onOptionChange?.(entry.ctx, optionId, value)
-    } catch (error) {
-      console.error(`[void] extension ${entry.meta.id}:`, error)
-    }
+    await putIntoEffect(entry, () => entry.mod?.onOptionChange?.(entry.ctx, optionId, value))
     return { ok: true }
+  }
+
+  /** Tells the extension about a change. One that hangs (or fails) there never keeps the page without an answer. */
+  async function putIntoEffect(entry, work) {
+    const told = (async () => work())().catch(error => console.error(`[void] extension ${entry.meta.id}:`, error))
+    if (!(await within(limits.change, told))) warn(entry, `has not put a change into effect after ${Math.round(limits.change / 1000)} s`)
   }
 
   function view(entry) {
@@ -460,11 +464,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     }
     state.extensions[entry.meta.id] = { ...state.extensions[entry.meta.id], enabled, ...(enabled ? { used: true } : {}) }
     saveState()
-    try {
-      await entry.mod?.onEnabledChange?.(entry.ctx, enabled)
-    } catch (error) {
-      console.error(`[void] extension ${entry.meta.id}:`, error)
-    }
+    await putIntoEffect(entry, () => entry.mod?.onEnabledChange?.(entry.ctx, enabled))
     return { ok: true }
   }
 
@@ -510,6 +510,8 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       return [200, { ok: true, extension: view(entry) }]
     }
     if (method !== 'POST') return [405, { ok: false, error: 'method' }]
+    // The page lists an extension that is still starting; a switch turned meanwhile must reach it, not get lost.
+    await entry.loaded
     let result
     if (parts[3] === 'check' && parts.length === 4) {
       // What takes longer comes with the page's next polls (view.checking).

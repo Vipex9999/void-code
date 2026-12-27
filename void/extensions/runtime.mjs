@@ -125,12 +125,17 @@ export function run(command, args = [], { cwd, env, timeoutMs = 120_000, onLine 
       clearTimeout(leftover)
       if (settled) return
       leftover = setTimeout(() => {
-        noted = true
-        say('something it left running holds its output')
-        finish({ code: ended.code })
-        // Read on and thrown away: what was left running may still write, and must not keep this server alive.
-        for (const stream of [child.stdout, child.stderr]) stream.unref?.()
+        // A server that was busy (or a PC that slept) comes here late, before it has read what waits in the pipe: once
+        // around for that. New output starts the wait again, and "close" may come after all.
+        leftover = setTimeout(leaveIt, 50)
       }, runTimings.leftoverMs)
+    }
+    const leaveIt = () => {
+      noted = true
+      say('something it left running holds its output')
+      finish({ code: ended.code })
+      // Read on and thrown away: what was left running may still write, and must not keep this server alive.
+      for (const stream of [child.stdout, child.stderr]) stream.unref?.()
     }
     child.stdout.on('data', d => {
       if (!settled) stdout += d
@@ -144,9 +149,12 @@ export function run(command, args = [], { cwd, env, timeoutMs = 120_000, onLine 
       noted = true
       say(`still running after ${seconds()}`)
     }, runTimings.noteMs)
-    const limit = setTimeout(async () => {
-      // It ended itself, only its output never became quiet.
-      if (ended) return finish({ code: ended.code })
+    const giveUp = async () => {
+      // It ended itself: only its output is not quiet yet, or never will be.
+      if (ended) {
+        limit = setTimeout(leaveIt, runTimings.leftoverMs)
+        return
+      }
       timedOut = noted = true
       if (watch) watch.timedOut++
       say(`no answer within ${seconds()}, being ended`)
@@ -154,6 +162,10 @@ export function run(command, args = [], { cwd, env, timeoutMs = 120_000, onLine 
       finish({ code: null, stderr: stderr || `no answer within ${Math.round(timeoutMs / 1000)} s` })
       for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.destroy()
       child.unref()
+    }
+    // Here too: a server that was busy first hears whether the program has ended meanwhile.
+    let limit = setTimeout(() => {
+      limit = setTimeout(giveUp, 50)
     }, timeoutMs)
     child.on('error', error => {
       // Also when it could not be ended; then the time limit goes on.
@@ -172,13 +184,28 @@ export function run(command, args = [], { cwd, env, timeoutMs = 120_000, onLine 
 // The program and everything below it, by process id. A process keeps the number of a parent that ended long ago, and
 // Windows gives numbers out again; so only what is younger than its parent is one of ours. `taskkill /T` does not look at
 // that and could end a program of the user's. The program itself was there at NOW, so it is not a later one that got its
-// number. Parents first: a .cmd whose program ends goes on with its next line.
+// number. Nothing is ended by its number alone: Stop-Ours opens the process, compares when it started with the list, and
+// ends what it holds. As long as it is held, Windows gives its number to nobody else, so the later rounds can trust it; one
+// that could not be opened counts for the list it is in only. Parents first: a .cmd whose program ends goes on with its
+// next line.
 const END_TREE = `
 $now = [DateTimeOffset]::FromUnixTimeMilliseconds(NOW).LocalDateTime
-$own = @{}
+$held = New-Object System.Collections.ArrayList
+function Stop-Ours($p) {
+  try {
+    $process = [Diagnostics.Process]::GetProcessById($p.ProcessId)
+    if ($process.Handle -and [Math]::Abs(($process.StartTime - $p.CreationDate).TotalMilliseconds) -lt 5) {
+      [void]$held.Add($process)
+      $kept[[string]$p.ProcessId] = $p.CreationDate
+      $process.Kill()
+    }
+  } catch {}
+}
+$kept = @{}
 for ($i = 0; $i -lt 3; $i++) {
   $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate)
-  if ($i -eq 0) { foreach ($p in $all) { if ($p.ProcessId -eq ROOT -and $p.CreationDate -le $now) { $own[[string]$p.ProcessId] = $p.CreationDate; Stop-Process -Id $p.ProcessId -Force } } }
+  $own = $kept.Clone()
+  if ($i -eq 0) { foreach ($p in $all) { if ($p.ProcessId -eq ROOT -and $p.CreationDate -le $now) { $own[[string]$p.ProcessId] = $p.CreationDate; Stop-Ours $p } } }
   $found = $false
   do {
     $more = $false
@@ -186,7 +213,7 @@ for ($i = 0; $i -lt 3; $i++) {
       $parent = [string]$p.ParentProcessId
       if ($own.ContainsKey($parent) -and -not $own.ContainsKey([string]$p.ProcessId) -and $p.CreationDate -ge $own[$parent]) {
         $own[[string]$p.ProcessId] = $p.CreationDate
-        Stop-Process -Id $p.ProcessId -Force
+        Stop-Ours $p
         $more = $found = $true
       }
     }
