@@ -576,7 +576,7 @@ test('browsers name what is in a page only after somebody asked: a new window is
   const cu = await screen([SAVE()], { windows: [page], answers: { elements: r => (asks.push(r.max), { elements: [], total: 0 }) } })
   await closing(cu, async () => {
     await cu.run('read_screen')
-    assert.deepEqual(asks, [1, targets.LIST.entries, targets.LIST.entries])
+    assert.deepEqual(asks, [1, targets.LIST.read, targets.LIST.read])
   })
 })
 

@@ -12,6 +12,9 @@
 // point; then the rules for the app under the point hold as for any click. Clicks are always made with the real mouse.
 // A batch ends at the first doubt and before buttons that delete, send, pay or publish (policy.mjs, isSensitive).
 //
+// A result brings the new state along, often only what changed (changes.mjs). What the model has been given is kept for
+// that and for the check of a click by its place: only what really reached it counts, and only once it can have looked.
+//
 // Every tool call leaves one line of figures (never content) in <data>/metrics.jsonl, see metrics.mjs.
 //
 // Every request needs the token from <data>/token, and requests that carry an Origin header (web pages)
@@ -21,6 +24,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { changedList, givenPart, knownList, PARTS, partsOf, partsText } from './changes.mjs'
 import { Engine, ToolError } from './engine/client.mjs'
 import { ownMarks } from './marks.mjs'
 import { createMetrics } from './metrics.mjs'
@@ -41,7 +45,7 @@ const SETTLE_APP_START = { firstMs: 250, quietMs: 300, timeoutMs: 2000 } // a ne
 const SETTLE_HIDE = { whole: true, firstMs: 80, quietMs: 80, timeoutMs: 600 }
 // What changes the screen: afterwards the engine waits, and the result brings a new picture.
 const ACTS = new Set(['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'open_application'])
-// What comes back after an action: auto is picture and list.
+// What comes back after an action: auto is picture and list, or what changed of them.
 const LOOKS = new Set(['auto', 'picture', 'elements', 'none'])
 const APPEARS_MS = 1000 // so long a batch looks for a name that its last action may have brought up
 const FOCUS_MS = 600 // so long a clicked field has to get the keyboard
@@ -145,6 +149,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
         for (const s of sessions.values()) {
           s.refs.clear()
           s.laterRefs.clear()
+          forget(s)
         }
       }
     },
@@ -176,6 +181,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
   }
 
   const sessions = new Map()
+  // The thread the engine's pictures are for: it keeps one set per display.
+  let viewer = null
   // Windows whose app was asked for its elements before (namesPartsLate).
   const asked = new Set()
   let holder = null
@@ -222,7 +229,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   function session(thread) {
     let s = sessions.get(thread)
     if (!s) {
-      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, later: null, seen: 0, refs: new Map(), laterRefs: new Map(), laterRefsAt: 0, batch: null, answeredAt: 0, stoppedAt: 0, take: null }
+      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, later: null, seen: 0, whole: true, parts: 0, sending: null, list: null, sendingList: null, refs: new Map(), laterRefs: new Map(), laterRefsAt: 0, batch: null, answeredAt: 0, stoppedAt: 0, take: null }
       sessions.set(thread, s)
     }
     return s
@@ -464,6 +471,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
         throw error
       }
       s.take = ++takes
+      // Another thread looked meanwhile, so the engine no longer has what this one saw. And a new turn starts with all.
+      if (viewer !== s.thread) forget(s)
+      s.whole = true
       // The layout and the pointer to come back to; taken before anything is hidden.
       try {
         baseline = new Map((await windows()).map(w => [w.hwnd, Boolean(w.minimized)]))
@@ -592,8 +602,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   // ---- coordinates ----
 
-  function toScreen(s, coordinate, name = 'coordinate') {
-    const shot = s.shot ?? fail('Take a screenshot first; coordinates refer to the last screenshot.', 'input')
+  function toScreen(s, coordinate, name = 'coordinate', shot = s.shot) {
+    if (!shot) fail('Take a screenshot first and look at it; coordinates refer to the last screenshot.', 'input')
     if (!Array.isArray(coordinate) || coordinate.length !== 2 || !coordinate.every(Number.isFinite)) fail(`${name} must be [x, y] in pixels of the last screenshot.`, 'input')
     const [x, y] = coordinate
     if (x < 0 || y < 0 || x >= shot.w || y >= shot.h) fail(`${name} [${x}, ${y}] is outside the last screenshot (${shot.w}×${shot.h}).`, 'input')
@@ -642,44 +652,92 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (exposed) fail('Apps that are not granted are on the screen and cannot be hidden on this computer. Ask the user to close or minimise them, or ask for them with request_access.', 'not-granted')
   }
 
+  /** An image for the model. size: its { width, height }, for the measurements. */
+  function picture(data, size) {
+    const meter = meters.getStore()
+    if (meter) meter.pixels += size.width * size.height
+    return { type: 'image', data, mimeType: 'image/jpeg' }
+  }
+
+  /** Nothing the thread saw is good for a click or a comparison any more. */
+  function forget(s) {
+    s.shot = s.later = s.sending = s.list = s.sendingList = null
+    s.seen = 0
+    s.whole = true
+  }
+
+  /** The newest picture the thread has been given; all of one display have the same coordinates. */
+  const newest = s => s.later?.shot ?? s.shot
+
+  const sameFrame = (shot, v, size) => Boolean(shot) && shot.display === v.display && shot.hwnd === v.hwnd && shot.sw === v.w && shot.sh === v.h && shot.w === size.width && shot.h === size.height
+
   /**
-   * A picture of what the thread sees. An asked one (screenshot) counts at once: coordinates mean it, and clicks are
-   * checked against it. One that comes along with an action (`along`) only once the model has seen it, see noteSeen.
+   * A picture of what the thread sees. Coordinates mean it, and clicks are checked against it, once the model has seen
+   * it (noteSeen). With `changes` only the parts that differ from what the model has been given, when they are small.
+   * wanted: the model asked for it. Returns { images, what, shot, part }.
    */
-  async function capture(s, along = false) {
+  async function capture(s, { wanted = false, changes = false } = {}) {
     await takeover(s)
     demandUnexposed()
     const v = await view(s)
     const size = policy.screenshotSize(v.w, v.h)
-    const number = along ? ++pictures : 0
+    // Void Code's own marks, when pictures show them, never stand still.
+    const compare = changes && engine.can.settle && !s.whole && !sharedNow && s.parts < PARTS.inARow && sameFrame(newest(s), v, size)
+    const number = engine.can.settle ? ++pictures : 0
+    // Until this one has reached the model, it is not sure what the model has (delivered).
+    s.whole = true
+    viewer = s.thread
+    const how = { ...size, quality: 75 }
     // No effect on screen for a screenshot: to the user, Void Code simply sees the screen live.
-    const cap = await engine.call('capture', { ...shown(v), width: size.width, height: size.height, quality: 75, ...(s.seen ? { seen: s.seen } : {}), ...(along ? { hold: number } : {}) })
+    const cap = await engine.call('capture', { ...shown(v), ...how, ...(s.seen ? { seen: s.seen } : {}), ...(number ? { hold: number } : {}), ...(compare ? { changes: true, ...(s.later ? { after: s.later.number } : {}) } : {}) })
     const shot = { ...shown(v), x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
-    if (along) s.later = { number, shot, takenAt: performance.now() }
-    else {
-      s.shot = shot
-      s.later = null
-    }
+    const parts = Array.isArray(cap.changed) ? partsOf(cap.changed, shot) : null
+    s.sending = { part: parts !== null }
+    if (parts && !parts.length) return { images: [], what: partsText(parts, shot), shot, part: true }
+    let images
+    if (cap.changed) {
+      const given = await engine.call('give', { ...shown(v), ...how, hold: number, ...(parts ? { parts: parts.map(p => givenPart(p, shot)) } : {}) })
+      images = given.pictures.map((data, i) => picture(data, parts ? { width: parts[i].x1 - parts[i].x0, height: parts[i].y1 - parts[i].y0 } : size))
+    } else images = [picture(cap.data, size)]
+    // The first one asked for counts for the next call already: there is no other the model could mean.
+    s.later = { number, shot, takenAt: performance.now(), first: wanted && (!s.shot || !number) }
+    if (parts) return { images, what: partsText(parts, shot), shot, part: true }
     // Said once per thread: the first screenshot that shows the marks names them, later ones need not.
     const marks = sharedNow && !s.toldMarks ? OWN_MARKS : ''
     if (marks) s.toldMarks = true
-    return { image: { type: 'image', data: cap.data, mimeType: 'image/jpeg' }, what: `${v.title}, ${cap.width}×${cap.height}.${v.note}${marks}` }
+    return { images, what: `${v.title}, ${cap.width}×${cap.height}.${v.note}${marks}`, shot, part: false }
   }
   let pictures = 0
 
   async function screenshot(s) {
-    const { image, what } = await capture(s)
-    return [image, text(what)]
+    const { images, what } = await capture(s, { wanted: true })
+    return [...images, text(what)]
   }
 
   /**
-   * The picture that came along with an earlier action is the one the model means now, unless this call came right on
-   * the heels of the last result (or before it): then it belongs to the same answer of the model, which knew only the
-   * picture before.
+   * The end of a call: did its result reach the model? Only then its picture and its list are something the model has.
+   * failed: the result is an error, which takes no picture; its list then only counts when it is in the text.
+   */
+  function delivered(s, { failed = false, listed = !failed, lost = false } = {}) {
+    if (lost) s.laterRefs.clear()
+    if (s.sending) {
+      if (failed || lost) s.later = null
+      else {
+        s.whole = false
+        s.parts = s.sending.part ? s.parts + 1 : 0
+      }
+    }
+    if (s.sendingList) s.list = listed && !lost ? s.sendingList : null
+    s.sending = s.sendingList = null
+  }
+
+  /**
+   * The picture an earlier result brought is the one the model means now, unless this call came right on the heels of the
+   * last result (or before it): then it belongs to the same answer of the model, which knew only the picture before.
    */
   function noteSeen(s, arrived) {
-    if (arrived - s.answeredAt < sameAnswerMs) return
-    if (arrived >= s.laterRefsAt) {
+    const since = arrived - s.answeredAt
+    if (since >= sameAnswerMs && arrived >= s.laterRefsAt) {
       for (const [ref, element] of s.laterRefs) {
         s.refs.delete(ref) // to the end: the oldest go first
         s.refs.set(ref, element)
@@ -690,7 +748,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
         s.refs.delete(ref)
       }
     }
-    if (!s.later || arrived < s.later.takenAt) return
+    if (!s.later || since < (s.later.first ? 0 : sameAnswerMs) || arrived < s.later.takenAt) return
     s.shot = s.later.shot
     s.seen = s.later.number
     s.later = null
@@ -707,14 +765,15 @@ export function createService({ engineExe, building = () => null, enabled, compa
       stillHolding(s)
       if (look === 'elements' && engine.can.elements) {
         await takeover(s)
-        return [...content, text(`${await list(s, { shot: s.shot })}${still && `\n${still.trim()}`}`)]
+        return [...content, text(`${await list(s, { shot: newest(s) })}${still && `\n${still.trim()}`}`)]
       }
-      const { image, what } = await capture(s, true)
+      const { images, what, shot, part } = await capture(s, { changes: look === 'auto' })
       stillHolding(s)
-      const parts = look === 'auto' && engine.can.elements ? [text(await list(s, { shot: s.later.shot }).catch(lines))] : []
-      return [image, ...content, text(`New screenshot: ${what}${still}`), ...parts]
+      const elements = look === 'auto' && engine.can.elements ? [text(await list(s, { shot, changes: part }).catch(lines))] : []
+      return [...images, ...content, text(`${part ? '' : 'New screenshot: '}${what}${still}`), ...elements]
     } catch (error) {
-      s.later = null
+      s.later = s.sending = null
+      s.whole = true
       if (lostScreen(error)) throw error
       // The action itself is done; as an error the model would do it again.
       return [...content, text(`No new screenshot: ${error?.message ?? error} Take a screenshot before you go on.`)]
@@ -748,11 +807,11 @@ export function createService({ engineExe, building = () => null, enabled, compa
   async function addList(s, error) {
     const room = LIST.text - error.message.length - 1
     if (room < 500) return
-    const state = await list(s, { shot: s.shot, room }).catch(e => {
+    const state = await list(s, { shot: newest(s), room }).catch(e => {
       if (lostScreen(e)) throw e
       return ''
     })
-    if (state) error.message += `\n${state}`
+    if (state) Object.assign(error, { message: `${error.message}\n${state}`, listed: true })
   }
 
   // ---- buttons and fields ----
@@ -786,14 +845,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
     s.laterRefsAt = performance.now()
   }
 
-  /** The list of buttons and fields as text. shot: the picture its places are for. */
-  async function list(s, { shot, find = '', room }) {
+  /** The list of buttons and fields as text. shot: the picture its places are for; changes: only what is new, if possible. */
+  async function list(s, { shot, find = '', room, changes = false }) {
     demandUnexposed()
+    const known = changes ? s.list : null
+    if (!find) s.list = null // until this one has reached the model (delivered)
     const hwnds = await ownWindowsOf(s)
-    const answer = await input(s, 'elements', { hwnds, max: LIST.entries, ...(find ? { find, labels: true } : {}) })
+    const answer = await input(s, 'elements', { hwnds, max: LIST.read, ...(find ? { find, labels: true } : {}) })
     const names = new Map((await windows()).map(w => [w.hwnd, label(w)]))
-    const { text: lines, shown: read } = listText(answer, { place: placeIn(shot), windowName: hwnd => names.get(hwnd) ?? null, find, room })
+    const how = { place: placeIn(shot), windowName: hwnd => names.get(hwnd) ?? null }
+    const news = changedList(known, answer, how)
+    const { text: lines, shown: read } = news ?? listText(answer, { ...how, find, room })
     showed(s, read)
+    if (!find) s.sendingList = news?.known ?? knownList(answer.elements ?? [], read, how.place)
     return lines
   }
 
@@ -973,10 +1037,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     async read_screen(s, a) {
       await takeover(s)
       const find = typeof a.find === 'string' ? a.find.trim().slice(0, 200) : ''
-      const picture = a.picture !== false || !engine.can.elements
-      const seen = picture ? await capture(s) : null
-      const lines = engine.can.elements ? await list(s, { shot: s.shot, find }) : 'Buttons and fields have no names on this computer: use the picture and coordinate.'
-      return [...(seen ? [seen.image, text(seen.what)] : []), text(lines)]
+      const seen = a.picture !== false || !engine.can.elements ? await capture(s, { wanted: true }) : null
+      const lines = engine.can.elements ? await list(s, { shot: seen?.shot ?? newest(s), find }) : 'Buttons and fields have no names on this computer: use the picture and coordinate.'
+      return [...(seen ? [...seen.images, text(seen.what)] : []), text(lines)]
     },
 
     async wait_for(s, a) {
@@ -1017,14 +1080,16 @@ export function createService({ engineExe, building = () => null, enabled, compa
       demandUnexposed()
       const r = a.region
       if (!Array.isArray(r) || r.length !== 4) fail('region must be [x0, y0, x1, y1] in pixels of the last screenshot.', 'input')
-      const p0 = toScreen(s, [Math.min(r[0], r[2]), Math.min(r[1], r[3])], 'region')
-      const p1 = toScreen(s, [Math.min(Math.max(r[0], r[2]), s.shot.w - 1), Math.min(Math.max(r[1], r[3]), s.shot.h - 1)], 'region')
+      // Only a look: right after the first screenshot is fine too.
+      const shot = s.shot ?? newest(s)
+      const p0 = toScreen(s, [Math.min(r[0], r[2]), Math.min(r[1], r[3])], 'region', shot)
+      const p1 = toScreen(s, [Math.min(Math.max(r[0], r[2]), shot.w - 1), Math.min(Math.max(r[1], r[3]), shot.h - 1)], 'region', shot)
       const w = Math.max(1, p1.x - p0.x)
       const h = Math.max(1, p1.y - p0.y)
       const size = policy.screenshotSize(w, h)
       await show('zoom', { x: Math.round((p0.x + p1.x) / 2), y: Math.round((p0.y + p1.y) / 2) })
-      const z = await engine.call('zoom', { ...shown(s.shot), x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, width: size.width, height: size.height })
-      return [{ type: 'image', data: z.data, mimeType: 'image/jpeg' }, text(`Region [${r.join(', ')}] of the last screenshot, ${z.width}×${z.height}. Coordinates for clicks still refer to the full screenshot.`)]
+      const z = await engine.call('zoom', { ...shown(shot), x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, width: size.width, height: size.height })
+      return [picture(z.data, z), text(`Region [${r.join(', ')}] of the last screenshot, ${z.width}×${z.height}. Coordinates for clicks still refer to the full screenshot.`)]
     },
 
     left_click: (s, a) => click(s, 'left_click', a),
@@ -1208,7 +1273,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
         typeof wanted === 'number' ? wanted - 1 : screens.findIndex(d => lower(d.name).includes(lower(wanted)) || String(d.index + 1) === String(wanted))
       if (!screens[index]) fail(`There are ${screens.length} displays; use a number from 1 to ${screens.length}.`, 'input')
       s.display = index
-      s.shot = s.later = null
+      forget(s)
       return [text(`Display ${index + 1} selected. Take a screenshot to see it.`)]
     },
 
@@ -1307,13 +1372,16 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   async function runBatch(s, actions, look) {
     let moving = false
+    let looks = false
     const done = []
     let last = []
     for (const [i, step] of actions.entries()) {
       const name = step.action
       const next = actions[i + 1]?.action
-      if (name === 'read_screen' && next) {
-        done.push(`${i + 1}. read_screen left out: a batch shows how it ends`)
+      // In the middle the model would not get to see it, and clicks would be checked against a picture it does not have.
+      if ((name === 'read_screen' || name === 'screenshot') && next) {
+        done.push(`${i + 1}. ${name} left out: a batch shows how it ends`)
+        looks = true
         continue
       }
       meters.getStore()?.steps.push(name)
@@ -1344,12 +1412,14 @@ export function createService({ engineExe, building = () => null, enabled, compa
     const images = last.filter(c => c.type === 'image')
     const read = actions.at(-1).action === 'read_screen'
     const content = [...images, text(done.join('\n')), ...(read ? last.filter(c => c.type === 'text') : [])]
-    return engine.can.settle && s.batch.acted && look !== 'none' && !images.length && !read ? withPicture(s, content, moving, look) : content
+    if (look === 'none' || images.length || read) return content
+    if (engine.can.settle && (s.batch.acted || looks)) return withPicture(s, content, moving, look)
+    return looks ? [...(await screenshot(s)), ...content] : content
   }
 
   /** Runs one tool and records its figures, also when it fails. */
   async function measured(s, name, args) {
-    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, settleMs: 0, steps: [], stopped: null }
+    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, settleMs: 0, pixels: 0, steps: [], stopped: null }
     const at = new Date().toISOString()
     const from = performance.now()
     const held = holder === s.thread
@@ -1377,21 +1447,31 @@ export function createService({ engineExe, building = () => null, enabled, compa
         // Part of engineMs: waiting for a quiet screen.
         ...(meter.settleMs ? { settleMs: Math.round(meter.settleMs) } : {}),
         imageBytes: content.reduce((sum, c) => sum + (c.type === 'image' ? Buffer.byteLength(String(c.data ?? ''), 'base64') : 0), 0),
+        // What the pictures cost the model goes by their size.
+        ...(meter.pixels ? { imagePixels: meter.pixels } : {}),
         // Also when the result is none, because something was done before it stopped.
         error: error ?? meter.stopped,
       })
     }
   }
 
-  async function runTool(thread, name, args) {
+  /** lost: () => whether nobody waits for the result any more (the user stopped the agent), so the model never gets it. */
+  async function runTool(thread, name, args, { lost = () => false } = {}) {
     const s = session(thread)
     const arrived = performance.now()
     if (!Object.hasOwn(tools, name)) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
     try {
       if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
-      const content = await serial(() => {
+      const content = await serial(async () => {
         noteSeen(s, arrived)
-        return measured(s, name, args ?? {})
+        try {
+          const result = await measured(s, name, args ?? {})
+          delivered(s, { lost: lost() })
+          return result
+        } catch (error) {
+          delivered(s, { failed: true, listed: error.listed === true, lost: lost() })
+          throw error
+        }
       })
       if (holder === thread) lastActivity = Date.now()
       return { content }
@@ -1595,7 +1675,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       }
       return json(200, { ok: true })
     }
-    if (url.pathname === '/v1/tool') return json(200, await runTool(thread, String(body.name ?? ''), body.args))
+    if (url.pathname === '/v1/tool') return json(200, await runTool(thread, String(body.name ?? ''), body.args, { lost: () => res.destroyed }))
     if (url.pathname === '/v1/resolve') {
       if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
       try {
@@ -1732,7 +1812,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   async function selfTest() {
     const screens = (await engine.call('screens')).screens
-    const shot = await engine.call('capture', { display: 0, width: 64, height: 36, quality: 50 })
+    const shot = await engine.call('capture', { display: 0, width: 64, height: 36, quality: 50, test: true })
     // During an action a wait that fails is passed over, so here is where it shows. After an Esc the engine refuses to wait
     // until the next takeover; that is no fault.
     if (engine.can.settle) {

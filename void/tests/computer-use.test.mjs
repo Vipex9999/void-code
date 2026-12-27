@@ -1032,8 +1032,9 @@ test('metrics: every call leaves one line of figures; never texts, app names, ti
     assert.ok(lines[1].waitMs >= 30 && lines[1].pauseMs === 0, JSON.stringify(lines[1]))
     assert.ok(lines[0].engineMs > 0 && lines[0].engineMs <= lines[0].ms)
     assert.equal(lines[0].imageBytes, 300)
+    assert.ok(lines[0].imagePixels > 0 && lines[2].imagePixels === undefined)
     for (const line of lines) {
-      const known = ['at', 'take', 'tool', 'steps', 'ms', 'engineMs', 'waitMs', 'pauseMs', 'imageBytes', 'error']
+      const known = ['at', 'take', 'tool', 'steps', 'ms', 'engineMs', 'waitMs', 'pauseMs', 'imageBytes', 'imagePixels', 'error']
       assert.deepEqual(Object.keys(line).filter(k => !known.includes(k)), [])
     }
 
@@ -1120,6 +1121,9 @@ test('metrics: the evaluation reads a sample file and compares two periods', asy
   })
   assert.match(output, /Rounds +4 +2\n/)
   assert.match(output, /Looking-only rounds +2 \(50 %\)/)
+  // Older figures do not say how large the pictures were: left open instead of counted as nothing.
+  assert.match(output, /Pictures per round +not measured +not measured\n/)
+  assert.equal(analyze([...calls, { ...calls[0], at: '2026-12-13T00:00:00Z', imagePixels: 1456 * 819 }, { ...calls[0], at: '2026-12-13T00:00:01Z', imageBytes: 0 }], parsePeriod('2026-12-13..')).pixelsPerRound, (1456 * 819) / 2)
 })
 
 // ---- other plugins' hooks ----

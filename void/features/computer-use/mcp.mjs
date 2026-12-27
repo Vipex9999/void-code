@@ -122,7 +122,7 @@ const TOOLS = [
   },
   {
     name: 'read_screen',
-    description: 'See the screen: a picture and the list of buttons and fields of the granted apps, each with a number that stays the same, e.g. e12 button "Save" [1042,688]. Call it before your first action; every action and batch then brings the new state along.',
+    description: 'See the screen: a picture and the list of buttons and fields of the granted apps, each with a number that stays the same, e.g. e12 button "Save" [1042,688]. Call it before your first action; every action and batch then brings the new state along, often only what changed. Call it again only when you have lost track.',
     inputSchema: object({
       find: { type: 'string', description: 'Only elements with this text in their name, plain text included.' },
       picture: { type: 'boolean', description: 'false: only the list. Default true.' },
@@ -223,7 +223,7 @@ const TOOLS = [
     inputSchema: object(
       {
         actions: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] } },
-        look: { type: 'string', enum: ['auto', 'picture', 'elements', 'none'], description: 'What comes back at the end. auto (default): picture and list. picture or elements: only that. none: neither, when you do not need to see the result.' },
+        look: { type: 'string', enum: ['auto', 'picture', 'elements', 'none'], description: 'What comes back at the end. auto (default): picture and list, or only what changed of them. picture or elements: only that, but all of it. none: neither, when you do not need to see the result.' },
       },
       ['actions'],
     ),
@@ -234,6 +234,7 @@ const INSTRUCTIONS = `Void Code Computer Use: you see this PC and control it wit
 
 - First request_access with every app you need; open names the one to start with. The user approves on one card, for this thread only.
 - Then read_screen once: a picture and the list of buttons and fields, e.g. e12 button "Save" [1042,688]. After that every action and batch brings the new state along: do not ask for it, and wait only with wait_for.
+- When little changed, you get only that: the changed parts of the picture and of the list. The rest is as you last saw it. Coordinates always mean the full screenshot.
 - Click by name: target "e12" or { "name": "Save", "role": "button" }. What the list lacks (games, canvases): coordinate in pixels of the last picture; zoom for small text.
 - Send one computer_batch up to the next point where you really have to look, not one click at a time.
 - In doubt nothing is clicked and the answer says why: read it, do not just repeat the call.
@@ -312,7 +313,7 @@ async function decide(message, card, progress, callId) {
   return askInWindow(card, progress, callId)
 }
 
-async function requestAccess(args, progress = () => {}, callId) {
+async function requestAccess(args, progress = () => {}, callId, signal) {
   const names = Array.isArray(args.apps) ? args.apps.map(String).filter(Boolean) : []
   const reason = String(args.reason ?? '').trim()
   if (!names.length && !args.clipboardRead && !args.clipboardWrite && !args.systemKeyCombos) return error('Name at least one app in apps.')
@@ -364,24 +365,28 @@ async function requestAccess(args, progress = () => {}, callId) {
   const first = resolved.apps.find(app => app.found && [app.query, app.name].some(name => String(name).toLowerCase() === wanted.toLowerCase()))
   if (!first) return { content: [said, { type: 'text', text: `"${wanted}" was not opened: name it in apps too.` }] }
   if (!approved.some(app => app.name === first.name) && !resolved.granted?.includes(first.name)) return { content: [said] }
-  const opened = await service('/v1/tool', { name: 'open_application', args: { app: first.name } }).catch(e => error(String(e?.message ?? e)))
+  const opened = await service('/v1/tool', { name: 'open_application', args: { app: first.name } }, signal).catch(e => error(String(e?.message ?? e)))
   // The approval stands, whatever became of the opening.
   return { content: [said, ...(opened.content ?? [])] }
 }
 
 const error = message => ({ isError: true, content: [{ type: 'text', text: message }] })
 
-async function callTool(name, args, progress, callId) {
+async function callTool(name, args, progress, callId, signal) {
   if (!THREAD) return error('Computer use works only in Void Code threads.')
   try {
-    if (name === 'request_access') return await requestAccess(args ?? {}, progress, callId)
-    return await service('/v1/tool', { name, args: args ?? {} })
+    if (name === 'request_access') return await requestAccess(args ?? {}, progress, callId, signal)
+    return await service('/v1/tool', { name, args: args ?? {} }, signal)
   } catch (e) {
     return error(String(e?.message ?? e))
   }
 }
 
 // ---- JSON-RPC over stdio ----
+
+// Tool calls under way, by JSON-RPC id. When the user stops the agent, the client no longer takes the answer: letting go of
+// the service tells it that the model does not get this result (it keeps what the model has seen, service.mjs).
+const underWay = new Map()
 
 let nextId = 0
 const waiting = new Map()
@@ -431,9 +436,14 @@ async function onMessage(m) {
       const progressToken = m.params?._meta?.progressToken
       let step = 0
       const progress = () => progressToken !== undefined && send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken, progress: ++step, message: 'Waiting for the user to answer the approval card in Void Code' } })
-      return reply(await callTool(m.params?.name, m.params?.arguments, progress, m.id))
+      const letGo = new AbortController()
+      underWay.set(m.id, letGo)
+      const result = await callTool(m.params?.name, m.params?.arguments, progress, m.id, letGo.signal)
+      underWay.delete(m.id)
+      return letGo.signal.aborted ? undefined : reply(result)
     }
     case 'notifications/cancelled': {
+      underWay.get(m.params?.requestId)?.abort()
       const cardId = waitingCards.get(m.params?.requestId)
       if (cardId) await service('/v1/ask/cancel', { id: cardId }).catch(() => {})
       return

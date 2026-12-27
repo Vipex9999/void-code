@@ -17,8 +17,15 @@
 // settle {display, whole, firstMs, quietMs, timeoutMs, ignore, ignoreWindows} -> {changed, settled, regions}: waits until
 // nothing changed for firstMs from the start or for quietMs after the last change, at most timeoutMs. It looks at the
 // windows of the app in front, with `whole` at the display, without the parts and windows to ignore. Esc ends it.
-// An engine with it also keeps two pictures for `patch`: `hold` in capture is the number of one the model has not
-// answered to yet; `seen` in capture and patch says that it has, and only then clicks are checked against that one.
+// An engine with it also keeps what the model has been given, for `patch`: `hold` in capture is the number of a picture
+// the model has not answered to yet; `seen` in capture and patch says that it has, and only then clicks are checked
+// against that one. With `changes: true` in capture the engine may answer {changed: [[x, y, w, h], ...]} (pixels of the
+// screen) instead of `data`: where the screen differs from what the model has been given, which is the held picture
+// `after`, or without it the one it has seen. Empty: nothing did, and all stays as it is. Otherwise give follows.
+// `test: true` in capture: no model gets the picture, so it changes nothing of this.
+// give {display, hold, width, height, quality, parts} -> {pictures}: the model gets these parts of the picture just
+// compared, each [x, y, w, h, width, height] (on the screen, and how large it is drawn), or without parts all of it as
+// width × height. For patch it then knows its last picture with these parts laid over it, and nothing else.
 // elements {hwnds, find, max, labels} -> {elements, total, complete, silent}: what can be clicked or filled in and is in
 // sight, in these windows and the other visible ones of their programs (dialogs, menus, open lists), front to back:
 //   {"ref":"e12","role":"button","name":"Save","x":1000,"y":676,"w":84,"h":24,"state":"focused","hwnd":65934}

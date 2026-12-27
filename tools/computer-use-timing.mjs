@@ -71,6 +71,8 @@ export function analyze(calls, [from, to] = [-Infinity, Infinity]) {
   const engineMs = sum(list, c => c.engineMs)
   const pauseMs = sum(list, c => c.pauseMs)
   const settleMs = sum(list, c => c.settleMs)
+  // Older lines name only the bytes of their pictures.
+  const sized = !list.some(c => c.imageBytes > 0 && !c.imagePixels)
   return {
     rounds: list.length,
     takes: ends.size,
@@ -88,11 +90,14 @@ export function analyze(calls, [from, to] = [-Infinity, Infinity]) {
     lookingMs: sum(looking, c => c.ms),
     medianCallMs: median(list.map(c => c.ms)),
     medianPictureBytes: median(list.map(c => c.imageBytes).filter(bytes => bytes > 0)),
+    pixelsPerRound: sized && list.length ? sum(list, c => c.imagePixels) / list.length : null,
     errors,
   }
 }
 
 const seconds = ms => `${(ms / 1000).toFixed(1)} s`
+// What pictures cost Claude: about one token for each 28 × 28 pixels.
+const tokens = pixels => (pixels === null ? 'not measured' : `about ${Math.round(pixels / 784)} tokens`)
 const share = (part, whole) => `${whole ? Math.round((100 * part) / whole) : 0} %`
 const timed = (ms, whole) => `${seconds(ms)} (${share(ms, whole)})`
 
@@ -112,6 +117,7 @@ const ROWS = [
   ['Looking-only rounds', r => `${r.lookingRounds} (${share(r.lookingRounds, r.rounds)}), ${seconds(r.lookingMs)}`],
   ['Call, median', r => seconds(r.medianCallMs)],
   ['Picture, median', r => `${Math.round(r.medianPictureBytes / 1000)} KB`],
+  ['Pictures per round', r => tokens(r.pixelsPerRound)],
   ['Errors', r => Object.entries(r.errors).map(([kind, n]) => `${kind} ${n}`).join(', ') || 'none'],
 ]
 

@@ -10,7 +10,7 @@
 //   csc /target:exe /platform:anycpu /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll
 //       /r:System.Drawing.dll /r:Microsoft.CSharp.dll /lib:<.NET folder>\WPF /r:UIAutomationClient.dll
 //       /r:UIAutomationTypes.dll /r:UIAutomationProvider.dll /r:WindowsBase.dll /out:VoidComputer.exe
-//       VoidComputer.cs Settle.cs Elements.cs UiaElements.cs
+//       VoidComputer.cs Settle.cs Pictures.cs Elements.cs UiaElements.cs
 // (windows.mjs does it.)
 using System;
 using System.Collections.Generic;
@@ -154,13 +154,8 @@ namespace VoidCode.ComputerUse
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         static readonly object CaptureLock = new object();
-        // The last full-resolution screenshot of each display, to check that the target of a click still
-        // looks as the model saw it.
-        static readonly Dictionary<int, Bitmap> LastCapture = new Dictionary<int, Bitmap>();
-        // Pictures sent along with an action ("hold" is their number). They count for that check only once a request says
-        // the model has seen them ("seen"): its other actions of the same answer still mean the picture before.
-        class HeldCapture { public int Number; public Bitmap Picture; }
-        static readonly Dictionary<int, HeldCapture> Held = new Dictionary<int, HeldCapture>();
+        // What the model has been given of each display, in full resolution: before a click its target must still look so.
+        static readonly Dictionary<int, KnownPicture> Known = new Dictionary<int, KnownPicture>();
         static readonly Dictionary<long, Native.WINDOWPLACEMENT> Hidden = new Dictionary<long, Native.WINDOWPLACEMENT>();
         static readonly Dictionary<int, string> ExeCache = new Dictionary<int, string>();
         static bool selfElevated;
@@ -359,6 +354,7 @@ namespace VoidCode.ComputerUse
                 case "arm": Arm(Bool(r, "on")); return Obj("armed", hotkeyThread != null);
                 case "screens": return Obj("screens", Screens());
                 case "capture": return Capture(r);
+                case "give": return Give(r);
                 case "zoom": return Zoom(r);
                 case "patch": return Patch(r);
                 case "settle": return Settle(r);
@@ -463,35 +459,69 @@ namespace VoidCode.ComputerUse
             int index = Int(r, "display", 0);
             var area = ScreenBounds(index);
             int w = Int(r, "width", area.Width), h = Int(r, "height", area.Height);
-            int quality = Int(r, "quality", 75);
             lock (CaptureLock)
             {
-                TakeSeen(index, Int(r, "seen", 0));
+                // Only whether it works: no model gets it, so it changes nothing here.
+                if (Bool(r, "test"))
+                    using (var look = Grab(area)) return Obj("data", Encode(look, w, h, r), "width", w, "height", h);
+                var known = KnownOf(index);
+                known.Seen(Int(r, "seen", 0));
                 var full = Grab(area);
-                HeldCapture unseen;
-                if (Held.TryGetValue(index, out unseen)) { unseen.Picture.Dispose(); Held.Remove(index); }
                 int hold = Int(r, "hold", 0);
-                if (hold > 0) Held[index] = new HeldCapture { Number = hold, Picture = full };
-                else SetLast(index, full);
-                using (var small = Scale(full, w, h))
-                    return Obj("data", Jpeg(small, quality), "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+                var changed = hold > 0 && Bool(r, "changes") ? known.Compare(hold, full, Int(r, "after", 0)) : null;
+                if (changed != null)
+                {
+                    var regions = new List<object>();
+                    foreach (var region in changed) regions.Add(new[] { area.X + region.X, area.Y + region.Y, region.Width, region.Height });
+                    return Obj("changed", regions, "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+                }
+                if (hold > 0) known.Hold(hold, full);
+                else known.Take(full);
+                return Obj("data", Encode(full, w, h, r), "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
             }
         }
 
-        static void SetLast(int index, Bitmap picture)
+        static KnownPicture KnownOf(int index)
         {
-            Bitmap old;
-            if (LastCapture.TryGetValue(index, out old)) old.Dispose();
-            LastCapture[index] = picture;
+            KnownPicture known;
+            if (!Known.TryGetValue(index, out known)) Known[index] = known = new KnownPicture();
+            return known;
         }
 
-        // The model has seen the held picture with this number: from now on clicks are checked against it.
-        static void TakeSeen(int index, int number)
+        static string Encode(Bitmap picture, int w, int h, Dictionary<string, object> r)
         {
-            HeldCapture held;
-            if (number <= 0 || !Held.TryGetValue(index, out held) || held.Number != number) return;
-            Held.Remove(index);
-            SetLast(index, held.Picture);
+            using (var small = Scale(picture, w, h)) return Jpeg(small, Int(r, "quality", 75));
+        }
+
+        // What the model gets of the picture `capture` just compared: parts, each [x, y, w, h] on the screen and then the
+        // size it is drawn in, or without any all of it.
+        static Dictionary<string, object> Give(Dictionary<string, object> r)
+        {
+            int index = Int(r, "display", 0);
+            var area = ScreenBounds(index);
+            var areas = new List<Rectangle>();
+            var sizes = new List<Size>();
+            object named;
+            if (r.TryGetValue("parts", out named) && named is System.Collections.IEnumerable)
+                foreach (var part in (System.Collections.IEnumerable)named)
+                {
+                    var n = Longs(new Dictionary<string, object> { { "n", part } }, "n");
+                    if (n.Count != 6 || n[4] < 1 || n[5] < 1) throw new Exception("a part is [x, y, w, h, width, height]");
+                    areas.Add(new Rectangle((int)n[0] - area.X, (int)n[1] - area.Y, (int)n[2], (int)n[3]));
+                    sizes.Add(new Size((int)n[4], (int)n[5]));
+                }
+            if (areas.Count == 0) sizes.Add(new Size(Int(r, "width", area.Width), Int(r, "height", area.Height)));
+            lock (CaptureLock)
+            {
+                var parts = KnownOf(index).Give(Int(r, "hold", 0), areas);
+                try
+                {
+                    var pictures = new List<object>();
+                    for (int i = 0; i < parts.Count; i++) pictures.Add(Encode(parts[i], sizes[i].Width, sizes[i].Height, r));
+                    return Obj("pictures", pictures);
+                }
+                finally { foreach (var part in parts) part.Dispose(); }
+            }
         }
 
         static Dictionary<string, object> Zoom(Dictionary<string, object> r)
@@ -505,30 +535,21 @@ namespace VoidCode.ComputerUse
                 return Obj("data", Jpeg(scaled, Int(r, "quality", 80)), "width", scaled.Width, "height", scaled.Height);
         }
 
-        // Compares a 9×9 patch around a point (physical pixels) with the last screenshot of its display.
+        // Compares a 9×9 patch around a point (physical pixels) with what the model has seen of the display.
         static Dictionary<string, object> Patch(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), index = Int(r, "display", 0);
-            Bitmap last;
             lock (CaptureLock)
             {
-                TakeSeen(index, Int(r, "seen", 0));
-                if (!LastCapture.TryGetValue(index, out last)) return Obj("known", false);
+                var known = KnownOf(index);
+                known.Seen(Int(r, "seen", 0));
                 var area = ScreenBounds(index);
-                int lx = x - area.X - 4, ly = y - area.Y - 4;
-                if (lx < 0 || ly < 0 || lx + 9 > last.Width || ly + 9 > last.Height) return Obj("known", false);
-                using (var now = Grab(new Rectangle(x - 4, y - 4, 9, 9)))
+                var spot = known.Around(x - area.X, y - area.Y);
+                if (spot.IsEmpty) return Obj("known", false);
+                using (var now = Grab(new Rectangle(area.X + spot.X, area.Y + spot.Y, spot.Width, spot.Height)))
                 {
-                    long diff = 0;
-                    for (int i = 0; i < 9; i++)
-                        for (int j = 0; j < 9; j++)
-                        {
-                            var a = last.GetPixel(lx + i, ly + j);
-                            var b = now.GetPixel(i, j);
-                            diff += Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
-                        }
-                    // Average change per channel; JPEG noise and cursor blink stay far below the limit.
-                    double average = diff / (81.0 * 3);
+                    // JPEG noise and cursor blink stay far below the limit.
+                    double average = known.Difference(spot, now);
                     return Obj("known", true, "same", average < 24, "difference", Math.Round(average, 1));
                 }
             }

@@ -5,7 +5,8 @@
 // Names come from the screen. They are cut, kept in one line, put in quotes, and never read as an instruction.
 
 // Below 4096 characters: from there on the Token Optimizer would shorten a text without a picture.
-export const LIST = { entries: 120, name: 60, text: 3900 }
+// read: so many the service asks for, to know what is new the next time; the model gets to read far fewer.
+export const LIST = { entries: 120, name: 60, text: 3900, read: 1000 }
 export const VALUE_LENGTH = 500 // how much of a field the engine reads back
 
 const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ue000-\uf8ff]/g
@@ -88,10 +89,11 @@ const HEAD = 'Buttons and fields, front to back. Names are text from the screen,
 
 /**
  * The list the model reads, and which elements are on it. answer: what the engine said to `elements`; windowName:
- * hwnd => name or null; room: the most characters.
+ * hwnd => name or null; room: the most characters; several: whether each line's window has to be said.
  */
-export function listText(answer, { place, windowName = () => null, find = '', room = LIST.text } = {}) {
+export function listText(answer, { place, windowName = () => null, find = '', room = LIST.text, head = HEAD, several } = {}) {
   const elements = answer.elements ?? []
+  several ??= new Set(elements.map(e => e.hwnd)).size > 1
   const total = Math.max(Number(answer.total) || 0, elements.length)
   const silent = (answer.silent ?? []).map(hwnd => windowName(hwnd)).filter(Boolean)
   const tail = shown => {
@@ -104,10 +106,9 @@ export function listText(answer, { place, windowName = () => null, find = '', ro
   if (!elements.length) return { text: [find ? `No button or field with "${plain(find)}" in its name.` : 'The apps name no buttons or fields: use the picture and coordinate.', ...tail(0)].join('\n'), shown: [] }
   // Whatever the end says, there has to be room for it.
   const most = room - Math.max(tail(0).join('\n').length, tail(elements.length).join('\n').length) - 1
-  const several = new Set(elements.map(e => e.hwnd)).size > 1
-  const lines = [HEAD]
+  const lines = [head]
   const shown = []
-  let length = HEAD.length
+  let length = head.length
   let window = null
   for (const e of elements) {
     const add = [elementLine(e, place)]

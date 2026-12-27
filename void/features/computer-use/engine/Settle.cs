@@ -33,7 +33,7 @@ namespace VoidCode.ComputerUse
         // Changed cells this close belong together, so the dots of a progress ring are one thing, not many cursors.
         const int Gap = 3;
         // A cell changed when one of its colours moved by more than this (of 255).
-        const int Tolerance = 8;
+        public const int Tolerance = 8;
         const int MaxRegions = 12;
 
         /// Looks until nothing changed for firstMs from the start, or for quietMs after the last change; at timeoutMs
@@ -90,12 +90,17 @@ namespace VoidCode.ComputerUse
             return Math.Abs((a >> 16) - (b >> 16)) > Tolerance || Math.Abs((a >> 8 & 255) - (b >> 8 & 255)) > Tolerance || Math.Abs((a & 255) - (b & 255)) > Tolerance;
         }
 
-        /// Areas of changed cells, without those no larger than a text cursor.
         static List<Rectangle> ChangedAreas(int[] before, int[] now, int columns, int rows)
         {
-            var found = new List<Rectangle>();
             var open = new bool[now.Length];
             for (int i = 0; i < now.Length; i++) open[i] = Differ(before[i], now[i]);
+            return Areas(open, columns, rows, false);
+        }
+
+        /// The changed cells (`open`, which is used up) as areas, with `all` also those no larger than a text cursor.
+        public static List<Rectangle> Areas(bool[] open, int columns, int rows, bool all)
+        {
+            var found = new List<Rectangle>();
             var waiting = new Stack<int>();
             for (int i = 0; i < open.Length; i++)
             {
@@ -117,13 +122,13 @@ namespace VoidCode.ComputerUse
                             waiting.Push(next);
                         }
                 }
-                if (right - left < CaretColumns && bottom - top < CaretRows) continue;
+                if (!all && right - left < CaretColumns && bottom - top < CaretRows) continue;
                 found.Add(Rectangle.FromLTRB(left * Cell, top * Cell, (right + 1) * Cell, (bottom + 1) * Cell));
             }
             return found;
         }
 
-        static void AddRegion(List<Rectangle> regions, Rectangle region)
+        public static void AddRegion(List<Rectangle> regions, Rectangle region)
         {
             for (int i = 0; i < regions.Count; i++)
             {

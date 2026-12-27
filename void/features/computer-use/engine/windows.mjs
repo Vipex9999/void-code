@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const EXE = 'VoidComputer.exe'
-export const SOURCES = ['VoidComputer.cs', 'Settle.cs', 'Elements.cs', 'UiaElements.cs']
+export const SOURCES = ['VoidComputer.cs', 'Settle.cs', 'Pictures.cs', 'Elements.cs', 'UiaElements.cs']
 const LIBRARIES = ['System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'Microsoft.CSharp.dll', 'System.Core.dll']
 // UI Automation (the list of buttons and fields): part of the .NET Framework too, in a folder of its own next to the compiler.
 const UI_AUTOMATION = ['UIAutomationClient.dll', 'UIAutomationTypes.dll', 'UIAutomationProvider.dll', 'WindowsBase.dll']
