@@ -1,0 +1,124 @@
+// Skills & Plugins, changing a text, its history, putting away (void/extensions/skills/edit.mjs).
+//   node --test void/tests/skills-edit.test.mjs
+import './lib/isolate.mjs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { readItem } from '../extensions/skills/library.mjs'
+import { adoptAll, finish, flags, link, open, picture, skill, world, write } from './lib/skills-world.mjs'
+
+const item = async (app, id) => {
+  const read = await readItem((await app.scan()).found.get(id))
+  return { ...read, history: await app.editor.history(id, read.hash) }
+}
+const kinds = history => history.map(line => `${line.kind}${line.canUndo ? ' undo' : ''}`)
+
+test('a new text keeps the form of the file, and undoing brings the old one back byte for byte', async () => {
+  const places = world('routes')
+  const app = open(places)
+  const file = path.join(places.claude, 'skills', 'routes', 'SKILL.md')
+  write(file, '\uFEFF---\r\nname: routes\r\n---\r\n\r\nOld ä\r\n')
+  const before = fs.readFileSync(file)
+  const first = await item(app, 'claude-own:routes')
+  // As a text field gives it back.
+  const saved = await app.editor.save('claude-own:routes', first.markdown.replaceAll('\r\n', '\n').replace('\uFEFF', '').replace('Old', 'New €'), first.hash)
+  assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFF---\r\nname: routes\r\n---\r\n\r\nNew € ä\r\n')
+  assert.equal((await item(app, 'claude-own:routes')).hash, saved.hash)
+  assert.deepEqual(kinds((await item(app, 'claude-own:routes')).history), ['edited undo'])
+  // Saved without a change: no line in the history.
+  assert.deepEqual(await app.editor.save('claude-own:routes', fs.readFileSync(file, 'utf8'), saved.hash), { hash: saved.hash, changeId: null })
+  await app.editor.undo(saved.changeId)
+  assert.ok(fs.readFileSync(file).equals(before))
+  assert.deepEqual(kinds((await item(app, 'claude-own:routes')).history), ['undone', 'edited'])
+  await assert.rejects(app.editor.undo(saved.changeId), { code: 'changed' })
+  // A file with Unix lines stays one, also with a Windows line in the new text.
+  write(file, 'a\nb\n')
+  const unix = await item(app, 'claude-own:routes')
+  await app.editor.save('claude-own:routes', 'a\nc\n', unix.hash)
+  assert.equal(fs.readFileSync(file, 'utf8'), 'a\nc\n')
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['SKILL.md', 'references'])
+})
+
+test('changed by someone else meanwhile: nothing is written, by saving and by undoing', async () => {
+  const places = world('routes')
+  const app = open(places)
+  const file = path.join(places.claude, 'skills', 'routes', 'SKILL.md')
+  const { markdown, hash } = await item(app, 'claude-own:routes')
+  const { changeId } = await app.editor.save('claude-own:routes', `${markdown}More.`, hash)
+  write(file, 'Someone else.')
+  const picture1 = picture(places)
+  await assert.rejects(app.editor.save('claude-own:routes', 'Mine.', hash), { code: 'changed' })
+  await assert.rejects(app.editor.undo(changeId), { code: 'changed' })
+  assert.deepEqual(picture(places), picture1)
+  assert.deepEqual(kinds((await item(app, 'claude-own:routes')).history), ['edited'])
+})
+
+test('only the user\'s own files: not claude.ai\'s copies, not another program\'s, no plugins, no empty text, no other encoding', async () => {
+  const places = world('cloud', 'arm', 'routes')
+  const app = open(places)
+  const before = picture(places)
+  for (const id of ['claude-cloud:docx', 'library:robot-arm']) {
+    const { hash } = await item(app, id)
+    await assert.rejects(app.editor.save(id, 'x', hash), { code: 'not-editable' }, id)
+    await assert.rejects(app.editor.archive(id), { code: 'not-editable' }, id)
+  }
+  await assert.rejects(app.editor.save('claude-own:nope', 'x', ''), { code: 'unknown-id' })
+  const { hash } = await item(app, 'claude-own:routes')
+  await assert.rejects(app.editor.save('claude-own:routes', ' \n', hash), { code: 'empty' })
+  assert.deepEqual(picture(places), before)
+  const latin = Buffer.from('Gr\xfc\xdfe', 'latin1')
+  write(path.join(places.claude, 'skills', 'routes', 'SKILL.md'), latin)
+  const odd = await item(app, 'claude-own:routes')
+  await assert.rejects(app.editor.save('claude-own:routes', 'Grüße!', odd.hash), { code: 'not-text' })
+  assert.ok(fs.readFileSync(path.join(places.claude, 'skills', 'routes', 'SKILL.md')).equals(latin))
+})
+
+test('the history goes along into the library and back, and half a line at its end harms nothing', async () => {
+  const places = world('routes')
+  const app = open(places)
+  const { markdown, hash } = await item(app, 'claude-own:routes')
+  const { changeId } = await app.editor.save('claude-own:routes', `${markdown}More.`, hash)
+  fs.appendFileSync(path.join(places.data, 'ledger.jsonl'), '{"id":"half","ki')
+  await finish(await app.changes.setup(adoptAll('claude-own:routes')))
+  assert.deepEqual(kinds((await item(app, 'library:routes')).history), ['adopted', 'edited undo'])
+  await finish(await app.changes.undoSetup())
+  assert.deepEqual(kinds((await item(app, 'claude-own:routes')).history), ['given-back', 'adopted', 'edited undo'])
+  await finish(await app.changes.setup(adoptAll('claude-own:routes')))
+  // Undone where the skill is now, not where it was.
+  assert.equal((await app.editor.undo(changeId)).id, 'library:routes')
+  assert.equal(fs.readFileSync(path.join(places.library, 'routes', 'SKILL.md'), 'utf8'), markdown)
+})
+
+test('putting away and back: links, switch and place included', async () => {
+  const places = world('bread', 'routes')
+  const app = open(places)
+  const before = picture(places)
+  const { changeId } = await app.editor.archive('library:bread')
+  assert.deepEqual(flags(await app.view()), { 'claude-own:routes': 'on shared' })
+  assert.equal(fs.existsSync(path.join(places.claude, 'skills', 'bread')), false)
+  await app.editor.undo(changeId)
+  assert.deepEqual(picture(places), before)
+  await assert.rejects(app.editor.undo(changeId), { code: 'nothing-to-undo' })
+  // One that is switched off comes back switched off.
+  await app.changes.switch(['library:bread'], false)
+  const off = await app.editor.archive('library:bread')
+  assert.deepEqual(flags(await app.view()), { 'claude-own:routes': 'on shared' })
+  await app.editor.undo(off.changeId)
+  assert.equal(flags(await app.view())['library:bread'], 'off shared')
+  // The name was taken meanwhile: both stay.
+  const again = await app.editor.archive('claude-own:routes')
+  skill(path.join(places.claude, 'skills', 'routes'), 'another')
+  await assert.rejects(app.editor.undo(again.changeId), { code: 'name-taken' })
+  await assert.rejects(app.editor.undo('nope'), { code: 'unknown-id' })
+  await assert.rejects(app.editor.undo((await app.store.ledger()).find(line => line.kind === 'switched-off').id), { code: 'nothing-to-undo' })
+})
+
+test('two put away on one day do not get in each other\'s way', async () => {
+  const places = world('routes')
+  const app = open(places)
+  await app.editor.archive('claude-own:routes')
+  link(skill(path.join(places.library, 'routes'), 'two'), path.join(places.claude, 'skills', 'routes'))
+  await app.editor.archive('library:routes')
+  assert.equal(fs.readdirSync(path.join(places.data, 'archive')).length, 2)
+})

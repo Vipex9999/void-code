@@ -15,6 +15,7 @@ import { createStore } from '../../extensions/skills/state.mjs'
 import { createClaude } from '../../extensions/skills/claude.mjs'
 import { createAntigravity } from '../../extensions/skills/antigravity.mjs'
 import { createChanges } from '../../extensions/skills/change.mjs'
+import { createEditor } from '../../extensions/skills/edit.mjs'
 
 export const ORG = '11111111-1111-4111-8111-111111111111'
 export const USER = '22222222-2222-4222-8222-222222222222'
@@ -142,7 +143,8 @@ export function open(places, { fs: disk = fsp, retry = [], claudeJson = fakeClau
   const claude = createClaude({ store, places, findClaude, claudeJson })
   const scan = () => readLibrary({ places, env: {}, usage })
   const changes = createChanges({ store, places, claude, antigravity: antigravity ?? createAntigravity({ store, places }), scan })
-  return { store, claude, changes, scan, view: async () => (await scan()).view }
+  const editor = createEditor({ store, changes })
+  return { store, claude, changes, editor, scan, view: async () => (await scan()).view }
 }
 
 /** The Claude CLI as far as plugins go: writes enabledPlugins, and says "ok" whatever the name. */
