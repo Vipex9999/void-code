@@ -136,6 +136,7 @@ namespace VoidCode.ComputerUse
         }
         static ElementInfo Said(string role, string name, Rectangle frame) { return new ElementInfo { Role = role, Name = name, Frame = frame }; }
 
+        const long Move = 0x200, Down = 0x201, Up = 0x202, Wheel = 0x20A;
         static void Is(bool condition, string what) { if (!condition) throw new Exception(what); }
         static string Names(List<ElementInfo> list) { return string.Join(", ", list.ConvertAll(e => e.Role + " " + e.Name)); }
         static void Same(string got, string expected) { Is(got == expected, "got <" + got + ">, expected <" + expected + ">"); }
@@ -593,24 +594,94 @@ namespace VoidCode.ComputerUse
                         Same(Names(new List<ElementInfo> { desk.Look().Under(new Point(150, 410)), desk.Look().Under(new Point(600, 150)) }), "button Save, window Window 1");
                         Is(desk.Look().Under(new Point(5, 5)) == null, "nothing there");
                     } },
-                { "the last look at a press: taken back whole when a dialog came up, let through otherwise, and never what the user does", () =>
+                { "the last look at a press: taken back whole when a dialog came up, let through otherwise", () =>
                     {
                         foreach (bool free in new[] { true, false })
                         {
                             int asked = 0;
                             bool now = free;
-                            var spot = new Point(10, 20);
-                            var look = new LastLook(at => { asked++; return now && at == spot; });
-                            Is(!look.Takes(true, true, spot) && !look.Takes(false, false, spot) && asked == 0 && !look.Held, "a move, the user or another program");
-                            Same(look.Takes(false, true, spot) + "", !free + "");
+                            var spot = new Point(7, 9);
+                            var look = new LastLook(at => { asked++; return now && at == spot; }, new UserPointer(spot), () => 5);
+                            Is(!look.Takes(Move, true, spot, spot) && !look.Takes(Wheel, false, spot, spot) && !look.Takes(Up, false, spot, spot) && asked == 0 && !look.Held, "a move, the user's wheel, or a button let go");
+                            Same(look.Takes(Down, true, spot, spot) + "", !free + "");
                             now = !now; // what the press itself does changes nothing about its letting go
-                            Same(look.Takes(false, true, spot) + " " + asked + " " + look.Held, !free + " 1 " + !free);
-                            Is(!look.Takes(false, false, spot), "the user while it is held");
+                            Same(look.Takes(Up, true, spot, spot) + " " + asked + " " + look.Held, !free + " 1 " + !free);
+                            Is(!look.Theirs, "nobody else pressed");
                         }
-                        // The user moved the mouse meanwhile: the press would land where it is now.
-                        Is(new LastLook(at => at.X == 10).Takes(false, true, new Point(300, 20)), "moved away");
+                        // The pointer is not where it was put: the press would land there.
+                        Is(new LastLook(at => at.X == 10, new UserPointer(new Point()), () => 0).Takes(Down, true, new Point(300, 20), new Point()), "moved away");
                         // No answer is a no, and it must not end the engine.
-                        Is(new LastLook(at => { throw new Exception("broken"); }).Takes(false, true, new Point()), "an error");
+                        Is(new LastLook(at => { throw new Exception("broken"); }, new UserPointer(new Point()), () => 0).Takes(Down, true, new Point(), new Point()), "an error");
+                    } },
+                { "the user's hand is held still from the pointer's arrival to the letting go, never longer than the limit", () =>
+                    {
+                        var spot = new Point(500, 100);
+                        long ms = 0;
+                        var user = new UserPointer(new Point(40, 40));
+                        user.Put(spot, new Point(40, 40));
+                        var look = new LastLook(at => true, user, () => ms);
+                        Is(look.Takes(Move, false, new Point(505, 102), spot), "held back");
+                        Is(!look.Takes(Move, true, spot, spot), "the engine's own never");
+                        ms = 30;
+                        Is(!look.Takes(Down, true, spot, spot) && look.Takes(Move, false, new Point(503, 97), spot), "also between press and letting go");
+                        Is(!look.Takes(Up, true, spot, spot) && !look.Takes(Move, false, new Point(503, 97), spot), "free as soon as it is let go");
+                        ms = 80;
+                        Same(look.HeldMs + " " + user.At, "30 " + new Point(48, 39));
+
+                        // Nothing comes of the press: free again after the limit, by itself.
+                        ms = 0;
+                        look = new LastLook(at => true, user, () => ms);
+                        ms = LastLook.HoldMs - 1;
+                        Is(look.Takes(Move, false, new Point(505, 100), spot), "just before the limit");
+                        ms = LastLook.HoldMs;
+                        Is(!look.Takes(Move, false, new Point(505, 100), spot), "at the limit");
+                        ms = 5000;
+                        Same(look.HeldMs + "", LastLook.HoldMs + "");
+                        // Or when the press failed.
+                        ms = 0;
+                        look = new LastLook(at => true, user, () => ms);
+                        look.Release();
+                        Is(!look.Takes(Move, false, new Point(505, 100), spot) && look.HeldMs == 0, "let go by hand");
+                    } },
+                { "a button of the user's own always passes and wins: the press of the engine is taken back, the mouse is free", () =>
+                    {
+                        var spot = new Point(7, 9);
+                        foreach (long button in new long[] { 0x201, 0x204, 0x207, 0x20B })
+                        {
+                            var look = new LastLook(at => true, new UserPointer(spot), () => 5);
+                            Is(!look.Takes(button, false, spot, spot) && look.Theirs, "it passes");
+                            Is(!look.Takes(Move, false, new Point(9, 9), spot), "and so does what the hand does then");
+                            Is(look.Takes(Down, true, spot, spot) && look.Takes(Up, true, spot, spot), "ours is taken back whole");
+                        }
+                        // Ours was there first: it stays whole.
+                        var first = new LastLook(at => true, new UserPointer(spot), () => 5);
+                        Is(!first.Takes(Down, true, spot, spot) && !first.Takes(Down, false, spot, spot) && !first.Takes(Up, true, spot, spot) && !first.Theirs && !first.Held, "ours is let go");
+                    } },
+                { "where the user's pointer belongs after a click: where it was, and on with the hand, for a mouse and for a pen", () =>
+                    {
+                        Point home = new Point(40, 40), spot = new Point(500, 100);
+                        var user = new UserPointer(home);
+                        user.Put(spot, home);
+                        user.Saw(new Point(501, 100));
+                        Is(!user.Moved && user.At == home, "what Windows rounds is no hand");
+                        // A mouse while an app is waited for, then the pointer is put back, then held.
+                        user = new UserPointer(home);
+                        user.Put(spot, home);
+                        user.Put(spot, new Point(520, 90));
+                        user.Wanted(new Point(506, 100), spot);
+                        user.Wanted(new Point(504, 103), spot);
+                        user.Saw(new Point(497, 100));
+                        Is(user.Moved, "moved");
+                        Same(user.At + "", new Point(40 + 20 + 6 + 4 - 3, 40 - 10 + 3) + "");
+                        // A pen, a tablet or a remote screen names the place itself.
+                        user = new UserPointer(home);
+                        user.Put(spot, home);
+                        user.Wanted(new Point(44, 41), spot);
+                        user.Wanted(new Point(49, 43), spot);
+                        Same(user.At + "", new Point(49, 43) + "");
+                        // In the middle of a drag of its own it stays.
+                        user.Stay(new Point(300, 300));
+                        Is(user.Moved && user.At == new Point(300, 300), "stays");
                     } },
                 { "the points of an element: its middle first, all of them inside, also for tiny ones", () =>
                     {

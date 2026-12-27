@@ -1081,11 +1081,17 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const { p } = spot
       await notePointer()
       stillHolding(s)
-      const { pressed, reason } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
+      const { pressed, reason, user } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
+      // The user's hand was on the mouse meanwhile: it goes back to where that hand has got to.
+      if (point(user)) {
+        userPointer = point(user)
+        userMoved = true
+      }
       await afterPointer(p)
       if (pressed !== false) return spot
-      // The app was busy for a while and may have moved what is there: all of it is checked again.
-      if (reason === 'late' && tries < 3) found = spot.element && (await onceMore(s, aimOf(a).target, spot.element))
+      // The app was busy for a while, or the user pressed something first: what is there may be another now, so all of it
+      // is checked again.
+      if ((reason === 'late' && tries < 3) || (reason === 'user' && tries < 5)) found = spot.element && (await onceMore(s, aimOf(a).target, spot.element))
       else fail(NOT_PRESSED[reason] ?? NOT_PRESSED.window, 'screen-changed')
     }
   }
@@ -1094,7 +1100,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     window: 'Another window came up at that spot, so nothing was pressed. Look again before clicking.',
     busy: BUSY_CLICK,
     late: BUSY_CLICK,
-    moved: 'The mouse was moved away while the click was made (the user uses it too), so nothing was pressed. Try it once more.',
+    user: 'The user is pressing a mouse button right now, so nothing was pressed. Wait a moment, then try again.',
+    moved: 'Something keeps moving the mouse away while the click is made, so nothing was pressed. Try it once more.',
   }
 
   /**

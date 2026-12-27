@@ -509,8 +509,15 @@ test('rule: an app that was busy when the click came: what is there is checked a
       assert.equal(cu.calls.filter(c => c.cmd === 'click').length, 1)
     })
   }
+  // The user pressed something first, once: the same.
+  let tries = 0
+  const cu = await screen([SAVE()], { answers: { click: () => ({ pressed: ++tries > 1, reason: 'user' }) } })
+  await closing(cu, async () => {
+    assert.equal((await cu.run('left_click', { target: 'e1' })).isError, undefined)
+    assert.deepEqual([tries, cu.calls.filter(c => c.cmd === 'locate').length], [2, 2])
+  })
   // One that is never ready, and a user who keeps the mouse for himself.
-  for (const [reason, times, why] of [['late', 3, /The app is busy/], ['moved', 1, /The mouse was moved away/]]) {
+  for (const [reason, times, why] of [['late', 3, /The app is busy/], ['user', 5, /The user is pressing a mouse button/], ['moved', 1, /Something keeps moving the mouse away/]]) {
     const cu = await screen([SAVE()], { answers: { click: { pressed: false, reason } } })
     await closing(cu, async () => {
       const result = await cu.run(...click('e1'))
@@ -519,6 +526,26 @@ test('rule: an app that was busy when the click came: what is there is checked a
       assert.equal(cu.calls.filter(c => c.cmd === 'click').length, times)
     })
   }
+})
+
+test("a hand on the mouse during a click: the pointer goes on from where that hand has got to, and stays the user's", async () => {
+  let user = null
+  const cu = await screen([SAVE()], { answers: { click: () => ({ pressed: true, reason: null, heldMs: 20, user }) } })
+  const { pointer } = cu
+  const click = async () => {
+    assert.equal((await cu.run('left_click', { target: 'e1' })).isError, undefined)
+    return [pointer.x, pointer.y]
+  }
+  await closing(cu, async () => {
+    assert.deepEqual(await click(), [240, 110], 'nobody else moves it: it stays, so that menus stay open')
+    user = { x: 77, y: 88 }
+    assert.deepEqual(await click(), [77, 88])
+    // Later clicks bring it back there as well, also when the hand rests.
+    user = null
+    assert.deepEqual(await click(), [77, 88])
+    await cu.svc.release('test')
+    assert.deepEqual([pointer.x, pointer.y], [77, 88])
+  })
 })
 
 test('rule: Tab together with another key is refused: that key would go wherever Tab leads', async () => {

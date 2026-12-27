@@ -454,7 +454,7 @@ test('the engine stops typing, held keys, drags, clicks and scrolling at their n
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
-  for (const name of ['TypeText', 'KeyCombo', 'Drag', 'Click', 'Scroll']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
+  for (const name of ['TypeText', 'KeyCombo', 'Drag', 'ClickFor', 'PressOn', 'Scroll']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
   // A button that is down always comes up again.
   assert.match(body('Button'), /if \(action != "up"\) ThrowIfStopped\(\);/)
   assert.match(body('KeyCombo'), /PauseUnlessStopped\(/)
@@ -469,11 +469,13 @@ test('a click meant for a window is pressed only through the last look, and that
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
-  // A plain press only without a window that was meant, and for the second press of a double click, which what the first
-  // one opened does not get.
-  assert.match(body('static string Click('), /if \(i > 0 && meant != 0 && !InFront\(meant, x, y\)\) break;/)
-  assert.match(body('static string Click('), /if \(i > 0 \|\| meant == 0\) Send\([^\n]*\n\s*else if \(\(not = PressOn\(meant, x, y, f\)\) != null\) return not;/)
-  assert.match(body('static string PressOn('), /if \(!PointerAt\(x, y\)\)[\s\S]*InTheWay\([\s\S]*new LastLook\([^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[\s\S]*using \(new MouseHook\(look\)\)[\s\S]*Send\([\s\S]*if \(!look\.Held\) return null;/)
+  // The second press of a double click does not get what the first one opened.
+  assert.match(body('static string ClickFor('), /PressOn\(user, meant, x, y, f\)[\s\S]*if \(meant != 0 && !InFront\(meant, x, y\)\) break;[\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*InFront\(meant, x, y\)/)
+  assert.doesNotMatch(body('static string ClickFor('), /Send\(/)
+  // The app is waited for before the user's mouse is held still.
+  assert.match(body('static string PressOn('), /InTheWay\([\s\S]*Press\(user, [^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[^\n]*\n\s*if \(!look\.Held\) return null;/)
+  assert.match(body('static LastLook Press('), /new LastLook\([\s\S]*using \(new MouseHook\(look\)\)[\s\S]*if \(UserHolds\(\)\) look\.GiveWay\(\);[\s\S]*Send\([\s\S]*finally \{ look\.Release\(\); \}/)
+  assert.doesNotMatch(body('static LastLook Press('), /InTheWay|Listens|UntilLetGo/)
   // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
   assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)
 })
