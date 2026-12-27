@@ -1,0 +1,28 @@
+diff --git a/apps/web/src/components/CommandPalette.browser.test.tsx b/apps/web/src/components/CommandPalette.browser.test.tsx
+index 391e398eb2667f30365d9c6629e6518a28d1eab6..f305c3f235e0476b20dfd35f9bbc9f788def21c5 100644
+--- a/apps/web/src/components/CommandPalette.browser.test.tsx
++++ b/apps/web/src/components/CommandPalette.browser.test.tsx
+@@ -206,4 +206,23 @@ describe("CommandPalette open intents", () => {
+     await expect.element(option).toBeVisible();
+     await expect.element(option.getByText("Remote")).toBeVisible();
+   });
++
++  it("highlights the first row after typing, and one ArrowDown reaches the second", async () => {
++    setup({
++      projects: [makeProject("Harbor east"), makeProject("Harbor west")],
++    });
++    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
++
++    openCommandPalette({});
++    await userEvent.fill(page.getByRole("combobox"), "harbor");
++    const rows = page.getByRole("option", { name: /Harbor/ });
++    await expect.element(rows.nth(1)).toBeVisible();
++    await expect.element(rows.first()).toHaveAttribute("data-active");
++    await userEvent.keyboard("{ArrowDown}");
++
++    await expect.element(rows.nth(1)).toHaveAttribute("data-active");
++    await expect.element(rows.first()).not.toHaveAttribute("data-active");
++    await userEvent.keyboard("{ArrowUp}");
++    await expect.element(rows.first()).toHaveAttribute("data-active");
++  });
+ });

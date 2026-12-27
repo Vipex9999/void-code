@@ -1,0 +1,103 @@
+diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+index cd06222b45a93906c56cdf4894a160dfa415368b..fe9751af69567b69d1a6db29ed54a1266796c9f0 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+@@ -966,6 +966,46 @@ describe("MessagesTimeline work rows", () => {
+     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+     expect(consoleError).not.toHaveBeenCalled();
+   });
++
++  it("shows empty answers to a question in the row and its details", async () => {
++    setup();
++    await using screen = await renderTimeline(
++      deriveTimelineEntriesFromVisibleTurnItems({
++        visibleTurnItems: [
++          v2Item("user_input_request", {
++            updatedAt: DateTime.makeUnsafe(CREATED_AT),
++            requestId: "question",
++            questions: [
++              {
++                id: "target",
++                header: "Target",
++                question: "Which target?",
++                options: [{ label: "Submit empty value", description: "", value: "" }],
++              },
++              {
++                id: "extras",
++                header: "Extras",
++                question: "Which extras?",
++                options: [],
++                multiSelect: true,
++              },
++            ],
++            questionAnswer: {
++              requestId: "question",
++              answers: { target: "", extras: [] },
++              attachmentsByQuestionId: {},
++              questionTextById: { target: "Which target?", extras: "Which extras?" },
++            },
++          }),
++        ],
++        optimisticMessages: [],
++      }),
++    );
++    const row = screen.button(/Which target\?/);
++    expect(row.textContent).toContain("Submit empty value · None selected");
++    await click(row);
++    await vi.waitFor(() => expect(screen.text()).toContain("Which extras?None selected"));
++  });
+ });
+ 
+ describe("MessagesTimeline messages", () => {
+diff --git a/packages/client-runtime/src/work-log/userInput.test.ts b/packages/client-runtime/src/work-log/userInput.test.ts
+index f69a82dbf4952f45e9e0f3dda10735066c6a9a18..4b3f5feeb199b920ea2ebc120729416a21ab1112 100644
+--- a/packages/client-runtime/src/work-log/userInput.test.ts
++++ b/packages/client-runtime/src/work-log/userInput.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vite-plus/test";
+ 
+-import { getQuestionAnswerPreview, getQuestionAnswerText } from "./userInput.js";
++import { getQuestionAnswerHistory, getQuestionAnswerText } from "./userInput.js";
+ 
+ // agy's ask_question submits 1-based option values that differ from the labels shown.
+ const numberedQuestion = {
+@@ -20,7 +20,7 @@ describe("answers to questions whose option values differ from their labels", ()
+       "Add focused tests, Refactor the module",
+     );
+     expect(
+-      getQuestionAnswerPreview(
++      getQuestionAnswerHistory(
+         {
+           requestId: "request-1",
+           answers: { q1: "1" },
+@@ -28,7 +28,29 @@ describe("answers to questions whose option values differ from their labels", ()
+           questionTextById: { q1: "What should happen next?" },
+         },
+         [numberedQuestion],
+-      ),
++      ).preview,
+     ).toBe("Add focused tests");
+   });
++
++  it("shows an empty value by its label and an answer without a choice as such", () => {
++    const answer = {
++      requestId: "request-1",
++      answers: { color: "", sizes: [] },
++      attachmentsByQuestionId: {},
++    };
++    const { entries, preview } = getQuestionAnswerHistory(answer, [
++      {
++        id: "color",
++        header: "Color",
++        question: "Which color?",
++        options: [{ label: "Submit empty value", description: "Use the default", value: "" }],
++      },
++      { id: "sizes", header: "Sizes", question: "Which sizes?", options: [], multiSelect: true },
++    ]);
++    expect(preview).toBe("Submit empty value · None selected");
++    expect(entries.map(({ question, text }) => [question, text])).toEqual([
++      ["Which color?", "Submit empty value"],
++      ["Which sizes?", "None selected"],
++    ]);
++  });
+ });

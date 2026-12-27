@@ -1,0 +1,42 @@
+diff --git a/apps/server/src/orchestration-v2/story/specs/thread-lifecycle.story.ts b/apps/server/src/orchestration-v2/story/specs/thread-lifecycle.story.ts
+index 2bfdc583154242c29958437185cad9da0d31a79d..1de01d9ecee97967be4e6e0c1bd631a72ea090f6 100644
+--- a/apps/server/src/orchestration-v2/story/specs/thread-lifecycle.story.ts
++++ b/apps/server/src/orchestration-v2/story/specs/thread-lifecycle.story.ts
+@@ -5,6 +5,7 @@ import {
+   ProviderInstanceId,
+   ScheduledTaskId,
+ } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
+ 
+ import { threadShellFromProjection } from "../../ProjectionStore.ts";
+ import { Provider, Story, Thread } from "../Story.ts";
+@@ -115,6 +116,29 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
+     );
+   });
+ 
++  it.effect("refuses to move a thread to another folder while background work runs", () => {
++    const story = Story.make({
++      name: "lifecycle-move-background-work",
++      providers: {
++        codex: {
++          driver: "codex",
++          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
++          hasPendingBackgroundWork: Effect.succeed(true),
++        },
++      },
++    });
++    const t1 = Thread.ref("move-with-background-work");
++    return story(
++      Story.runningTurn(t1, "start a background command"),
++      Story.emit(Provider.turnCompleted(t1)),
++      Story.when(Thread.updateMetadata(t1, { branch: "feature", worktreePath: "/tmp/feature" })),
++      Story.rejected("OrchestratorDispatchError", /still running background agents or commands/),
++      Story.projection(t1, (p) => {
++        assert.isNull(p.thread.worktreePath);
++      }),
++    );
++  });
++
+   it.effect("unsettles a settled native child when the parent resumes its task", () => {
+     const story = Story.make({ name: "lifecycle-native-child-resume" });
+     const parent = Thread.ref("native-resume-parent");

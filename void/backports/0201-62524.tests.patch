@@ -1,0 +1,507 @@
+diff --git a/apps/server/src/workspace/WorkspaceFileSystem.test.ts b/apps/server/src/workspace/WorkspaceFileSystem.test.ts
+index e1285e947d4eb4f4a07922fca7e24c0c8318cd67..669e37e06847cf173317bd777bfb1f5800cb93cf 100644
+--- a/apps/server/src/workspace/WorkspaceFileSystem.test.ts
++++ b/apps/server/src/workspace/WorkspaceFileSystem.test.ts
+@@ -1,4 +1,4 @@
+-// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO, and reads spy on native realpath.
++// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO, and reads and saves spy on native calls.
+ import * as NodeFSP from "node:fs/promises";
+ 
+ import * as NodePath from "@effect/platform-node/NodePath";
+@@ -6,6 +6,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { it, describe, expect } from "@effect/vitest";
+ import * as Effect from "effect/Effect";
++import * as Exit from "effect/Exit";
++import * as Fiber from "effect/Fiber";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as Path from "effect/Path";
+@@ -17,13 +19,19 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
+ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
+ import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
+ import * as WorkspacePaths from "./WorkspacePaths.ts";
++import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+ import { vi } from "vite-plus/test";
+ 
+ vi.mock("node:fs/promises", async (importOriginal) => {
+   const actual = await importOriginal<typeof NodeFSP>();
+-  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
++  return {
++    ...actual,
++    realpath: vi.fn(actual.realpath),
++    open: vi.fn(actual.open),
++    writeFile: vi.fn(actual.writeFile),
++  };
+ });
+ 
+ const whitespaceFilePaths =
+@@ -490,6 +498,113 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
+       ),
+     );
+ 
++    it.effect("replaces only the text that a save was made from", () =>
++      Effect.gen(function* () {
++        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
++        const fileSystem = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const cwd = yield* makeTempDir;
++        const file = path.join(cwd, "notes.md");
++        const save = (contents: string, madeFrom: string) =>
++          workspaceFileSystem.writeFile({
++            cwd,
++            relativePath: "notes.md",
++            contents,
++            ifRevisions: [fileContentRevision(madeFrom)],
++          });
++
++        yield* writeTextFile(cwd, "notes.md", "\uFEFFone\n");
++        const read = yield* workspaceFileSystem.readFile({ cwd, relativePath: "notes.md" });
++        yield* save("two\n", read.contents);
++        expect(yield* fileSystem.readFileString(file)).toBe("two\n");
++
++        yield* writeTextFile(cwd, "notes.md", "from an agent\n");
++        const changed = yield* Effect.flip(save("three\n", "two\n"));
++        expect(changed._tag).toBe("WorkspaceFileChangedError");
++        expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
++
++        // Somebody else, or a save whose answer got lost, already wrote this text.
++        yield* save("from an agent\n", "two\n");
++
++        // Two clients save at once, both from the text on disk.
++        const saves = yield* Effect.forEach(
++          ["a\n", "b\n"],
++          (contents) => Effect.exit(save(contents, "from an agent\n")),
++          { concurrency: "unbounded" },
++        );
++        expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
++        expect(yield* fileSystem.readFileString(file)).toBe(
++          Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
++        );
++
++        // The editor opens at most 1 MiB, but a file can grow over that while somebody types.
++        const large = "x".repeat(1024 * 1024 + 1);
++        yield* writeTextFile(cwd, "notes.md", large);
++        yield* save(`${large}y`, large);
++        expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
++
++        // A deleted file reads as empty, which is not the same as an empty file.
++        yield* fileSystem.remove(file);
++        const deleted = yield* Effect.flip(save("three\n", ""));
++        expect(deleted._tag).toBe("WorkspaceFileChangedError");
++        expect(yield* fileSystem.exists(file)).toBe(false);
++      }),
++    );
++
++    it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
++      Effect.gen(function* () {
++        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
++        const fileSystem = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const cwd = yield* makeTempDir;
++        yield* writeTextFile(cwd, "notes.md", "one\n");
++        yield* writeTextFile(cwd, "other.md", "one\n");
++        const save = (relativePath: string, contents: string) =>
++          workspaceFileSystem.writeFile({
++            cwd,
++            relativePath,
++            contents,
++            ifRevisions: [fileContentRevision("one\n")],
++          });
++
++        const writeFile = vi.mocked(NodeFSP.writeFile);
++        const write = writeFile.getMockImplementation()!;
++        const writes: unknown[] = [];
++        const started = Promise.withResolvers<void>();
++        const disk = Promise.withResolvers<void>();
++        yield* Effect.acquireRelease(
++          Effect.sync(() => {
++            writeFile.mockImplementation(async (target, contents, options) => {
++              writes.push(contents);
++              if (contents === "first\n") {
++                started.resolve();
++                await disk.promise;
++              }
++              await write(target, contents, options);
++            });
++          }),
++          () =>
++            Effect.sync(() => {
++              disk.resolve();
++              writeFile.mockImplementation(write);
++            }),
++        );
++
++        const first = yield* Effect.forkChild(save("notes.md", "first\n"));
++        yield* Effect.promise(() => started.promise);
++        yield* Fiber.interrupt(first);
++        const next = yield* Effect.forkChild(Effect.flip(save("notes.md", "next\n")));
++        // Two whole saves of another file take longer than the way to the disk that `next` has.
++        yield* save("other.md", "two\n");
++        yield* save("other.md", "two\n");
++        expect(writes).toEqual(["first\n", "two\n", "two\n"]);
++
++        disk.resolve();
++        expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
++        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("first\n");
++      }),
++    );
++
+     it.effect("rejects writes outside the workspace root", () =>
+       Effect.gen(function* () {
+         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+diff --git a/apps/web/src/components/files/FilePreviewPanel.browser.test.tsx b/apps/web/src/components/files/FilePreviewPanel.browser.test.tsx
+index 45b1801e6ada44ed00dec384d2efbc5ac053a5f5..b01515ab5259824812e8ef4a5f30a23c48c59dca 100644
+--- a/apps/web/src/components/files/FilePreviewPanel.browser.test.tsx
++++ b/apps/web/src/components/files/FilePreviewPanel.browser.test.tsx
+@@ -180,11 +180,19 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
+       readError: state.readError,
+       isNotFile: false,
+       isFile: true,
++      changedOnDisk: false,
++      isOverwriting: false,
+       refresh: state.fileRefresh,
+     };
+   },
+   getOptimisticProjectFileQueryData: () => state.optimistic,
+-  getUnsavedProjectFileQueryData: () => null,
++  getUnsavedProjectFile: () =>
++    state.optimistic && {
++      saved: false,
++      data: state.optimistic,
++      replaces: [],
++      changedOnDisk: false,
++    },
+   setProjectFileQueryData: (
+     _environmentId: EnvironmentId,
+     _cwd: string,
+@@ -723,6 +731,7 @@ describe("rendered Markdown task saves", () => {
+         cwd: "/workspace",
+         relativePath: "tasks.md",
+         contents: "- [x] Keep the rest of this file\n",
++        ifRevisions: [],
+       },
+     });
+   });
+diff --git a/apps/web/src/components/files/fileSaveCoordinator.test.ts b/apps/web/src/components/files/fileSaveCoordinator.test.ts
+index 0e98e9680fbf605351b2f4f4ff43be319ad89dce..3a4b56f8d2620d3cb848a388f8ea4783f521ceb7 100644
+--- a/apps/web/src/components/files/fileSaveCoordinator.test.ts
++++ b/apps/web/src/components/files/fileSaveCoordinator.test.ts
+@@ -44,6 +44,18 @@ describe("FileSaveCoordinator", () => {
+     expect(persist).toHaveBeenCalledTimes(2);
+     expect(persist).toHaveBeenLastCalledWith("latest");
+     expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
++
++    // Taking an edit back during a write leaves nothing to save after it.
++    const thirdWrite = deferred();
++    persist.mockReturnValueOnce(thirdWrite.promise);
++    coordinator.change("third");
++    await vi.advanceTimersByTimeAsync(500);
++    coordinator.change("third, more");
++    coordinator.change("third");
++    thirdWrite.resolve(AsyncResult.success(undefined));
++    await vi.runAllTimersAsync();
++    expect(persist).toHaveBeenCalledTimes(3);
++    expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
+   });
+ 
+   it("saves an edit made inside the debounce window when the editor closes", async () => {
+diff --git a/apps/web/src/components/files/fileSaveSessions.browser.test.tsx b/apps/web/src/components/files/fileSaveSessions.browser.test.tsx
+index 69421b44a9107b7f15dbd1b1fc3d735ad207e5aa..915786b0ccebcf9c88596a6f0aec7ef954069fa6 100644
+--- a/apps/web/src/components/files/fileSaveSessions.browser.test.tsx
++++ b/apps/web/src/components/files/fileSaveSessions.browser.test.tsx
+@@ -1,14 +1,20 @@
+ import { render, fakeTimers } from "../../../test/render";
+-import { AuthFilesystemWriteScope, type AuthSessionState, EnvironmentId } from "@t3tools/contracts";
++import {
++  AuthFilesystemWriteScope,
++  type AuthSessionState,
++  EnvironmentId,
++  ProjectWriteFileError,
++} from "@t3tools/contracts";
++import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+ import { Cause } from "effect";
+ import { AsyncResult } from "effect/reactivity";
+ import { StrictMode } from "react";
+ import { describe, expect, it, vi } from "vite-plus/test";
+ 
+-const { runAtomCommand, getUnsavedFile, sessionState } = vi.hoisted(() => ({
++const { runAtomCommand, sessionState, disk } = vi.hoisted(() => ({
+   runAtomCommand: vi.fn(),
+-  getUnsavedFile: vi.fn(),
+   sessionState: { atom: null as unknown },
++  disk: { text: "read" },
+ }));
+ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
+   ...(await original()),
+@@ -27,14 +33,29 @@ vi.mock(import("~/state/session"), async (original) => {
+     readEnvironmentScope: () => true,
+   };
+ });
+-vi.mock(import("./projectFilesQueryState"), async (original) => ({
+-  ...(await original()),
+-  confirmProjectFileQueryData: () => true,
+-  getUnsavedProjectFileQueryData: getUnsavedFile,
+-}));
++// The same goes for a real file read, so this one answers at once.
++vi.mock(import("~/state/projects"), async (original) => {
++  const actual = await original();
++  const { AsyncResult: Result, Atom } = await import("effect/reactivity");
++  return {
++    ...actual,
++    projectEnvironment: {
++      ...actual.projectEnvironment,
++      readFile: Atom.family(() =>
++        Atom.make(() => Result.success({ contents: disk.text, truncated: false })),
++      ) as never,
++    },
++  };
++});
+ 
+ import { appAtomRegistry } from "~/rpc/atomRegistry";
+-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
++import {
++  changeFileSaveSession,
++  dropFileDraft,
++  saveOverChangedFile,
++  useFileSaveSession,
++} from "./fileSaveSessions";
++import { getUnsavedProjectFile, setProjectFileQueryData } from "./projectFilesQueryState";
+ 
+ const target = {
+   environmentId: EnvironmentId.make("file-save-sessions-browser"),
+@@ -43,6 +64,13 @@ const target = {
+ };
+ const onPendingChange = vi.fn();
+ 
++/** What an editor showing `shown` does when the person's typing makes it `contents`. */
++function edit(contents: string, shown: string) {
++  setProjectFileQueryData(target.environmentId, target.cwd, target.relativePath, contents, shown);
++  changeFileSaveSession(target, contents);
++}
++const draft = () => getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath);
++
+ // The editor and rendered-markdown surfaces are different component types, so
+ // switching between them unmounts one session holder and mounts another.
+ function EditorSurface() {
+@@ -63,7 +91,6 @@ describe("file save sessions in React", () => {
+           finishWrite = () => resolve(AsyncResult.success(undefined));
+         }),
+     );
+-    getUnsavedFile.mockReset().mockReturnValue(null);
+     await using screen = await render(
+       <StrictMode>
+         <EditorSurface />
+@@ -71,9 +98,7 @@ describe("file save sessions in React", () => {
+       { router: false }, // no routes involved; the surfaces are bare effect hosts
+     );
+     using _timers = fakeTimers();
+-    // An edit lands in the query cache, unconfirmed until its write settles.
+-    getUnsavedFile.mockReturnValue({ contents: "draft" });
+-    changeFileSaveSession(target, "draft");
++    edit("draft", "read");
+ 
+     await screen.rerender(
+       <StrictMode>
+@@ -81,13 +106,17 @@ describe("file save sessions in React", () => {
+       </StrictMode>,
+     );
+     finishWrite();
+-    getUnsavedFile.mockReturnValue(null);
+     await vi.runAllTimersAsync();
+ 
+     expect(runAtomCommand.mock.calls.map(([, , request]) => request)).toEqual([
+       {
+         environmentId: target.environmentId,
+-        input: { cwd: "/workspace", relativePath: "README.md", contents: "draft" },
++        input: {
++          cwd: "/workspace",
++          relativePath: "README.md",
++          contents: "draft",
++          ifRevisions: [fileContentRevision("read")],
++        },
+       },
+     ]);
+     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
+@@ -104,14 +133,12 @@ describe("file save sessions in React", () => {
+       .mockReset()
+       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("host is not connected")))
+       .mockResolvedValue(AsyncResult.success(undefined));
+-    getUnsavedFile.mockReset().mockReturnValue(null);
+     await using _screen = await render(<EditorSurface />, { router: false });
+     using _timers = fakeTimers();
+ 
+     // The socket is down, but the last session state still grants write access.
+     appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
+-    getUnsavedFile.mockReturnValue({ contents: "- jam" });
+-    changeFileSaveSession(target, "- jam");
++    edit("- jam", "");
+     await vi.runAllTimersAsync();
+     expect(runAtomCommand).toHaveBeenCalledOnce();
+ 
+@@ -125,4 +152,66 @@ describe("file save sessions in React", () => {
+     ]);
+     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
+   });
++
++  it("never writes over a change from outside until the person chooses", async () => {
++    disk.text = "read";
++    runAtomCommand.mockReset().mockImplementation(async (_registry, _command, { input }) => {
++      if (input.ifRevisions && !input.ifRevisions.includes(fileContentRevision(disk.text))) {
++        const failure = "changed_on_disk";
++        return AsyncResult.failure(
++          Cause.fail(new ProjectWriteFileError({ cwd: "/", relativePath: "f", failure })),
++        );
++      }
++      disk.text = input.contents;
++      return AsyncResult.success(undefined);
++    });
++    await using _screen = await render(<EditorSurface />, { router: false });
++    using _timers = fakeTimers();
++    edit("read, mine", "read");
++    await vi.runAllTimersAsync();
++    expect(disk.text).toBe("read, mine");
++
++    disk.text = "from an agent";
++    edit("read, mine, more", "read, mine");
++    await vi.runAllTimersAsync();
++    edit("read, mine, more, still", "read, mine, more");
++    await vi.runAllTimersAsync();
++    expect(disk.text).toBe("from an agent");
++    expect(draft()?.data.contents).toBe("read, mine, more, still");
++
++    // The decision covers one save. If that one fails, the next must not remove a later change.
++    runAtomCommand.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("host is not connected")));
++    saveOverChangedFile(target, onPendingChange);
++    await vi.runAllTimersAsync();
++    disk.text = "from an agent, later";
++    edit("mine, still", "read, mine, more, still");
++    await vi.runAllTimersAsync();
++    expect(disk.text).toBe("from an agent, later");
++
++    // It writes at once, and the question stays until the answer.
++    saveOverChangedFile(target, onPendingChange);
++    expect(disk.text).toBe("mine, still");
++    expect(draft()?.changedOnDisk).toBe(true);
++    await vi.runAllTimersAsync();
++    expect(draft()).toBeNull();
++
++    disk.text = "from an agent again";
++    edit("mine again", "mine, still");
++    await vi.runAllTimersAsync();
++    dropFileDraft(target);
++    await vi.runAllTimersAsync();
++    expect(disk.text).toBe("from an agent again");
++    expect(draft()).toBeNull();
++
++    // A save can arrive while its answer is lost. The next one is not a conflict with itself.
++    runAtomCommand.mockImplementationOnce(async (_registry, _command, { input }) => {
++      disk.text = input.contents;
++      return AsyncResult.failure(Cause.interrupt());
++    });
++    edit("arrived", "from an agent again");
++    await vi.runAllTimersAsync();
++    edit("arrived, more", "arrived");
++    await vi.runAllTimersAsync();
++    expect(disk.text).toBe("arrived, more");
++  });
+ });
+diff --git a/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx b/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx
+index 44aee4806d9f4dacfbc024eb5285a4c95b830413..1aeef43838bf24660aa614ccc66c1c520a5f142e 100644
+--- a/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx
++++ b/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx
+@@ -190,10 +190,27 @@ describe("project query refresh", () => {
+       expect(savedQuery.isFile).toBe(false);
+ 
+       // An unsaved draft stays visible so the user does not lose edits.
+-      registry.set(optimistic, { saved: false, data: file("unsaved draft") });
++      registry.set(optimistic, {
++        saved: false,
++        data: file("unsaved draft"),
++        replaces: [],
++        changedOnDisk: false,
++      });
+       expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
+         "unsaved draft",
+       );
++
++      // An open attachment can have the name of a file whose draft waits for a decision.
++      registry.set(optimistic, {
++        saved: false,
++        data: file("unsaved draft"),
++        replaces: [],
++        changedOnDisk: true,
++      });
++      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
++        data: null,
++        changedOnDisk: false,
++      });
+     } finally {
+       registry.dispose();
+       atomHooks.registry = null;
+diff --git a/apps/web/src/components/files/projectFilesQueryState.test.ts b/apps/web/src/components/files/projectFilesQueryState.test.ts
+index bff74be668cd9b254a0d8ae8441d459acf20774f..2d576ce36b0940f20e9b2a477593b27b06f90e1a 100644
+--- a/apps/web/src/components/files/projectFilesQueryState.test.ts
++++ b/apps/web/src/components/files/projectFilesQueryState.test.ts
+@@ -1,5 +1,6 @@
+ import type { ProjectReadFileResult } from "@t3tools/contracts";
+ import { EnvironmentId } from "@t3tools/contracts";
++import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+ 
+ const registryTasks = vi.hoisted(() => new Set<() => void>());
+@@ -21,6 +22,7 @@ import {
+   clearProjectFileQueryData,
+   confirmProjectFileQueryData,
+   getOptimisticProjectFileQueryData,
++  getUnsavedProjectFile,
+   resolveProjectFileQueryData,
+   setProjectFileQueryData,
+ } from "./projectFilesQueryState";
+@@ -51,8 +53,14 @@ describe("project files queries", () => {
+       byteLength: 20,
+       truncated: false,
+     } satisfies ProjectReadFileResult;
+-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}');
+-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}');
++    const older = '{"nodeVersion":"220"}';
++    const latest = '{"nodeVersion":"22"}';
++    setProjectFileQueryData(environmentId, "/repo", "convex.json", older, initial.contents);
++    setProjectFileQueryData(environmentId, "/repo", "convex.json", latest, older);
++    // Nothing is saved yet, so a save still replaces the text that was read.
++    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
++      fileContentRevision(initial.contents),
++    ]);
+ 
+     expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
+       '{"nodeVersion":"22"}',
+@@ -61,6 +69,9 @@ describe("project files queries", () => {
+     expect(
+       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}'),
+     ).toBe(false);
++    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
++      fileContentRevision(older),
++    ]);
+ 
+     expect(resolveProjectFileQueryData(environmentId, "/repo", "convex.json", initial)).toEqual({
+       relativePath: "convex.json",
+diff --git a/packages/client-runtime/src/state/projectCommands.test.ts b/packages/client-runtime/src/state/projectCommands.test.ts
+index ffc81c60a72770c674903406a5ef23323ba44bee..5b786d7f97e222762ac108b7eab93e9450438593 100644
+--- a/packages/client-runtime/src/state/projectCommands.test.ts
++++ b/packages/client-runtime/src/state/projectCommands.test.ts
+@@ -212,7 +212,12 @@ describe("writeFile metadata", () => {
+       expect(refreshed).toBe(original);
+       expect(h.registry.get(overlay)).toBeNull();
+ 
+-      h.registry.set(overlay, { data: { ...saved, contents: "newer draft" }, saved: false });
++      h.registry.set(overlay, {
++        data: { ...saved, contents: "newer draft" },
++        saved: false,
++        replaces: [],
++        changedOnDisk: false,
++      });
+       h.registry.refresh(query);
+       yield* read();
+       expect(h.registry.get(overlay)?.data.contents).toBe("newer draft");

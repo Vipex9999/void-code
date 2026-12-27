@@ -1,0 +1,96 @@
+{
+  "apps/web": {
+    "de": {
+      "f05f9e7ce750bfdf": [
+        "„",
+        [
+          "path"
+        ],
+        "“ wurde auf der Festplatte geändert, während du die Datei bearbeitet hast. Öffne sie erneut, um zu wählen, welche Version bleibt."
+      ]
+    },
+    "en": {
+      "f05f9e7ce750bfdf": [
+        [
+          "path"
+        ],
+        " changed on disk while you were editing. Open it again to choose which version to keep."
+      ]
+    },
+    "es": {
+      "f05f9e7ce750bfdf": [
+        [
+          "path"
+        ],
+        " cambió en disco mientras lo editabas. Ábrelo de nuevo para elegir qué versión conservar."
+      ]
+    },
+    "fr": {
+      "f05f9e7ce750bfdf": [
+        [
+          "path"
+        ],
+        " a changé sur le disque pendant votre modification. Rouvrez-le pour choisir la version à conserver."
+      ]
+    },
+    "ja": {
+      "f05f9e7ce750bfdf": [
+        "編集中に ",
+        [
+          "path"
+        ],
+        " がディスク上で変更されました。もう一度開いて、残すバージョンを選んでください。"
+      ]
+    },
+    "ko": {
+      "f05f9e7ce750bfdf": [
+        "편집하는 동안 디스크에서 ",
+        [
+          "path"
+        ],
+        " 파일이 변경되었습니다. 다시 열어 유지할 버전을 선택하세요."
+      ]
+    },
+    "pl": {
+      "f05f9e7ce750bfdf": [
+        [
+          "path"
+        ],
+        " zmienił się na dysku podczas edycji. Otwórz go ponownie, aby wybrać wersję do zachowania."
+      ]
+    },
+    "pt-BR": {
+      "f05f9e7ce750bfdf": [
+        [
+          "path"
+        ],
+        " mudou no disco enquanto você editava. Abra-o novamente para escolher qual versão manter."
+      ]
+    },
+    "ru": {
+      "f05f9e7ce750bfdf": [
+        [
+          "path"
+        ],
+        " изменился на диске, пока вы его редактировали. Откройте его снова, чтобы выбрать, какую версию оставить."
+      ]
+    },
+    "sv": {
+      "f05f9e7ce750bfdf": [
+        [
+          "path"
+        ],
+        " ändrades på disken medan du redigerade. Öppna filen igen för att välja vilken version du vill behålla."
+      ]
+    },
+    "zh": {
+      "f05f9e7ce750bfdf": [
+        "编辑期间，",
+        [
+          "path"
+        ],
+        " 在磁盘上发生了变化。请重新打开它，选择要保留的版本。"
+      ]
+    }
+  }
+}

@@ -2757,6 +2757,114 @@
         "packages/client-runtime/src/state/revisionedQuery.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0198",
+      "pr": 63910,
+      "commit": "cc01e83622ddb5aa7c5b309ff8909ea3fe4e294c",
+      "kind": "fix",
+      "title": "fix(web,mobile): a turn you expanded stays open when the next run starts",
+      "why": "An earlier turn you expanded stays open when the next one starts.",
+      "needs": [
+        "0117",
+        "0118"
+      ],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0199",
+      "pr": 55209,
+      "commit": "2a81d47ea6ea6d59ff250f06e3018dd0cf50f8b9",
+      "kind": "fix",
+      "title": "fix(web): answered questions show empty answers in the timeline",
+      "why": "An answered question shows its answer in the chat instead of an empty line.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "packages/client-runtime/src/work-log/userInput.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0200",
+      "pr": 60737,
+      "commit": "42e27909ff75ee77bb1d2b137444ab5ea12c2304",
+      "kind": "fix",
+      "title": "fix(web): restore large cached diffs without crashing the thread",
+      "why": "Coming back to a very large diff no longer crashes the thread.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0201",
+      "pr": 62524,
+      "commit": "34f109c076e3fff0c20de160e2d3b1b29b89bec9",
+      "kind": "fix",
+      "title": "fix(web): typing in an open file no longer overwrites an agent's change",
+      "why": "Typing in an open file no longer overwrites a change an agent made to it in the meantime.",
+      "needs": [
+        "0134",
+        "0135",
+        "0148",
+        "0155"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/workspace/WorkspaceFileSystem.test.ts",
+        "apps/web/src/components/files/fileSaveCoordinator.test.ts",
+        "apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx",
+        "apps/web/src/components/files/projectFilesQueryState.test.ts",
+        "packages/client-runtime/src/state/projectCommands.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0202",
+      "pr": 65188,
+      "commit": "559d92adde82f3b06b7941c4cdfb4002b262e405",
+      "kind": "fix",
+      "title": "fix(web): picking a branch no longer ends the agent's background work",
+      "why": "Switching the branch or worktree of a thread no longer ends the agent's work in the background.",
+      "needs": [
+        "0018"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/story/specs/thread-lifecycle.story.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0203",
+      "pr": 33737,
+      "commit": "089d7b931f9069bb835adceaf3b3c0ed8c79a11f",
+      "kind": "fix",
+      "title": "fix(server): usage-limit auto-resume retries a continuation refused right after the reset",
+      "why": "The automatic continuation after a usage limit tries again when it is refused right after the reset.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+        "apps/server/src/storageCleanup.test.ts",
+        "packages/client-runtime/src/state/threadExecution.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0204",
+      "pr": 64961,
+      "commit": "e2342c52f571e522d6352d307e5a62d6a5fb057a",
+      "kind": "fix",
+      "title": "fix(web): one ArrowDown moves to the second command palette result",
+      "why": "One press of the down arrow moves to the second result in the command palette.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "adapted"
     }
   ]
 }
