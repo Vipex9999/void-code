@@ -1,28 +1,37 @@
 /**
- * Two PCs that work on the same threads in a random order: they go on, fork, open side chats, go
- * back, rename, delete, save and fetch, are cut off while they do, and restart. What decides is the
- * engine of the extension itself, against the bridge of two real servers with a database each and
- * one cloud folder between them.
+ * PCs that work on the same threads in a random order: they go on, also side by side, fork, open
+ * side chats, go back, rename, delete, save and fetch, are cut off while they do, lose the
+ * connection, stop, and restart. What decides is the engine of the extension itself, against the
+ * bridge of real servers with a database each and one cloud between them: a folder they share, or
+ * one on each PC that a sync client brings the files of the others into, late, in any order and
+ * sometimes only in part.
  *
  * After every step each thread shows exactly what was said in it, and nothing that was said is
  * gone. A thread that another state took the place of has to be one that state goes on from, or it
- * is there as a copy. In the end both PCs have the same threads with every word, and have nothing
+ * is there as a copy. In the end all PCs have the same threads with every word, and have nothing
  * left to send each other.
  *
- * The seed is fixed; VOID_SYNC_SEED and VOID_SYNC_STEPS try others. The engine is not a part of
- * this folder: VOID_OVERLAY says where the folder `void` is, otherwise it is looked for in
- * `overlay` beside the checkout, where a build has it.
+ * The seeds are fixed; VOID_SYNC_SEED and VOID_SYNC_STEPS try others. "3x9 late back" is seed 9
+ * with three PCs, a cloud that comes late, and databases that are set back to a backup. The engine
+ * is not a part of this folder: VOID_OVERLAY says where the folder `void` is, otherwise it is
+ * looked for in `overlay` beside the checkout, where a build has it.
  */
 import { assert, it } from "@effect/vitest";
-import { type OrchestrationV2ThreadProjection, ThreadId } from "@t3tools/contracts";
+import {
+  type ChatAttachment,
+  type OrchestrationV2ThreadProjection,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUrl from "node:url";
 
+import { createAttachmentId } from "../attachmentStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   addProject,
@@ -37,6 +46,7 @@ import {
   makePc,
   nextCommandId,
   onPc,
+  PICTURE,
   PROJECTION,
   projectionOf,
   run,
@@ -46,7 +56,17 @@ import {
 } from "./VoidSyncTestkit.ts";
 
 /** With an even one side chats and threads are deleted as well. */
-const SEEDS = (process.env.VOID_SYNC_SEED ?? "7,8").split(",").map(Number);
+const SCENES = (process.env.VOID_SYNC_SEED ?? "7,8,3x9 late,66 back").split(",").map((name) => {
+  const [, pcs, seed, more] = /^(?:(\d)x)?(\d+)(.*)$/.exec(name)!;
+  return {
+    name,
+    pcs: Number(pcs ?? 2),
+    seed: Number(seed),
+    late: more!.includes("late"),
+    back: more!.includes("back"),
+  };
+});
+type Scene = (typeof SCENES)[number];
 const STEPS = Number(process.env.VOID_SYNC_STEPS ?? 45);
 const OVERLAY = process.env.VOID_OVERLAY ?? NodePath.resolve("../../../overlay/void");
 const PASSWORD = "an invented password";
@@ -60,17 +80,21 @@ interface Report {
     readonly reason?: string;
     readonly detail?: string | null;
   }>;
-  readonly warnings: ReadonlyArray<unknown>;
+  readonly warnings: ReadonlyArray<{ readonly code: string }>;
 }
 interface Engine {
   readonly connect: (options: object) => Promise<unknown>;
   readonly save: () => Promise<Report>;
   readonly fetch: (options?: object) => Promise<Report>;
   readonly sync: () => Promise<Report>;
+  readonly cancel: () => Promise<void>;
   readonly unfinished: () => { readonly kind: "save" | "fetch" | "sync" } | null;
   readonly close: () => Promise<void>;
 }
+type Remote = Record<string, (...args: ReadonlyArray<unknown>) => Promise<unknown>>;
 interface Library {
+  readonly openAccess: (access: unknown, signal: AbortSignal) => Remote;
+  readonly cloudError: (code: string, message: string) => Error;
   readonly createEngine: (options: object) => Engine;
   readonly createSecrets: (options: object) => unknown;
 }
@@ -81,8 +105,8 @@ const loadLibrary = Effect.promise(async (): Promise<Library> => {
         NodePath.join(OVERLAY, "features/cloud-sync/lib", name),
       ).href
     ) as Promise<Record<string, unknown>>;
-  const [engine, secrets] = [await load("engine.mjs"), await load("secrets.mjs")];
-  return { ...engine, ...secrets } as unknown as Library;
+  const files = ["engine.mjs", "secrets.mjs", "remote.mjs"];
+  return Object.assign({}, ...(await Promise.all(files.map(load)))) as Library;
 });
 /** Stands in for the protection of Windows, which is not what this is about. */
 const store = {
@@ -121,8 +145,15 @@ interface Side {
   /** What the user deleted here. It does not come back by itself. */
   readonly dropped: Set<string>;
   engine: Engine;
-  /** Where the next run is cut off, counted in the places it can be. */
-  cut: number | null;
+  /** Where the cloud is on this PC. */
+  readonly cloud: string;
+  /**
+   * Where the next run is cut off or stopped, counted in the places it can be. "database": after a
+   * thread was written, and before the engine hears of it.
+   */
+  cut: { readonly how: "cut" | "stop" | "database"; left: number } | null;
+  /** After how many calls the connection goes, for the rest of the run. */
+  offline: number | null;
   sent: number;
 }
 
@@ -170,7 +201,67 @@ const stored = Effect.gen(function* () {
   return new Set(rows.map(({ text }) => text));
 });
 
-const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
+/**
+ * What a sync client does between the folders of the PCs: what one of them writes or removes comes
+ * to each other one later, in any order, and a file may be there only in part at first.
+ */
+const makeSyncClient = (folders: ReadonlyArray<string>, dice: ReturnType<typeof makeDice>) => {
+  const at = (folder: string, file: string) => NodePath.join(folder, ...file.split("/"));
+  /** What the client knows to be in each folder. */
+  const known = new Map(folders.map((folder) => [folder, new Map<string, Buffer>()]));
+  const waiting: Array<{ readonly to: string; readonly file: string; bytes: Buffer | null }> = [];
+  const look = (folder: string) => {
+    const before = known.get(folder)!;
+    const now = new Map<string, Buffer>();
+    const found = NodeFs.readdirSync(folder, { recursive: true, withFileTypes: true });
+    for (const entry of found) {
+      if (!entry.isFile() || entry.name.startsWith("~")) continue;
+      const file = NodePath.join(entry.parentPath, entry.name);
+      now.set(NodePath.relative(folder, file).replaceAll("\\", "/"), NodeFs.readFileSync(file));
+    }
+    for (const file of new Set([...before.keys(), ...now.keys()])) {
+      const bytes = now.get(file) ?? null;
+      if (bytes === null ? !before.has(file) : before.get(file)?.equals(bytes) === true) continue;
+      for (const to of folders) {
+        if (to === folder) continue;
+        const old = waiting.findIndex((other) => other.to === to && other.file === file);
+        if (old >= 0) waiting.splice(old, 1);
+        waiting.push({ to, file, bytes });
+      }
+    }
+    known.set(folder, now);
+  };
+  const put = (to: string, file: string, bytes: Buffer | null) => {
+    if (bytes === null) {
+      NodeFs.rmSync(at(to, file), { force: true });
+      known.get(to)!.delete(file);
+      return;
+    }
+    NodeFs.mkdirSync(NodePath.dirname(at(to, file)), { recursive: true });
+    NodeFs.writeFileSync(at(to, file), bytes);
+    known.get(to)!.set(file, bytes);
+  };
+  return {
+    /** Brings some of what waits, or everything. */
+    carry: (share = 1) => {
+      folders.forEach(look);
+      for (const item of waiting.splice(0)) {
+        if (share === 1) put(item.to, item.file, item.bytes);
+        else if (!dice.chance(share)) {
+          waiting.push(item);
+          if (item.bytes === null || !dice.chance(0.1)) continue;
+          // Its beginning, or only the space for it.
+          const part = Buffer.from(item.bytes);
+          if (dice.chance(0.5)) part.fill(0);
+          put(item.to, item.file, part.subarray(0, dice.below(part.length)));
+        } else put(item.to, item.file, item.bytes);
+      }
+    },
+  };
+};
+
+const makeWorld = Effect.fn("makeWorld")(function* (scene: Scene) {
+  const { seed } = scene;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const library = yield* loadLibrary;
@@ -195,7 +286,9 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     states.set(key(now), known);
     return now;
   };
-  const cloud = yield* fs.makeTempDirectoryScoped({ prefix: "void-cloud-sync-" });
+  const clouds = yield* fs.makeTempDirectoryScoped({ prefix: "void-cloud-sync-" });
+  /** What is in the picture of a message. */
+  const pictures = new Map<string, Buffer>();
   let threads = 0;
   let copies = 0;
   let cuts = 0;
@@ -203,26 +296,46 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
   const makeSide = Effect.fnUntraced(function* (name: string) {
     const pc = yield* makePc(`random-${seed}-${name}`);
     yield* onPc(pc, addProject(pc));
+    const cloud = path.join(clouds, scene.late ? name : "all");
+    yield* fs.makeDirectory(cloud, { recursive: true });
     return {
       name,
       pc,
+      cloud,
       said: new Map(),
       dropped: new Set(),
       engine: undefined as never,
       cut: null,
+      offline: null,
       sent: 0,
     } satisfies Side as Side;
   });
-  const a = yield* makeSide("a");
-  const b = yield* makeSide("b");
+  const sides = yield* Effect.forEach(["a", "b", "c", "d"].slice(0, scene.pcs), makeSide);
+  const client = makeSyncClient([...new Set(sides.map(({ cloud }) => cloud))], dice);
+  const carry = (share?: number) => {
+    if (scene.late) client.carry(share);
+  };
 
   /** The engine as the app would start it, on the notes the last one left. */
   const startEngine = (side: Side, bridge: NonNullable<ReturnType<typeof bridgeHere>>) => {
     const { config, workspace, claude } = side.pc;
     const dir = path.join(config.baseDir, "cloud-sync");
+    type Apply = typeof bridge.applyPackage;
+    const applyPackage: Apply = (options) =>
+      bridge.applyPackage({
+        ...options,
+        onStep: (step, result) => {
+          if (step === "written" && side.cut?.how === "database" && side.cut.left-- <= 0) {
+            // The next place where it can be cut off is where the engine hears that this failed.
+            side.cut = { how: "cut", left: 0 };
+            throw new CutOff("the database");
+          }
+          return options.onStep?.(step, result);
+        },
+      });
     return library.createEngine({
       dir,
-      bridge,
+      bridge: { ...bridge, applyPackage },
       host: () => ({
         attachments: config.attachmentsDir,
         scratchRoot: path.join(config.baseDir, "scratch"),
@@ -238,12 +351,37 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
       }),
       secrets: library.createSecrets({ dir, platform: "test", store }),
       patience: { pause: 1 },
+      openRemote: (access: unknown, signal: AbortSignal) => {
+        const remote = library.openAccess(access, signal);
+        const guarded =
+          (name: string): Remote[string] =>
+          async (...args) => {
+            const isLast = side.offline === 0;
+            if (side.offline !== null) side.offline -= 1;
+            const gone = side.offline !== null && side.offline < 0;
+            // The last one may still get through, and only its answer does not.
+            if (!gone || (isLast && args.length > 1)) {
+              const answer = await remote[name]!(...args);
+              if (!gone) return answer;
+            }
+            throw library.cloudError("offline", "The connection is gone.");
+          };
+        return {
+          ...Object.fromEntries(
+            ["list", "read", "write", "create", "remove"].map((name) => [name, guarded(name)]),
+          ),
+          close: () => remote.close!(),
+        };
+      },
       at: (step: string) => {
-        if (side.cut === null || side.cut-- > 0) return;
+        if (scene.late && chance(0.05)) carry(0.3);
+        if (side.cut === null || side.cut.how === "database" || side.cut.left-- > 0) return;
+        const { how } = side.cut;
         side.cut = null;
         cuts += 1;
-        log.push(`${side.name} is cut off at ${step}`);
-        throw new CutOff(step);
+        log.push(`${side.name} is ${how === "cut" ? "cut off" : "stopped"} at ${step}`);
+        if (how === "cut") throw new CutOff(step);
+        void side.engine.cancel();
       },
     });
   };
@@ -261,7 +399,7 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
   const join = (side: Side) =>
     Effect.promise(() =>
       side.engine.connect({
-        access: { kind: "folder", folder: cloud },
+        access: { kind: "folder", folder: side.cloud },
         password: PASSWORD,
         deviceName: side.name,
       }),
@@ -278,15 +416,18 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
       [...now].some(
         ([other, { texts }]) => other !== id && states.get(key(texts))?.has(key(shown)) === true,
       );
+    // What was typed goes on from what the thread showed, also where that is a copy by now.
+    for (const [id, { texts: shown }] of now) {
+      if (typed === undefined || shown.at(-1) !== typed || states.has(key(shown))) continue;
+      const before = shown.slice(0, -1);
+      assert.isTrue(states.has(key(before)), `${label}: ${side.name} ${id} shows ${key(shown)}`);
+      goesOn(before, shown);
+    }
     for (const [id, { texts: shown }] of now) {
       const before = side.said.get(id)?.texts;
       if (before !== undefined && same(before, shown)) continue;
       const where = `${label}: ${side.name} ${id}`;
       assert.isFalse(side.dropped.has(id), `${where} came back`);
-      if (typed !== undefined && shown.at(-1) === typed && !states.has(key(shown))) {
-        assert.isTrue(states.has(key(shown.slice(0, -1))), `${where} was never like that`);
-        goesOn(shown.slice(0, -1), shown);
-      }
       const known = states.get(key(shown));
       assert.isDefined(known, `${where} shows ${key(shown)}, which it never was`);
       if (before !== undefined && !known!.has(key(before))) {
@@ -313,9 +454,21 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
   });
 
   /** What was left out because the user was writing, and what waits for it. */
-  const LATER = ["busy", "changed", "source_missing"];
-  const complain = (side: Side, report: Report) => {
-    assert.equal(report.end, "done", `${side.name}: ${report.error}`);
+  const LATER = [
+    "busy",
+    "changed",
+    "source_missing",
+    ...(scene.late ? ["waiting"] : []),
+    ...(scene.back ? ["set_back"] : []),
+  ];
+  const complain = (side: Side, report: Report, mayEnd = false) => {
+    if (!mayEnd || report.error !== "offline") {
+      assert.include(
+        mayEnd ? ["done", "cancelled"] : ["done"],
+        report.end,
+        `${side.name}: ${report.error}`,
+      );
+    }
     for (const { what, thread, reason, detail } of report.items) {
       log.push(`  ${side.name}: ${what} ${thread} ${reason ?? ""} ${detail ?? ""}`.trimEnd());
     }
@@ -324,16 +477,21 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
       ({ reason }) => reason !== undefined && !LATER.includes(reason),
     );
     assert.deepEqual(odd, []);
-    assert.deepEqual(report.warnings, []);
+    const warnings = report.warnings.filter(
+      ({ code }) => !(scene.late && code === "device_waiting"),
+    );
+    assert.deepEqual(warnings, []);
   };
   /** One run of the engine, often cut off somewhere, and then the PC starts it anew. */
   const work = Effect.fnUntraced(function* (
     side: Side,
     kind: "save" | "fetch" | "sync",
     label: string,
-    meanwhile?: { readonly text: string; readonly write: Effect.Effect<unknown, unknown, Server> },
+    meanwhile?: { readonly text?: string; readonly write: Effect.Effect<unknown, unknown, Server> },
   ) {
     yield* effectsDone;
+    carry(0.6);
+    const mayEnd = side.cut !== null || side.offline !== null;
     const before = yield* stored;
     const engineRun = Effect.promise(() =>
       side.engine[kind]().then(
@@ -345,6 +503,8 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
       concurrency: "unbounded",
     });
     side.cut = null;
+    if (side.offline !== null && side.offline < 0) log.push(`${side.name} lost the connection`);
+    side.offline = null;
     if (result instanceof CutOff) {
       yield* Effect.promise(() => side.engine.close());
       side.engine = startEngine(side, bridges.get(side)!);
@@ -355,7 +515,7 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
         complain(side, yield* Effect.promise(() => side.engine[kind]()));
       }
     } else if (result instanceof Error) throw result;
-    else complain(side, result as Report);
+    else complain(side, result as Report, mayEnd);
     yield* effectsDone;
     yield* arrive(side, label, meanwhile?.text);
     const after = yield* stored;
@@ -417,7 +577,36 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     for (const text of before) if (!after.has(text)) thrown.add(text);
   });
 
-  const actions: Record<string, (side: Side) => Effect.Effect<unknown, unknown, Server>> = {
+  const goOnIn = Effect.fnUntraced(function* (side: Side, id: string, more = "") {
+    const before = side.said.get(id)!;
+    const text = say(side, more);
+    const attachments: Array<ChatAttachment> = [];
+    if (chance(0.2)) {
+      const picture = Buffer.concat([PICTURE, Buffer.from(text)]);
+      const attachmentId = createAttachmentId(ThreadId.make(id))!;
+      NodeFs.writeFileSync(
+        path.join(side.pc.config.attachmentsDir, `${attachmentId}.png`),
+        picture,
+      );
+      pictures.set(text, picture);
+      attachments.push({
+        type: "image",
+        id: attachmentId,
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: picture.byteLength,
+      });
+    }
+    const threadId = ThreadId.make(id);
+    yield* run(threadId, sendMessage(threadId, text, { attachments })).pipe(
+      Effect.tap(effectsDone),
+    );
+    yield* did(side, id, before.kind, [...before.texts, text]);
+  });
+  type On = (
+    side: Side,
+  ) => <A, E1, R1>(effect: Effect.Effect<A, E1, R1>) => Effect.Effect<A, E1, never>;
+  const actions: Record<string, (side: Side, on: On) => Effect.Effect<unknown, unknown, Server>> = {
     start: (side) =>
       Effect.gen(function* () {
         const id = ThreadId.make(`thread:random-${side.name}-${(threads += 1)}`);
@@ -432,12 +621,21 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
         const open = ids(side, "thread", "side chat");
         if (open.length === 0) return;
         const id = pick(open);
-        const before = side.said.get(id)!;
         // The recorded subagents have the same ids every time, so only one thread can have them.
         const agents = chance(0.2) && !texts.some((text) => text.endsWith(SUBAGENT_PROMPT));
-        const text = say(side, agents ? ` ${SUBAGENT_PROMPT}` : "");
-        yield* send(id, text);
-        yield* did(side, id, before.kind, [...before.texts, text]);
+        yield* goOnIn(side, id, agents ? ` ${SUBAGENT_PROMPT}` : "");
+      }),
+    /** All of them go on with the same thread. */
+    clash: (side, on) =>
+      Effect.gen(function* () {
+        const open = ids(side, "thread").filter((id) =>
+          sides.some((other) => other !== side && other.said.has(id)),
+        );
+        if (open.length === 0) return;
+        const id = pick(open);
+        for (const other of sides) {
+          if (other.said.has(id)) yield* on(other)(goOnIn(other, id));
+        }
       }),
     fork: (side) =>
       Effect.gen(function* () {
@@ -526,8 +724,19 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     save: (side) => work(side, "save", "save"),
     fetch: (side) =>
       Effect.suspend(() => {
-        if (chance(0.4)) side.cut = dice.below(45);
+        if (chance(0.4)) {
+          const how = pick(["cut", "cut", "cut", "stop", "database"] as const);
+          side.cut = { how, left: dice.below(how === "database" ? 4 : pick([8, 20, 45])) };
+        } else if (chance(0.15)) side.offline = dice.below(40);
         return work(side, pick(["fetch", "sync", "sync"] as const), "fetch");
+      }),
+    /** Two engines at work at the same moment. */
+    together: (side, on) =>
+      Effect.gen(function* () {
+        const other = pick(sides.filter((other) => other !== side));
+        yield* work(side, "sync", "together", {
+          write: on(other)(work(other, "sync", "together")),
+        });
       }),
     /** The engine at work while the user writes in a thread. */
     race: (side) =>
@@ -549,7 +758,16 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
       Object.fromEntries([...all].map(([id, { texts }]) => [id, texts]));
     assert.deepEqual(shown(now), shown(side.said), `${side.name} after ${last}`);
     for (const [id, { kind }] of side.said) {
-      const { runs } = yield* projectionOf(ThreadId.make(id));
+      const projection = yield* projectionOf(ThreadId.make(id));
+      const { runs } = projection;
+      for (const { item } of projection.visibleTurnItems) {
+        if (item.type !== "user_message" || !pictures.has(item.text)) continue;
+        const where = `${side.name} ${id}: the picture of ${item.text} after ${last}`;
+        assert.lengthOf(item.attachments, 1, where);
+        const file = path.join(side.pc.config.attachmentsDir, `${item.attachments[0]!.id}.png`);
+        assert.isTrue(NodeFs.existsSync(file), where);
+        assert.isTrue(NodeFs.readFileSync(file).equals(pictures.get(item.text)!), where);
+      }
       assert.isTrue(
         runs.every(({ status }) => status === "completed" || status === "rolled_back"),
         `${side.name} ${id} after ${last}`,
@@ -563,11 +781,29 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     // Nothing that came in was started by itself.
     assert.lengthOf(side.pc.claude.prompts, side.sent, `${side.name} after ${last}`);
   });
+  /** The databases of a PC as they are now, to come back later. The server must not run. */
+  const backUp = (side: Side) => {
+    const files = ["", "-wal", "-shm"].map((end) => side.pc.config.dbPath + end);
+    const kept = files.map((file) => (NodeFs.existsSync(file) ? NodeFs.readFileSync(file) : null));
+    const said = new Map(side.said);
+    const dropped = new Set(side.dropped);
+    return () => {
+      files.forEach((file, index) => {
+        if (kept[index] === null) NodeFs.rmSync(file, { force: true });
+        else NodeFs.writeFileSync(file, kept[index]!);
+      });
+      side.said = new Map(said);
+      side.dropped.clear();
+      for (const id of dropped) side.dropped.add(id);
+      log.push(`${side.name} is set back`);
+    };
+  };
   return {
     drops,
     thrown,
-    a,
-    b,
+    sides,
+    carry,
+    backUp,
     log,
     texts,
     actions,
@@ -581,13 +817,13 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
   };
 });
 
-for (const seed of SEEDS) {
+for (const scene of SCENES) {
   it.live(
-    `two PCs lose nothing, whatever happens in which order (seed ${seed})`,
+    `${scene.pcs} PCs lose nothing, whatever happens in which order (seed ${scene.name})`,
     () =>
       Effect.gen(function* () {
-        const world = yield* makeWorld(seed);
-        const { drops, a, b, log, texts, actions, check, chance, pick } = world;
+        const world = yield* makeWorld(scene);
+        const { drops, sides, carry, log, texts, actions, check, chance, pick } = world;
         let step = 0;
         // What led to a failure is the only way to understand it.
         yield* Effect.addFinalizer((exit) =>
@@ -607,110 +843,132 @@ for (const seed of SEEDS) {
           "fetch",
           "fetch",
           "race",
+          "clash",
+          "together",
           // Then the PCs do not have the same threads in the end.
           ...(drops ? ["drop", "dropThread"] : []),
         ];
-        /** Both servers run for a while and then start again, which goes on with what was open. */
-        const both = <E, R>(
-          body: (
-            on: (
-              side: Side,
-            ) => <A, E1, R1>(effect: Effect.Effect<A, E1, R1>) => Effect.Effect<A, E1, never>,
-          ) => Effect.Effect<void, E, R>,
-        ) =>
-          onPc(
-            a.pc,
-            Effect.gen(function* () {
-              yield* world.start(a);
-              const contextA = yield* Effect.context<never>();
-              yield* onPc(
-                b.pc,
-                Effect.gen(function* () {
-                  yield* world.start(b);
-                  const contextB = yield* Effect.context<never>();
-                  yield* body(
-                    (side) => (effect) =>
-                      Effect.provideContext(effect, (side === a ? contextA : contextB) as never),
-                  );
-                }).pipe(Effect.scoped),
-                { recoverOnStartup: true },
-              );
-            }).pipe(Effect.scoped),
-            { recoverOnStartup: true },
-          );
-        yield* both(() => Effect.andThen(world.join(a), world.join(b)));
+        type On = (
+          side: Side,
+        ) => <A, E1, R1>(effect: Effect.Effect<A, E1, R1>) => Effect.Effect<A, E1, never>;
+        /** All servers run for a while and then start again, which goes on with what was open. */
+        const together = <E>(
+          body: (on: On) => Effect.Effect<void, E, FileSystem.FileSystem | Path.Path>,
+        ) => {
+          const contexts = new Map<Side, unknown>();
+          const startFrom = (index: number): Effect.Effect<void, unknown, never> => {
+            const side = sides[index];
+            if (side === undefined) {
+              return body(
+                (one) => (effect) => Effect.provideContext(effect, contexts.get(one) as never),
+              ) as Effect.Effect<void, unknown, never>;
+            }
+            return onPc(
+              side.pc,
+              Effect.gen(function* () {
+                yield* world.start(side);
+                contexts.set(side, yield* Effect.context<never>());
+                yield* startFrom(index + 1);
+              }).pipe(Effect.scoped),
+              { recoverOnStartup: true },
+            ) as Effect.Effect<void, unknown, never>;
+          };
+          return startFrom(0);
+        };
+        yield* together(() =>
+          Effect.forEach(sides, (side) =>
+            // The first one makes the vault, and it has to be there for the others.
+            Effect.tap(world.join(side), () => Effect.sync(() => carry())),
+          ).pipe(Effect.asVoid),
+        );
+        const backups: Array<() => void> = [];
         while (step < STEPS) {
-          yield* both((on) =>
+          yield* together((on) =>
             Effect.gen(function* () {
               const until = Math.min(STEPS, step + 15);
-              for (const side of [a, b]) yield* on(side)(check(side, "a restart"));
+              for (const side of sides) yield* on(side)(check(side, "a restart"));
               for (; step < until; step += 1) {
-                const side = chance(0.5) ? a : b;
+                const side = pick(sides);
                 const name = step === 0 ? "start" : pick(names);
                 log.push(`${step} ${side.name} ${name}`);
-                yield* on(side)(actions[name]!(side));
-                yield* on(side)(check(side, `${step} ${name}`));
+                yield* on(side)(actions[name]!(side, on));
+                for (const one of sides) yield* on(one)(check(one, `${step} ${name}`));
               }
+              // What was never in the cloud is gone with the database, and nobody could bring it back.
+              if (scene.back)
+                for (const one of sides) yield* on(one)(world.work(one, "sync", "backup"));
             }),
           );
+          if (!scene.back) continue;
+          if (backups.length > 0 && chance(0.5)) pick(backups)();
+          backups.push(...sides.map(world.backUp));
         }
-        yield* both((on) =>
+        yield* together((on) =>
           Effect.gen(function* () {
-            for (let round = 0; round < 4; round += 1) {
+            for (let round = 0; round < 3 + sides.length; round += 1) {
               log.push(`round ${round}`);
-              for (const side of [a, b]) yield* on(side)(world.work(side, "sync", "the end"));
+              for (const side of sides) {
+                carry();
+                yield* on(side)(world.work(side, "sync", "the end"));
+                carry();
+              }
             }
-            for (const side of [a, b]) yield* on(side)(check(side, "all"));
-            const all = { a: new Set<string>(), b: new Set<string>() };
-            for (const side of [a, b]) all[side === a ? "a" : "b"] = yield* on(side)(stored);
+            for (const side of sides) yield* on(side)(check(side, "all"));
+            const all = yield* Effect.forEach(sides, (side) => on(side)(stored));
             // Also what was taken back, which T3 Code only marks. What was said in a thread after
-            // the other PC deleted it is only where it is.
+            // another PC deleted it is only where it is.
             const lost = (said: ReadonlySet<string>) =>
               texts.filter((text) => !said.has(text) && !world.thrown.has(text));
-            if (drops) assert.deepEqual(lost(new Set([...all.a, ...all.b])), []);
-            else for (const said of [all.a, all.b]) assert.deepEqual(lost(said), []);
+            if (drops) assert.deepEqual(lost(new Set(all.flatMap((said) => [...said]))), []);
+            else for (const said of all) assert.deepEqual(lost(said), []);
 
             const shared = (side: Side, other: Side) =>
               [...side.said]
                 .filter(([id]) => !drops || other.said.has(id))
                 .map(([id, { texts: shown }]) => [id, shown] as const)
                 .toSorted(([one], [other]) => (one < other ? -1 : 1));
-            assert.deepEqual(shared(a, b), shared(b, a));
-            for (const [side, other] of [
-              [a, b],
-              [b, a],
-            ] as const) {
-              const missing = [...side.said.keys()].filter(
-                (id) => !other.said.has(id) && !other.dropped.has(id),
-              );
-              if (!drops) assert.deepEqual(missing, [], `${other.name} does not have`);
+            const state = Effect.fnUntraced(function* (side: Side) {
+              const found: Record<string, string> = {};
+              for (const [id, { kind }] of [...side.said].toSorted()) {
+                if (kind !== "thread") continue;
+                const { fingerprint } = yield* exportThread(ThreadId.make(id), foldersOf(side.pc));
+                found[id] = fingerprint;
+              }
+              return found;
+            });
+            for (const side of sides) {
+              for (const other of sides) {
+                if (side === other) continue;
+                assert.deepEqual(shared(side, other), shared(other, side));
+                const missing = [...side.said].filter(
+                  ([id, { kind }]) =>
+                    !other.said.has(id) &&
+                    !other.dropped.has(id) &&
+                    // Those of a thread that one of them does not have in this version.
+                    (!drops || kind === "thread"),
+                );
+                assert.deepEqual(missing, [], `${other.name} does not have, but ${side.name} does`);
+              }
+              if (!drops)
+                assert.deepEqual(
+                  yield* on(side)(state(side)),
+                  yield* on(sides[0]!)(state(sides[0]!)),
+                );
             }
-            if (!drops) {
-              const state = Effect.fnUntraced(function* (side: Side) {
-                const found: Record<string, string> = {};
-                for (const [id, { kind }] of [...side.said].toSorted()) {
-                  if (kind !== "thread") continue;
-                  const { fingerprint } = yield* exportThread(
-                    ThreadId.make(id),
-                    foldersOf(side.pc),
-                  );
-                  found[id] = fingerprint;
-                }
-                return found;
-              });
-              assert.deepEqual(yield* on(a)(state(a)), yield* on(b)(state(b)));
-            }
-            // Two PCs that go on sending each other states would never be done.
-            for (const side of [a, b]) {
+            // PCs that go on sending each other states would never be done.
+            for (const side of sides) {
+              const before = NodeFs.readdirSync(side.cloud, { recursive: true }).toSorted();
               const { items } = yield* Effect.promise(() => side.engine.sync());
               assert.deepEqual(items, [], `${side.name} still has something to do`);
+              const after = NodeFs.readdirSync(side.cloud, { recursive: true }).toSorted();
+              assert.deepEqual(after, before, `${side.name} still has something to say`);
             }
           }),
         );
         const { copies, cuts } = world.counts();
         if (process.env.VOID_SYNC_LOG) yield* Effect.logInfo(log.join("\n"));
         yield* Effect.logInfo(
-          `seed ${seed}: ${texts.length} messages, ${a.said.size} threads, ${copies} copies, ${cuts} cuts`,
+          `seed ${scene.name}: ${texts.length} messages, ${sides[0]!.said.size} threads, ${copies} copies, ${cuts} cuts`,
         );
       }).pipe(Effect.provide(layerNode), Effect.scoped),
     600_000,
