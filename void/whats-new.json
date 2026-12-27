@@ -6,61 +6,39 @@
         "de": "Einstellungen: sieben Bereiche statt 26 Einträgen"
       },
       "text": {
-        "en": "Everything stands where you look for it: Computer Use under Agents, Telegram Remote under Connections, Token Optimizer under Chat → Usage display. A golden dot at a tab shows what is switched on, and the search still knows the old names.",
-        "de": "Alles steht dort, wo du es suchst: Computer Use bei Agenten, Telegram Remote bei Verbindungen, Token Optimizer unter Chat → Verbrauch. Ein goldener Punkt am Reiter zeigt, was eingeschaltet ist, und die Suche kennt auch die alten Namen."
+        "en": "Everything stands where you look for it: Computer Use under Agents, Telegram Remote under Connections, Token Optimizer under Chat → Usage display. A golden dot at a tab shows what is switched on. The search knows the old names and everyday words too.",
+        "de": "Alles steht dort, wo du es suchst: Computer Use bei Agenten, Telegram Remote bei Verbindungen, Token Optimizer unter Chat → Verbrauch. Ein goldener Punkt am Reiter zeigt, was eingeschaltet ist. Die Suche kennt auch die alten Namen und Alltagswörter."
+      }
+    },
+    {
+      "title": {
+        "en": "Close the window, agents keep working",
+        "de": "Fenster zu, Agenten arbeiten weiter"
+      },
+      "text": {
+        "en": "If you like, Void Code keeps running next to the clock when you close the window. Also new: notifications only when a thread needs you, so finished answers stay quiet. You turn both on under Settings → General → Basics.",
+        "de": "Auf Wunsch läuft Void Code neben der Uhr weiter, wenn du das Fenster schließt. Ebenfalls neu: Benachrichtigungen nur, wenn ein Thread dich braucht. Fertige Antworten bleiben dann still. Beides schaltest du unter Einstellungen → Allgemein → Grundlagen ein."
       }
     },
     {
       "extension": "telegram",
       "title": {
-        "en": "Telegram: pictures that tell you something",
-        "de": "Telegram: Bilder, die etwas sagen"
+        "en": "Telegram: pictures and an overview",
+        "de": "Telegram: Bilder und Überblick"
       },
       "text": {
-        "en": "A finished run comes as a picture of its duration, changed files, context window and limits, or as the table of its answer. Nothing appears twice, and with pictures switched off the text says it all.",
-        "de": "Ein fertiger Lauf kommt als Bild mit Dauer, geänderten Dateien, Kontextfenster und Limits oder als Tabelle aus der Antwort. Nichts steht doppelt, und wenn du Bilder ausschaltest, steht alles im Text."
-      }
-    },
-    {
-      "extension": "telegram",
-      "title": {
-        "en": "Telegram: clearer /threads and /status",
-        "de": "Telegram: /threads und /status mit Überblick"
-      },
-      "text": {
-        "en": "/threads shows who is waiting for you and since when, who is working, how far and at what, with one button per thread. /status shows how much of your limits is used and when they reset.",
-        "de": "/threads zeigt, wer auf dich wartet und seit wann, wer arbeitet, wie weit und woran, mit einem Knopf je Thread. /status zeigt, wie viel von deinen Limits verbraucht ist und wann sie neu starten."
-      }
-    },
-    {
-      "extension": "telegram",
-      "title": {
-        "en": "Telegram: tidier cards",
-        "de": "Telegram: aufgeräumte Karten"
-      },
-      "text": {
-        "en": "All cards share one layout: the thread on top, agent and tag at the bottom, and the project only when there is one.",
-        "de": "Alle Karten sind gleich aufgebaut: oben der Thread, unten Agent und Kürzel, und das Projekt nur, wenn es eines gibt."
+        "en": "A finished run comes as a picture with its duration, changed files and limits, or as the table of its answer. /threads shows who is waiting for you and how far the others are, /status how much of your limits is used. All cards share one layout.",
+        "de": "Ein fertiger Lauf kommt als Bild mit Dauer, geänderten Dateien und Limits oder als Tabelle aus der Antwort. /threads zeigt, wer auf dich wartet und wie weit die anderen sind, /status, wie viel von deinen Limits verbraucht ist. Alle Karten sind gleich aufgebaut."
       }
     },
     {
       "title": {
-        "en": "Skills & Plugins on one page",
+        "en": "Skills & plugins on one page",
         "de": "Skills & Plugins auf einer Seite"
       },
       "text": {
-        "en": "See all your skills and Claude plugins, where they come from, how often Claude used them and what they cost. Turn them on and off, one by one, or everything unused at once.",
-        "de": "Du siehst alle deine Skills und Claude-Plugins, woher sie kommen, wie oft Claude sie benutzt hat und was sie kosten. Schalte sie einzeln an und aus oder alles Ungenutzte auf einmal aus."
-      }
-    },
-    {
-      "title": {
-        "en": "Skills: one library for every agent",
-        "de": "Skills: eine Bibliothek für alle Agenten"
-      },
-      "text": {
-        "en": "If you like, Void Code takes your skills over once, and Claude, Codex and Antigravity use the same ones. Everything is backed up first, and you can undo it. You can edit skills right there, bring back an earlier version and archive what you no longer need.",
-        "de": "Auf Wunsch übernimmt Void Code deine Skills einmal, und Claude, Codex und Antigravity nutzen dieselben. Vorher wird alles gesichert, und du kannst es zurücknehmen. Skills bearbeitest du direkt dort, holst eine frühere Fassung zurück und archivierst, was du nicht mehr brauchst."
+        "en": "Settings → Agents shows all your skills and Claude plugins, how often Claude used them and what they cost, and you turn them on and off there. If you like, Claude, Codex and Antigravity use the same skills. Everything is backed up first, and you can undo it.",
+        "de": "Unter Einstellungen → Agenten siehst du alle Skills und Claude-Plugins, wie oft Claude sie benutzt hat und was sie kosten, und schaltest sie an und aus. Auf Wunsch nutzen Claude, Codex und Antigravity dieselben Skills. Vorher wird alles gesichert, und du kannst es zurücknehmen."
       }
     },
     {
@@ -70,19 +48,19 @@
         "de": "Computer Use: Knöpfe nach Namen"
       },
       "text": {
-        "en": "Computer Use now knows buttons and fields by name and does whole tasks across menus, dialogs and several apps in one step. If a button is covered, disabled, moving or not unique, it does not click and says why.",
-        "de": "Computer Use kennt Knöpfe und Felder jetzt beim Namen und erledigt ganze Abläufe über Menüs, Dialoge und mehrere Apps in einem Schritt. Ist ein Knopf verdeckt, gesperrt, in Bewegung oder nicht eindeutig, klickt es nicht und sagt, warum."
+        "en": "Computer Use now knows buttons and fields by name and does whole tasks across menus, dialogs and several apps in one step. If a button is covered, disabled or not unique, it does not click and says why.",
+        "de": "Computer Use kennt Knöpfe und Felder jetzt beim Namen und erledigt ganze Abläufe über Menüs, Dialoge und mehrere Apps in einem Schritt. Ist ein Knopf verdeckt, gesperrt oder nicht eindeutig, klickt es nicht und sagt, warum."
       }
     },
     {
       "extension": "computer-use",
       "title": {
-        "en": "Computer Use: faster",
-        "de": "Computer Use: schneller"
+        "en": "Computer Use: faster, also while you move the mouse",
+        "de": "Computer Use: schneller, auch wenn du die Maus bewegst"
       },
       "text": {
-        "en": "After each action it waits only until the screen is quiet and sends the new picture along, after small changes just the part that changed. With Claude, Token Optimizer no longer slows it down: click Set up there once for the newer version.",
-        "de": "Nach jeder Aktion wartet es nur, bis der Bildschirm ruhig ist, und schickt das neue Bild gleich mit, bei kleinen Änderungen nur den Ausschnitt. Bei Claude bremst der Token Optimizer nicht mehr: Klick dort einmal auf Einrichten für die neuere Fassung."
+        "en": "After each action it waits only until the screen is quiet, and it goes on clicking while you move the mouse. With Claude, Token Optimizer no longer slows it down. For that, click Set up once under Chat → Usage display.",
+        "de": "Es wartet nach jeder Aktion nur noch, bis der Bildschirm ruhig ist, und klickt weiter, während du die Maus bewegst. Bei Claude bremst der Token Optimizer nicht mehr. Klick dafür unter Chat → Verbrauch einmal auf Einrichten."
       }
     },
     {
@@ -91,8 +69,28 @@
         "de": "Sicherere Freigaben und Passwörter"
       },
       "text": {
-        "en": "Telegram offers Allow only when the whole request is on the card, and hides passwords and PINs in German texts, tables and titles too. Grouped steps of Computer Use stop before buttons that delete, send, pay or publish, and nothing is typed into password fields it recognises.",
-        "de": "Telegram bietet Erlauben nur noch an, wenn die ganze Anfrage auf der Karte steht, und schwärzt Passwörter und PINs auch in deutschen Texten, Tabellen und Titeln. Gebündelte Schritte von Computer Use halten vor Knöpfen an, die löschen, senden, bezahlen oder veröffentlichen, und in erkannte Passwortfelder wird nichts getippt."
+        "en": "A yes in Telegram counts only for what the card showed. If the request has changed, you get the new card. Passwords and PINs it recognises are blacked out in Telegram, and in grouped steps Computer Use stops before buttons that delete, send or pay.",
+        "de": "Ein Ja in Telegram gilt nur für das, was auf der Karte stand. Hat sich die Anfrage geändert, bekommst du die neue Karte. Erkannte Passwörter und PINs werden in Telegram geschwärzt, und Computer Use hält bei gebündelten Schritten vor Knöpfen an, die löschen, senden oder bezahlen."
+      }
+    },
+    {
+      "title": {
+        "en": "Over 200 fixes and security updates",
+        "de": "Über 200 Fehlerkorrekturen und Sicherheitsupdates"
+      },
+      "text": {
+        "en": "For example: Claude reads a message you send even while a long command runs. Ctrl+V pastes in the terminal. Messages are no longer lost when the app reloads while attachments upload. You can click Windows file paths in answers.",
+        "de": "Zum Beispiel: Claude liest deine Zwischennachricht, auch während ein langer Befehl läuft. Strg+V fügt im Terminal ein. Nachrichten gehen nicht mehr verloren, wenn die App neu lädt, während Anhänge hochladen. Windows-Dateipfade in Antworten kannst du anklicken."
+      }
+    },
+    {
+      "title": {
+        "en": "Small helpers for every day",
+        "de": "Kleine Helfer für jeden Tag"
+      },
+      "text": {
+        "en": "The archive has a search. Right-click → Copy file puts a file on the clipboard, to paste it in Explorer or into an email. Under Settings → General → Keyboard shortcuts you choose keys to jump between your own messages (Thread: Previous Turn and Next Turn).",
+        "de": "Das Archiv hat eine Suche. Mit Rechtsklick → Datei kopieren legst du eine Datei in die Zwischenablage und fügst sie im Explorer oder in einer Mail ein. Unter Einstellungen → Allgemein → Tastenkürzel vergibst du Tasten für den Sprung zwischen deinen eigenen Nachrichten (Thread: Vorherige Runde und Nächste Runde)."
       }
     }
   ],
