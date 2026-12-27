@@ -282,7 +282,16 @@ jobs:
       - working-directory: src/apps/server
         shell: bash
         run: |
-          vp test run src/process/windowsProcessEnvironment.test.ts src/terminal/Manager.test.ts src/vcs/GitVcsDriver.test.ts -t '(through FFI without PowerShell|via FFI without spawning PowerShell|holds a file named NUL)'
+          # A test that was renamed or skips itself after all would leave this green with nothing tested, so each one has
+          # to say that it ran.
+          only() {
+            rm -f ran.json
+            vp test run "$1" -t "$2" --reporter=default --reporter=json --outputFile.json=ran.json
+            node -e 'const n = JSON.parse(fs.readFileSync("ran.json", "utf8")).numPassedTests; console.log(`${n} passed: ${process.argv[1]}`); process.exit(n === 1 ? 0 : 1)' "$2"
+          }
+          only src/process/windowsProcessEnvironment.test.ts 'through FFI without PowerShell'
+          only src/terminal/Manager.test.ts 'via FFI without spawning PowerShell'
+          only src/vcs/GitVcsDriver.test.ts 'holds a file named NUL'
 
   build:
     name: Build installer

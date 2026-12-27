@@ -179,12 +179,15 @@ test('every test file that comes with a fix runs before a release', () => {
 test('release.yml: the fixes whose tests only Windows can run are tested there', () => {
   const workflow = fs.readFileSync(path.join(import.meta.dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8')
   const job = /^  windows-fixes:\n[\s\S]*?(?=^  \S)/m.exec(workflow)[0]
-  const [, files, names] = /vp test run (.+) -t '\((.+)\)'/.exec(job)
+  const tests = [...job.matchAll(/^ +only (\S+) '([^']+)'$/gm)].map(([, file, name]) => ({ file, name }))
+  assert.equal(tests.length, 3)
+  // -t with a name nobody has skips every test and ends with 0: the job counts the ones that ran itself.
+  assert.match(job, /numPassedTests[\s\S]*process\.exit\(n === 1 \? 0 : 1\)/)
   const lines = loadBackports().patches.map(p => path.join(BACKPORTS, fileNames(p).tests)).filter(f => fs.existsSync(f)).map(f => fs.readFileSync(f, 'utf8'))
-  for (const name of names.split('|')) {
+  for (const { file, name } of tests) {
     const patch = lines.find(text => text.split('\n').some(line => line.startsWith('+') && line.includes(name)))
     assert.ok(patch, `no patch brings a test named "${name}"`)
-    assert.ok(files.split(' ').some(file => patch.includes(` b/apps/server/${file}\n`)), `the job does not start the file of "${name}"`)
+    assert.ok(patch.includes(` b/apps/server/${file}\n`), `the job does not start the file of "${name}"`)
   }
   assert.match(workflow, /^    name: Publish\n    needs: \[.*windows-fixes.*\]$/m)
 })
