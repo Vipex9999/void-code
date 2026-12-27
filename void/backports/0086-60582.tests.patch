@@ -1,0 +1,30 @@
+diff --git a/apps/server/src/cloud/ConnectReachability.test.ts b/apps/server/src/cloud/ConnectReachability.test.ts
+index 913166594b771d863060c81fc11bc6284fb78e34..a7f39c4a9b52cdded3d7e2bc139858db5112c4ac 100644
+--- a/apps/server/src/cloud/ConnectReachability.test.ts
++++ b/apps/server/src/cloud/ConnectReachability.test.ts
+@@ -128,6 +128,25 @@ const mockEdgeConnect = () =>
+   });
+ 
+ describe("ConnectReachability stale connector recovery", () => {
++  it.effect("reports recovery from a brief 530 without a new readiness event", () => {
++    let status = 530;
++    const layer = reachabilityLayer(
++      Effect.sync(() => ({ status, body: { cloudflareError: 1033 } })),
++      () => Effect.die("a brief 530 must not restart the connector"),
++    );
++    return Effect.gen(function* () {
++      const reachability = yield* ConnectReachability.ConnectReachability;
++      expect(yield* reachability.check).toMatchObject({ cause: "no_connector" });
++      status = 200;
++      yield* TestClock.adjust(Duration.seconds(15));
++      const recovered = yield* reachability.latest({
++        configured: true,
++        connectorPid: connected.pid,
++      });
++      expect(Option.getOrNull(recovered)).toMatchObject({ status: "reachable" });
++    }).pipe(Effect.provide(layer));
++  });
++
+   it.effect("restarts cloudflared when Cloudflare has no connector but it reports ready", () =>
+     Effect.gen(function* () {
+       using _connect = mockEdgeConnect();

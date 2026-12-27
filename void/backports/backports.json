@@ -1211,6 +1211,160 @@
         "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0086",
+      "pr": 60582,
+      "commit": "40868f4cfcc2eaf4a4be2fa829220d73f75312c5",
+      "kind": "fix",
+      "title": "fix(server): recheck a ready T3 Connect tunnel after a transient 530",
+      "why": "After a short loss of the connection, T3 Connect checks again soon instead of counting as unreachable for long.",
+      "needs": [
+        "0047"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/cloud/ConnectReachability.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0087",
+      "pr": 59582,
+      "commit": "6de5311f421e6a1610a6d181fac6b6db1e58faf1",
+      "kind": "fix",
+      "title": "fix(server): delete pruned event pages in descending sequence order to preserve prompt anchors",
+      "why": "Cleaning up the database no longer loses the instructions that subagents were given.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0088",
+      "pr": 59554,
+      "commit": "54af950aa5a313173b31024f89432bdbede5892b",
+      "kind": "fix",
+      "title": "fix(server): rotate usage-limit recovery requestId when blocked by archived thread",
+      "why": "Continuing by itself after a usage limit no longer gets stuck when the thread was archived in between.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0089",
+      "pr": 59581,
+      "commit": "0ad938c20c91aa3b42135426d55ee52f2634be3e",
+      "kind": "fix",
+      "title": "fix(server): overwrite stale secret values on retry and clean up on decline",
+      "why": "A secret that you enter again safely replaces the old one, and declining removes what was left.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0090",
+      "pr": 60860,
+      "commit": "5d75f23fdadf148963c5c9e48c498de97f774859",
+      "kind": "fix",
+      "title": "fix(server): show Claude skills with bracketed argument hints in the skill picker",
+      "why": "Skills with square brackets in their argument hint no longer go missing in the skill picker.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/Drivers/ClaudeSkills.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0091",
+      "pr": 60931,
+      "commit": "08808dccee64e964dd2d79f74082cf899e0910a8",
+      "kind": "fix",
+      "title": "fix(server): a failed turn shows its own diff",
+      "why": "An answer that failed also shows which files it changed.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/checkpointing/CheckpointDiffQuery.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0092",
+      "pr": 61085,
+      "commit": "6bdb7f014ad99045c795ad04a407ac1945f5c4c0",
+      "kind": "fix",
+      "title": "fix(server): forks and side chats no longer inherit the source's rewind, limit recovery and Active anchor",
+      "why": "Forks and side chats no longer inherit the waiting for a usage limit or the rewind state of the thread they came from.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ThreadForkService.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0093",
+      "pr": 61264,
+      "commit": "31aba624e1335ae4f6125f188f3515d33c9c0532",
+      "kind": "fix",
+      "title": "fix(server): server-browser downloads keep their file extension so clients can open them",
+      "why": "Downloads from the browser preview keep their file extension and can be opened.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/preview/ServerBrowser.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0094",
+      "pr": 61602,
+      "commit": "e951d0e8a5d864082c8deca6ad2bce1c3992a860",
+      "kind": "fix",
+      "title": "fix(server): a thread attaching to a shared session keeps it from idling out",
+      "why": "A shared agent session no longer ends just as another thread joins it.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0095",
+      "pr": 61769,
+      "commit": "aafb4ad27bf2a9837d60ab7c00df5cb861224c63",
+      "kind": "fix",
+      "title": "fix(server): strip data-URL image bytes from stored tool output",
+      "why": "Image data in tool results no longer bloats the database and long threads.",
+      "needs": [
+        "0055"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/toolOutputImageBytes.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0096",
+      "pr": 59086,
+      "commit": "93751d60d94cd8a2f43cd2f1a063ba633f04ccc4",
+      "kind": "fix",
+      "title": "fix(desktop): Windows updates no longer empty the install folder when the heap terminates on corruption",
+      "why": "The installer can no longer crash in the middle of an update and leave an empty program folder behind.",
+      "needs": [
+        "0073"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "scripts/build-desktop-artifact.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
