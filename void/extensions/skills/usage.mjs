@@ -10,6 +10,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { paths } from '../runtime.mjs'
+import { NAME } from './usage-worker.mjs'
 
 const WORKER = fileURLToPath(new URL('./usage-worker.mjs', import.meta.url))
 const GAP_MS = 60_000
@@ -23,8 +24,9 @@ function answersFrom(kept) {
   const servers = Object.entries(kept.servers ?? {})
   return {
     at: kept.at,
-    /** Uses under any of these names, as Claude writes them down. */
+    /** Uses under any of these names, as Claude writes them down; null when none of them is one that is counted. */
     skill(names) {
+      if (!names.some(name => NAME.test(name))) return null
       const found = names.map(name => skills.get(name)).filter(Boolean)
       return { uses: found.reduce((sum, [uses]) => sum + uses, 0), lastUsedAt: Math.max(0, ...found.map(([, last]) => last ?? 0)) || null }
     },

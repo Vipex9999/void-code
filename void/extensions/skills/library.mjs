@@ -11,20 +11,22 @@
 //   and what Void Code switched off: <data>/void/skills/disabled/<folder>, listed under the place it came from
 //
 // Void Code's own record (<data>/void/skills/state.json, written by state.mjs):
-//   { version: 1, setup: { state, backupAt }, skills: { "<id>": { off, folder, link, shared, adoptedFrom } } }
+//   { version: 1, setup: { state, backupAt, … }, skills: { "<id>": { off, folder, link, shared, adoptedFrom, … } } }
 //   off      switched off: the skill lies in disabled/<folder>, or `link` names the folder a removed link led to
-//   shared   whether Claude and Antigravity get a library skill while it is off (while it is on, Claude's link says so)
+//   shared   whether Claude and Antigravity get a library skill while it is off, or where there is no ~/.claude (while
+//            it is on, Claude's link says so)
 //   adoptedFrom  the id it had before it moved into the library; its uses from then still count
 //
 // The answer (GET /v1/skills; examples of every answer: void/web/.../settings/void/skills/fixtures/skills.json):
-//   Skill   { id, name, description, source, on, shared, link, uses, lastUsedAt, tokens, sizeBytes, editable, duplicateOf }
-//     id = "<source>:<name>"; shared: Claude can load it (always so for claude-own and claude-cloud); uses is null when
-//     Claude never could or nothing is counted yet; tokens: what name and description cost in every new Claude thread
+//   Skill   { id, name, description, source, on, shared, loaded, link, uses, lastUsedAt, tokens, sizeBytes, editable, duplicateOf }
+//     id = "<source>:<name>"; shared: Claude can load it (always so for claude-own and claude-cloud); loaded: a Claude
+//     thread really loads it (on, shared and not kept out by Claude's own settings; what the window hides comes on top);
+//     uses is null when Claude never could, nothing is counted yet or the name is none that is counted; tokens: what name and description cost in every new Claude thread
 //   Plugin  { id, name, description, on, managed, skills, mcpServers, hooks, uses, tokens }
 //     id as the Claude CLI names it ("legal@synced"); managed: Void Code's own, switched under Extensions
 //   totals  { skills, on, tokens, plugins, pluginsOn, pluginTokens }; tokens only counts what a Claude thread loads
 //   problems [{ source, name, code }]: broken-link, linked-outside, unreadable, switched-off-twice, overrides-ignored,
-//     plugin-missing, state-unreadable
+//     plugin-missing, state-unreadable, change-unfinished; index.mjs adds usage-failed and not-connected
 //   Times are epoch milliseconds.
 //
 // Looking at every file's size takes a moment, so the caller keeps the answer instead of asking for it at each poll.
@@ -38,8 +40,11 @@ import { geminiHome } from '../usage/gemini-cli.mjs'
 export const SOURCES = ['library', 'claude-own', 'claude-cloud', 'codex', 'antigravity', 'gemini-cli', 'opencode']
 /** The name Claude puts before every skill from claude.ai. */
 export const CLOUD_PREFIX = 'anthropic-skills'
+/** What an entry in Claude's skillOverrides can say; one other value and Claude ignores them all. */
+export const OVERRIDES = new Set(['on', 'name-only', 'user-invocable-only', 'off'])
 const HEAD_BYTES = 256 * 1024
 const MAX_FILES = 5000
+const SYNCED = '@synced'
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export function defaultPlaces(env = process.env) {
@@ -81,7 +86,7 @@ const inside = (folder, file) => {
 }
 
 /** JSON as Claude takes it: with comments and trailing commas. Null when it is missing or broken. */
-async function readJson(file) {
+export async function readJson(file) {
   const text = (await attempt(fs.readFile(file, 'utf8'), null))?.replace(/^\uFEFF/, '')
   if (text === undefined) return null
   try {
@@ -239,7 +244,7 @@ async function claudeSettings(claude, problems) {
   const settings = await readJson(path.join(claude, 'settings.json'))
   let overrides = isObject(settings?.skillOverrides) ? settings.skillOverrides : {}
   // One unknown value makes Claude ignore the whole list (T3 Code's ClaudeSkills.ts does the same).
-  if (Object.values(overrides).some(value => !['on', 'name-only', 'user-invocable-only', 'off'].includes(value))) {
+  if (Object.values(overrides).some(value => !OVERRIDES.has(value))) {
     problems.push({ source: 'claude-own', name: 'settings.json', code: 'overrides-ignored' })
     overrides = {}
   }
@@ -329,6 +334,13 @@ async function pluginContent(plugin, prefix, manifest, listed = []) {
   }
 }
 
+/** Whether Claude's settings have this plugin on: an installed one only when they say so, a synced one unless they say no. */
+export function pluginIsOn(enabledPlugins, id) {
+  const entries = isObject(enabledPlugins) ? enabledPlugins : {}
+  if (!id.endsWith(SYNCED)) return own(entries, id) === true
+  return !Object.entries(entries).some(([key, on]) => on === false && key.endsWith(SYNCED) && nameKey(key) === nameKey(id))
+}
+
 const readManifest = plugin => readJson(path.join(plugin, '.claude-plugin', 'plugin.json'))
 // The id goes to the Claude CLI later, so only plain names.
 const pluginName = name => (typeof name === 'string' && /^[\w-][\w.-]*$/.test(name) ? name : null)
@@ -370,7 +382,7 @@ async function readPlugins(places, settings, account, problems) {
     }
     const manifest = await readManifest(folder)
     const prefix = pluginName(manifest?.name) ?? name
-    const on = own(settings.plugins, id) === true
+    const on = pluginIsOn(settings.plugins, id)
     if (on) taken.add(nameKey(prefix))
     await add(id, prefix, folder, manifest, on, await listedSkills(own(marketplaces, marketplace)?.installLocation, name))
   }
@@ -379,7 +391,6 @@ async function readPlugins(places, settings, account, problems) {
   // name, so name and id come from plugin.json; "generation" says which of several copies counts.
   const synced = settings.cloudPlugins ? await syncedFolder(path.join(root, 'synced'), account) : null
   const rows = synced ? (await readJson(path.join(synced, 'manifest.json')))?.plugins : null
-  const off = new Set(Object.entries(settings.plugins).filter(([id, on]) => on === false && id.endsWith('@synced')).map(([id]) => nameKey(id.slice(0, -'@synced'.length))))
   for (const row of Array.isArray(rows) ? rows : []) {
     if (typeof row?.name !== 'string' || typeof row.pluginId !== 'string') continue
     const base = syncedFolderName(row.name)
@@ -391,7 +402,7 @@ async function readPlugins(places, settings, account, problems) {
     // An installed plugin of the same name, then the first row, has the name.
     if (!prefix || taken.has(nameKey(prefix))) continue
     taken.add(nameKey(prefix))
-    await add(`${prefix}@synced`, prefix, folder, manifest, !off.has(nameKey(prefix)))
+    await add(prefix + SYNCED, prefix, folder, manifest, pluginIsOn(settings.plugins, prefix + SYNCED))
   }
   return plugins
 }
@@ -406,19 +417,19 @@ async function listedSkills(marketplace, name) {
 
 // ---- everything together ----
 
-export function totalsOf(skills, plugins, loaded = skill => skill.on && skill.shared) {
+export function totalsOf(skills, plugins) {
   const sum = items => items.reduce((total, item) => total + item.tokens, 0)
   return {
     skills: skills.length,
     on: skills.filter(skill => skill.on).length,
-    tokens: sum(skills.filter(loaded)),
+    tokens: sum(skills.filter(skill => skill.loaded)),
     plugins: plugins.length,
     pluginsOn: plugins.filter(plugin => plugin.on).length,
     pluginTokens: sum(plugins.filter(plugin => plugin.on)),
   }
 }
 
-const SKILL_FIELDS = ['id', 'name', 'description', 'source', 'on', 'shared', 'link', 'uses', 'lastUsedAt', 'tokens', 'sizeBytes', 'editable', 'duplicateOf']
+const SKILL_FIELDS = ['id', 'name', 'description', 'source', 'on', 'shared', 'loaded', 'link', 'uses', 'lastUsedAt', 'tokens', 'sizeBytes', 'editable', 'duplicateOf']
 const PLUGIN_FIELDS = ['id', 'name', 'description', 'on', 'managed', 'skills', 'mcpServers', 'hooks', 'uses', 'tokens']
 const pick = (item, fields) => Object.fromEntries(fields.map(field => [field, item[field]]))
 
@@ -435,6 +446,8 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
   const stateFile = path.join(places.data, 'state.json')
   const state = await readJson(stateFile)
   if (!isObject(state) && (await attempt(fs.stat(stateFile), null))) problems.push({ source: 'library', name: 'state.json', code: 'state-unreadable' })
+  // Something held a file open while a change was taken back; it is tried again (state.mjs).
+  if (isObject(state?.pending)) problems.push({ source: 'library', name: 'state.json', code: 'change-unfinished' })
   const record = id => (isObject(own(state?.skills, id)) ? state.skills[id] : {})
 
   const skills = []
@@ -464,7 +477,9 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
     }
   }
 
-  await collect('library', await foldersIn(places.library))
+  // Where Claude is not there at all no link can say that a skill is shared, so the record does.
+  const noClaude = !(await attempt(fs.stat(places.claude), null))
+  await collect('library', await foldersIn(places.library), ({ name }) => ({ shared: noClaude && record(`library:${name}`).shared === true }))
   await collect('claude-own', await foldersIn(path.join(places.claude, 'skills'), ['synced']), ({ name }) => ({ on: settings.override(name) !== 'off' }))
   const cloud = settings.cloudSkills ? await syncedFolder(path.join(places.claude, 'skills', 'synced'), account) : null
   if (cloud) {
@@ -541,7 +556,7 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
         state: ['open', 'later', 'running', 'done', 'declined'].includes(setup.state) ? setup.state : 'open',
         backupAt: typeof setup.backupAt === 'number' ? setup.backupAt : null,
       },
-      totals: totalsOf(skills, plugins, skill => skill.loaded),
+      totals: totalsOf(skills, plugins),
       skills: skills.map(skill => pick(skill, SKILL_FIELDS)),
       plugins: plugins.map(plugin => pick(plugin, PLUGIN_FIELDS)),
       scannedAt: Date.now(),

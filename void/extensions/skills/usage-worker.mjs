@@ -28,7 +28,8 @@ const MAX_LINE = 256 * 1024 * 1024
 const TAIL = 64
 const SAVE_EVERY_MS = 3000
 const NEWLINE = 10
-const NAME = /^[\p{L}\p{N}][\p{L}\p{N}_.:-]{0,199}$/u
+/** The names that are counted: a skill whose name has a space in it, for example, is not. */
+export const NAME = /^[\p{L}\p{N}][\p{L}\p{N}_.:-]{0,199}$/u
 const COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/?([^<]+)<\/command-name>/
 const PLUGIN_TOOL = /^mcp__plugin_([\w-]+?)__/
 

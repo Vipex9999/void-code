@@ -8,6 +8,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { contentHash, defaultPlaces, parseSkill, readItem, readLibrary, safeName, totalsOf } from '../extensions/skills/library.mjs'
+import { createUsage } from '../extensions/skills/usage.mjs'
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'web/apps/web/src/components/settings/void/skills/fixtures/skills.json'), 'utf8'))
 const ORG = '11111111-1111-4111-8111-111111111111'
@@ -121,6 +122,7 @@ test('the examples agree with themselves: totals, duplicates, ids, sources', () 
     for (const item of answer.skills) {
       assert.equal(item.id, `${item.source}:${item.name}`)
       if (!item.shared) assert.equal(item.uses, null, item.id)
+      if (!item.on || !item.shared) assert.equal(item.loaded, false, item.id)
       if (item.duplicateOf) assert.ok(get(answer, item.duplicateOf), item.id)
     }
   }
@@ -402,6 +404,26 @@ test('uses: under the names Claude writes down, and none for what Claude never c
   assert.deepEqual(asked.sort(), ['anthropic-skills:docx', 'club-newsletter,anthropic-skills:club-newsletter'])
   assert.equal(view.usageAt, 5)
   assert.equal((await read()).view.skills[0].uses, null)
+})
+
+test('loaded: what a Claude thread really gets, so the sum is right also when Claude\'s settings say no', async () => {
+  for (const name of ['bread', 'star-map', 'shorter']) {
+    skill(path.join(places.library, name))
+    link(path.join(places.library, name), path.join(places.claude, 'skills', name))
+  }
+  skill(path.join(places.library, 'not-shared'))
+  settings({ skillOverrides: { bread: 'off', shorter: 'name-only' } })
+  const { view } = await read()
+  assert.deepEqual(view.skills.map(s => [s.name, s.on, s.shared, s.loaded]), [['bread', true, true, false], ['not-shared', true, false, false], ['shorter', true, true, true], ['star-map', true, true, true]])
+  assert.equal(view.totals.tokens, get(view, 'library:shorter').tokens + get(view, 'library:star-map').tokens)
+})
+
+test('a name that is not counted: its uses are unknown, not zero', async () => {
+  for (const name of ['bird-calls', 'my bird calls']) skill(path.join(places.claude, 'skills', name))
+  write(path.join(places.data, 'usage.json'), { version: 1, at: 5, files: {}, seen: [], skills: { 'bird-calls': [2, 3] }, servers: {} })
+  const usage = await createUsage({ file: path.join(places.data, 'usage.json') }).counts()
+  const { view } = await read({ usage })
+  assert.deepEqual(view.skills.map(s => [s.name, s.uses]), [['bird-calls', 2], ['my bird calls', null]])
 })
 
 test('switched off and there again: the one that is there counts', async () => {
