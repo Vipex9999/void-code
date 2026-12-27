@@ -330,6 +330,145 @@
         "apps/server/src/provider/TurnTokenUsage.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0024",
+      "pr": 54965,
+      "commit": "efc6af690af1dc5eadbc753d3fe90d0ba92e3fab",
+      "kind": "fix",
+      "title": "fix(server): let Claude read steers while commands keep running",
+      "why": "Claude reads a message you send while a long command runs: the command moves to the background after a few seconds.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0025",
+      "pr": 54931,
+      "commit": "f18e158e523a7072da237776e1738172349d6716",
+      "kind": "fix",
+      "title": "fix(server): a failed PowerShell setup script no longer counts as done",
+      "why": "A setup script that fails in PowerShell is no longer reported as done.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/project/ProjectSetupScriptRunner.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0026",
+      "pr": 54981,
+      "commit": "4f1fe688436e19e6ae0dcc94d3e7b63f9e93e3d2",
+      "kind": "fix",
+      "title": "fix(server): an old gate script no longer skips an edited task",
+      "why": "An old check script that still runs can no longer make a scheduled task skip a run after you have edited it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0027",
+      "pr": 55053,
+      "commit": "d34f17949804498817131aa8bbdfcd7339d75b01",
+      "kind": "fix",
+      "title": "fix(server): keep-awake holds while background subagents outlive their turn",
+      "why": "The computer no longer goes to sleep while background agents are still working.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/background/KeepAwake.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0028",
+      "pr": 54716,
+      "commit": "9f99c263ecfbc3239c6193c2d73023eae9833269",
+      "kind": "fix",
+      "title": "fix(server): a restart no longer skips an interval run it never sent",
+      "why": "A restart no longer swallows a run of a recurring task that was due.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0029",
+      "pr": 55163,
+      "commit": "d9feff2b48286a69d9e680b26082d441ce08feed",
+      "kind": "fix",
+      "title": "perf(client-runtime): streamed text no longer rebuilds checkpoint summaries or Stop state",
+      "why": "Long threads stay smoother while an answer comes in, because the app recalculates much less.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/state/threadDetail.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0030",
+      "pr": 55124,
+      "commit": "a5268f66b00345f3597864770cb7e93e1cf79293",
+      "kind": "fix",
+      "title": "fix(desktop): background Browser tabs can no longer take over the window with fullscreen",
+      "why": "A preview tab in the background can no longer cover the whole app by going full screen.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0031",
+      "pr": 55188,
+      "commit": "4683bcdf1f9147eba368076a195f184f2338981f",
+      "kind": "fix",
+      "title": "perf(client-runtime): a streaming reply finds its row without scanning the thread",
+      "why": "An answer that comes in finds its row at once instead of searching the whole thread for every piece of text.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/state/threadDetail.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0032",
+      "pr": 55190,
+      "commit": "1eb37db9dd97b8223a3f78f4f42edb077afff86b",
+      "kind": "fix",
+      "title": "fix(server): deleting a large project no longer starves agent starts in other projects",
+      "why": "Agents in other projects start at once while a large project is being deleted.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/FoundationPersistence.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0033",
+      "pr": 55358,
+      "commit": "c7f502c1d82e10e790f0950a798e0157e573dd36",
+      "kind": "fix",
+      "title": "perf(server): read Windows process environments via FFI instead of spawning PowerShell",
+      "why": "Process details are read directly on Windows, without starting PowerShell for it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/preview/PortScanner.test.ts",
+        "apps/server/src/process/windowsProcessEnvironment.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
