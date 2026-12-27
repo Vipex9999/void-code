@@ -247,20 +247,51 @@ describe("Telegram Remote", () => {
       .toEqual(sent);
   });
 
-  it("sends each switch to where it belongs", async () => {
+  it.each<readonly [readonly string[], readonly object[]]>([
+    [
+      ["Approvals still ring", "Pictures for finished runs, /threads and /status"],
+      [{ quiet: { approvalsLoud: false } }, { imageCards: false }],
+    ],
+    [
+      ["Live card while a thread runs", "Always ask which thread a message is for"],
+      [{ liveCards: false }, { alwaysAsk: true }],
+    ],
+    [
+      ["Turn voice messages into text", "Show what was understood"],
+      [{ voiceIn: false }, { voiceEcho: true }],
+    ],
+  ])("sends each switch to the service: %j", async (switches, sent) => {
     using services = fakeServices();
     await using _screen = await openTelegram();
-    await page.getByRole("switch", { name: "Approvals still ring" }).click();
-    await page.getByRole("switch", { name: "Quiet hours" }).click();
+    for (const name of switches) await page.getByRole("switch", { name, exact: true }).click();
     await expect
       .poll(() =>
         services.sent.filter(({ path }) => path === "telegram/settings").map(({ body }) => body),
       )
-      .toEqual([{ quiet: { approvalsLoud: false } }]);
-    // On and off belong to the extension host.
+      .toEqual(sent);
+  });
+
+  it("sends to the extension host what belongs to it", async () => {
+    using services = fakeServices();
+    await using _screen = await openTelegram();
+    await page.getByRole("switch", { name: "Quiet hours" }).click();
+    await page
+      .getByRole("switch", { name: "Keep the PC awake while threads run and I'm away" })
+      .click();
     await expect
-      .poll(() => services.sent.filter(({ path }) => path.startsWith("extensions/")))
-      .toEqual([{ path: "extensions/telegram/options", body: { id: "quietHours", value: false } }]);
+      .poll(() => services.sent.filter(({ path }) => path !== "telegram/voice/status"))
+      .toEqual([
+        { path: "extensions/telegram/options", body: { id: "quietHours", value: false } },
+        { path: "extensions/telegram/options", body: { id: "keepAwake", value: false } },
+      ]);
+  });
+
+  it("shows none of its settings while it is off", async () => {
+    using _services = fakeServices(withChange("telegram", { enabled: false }));
+    await using _screen = await open("telegram");
+    await expect
+      .poll(outline)
+      .toEqual(["# Telegram Remote", "Telegram Remote", "# Setup", "Everything is in place"]);
   });
 
   it("offers what is not there yet without letting anyone choose it", async () => {

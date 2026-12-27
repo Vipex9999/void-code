@@ -5,6 +5,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { openCommandPalette } from "~/commandPaletteBus";
+import { isCommandPaletteMounted } from "~/commandPaletteStore";
 import type { FakeDriver } from "../../../../test/fakeEnvironment";
 import { fakeExtensionHost, openSettings } from "../../../../test/voidSettingsApp";
 import type { ExtensionView } from "./extensions.logic";
@@ -224,6 +226,22 @@ describe("a search result", () => {
       })
       .toBe(true);
     expect(active("tab")).toEqual(["/settings/models"]);
+  });
+});
+
+describe("the command palette", () => {
+  it("names the place of a setting and leads there", async () => {
+    const { app, router } = await openSettings("/", { host: host() });
+    await using _app = app;
+    // The start page opens a draft, which closes a palette opened before.
+    await expect.poll(() => router.state.location.pathname).toMatch(/^\/draft\//);
+    await expect.poll(isCommandPaletteMounted).toBe(true);
+    openCommandPalette({ query: "chat width" });
+    const result = () => document.querySelector<HTMLElement>("[role=option]");
+    await expect.poll(() => result()?.textContent).toBe("Chat widthChat › Input & display");
+    result()!.click();
+    await expect.poll(() => router.state.location.pathname).toBe("/settings/chat");
+    await expect.poll(() => document.activeElement?.id).toBe("chat-width");
   });
 });
 

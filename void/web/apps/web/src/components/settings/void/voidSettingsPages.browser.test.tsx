@@ -112,4 +112,15 @@ describe("an old link", () => {
     // The settings give what a link names the focus and then drop it from the address.
     if (id !== null) await expect.poll(() => document.activeElement?.id).toBe(id);
   });
+
+  it("keeps the computer it was opened for, and so does the next tab", async () => {
+    const { app, router } = await openSettings(
+      "/settings/threads?machine=environment-render#default-model",
+    );
+    await using _app = app;
+    const at = () => `${router.state.location.pathname}${router.state.location.searchStr}`;
+    await expect.poll(at).toBe("/settings/models?machine=environment-render");
+    document.querySelector<HTMLElement>('[data-settings-tab="/settings/providers"]')!.click();
+    await expect.poll(at).toBe("/settings/providers?machine=environment-render");
+  });
 });

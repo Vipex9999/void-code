@@ -58,6 +58,8 @@ test('a missing tab, a missing area and another order are noticed', async () => 
   assert.match(menuProblems(await walkAreas(fakeMenu({ areas: AREAS.slice(1) }), { ms: 300 })).join(), /^areas: appearance, /)
   const turned = AREAS.map(area => ({ ...area, tabs: [...area.tabs].reverse() }))
   assert.equal(menuProblems(await walkAreas(fakeMenu({ areas: turned }), { ms: 300 })).length, 7)
+  const opened = (await walkAreas(fakeMenu(), { ms: 300 })).map(area => (area.id === 'chat' ? { ...area, active: '/settings/threads' } : area))
+  assert.deepEqual(menuProblems(opened), ['chat opens /settings/threads, not its first tab'])
   assert.match(menuProblems([]).join(), /^areas: none/)
 })
 
