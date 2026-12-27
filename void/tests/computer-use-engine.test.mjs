@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
-import { describeEngine } from '../features/computer-use/engine/client.mjs'
+import { execFile, spawn } from 'node:child_process'
+import { Engine, describeEngine } from '../features/computer-use/engine/client.mjs'
 import { compiler } from '../features/computer-use/engine/windows.mjs'
 import { ownMarks } from '../features/computer-use/marks.mjs'
 import { EDITOR, GRANT, MUSIC, setup, words } from './lib/computer-engine.mjs'
@@ -26,6 +26,24 @@ test('what an engine can do is in its first line; one that names no contract ver
     can: { elements: false, settle: true, hideOthers: false, userInput: false, clipboard: false, background: false },
   })
   assert.equal(describeEngine({ ready: true, protocol: 2 }).scope, 'screen')
+})
+
+test('an engine that never says it is ready is given up and ended; the next action starts a new one', async t => {
+  const awake = setInterval(() => {}, 1000)
+  t.after(() => clearInterval(awake))
+  const started = []
+  const launch = () => {
+    const code = started.length === 0 ? 'setInterval(() => {}, 1000)' : `console.log('{"ready":true}'); process.stdin.on('data', d => console.log(JSON.stringify({ id: JSON.parse(d).id, ok: true })))`
+    started.push(spawn(process.execPath, ['-e', code], { stdio: 'pipe', windowsHide: true }))
+    return started.at(-1)
+  }
+  t.after(() => started.forEach(proc => proc.kill()))
+  const engine = new Engine({ exe: () => process.execPath, launch, startLimitMs: 300 })
+  await assert.rejects(engine.call('screens'), /did not start in time/)
+  if (started[0].exitCode === null && started[0].signalCode === null) await new Promise(r => started[0].once('exit', r))
+  engine.startLimitMs = 30_000
+  assert.equal((await engine.call('screens')).ok, true)
+  assert.equal(started.length, 2)
 })
 
 test('the Windows engine names version 2 of the contract and every ability', () => {

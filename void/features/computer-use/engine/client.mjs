@@ -72,16 +72,21 @@ export function describeEngine(ready) {
   }
 }
 
+// A virus scanner may look at the freshly built program for a while. Without a limit an engine that never says that it is
+// ready would hold up every action, the self-test and with it the extension's checks.
+const START_LIMIT_MS = 60_000
+
 export class Engine {
   /**
    * exe: () => path of the program; building: () => promise while it is still being built, else null;
    * launch: path => child process; onEvent gets the engine's events and { event: 'exit' }.
    */
-  constructor({ exe, launch, building = () => null, onEvent }) {
+  constructor({ exe, launch, building = () => null, onEvent, startLimitMs = START_LIMIT_MS }) {
     this.exe = exe
     this.launch = launch
     this.building = building
     this.onEvent = onEvent
+    this.startLimitMs = startLimitMs
     this.proc = null
     this.ready = null
     this.about = VERSION_1
@@ -125,6 +130,7 @@ export class Engine {
           }
           if (message.ready) {
             started = true
+            clearTimeout(limit)
             this.about = describeEngine(message)
             resolve(message)
           } else if (message.event) this.onEvent?.(message)
@@ -140,6 +146,7 @@ export class Engine {
       })
       proc.stderr.on('data', () => {})
       const gone = error => {
+        clearTimeout(limit)
         if (this.proc !== proc) return
         this.proc = null
         this.ready = null
@@ -151,6 +158,11 @@ export class Engine {
         if (!started) reject(error ?? new ToolError('The computer-use engine did not start.', 'engine'))
         this.onEvent?.({ event: 'exit' })
       }
+      const limit = setTimeout(() => {
+        gone(new ToolError('The computer-use engine did not start in time. Try again.', 'engine'))
+        proc.kill()
+      }, this.startLimitMs)
+      limit.unref()
       proc.on('error', gone)
       proc.on('exit', () => gone())
     })

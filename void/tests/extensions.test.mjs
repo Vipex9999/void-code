@@ -6,7 +6,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createServer } from 'node:http'
 import { createHost, listen, allowedOrigin } from '../extensions/host.mjs'
+import * as runtime from '../extensions/runtime.mjs'
+import { ask } from '../../tools/lib/ask.mjs'
 
 function fixture(source, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-ext-'))
@@ -386,4 +389,287 @@ test('feature.json "panel" reaches the page as a plain name; anything else is le
   // The shipped Telegram feature asks for its own panel; the window maps that name (ExtensionsSettingsPanel.tsx).
   const shipped = JSON.parse(fs.readFileSync(new URL('../features/telegram/feature.json', import.meta.url), 'utf8'))
   assert.equal(shipped.panel, 'telegram')
+})
+
+// ---- nothing waits for ever ----
+
+/** A host with several extensions, { id: source }. Its time limits are unref'd, so the test itself stays awake. */
+function several(t, sources, options = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-ext-'))
+  for (const [id, source] of Object.entries(sources)) {
+    fs.mkdirSync(path.join(root, 'features', id), { recursive: true })
+    fs.writeFileSync(path.join(root, 'features', id, 'extension.mjs'), source)
+  }
+  const awake = setInterval(() => {}, 1000)
+  t.after(() => clearInterval(awake))
+  const stateFile = path.join(root, 'state.json')
+  if (options.state) fs.writeFileSync(stateFile, JSON.stringify({ version: 1, extensions: options.state }))
+  const host = createHost({
+    featuresDir: path.join(root, 'features'),
+    features: Object.keys(sources).map(id => ({ id, extension: 'extension.mjs', name: id, description: { en: id } })),
+    stateFile,
+    ...options,
+    limits: { answer: 10_000, start: 10_000, checks: 10_000, retry: 10_000, ...options.limits },
+  })
+  const list = async () => Object.fromEntries((await host.handle('GET', '/v1/extensions'))[1].extensions.map(e => [e.id, e]))
+  return { host, stateFile, list }
+}
+const eventually = async (what, fn, ms = 10_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 10))) {
+    const value = await fn()
+    if (value) return value
+  }
+  throw new Error(`not within ${ms} ms: ${what}`)
+}
+const isRunning = pid => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+const FINE = `export default { async checks() { return [{ id: 'tool', required: true, state: 'ok', title: { en: 'Tool' } }] } }`
+// Its checks wait for globalThis.sticky[id].gate, a promise or nothing.
+const STICKY = id => `
+globalThis.sticky ??= {}
+const mine = (globalThis.sticky.${id} = { asked: 0, open: 0, gate: null, state: 'ok' })
+export default {
+  async checks() {
+    mine.asked++
+    mine.open++
+    await mine.gate
+    mine.open--
+    return [{ id: 'tool', required: true, state: mine.state, title: { en: 'Tool' } }]
+  },
+  actions: { long: { label: { en: 'Long' }, async run() { await new Promise(r => setTimeout(r, 300)) } } },
+}`
+const never = () => new Promise(() => {})
+const gate = () => {
+  let open
+  const promise = new Promise(resolve => (open = resolve))
+  return Object.assign(promise, { open })
+}
+
+/** A program that starts another one, which writes its process id to a file and keeps the output open for a minute. */
+function nest(stays) {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'void-run-')), 'pid')
+  const inner = `require('fs').writeFileSync(${JSON.stringify(file)}, String(process.pid)); setTimeout(() => {}, 60000)`
+  const outer = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(inner)}], { stdio: 'inherit', detached: true, windowsHide: true }).unref()
+console.log('hello')
+const look = setInterval(() => { if (require('fs').existsSync(${JSON.stringify(file)})) { clearInterval(look)${stays ? '; setInterval(() => {}, 1000)' : ''} } }, 20)`
+  return { args: ['-e', outer], inner: () => Number(fs.readFileSync(file, 'utf8')) }
+}
+
+test('a program that does not end is given up at its time limit, with everything it started, also when that holds the output', async t => {
+  const { spawn } = await import('node:child_process')
+  // Another program of this computer, which nobody asked to end.
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true })
+  t.after(() => other.kill())
+  const { args, inner } = nest(true)
+  const started = Date.now()
+  const { value: r, timedOut } = await runtime.watchPrograms(() => runtime.run(process.execPath, args, { timeoutMs: 4000 }))
+  assert.ok(Date.now() - started < 30_000, `it took ${Date.now() - started} ms`)
+  assert.equal(r.timedOut, true)
+  assert.equal(r.code, null)
+  assert.equal(r.missing, false)
+  assert.equal(r.stdout.trim(), 'hello', 'what it said until then is kept')
+  assert.match(r.stderr, /no answer within/)
+  assert.equal(timedOut, 1, 'and it is counted, so that nobody takes it for a missing program')
+  const pid = inner()
+  t.after(() => isRunning(pid) && process.kill(pid))
+  if (process.platform === 'win32') await eventually('the end of the program below it', () => !isRunning(pid), 30_000)
+  assert.equal(isRunning(other.pid), true, 'other programs go on')
+})
+
+test('a .cmd whose program hangs comes back too (npm-installed Claude)', { skip: process.platform !== 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-run-'))
+  const cmd = path.join(dir, 'hang.cmd')
+  fs.writeFileSync(cmd, `@echo off\r\n"${process.execPath}" -e "require('fs').writeFileSync('pid', String(process.pid)); setTimeout(() => {}, 60000)"\r\necho went on > after\r\n`)
+  const r = await runtime.run(cmd, [], { cwd: dir, timeoutMs: 4000 })
+  assert.equal(r.timedOut, true)
+  const pid = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'))
+  await eventually('the end of its program', () => !isRunning(pid), 30_000)
+  assert.equal(fs.existsSync(path.join(dir, 'after')), false, 'the script itself ended first')
+})
+
+test('a program that ended counts, also when something it left running holds its output; that goes on', async t => {
+  const before = runtime.runTimings.leftoverMs
+  runtime.runTimings.leftoverMs = 200
+  t.after(() => (runtime.runTimings.leftoverMs = before))
+  const { args, inner } = nest(false)
+  const r = await runtime.run(process.execPath, args, { timeoutMs: 50_000 })
+  const pid = inner()
+  t.after(() => process.kill(pid))
+  assert.deepEqual([r.code, r.timedOut, r.stdout.trim()], [0, false, 'hello'])
+  assert.equal(isRunning(pid), true)
+})
+
+test('a check that never ends holds up nobody: the others are there, the page says so, and it is tried again without piling up', async t => {
+  const { host, list } = several(t, { stuck: STICKY('stuck'), fine: FINE }, { limits: { answer: 150, checks: 1000, retry: 20 } })
+  await host.load()
+  globalThis.sticky.stuck.gate = never()
+  const first = await list()
+  assert.equal(first.fine.ready, true)
+  assert.equal(first.fine.checks[0].state, 'ok')
+  assert.equal(first.stuck.ready, false)
+  assert.equal(first.stuck.checking, true, 'the page asks again soon')
+  assert.match(first.stuck.checks[0].detail.de, /dauert gerade etwas länger/i)
+  assert.equal(first.stuck.checks[0].required, false)
+  const late = await eventually('the checks given up', async () => {
+    const { stuck } = await list()
+    return /wird erneut versucht/.test(stuck.checks[0].detail.de) && stuck
+  })
+  assert.equal(late.checks.length, 1)
+  await eventually('trying again', () => globalThis.sticky.stuck.asked >= 3)
+  await new Promise(r => setTimeout(r, 1200))
+  assert.equal(globalThis.sticky.stuck.open, 3, 'never more than three at a time')
+  assert.equal((await host.handle('POST', '/v1/extensions/stuck/enabled', { enabled: true }))[0], 409)
+})
+
+test('checks that end late still count, and one that is switched on stays "ready" while its first checks are slow', async t => {
+  const { host, list } = several(t, { slow: STICKY('slow') }, { state: { slow: { enabled: true } }, limits: { answer: 50, checks: 150 } })
+  await host.load()
+  const wait = (globalThis.sticky.slow.gate = gate())
+  assert.equal((await list()).slow.ready, true, 'still checking')
+  await eventually('the checks given up', async () => /zu lange/.test((await list()).slow.checks[0].detail?.de ?? ''))
+  assert.equal((await list()).slow.ready, true, 'given up for now')
+  wait.open()
+  const after = await eventually('the late result', async () => {
+    const { slow } = await list()
+    return slow.checks[0].id === 'tool' && slow
+  })
+  assert.deepEqual([after.ready, after.checks.length, globalThis.sticky.slow.asked], [true, 1, 1])
+})
+
+test('what was known stays while newer checks hang, switching on does not wait for them, and a long step is never cut off', async t => {
+  const { host, list } = several(t, { demo: STICKY('demo') }, { checksFreshMs: 0, limits: { answer: 60, checks: 120, retry: 60_000 } })
+  await host.load()
+  assert.equal((await list()).demo.ready, true)
+  globalThis.sticky.demo.gate = never()
+  const [status] = await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: true })
+  assert.equal(status, 200)
+  const late = await eventually('the checks given up', async () => {
+    const { demo } = await list()
+    return demo.checks.length === 2 && demo
+  })
+  assert.deepEqual([late.ready, late.checks[0].state, late.checks[1].id], [true, 'ok', 'host'])
+  // The step takes longer than any limit of the checks.
+  const started = Date.now()
+  await host.handle('POST', '/v1/extensions/demo/actions/long')
+  const done = await eventually('the step', async () => {
+    const { demo } = await list()
+    return demo.operation?.phase !== 'running' && demo
+  })
+  assert.equal(done.operation.phase, 'done')
+  assert.ok(Date.now() - started >= 290)
+  // "Check again" works once the reason is gone.
+  globalThis.sticky.demo.gate = null
+  await host.handle('POST', '/v1/extensions/demo/check')
+  const again = (await list()).demo
+  assert.deepEqual([again.ready, again.checks.length], [true, 1])
+})
+
+test('a program that did not answer in time is not reported as missing at once; after two more tries it is', async t => {
+  const { host, list } = several(t, {
+    demo: `
+globalThis.doubt = 0
+export default {
+  async checks(ctx) {
+    globalThis.doubt++
+    const r = await ctx.run(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { timeoutMs: 100 })
+    return [{ id: 'tool', required: true, state: r.code === 0 ? 'ok' : 'missing', title: { en: 'Tool' } }]
+  },
+}`,
+  }, { state: { demo: { enabled: true } }, limits: { answer: 30_000, checks: 30_000, retry: 10 } })
+  await host.load()
+  const first = (await list()).demo
+  assert.equal(first.ready, true)
+  assert.equal(first.checks[0].id, 'host')
+  const last = await eventually('the result', async () => {
+    const { demo } = await list()
+    return demo.checks[0].id === 'tool' && demo
+  }, 40_000)
+  assert.deepEqual([last.ready, last.checks[0].state, globalThis.doubt], [false, 'missing', 3])
+})
+
+test('an extension whose start hangs holds up neither the others nor "New in Void Code"', async t => {
+  const { host, list } = several(t, { stuck: `export default { start: () => new Promise(() => {}) , async checks() { return [] } }`, fine: FINE }, { limits: { start: 100, answer: 5_000 } })
+  const loading = host.load()
+  assert.equal(await host.isNewToUser('fine'), true)
+  await loading
+  const all = await list()
+  assert.deepEqual([all.fine.ready, all.stuck.loadError], [true, null])
+})
+
+test('a taken port is taken over as soon as it is free, with the switches as the other server left them', async t => {
+  const { startBridge } = await import('../features/token-optimizer/bridge.mjs')
+  const first = several(t, { demo: FINE })
+  await first.host.load()
+  const old = listen(first.host, 0)
+  await new Promise(r => old.once('listening', r))
+  const { port } = old.address()
+  const featuresDir = path.join(path.dirname(first.stateFile), 'features')
+  const second = createHost({ featuresDir, features: [{ id: 'demo', extension: 'extension.mjs', name: 'second' }], stateFile: first.stateFile })
+  await second.load()
+  const next = listen(second, port, { retryMs: 30 })
+  let tookOver = 0
+  next.on('listening', () => tookOver++)
+  t.after(() => next.close())
+  await new Promise(r => setTimeout(r, 200))
+  assert.equal(tookOver, 0, 'quiet while the other one answers')
+  assert.equal((await ask(`http://127.0.0.1:${port}/v1/extensions`)).body.extensions[0].name, 'demo')
+  await ask(`http://127.0.0.1:${port}/v1/extensions/demo/enabled`, { method: 'POST', body: '{"enabled":true}' })
+  old.closeAllConnections()
+  await new Promise(r => old.close(r))
+  await eventually('the other server', () => tookOver > 0)
+  const { body } = await ask(`http://127.0.0.1:${port}/v1/extensions`)
+  assert.deepEqual([body.extensions[0].name, body.extensions[0].enabled, tookOver], ['second', true, 1])
+
+  // One that is closed while it waits does not come back.
+  const waiting = listen(second, port, { retryMs: 30 })
+  await new Promise(r => setTimeout(r, 60))
+  waiting.close()
+  next.closeAllConnections()
+  await new Promise(r => next.close(r))
+  await new Promise(r => setTimeout(r, 100))
+  assert.equal(waiting.listening, false)
+
+  // The bar above the composer waits in the same way.
+  const blocker = createServer().listen(0, '127.0.0.1')
+  await new Promise(r => blocker.once('listening', r))
+  const bar = startBridge({ enabled: () => false, port: blocker.address().port, retryMs: 30 })
+  t.after(() => bar.close())
+  await new Promise(r => blocker.close(r))
+  await eventually('the bar', () => bar.listening)
+})
+
+test('the tests of the installed app say when a service takes a request and does not answer', async t => {
+  const silent = createServer(() => {}).listen(0, '127.0.0.1')
+  await new Promise(r => silent.once('listening', r))
+  const { port } = silent.address()
+  t.after(() => silent.closeAllConnections())
+  await assert.rejects(ask(`http://127.0.0.1:${port}/v1/extensions`, {}, 200), /took the request but did not answer within 0.2 s \(GET \/v1\/extensions\)/)
+  silent.closeAllConnections()
+  await new Promise(r => silent.close(r))
+  await assert.rejects(ask(`http://127.0.0.1:${port}/`, {}, 5_000), error => !/did not answer/.test(error.message))
+})
+
+test("the host's log: short, on this computer, and without the paths a program was given", async t => {
+  const { openLog, note } = await import('../extensions/log.mjs')
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'void-log-')), 'void', 'host.log')
+  note('before it is open')
+  fs.mkdirSync(path.dirname(file))
+  fs.writeFileSync(file, `${'x'.repeat(99)}\n`.repeat(2000))
+  openLog(file)
+  t.after(() => openLog(path.join(file, 'nowhere')))
+  assert.ok(fs.statSync(file).size < 70_000)
+  const before = runtime.runTimings.noteMs
+  runtime.runTimings.noteMs = 50
+  t.after(() => (runtime.runTimings.noteMs = before))
+  await runtime.run(process.execPath, ['-e', 'setTimeout(() => {}, 400)', '--', 'plain', path.join(os.homedir(), 'secret place')])
+  const text = fs.readFileSync(file, 'utf8')
+  assert.match(text, /plain \(pid \d+\): still running after/)
+  assert.match(text, /plain \(pid \d+\): ended with 0 after/)
+  assert.ok(!text.includes('secret place') && !text.includes('before it is open'))
 })

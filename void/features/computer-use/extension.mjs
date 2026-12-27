@@ -20,6 +20,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import * as windows from './engine/windows.mjs'
+import { waitForPort } from '../../extensions/ports.mjs'
 import { createService, PORT } from './service.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -372,7 +373,8 @@ export default {
       dataDir: dataDir(ctx),
       t3Db: path.join(ctx.paths.base, 'userdata', 'statev2.sqlite'),
     })
-    service.listen()
+    // The server from before a restart may still hold the port for a moment; this one takes over after it.
+    waitForPort(service.listen(), PORT)
     // After an update that brings a new engine, rebuild it right away instead of waiting for the user to open the
     // setup again: computer use would otherwise stop working without a word.
     if (windows.outdated(engineRoot(ctx)) && windows.compiler()) {

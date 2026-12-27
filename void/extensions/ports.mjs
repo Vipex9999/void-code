@@ -23,3 +23,33 @@ export function servicePort(service, env = process.env) {
   if (!(service in SERVICES)) throw new Error(`unknown Void Code service: ${service}`)
   return portBase(env) + SERVICES[service]
 }
+
+/**
+ * For a service whose port was taken when it asked for it: another Void Code server answers there, often the one from
+ * before a restart that has not quite ended. This one stays quiet, asks again every few seconds and takes over as soon
+ * as the port is free ("listening" comes then, once). Call it right after server.listen(). `onWait` runs before each new
+ * try, `onBusy` once. It never keeps the program running and ends with server.close().
+ */
+export function waitForPort(server, port, { retryMs = 3_000, onBusy = () => {}, onWait = () => {} } = {}) {
+  let timer = null
+  let closed = false
+  let said = false
+  server.on('error', error => {
+    // An error of a server that already listens has nothing to do with the port.
+    if (closed || timer || server.listening) return
+    if (!said) onBusy(error)
+    said = true
+    timer = setTimeout(() => {
+      timer = null
+      if (closed || server.listening) return
+      onWait()
+      server.listen(port, '127.0.0.1')
+    }, retryMs)
+    timer.unref()
+  })
+  server.once('close', () => {
+    closed = true
+    clearTimeout(timer)
+  })
+  return server
+}
