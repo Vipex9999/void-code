@@ -983,6 +983,14 @@ export function createService({ engineExe, building = () => null, enabled, compa
     fail(`Where a click on "${plain(of.name)}" would go is ${there.role} "${plain(there.name)}". Click another part of it by coordinate, or that button by its own name.`, 'target')
   }
 
+  /** An app can take a moment longer than an answer may, once: it is asked a second time, and one that hangs says so at once. */
+  async function askTwice(ask) {
+    const answer = await ask()
+    if (answer.reason !== 'silent') return answer
+    await pause(LATE_MS)
+    return ask()
+  }
+
   /**
    * The element a target means, ready to be clicked at `p`. Anything but a clear yes is a refusal. In a batch a name may
    * take a moment to appear, because the action before it opens the window it is in.
@@ -998,9 +1006,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (target.ref && !known) refused({ reason: 'unknown' })
     const until = performance.now() + (s.batch?.acted ? APPEARS_MS : 0)
     for (;;) {
-      const answer = target.ref
-        ? await input(s, 'locate', { ref: target.ref })
-        : await askWindows(s, 'locate', { name: target.name, ...(target.role ? { role: target.role } : {}) }, a => a.complete === false || a.silent?.length > 0)
+      const answer = await askTwice(() =>
+        target.ref
+          ? input(s, 'locate', { ref: target.ref })
+          : askWindows(s, 'locate', { name: target.name, ...(target.role ? { role: target.role } : {}) }, a => a.complete === false || a.silent?.length > 0))
       if (known && answer.role && !sameAs(known, answer)) refused({ ...answer, reason: 'changed' })
       const p = answer.found === true ? pointOf(answer) : null
       if (p) return { ...answer, p }
@@ -1011,7 +1020,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   /** The same element again, by its number, which cannot mean another one; refused when it is not as it was. */
   async function onceMore(s, target, e) {
-    const again = await input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] })
+    const again = await askTwice(() => input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] }))
     const p = pointOf(again)
     if (!p || !sameAs(e, again)) fail(refusal(target, again.found === true ? { reason: 'changed' } : again, placeIn(s.shot)), 'target')
     if (e.confirmed === true && again.confirmed !== true) fail(refusal(target, {}), 'target')

@@ -528,6 +528,20 @@ test('rule: an app that was busy when the click came: what is there is checked a
   }
 })
 
+test('an app that is late with its answer once is asked again; one that hangs is refused after the second time', async () => {
+  for (const [silent, arrives] of [[1, true], [Infinity, false]]) {
+    let asked = 0
+    const save = { ...SAVE(), found: true, at: [240, 110], confirmed: true }
+    const cu = await screen([SAVE()], { answers: { locate: () => (++asked <= silent ? { found: false, reason: 'silent' } : save) } })
+    await closing(cu, async () => {
+      const result = await cu.run('left_click', { target: { name: 'Save' } })
+      assert.equal(result.isError !== true, arrives, words(result))
+      assert.equal(cu.calls.filter(c => c.cmd === 'click').length, arrives ? 1 : 0)
+      assert.equal(asked, 2)
+    })
+  }
+})
+
 test("a hand on the mouse during a click: the pointer goes on from where that hand has got to, and stays the user's", async () => {
   let user = null
   const cu = await screen([SAVE()], { answers: { click: () => (Object.assign(cu.pointer, user), { pressed: true, reason: null, heldMs: 20, user }) } })
@@ -842,7 +856,7 @@ test('browsers name what is in a page only after somebody asked: a new window is
   })
 })
 
-test('an app that is still loading what describes it: a new window is asked once more, one that was asked before is not', async () => {
+test('an app that is still loading what describes it: a new window is asked once more; one that goes on not answering is refused', async () => {
   let ready = false
   const list = [el('e1', 'button', 'New', 200, 100)]
   const cu = await screen(list, {
@@ -864,7 +878,7 @@ test('an app that is still loading what describes it: a new window is asked once
       return locate(r)
     }
     assert.equal((await cu.run(...click({ name: 'New' }))).isError, undefined)
-    ready = false
+    cu.answers.locate = r => (r.name ? { found: false, reason: 'silent', silent: [21] } : locate(r))
     const again = await cu.run(...click({ name: 'New' }))
     assert.equal(again.isError, true, 'an app that was there before and does not answer now')
     assert.match(words(again), /does not answer/)
