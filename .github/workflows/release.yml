@@ -798,7 +798,8 @@ jobs:
           cp tools/whats-new.mjs "$RUNNER_TEMP/whats-new.mjs"
           remember() {
             printf '{ "version": "%s", "upstream": "%s", "released": "%s" }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" > release.json
-            git add release.json void/whats-new.json
+            node tools/badges.mjs
+            git add release.json void/whats-new.json assets/badges
             git diff --cached --quiet || git commit -qm "Release $VERSION"
           }
           remember

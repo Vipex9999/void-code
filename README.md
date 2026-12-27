@@ -16,11 +16,11 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Vipex9999/void-code?style=flat-square&label=release&color=ffc85a&labelColor=111111" alt="Latest release" /></a>
-  <a href="https://github.com/pingdotgg/t3code/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FVipex9999%2Fvoid-code%2Fvoid%2Frelease.json&query=%24.upstream&label=based%20on%20T3%20Code&style=flat-square&color=333333&labelColor=111111" alt="Based on T3 Code" /></a>
-  <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=build&labelColor=111111" alt="Build" /></a>
-  <img src="https://img.shields.io/badge/Windows-x64-333333?style=flat-square&labelColor=111111" alt="Windows x64" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-free%20to%20use%20%C2%B7%20all%20rights%20reserved-333333?style=flat-square&labelColor=111111" alt="Free to use, all rights reserved" /></a>
+  <a href="../../releases/latest"><img src="assets/badges/release.svg" alt="Latest release" /></a>
+  <a href="https://github.com/pingdotgg/t3code/releases"><img src="assets/badges/t3-code.svg" alt="Based on T3 Code" /></a>
+  <a href="../../actions/workflows/release.yml"><img src="assets/badges/build.svg" alt="Built in public" /></a>
+  <img src="assets/badges/windows.svg" alt="Windows x64" />
+  <a href="LICENSE"><img src="assets/badges/license.svg" alt="Free to use, all rights reserved" /></a>
 </p>
 
 Void Code runs the coding agents you are signed in to, side by side, on your desktop and from your phone. On top of that
