@@ -54,6 +54,20 @@ function check(ok, expected, got) {
 
 const inside = ([x, y, w, h], at) => at.x >= x && at.y >= y && at.x < x + w && at.y < y + h
 
+/** Every press is let go by the one who pressed, before the next one: what is wrong, null when nothing is. */
+export function wrongLettingGo(events) {
+  const down = {}
+  for (const e of events) {
+    if (e.event === 'mouse' && down[e.button]) return { twice: [down[e.button], e] }
+    if (e.event === 'mouse') down[e.button] = e
+    if (e.event !== 'up') continue
+    const pressed = down[e.button]
+    if (!pressed || pressed.engine !== e.engine || pressed.hand !== e.hand) return { pressed: pressed ?? null, up: e }
+    delete down[e.button]
+  }
+  return Object.keys(down).length ? { stays: down } : null
+}
+
 /**
  * Ends what the hand does and looks at each of its presses: it arrived once, and where the hand was. targets: the parts
  * Computer Use aims at. Returns the presses of Computer Use.
@@ -68,13 +82,15 @@ async function usersPresses(t, w, hand, targets) {
   const theirs = hand.events.filter(e => e.event === 'press').map(p => ({ ...p, came: mouse.filter(e => e.hand === p.n) }))
   const beside = theirs.flatMap(p => p.came.map(m => Math.max(Math.abs(m.x - p.x), Math.abs(m.y - p.y))))
   const onTarget = theirs.flatMap(p => p.came.filter(m => targets.some(part => inside(w.parts[part], m) && !inside(w.parts[part], p))))
-  t.save(`lists/${t.id}.json`, [...w.events.filter(e => /mouse|wheel/.test(e.event)), ...hand.events.filter(e => e.event === 'press')].sort((a, b) => a.ms - b.ms).map(e => JSON.stringify(e)).join('\n') + '\n')
+  t.save(`lists/${t.id}.json`, [...w.events.filter(e => /mouse|up|wheel/.test(e.event)), ...hand.events.filter(e => e.event === 'press')].sort((a, b) => a.ms - b.ms).map(e => JSON.stringify(e)).join('\n') + '\n')
   t.figure('presses of the user', presses)
   t.figure('they arrive beside where the hand was, pixels: the median / the most', `${median(beside)} / ${Math.max(...beside)}`)
   t.figure(`of them more than ${BESIDE} pixels`, beside.filter(n => n > BESIDE).length)
   t.figure('presses of the user on what Computer Use aimed at', onTarget.length)
   t.figure('held at a time as the hand saw it, ms', longest)
   check(theirs.length === presses && theirs.every(p => p.came.length === 1) && mouse.length === presses + ours.length, `every press of the user (${presses}) and ours (${ours.length}) arrives once, and no other`, { missing: theirs.filter(p => p.came.length !== 1), others: mouse.filter(e => !e.engine && !e.hand) })
+  const wrong = wrongLettingGo(w.events)
+  check(!wrong, 'every press is let go by the one who pressed, before the next', wrong)
   check(!onTarget.length, 'no press of the user is on what Computer Use aimed at', onTarget)
   check(Math.max(...beside) <= BESIDE, 'the presses of the user arrive where the hand is', beside)
   check(longest <= HOLD_MS + 40, `never held for longer than ${HOLD_MS} ms`, longest)

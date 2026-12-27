@@ -9,7 +9,7 @@
 //   TestWindow.exe --hand x,y,w,h                no window: a hand on the mouse, that moves it on and on within this place
 //
 // It tells what happens as one JSON object per line (on stdout and in the log): "ready" with the real places of its
-// parts, "mouse" for every press of a button with the part that got it, "click", "saved" and "done" for each command.
+// parts, "mouse" for every press of a button with the part that got it and "up" for its letting go, "click", "saved" and "done" for each command.
 // The hand takes other commands: move on|off, clicks on|off, press, nudge <dx>,<dy>, where (see Hand). It tells "press" with
 // the place it means and a number of its own, which Windows hands on to the window: "mouse" has it as "hand", or "engine" when
 // Computer Use pressed. So every press is known again wherever and however late it arrives.
@@ -89,6 +89,9 @@ namespace VoidCode.ComputerUse.Test
             if (m.Msg == 0x201 || m.Msg == 0xA1 /* on a title bar */ || m.Msg == 0x203) Tell("mouse", "left", ref m);
             else if (m.Msg == 0x204 || m.Msg == 0x206) Tell("mouse", "right", ref m);
             else if (m.Msg == 0x207 || m.Msg == 0x209) Tell("mouse", "middle", ref m);
+            else if (m.Msg == 0x202) Tell("up", "left", ref m);
+            else if (m.Msg == 0x205) Tell("up", "right", ref m);
+            else if (m.Msg == 0x208) Tell("up", "middle", ref m);
             else if (m.Msg == 0x20A) Tell("wheel", "", ref m);
             return false;
         }

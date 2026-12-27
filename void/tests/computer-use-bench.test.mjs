@@ -36,9 +36,10 @@ const MOVE_MS = 10 // so often the user's hand moves the mouse, and presses at e
  * `vanishes`: the first window an engine shows is gone (Windows' rule for programs that were started without a window);
  * `drifts`: a click lands where the user moved the mouse meanwhile; `swallows`: what the user presses during a click is lost;
  * `clings`: it holds the user's mouse for too long; `grabs`: while it waits with the pointer on a button, the user's hand and
- * presses go on from there; `forgets`: after a click the pointer is where it clicked, and so is what the user presses.
+ * presses go on from there; `forgets`: after a click the pointer is where it clicked, and so is what the user presses;
+ * `sticks`: the engine's presses are never let go.
  */
-function desktop({ misses = false, vanishes = false, drifts = false, swallows = false, clings = false, grabs = false, forgets = false } = {}) {
+function desktop({ misses = false, vanishes = false, drifts = false, swallows = false, clings = false, grabs = false, forgets = false, sticks = false } = {}) {
   const open = [] // back to front
   let loan = null // while the engine has the pointer: { home: where the user's hand is, held: its moves are held back, moved }
   let last = 100, refs = 0, focus = null
@@ -77,7 +78,8 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     const { window: w, part: p } = at(point)
     if (!w) return
     const top = w.owner ?? w
-    tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window'), x: point[0], y: point[1], ms: performance.now(), button, ...who })
+    tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window'), x: point[0], y: point[1], ms: performance.now(), button, engine: false, hand: null, ...who })
+    if (!sticks || !who.engine) tell(top, 'up', { button, engine: false, hand: null, ...who })
     if (!p || p.id === 'disabled' || w.blocked || button !== 'left') return
     if (/^(textbox|document)$/.test(p.role)) focus = p
     else if (p.id === 'menu-entry') { if (!w.parts.some(x => x.id === 'DropDown')) w.parts.push(part(w, ['DropDown', 'menuitem', 'New entry...', [0, 20, 100, 20]])) }
@@ -419,6 +421,7 @@ test('an engine that lets a moving hand take the pointer along, swallows its pre
   assert.match(await error('hand', { drifts: true }), /^expected: all of them are on Save, none on Delete; got .*"first-delete"/)
   assert.match(await error('hand', { clings: true }), /^expected: never held for longer than 120 ms/)
   assert.match(await error('wins', { swallows: true }), /^expected: every press of the user \(\d+\) and ours \(\d+\) arrives once, and no other/)
+  assert.match(await error('kinds', { sticks: true }), /^expected: every press is let go by the one who pressed, before the next; got /)
   // As the engine was: the pointer waits on Save, and the presses of the user go there.
   assert.match(await error('late', { grabs: true }), /^expected: no press of the user is on what Computer Use aimed at; got .*"part":"save"/)
   assert.match(await error('resting', { forgets: true }), /^expected: after left_click and "press" the pointer is where the hand is/)
