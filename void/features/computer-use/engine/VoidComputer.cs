@@ -362,7 +362,7 @@ namespace VoidCode.ComputerUse
                 case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
                 case "move": MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
-                case "click": Click(r); return Obj();
+                case "click": return Obj("pressed", Click(r));
                 case "button": Button(Str(r, "button", "left"), Str(r, "action", "down")); return Obj();
                 case "drag": Drag(r); return Obj();
                 case "scroll": Scroll(r); return Obj();
@@ -671,13 +671,17 @@ namespace VoidCode.ComputerUse
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
-        static void Click(Dictionary<string, object> r)
+        /// False: another window than the one that was meant (hwnd) is at the point now, so nothing was pressed.
+        static bool Click(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
             ThrowIfStopped();
             MoveTo(x, y);
             Thread.Sleep(15);
+            // Looked at last of all: a dialog can have opened there since the click was checked.
+            var meant = new IntPtr(Convert.ToInt64(Num(r, "hwnd", 0)));
+            if (meant != IntPtr.Zero && RootAt(x, y) != meant) return false;
             if (mods.Length > 0) KeysDown(mods);
             try
             {
@@ -690,6 +694,7 @@ namespace VoidCode.ComputerUse
                 }
             }
             finally { if (mods.Length > 0) KeysUp(mods); }
+            return true;
         }
 
         static void Drag(Dictionary<string, object> r)

@@ -40,6 +40,7 @@ namespace VoidCode.ComputerUse
             public int Asked, OneByOne;
             public Action<ElementInfo> BeforeChildren = e => { };
             public Func<Point, ElementInfo> SaysAt;   // instead of what is there
+            public Func<Point, ElementInfo> SaysOlder = point => null;   // what the app says when it is asked the old way
             public Action Pause = () => { };
 
             public Part Window(long id, int x, int y, int w, int h)
@@ -84,6 +85,7 @@ namespace VoidCode.ComputerUse
                 }
                 return null;
             }
+            public ElementInfo Older(Point point) { return SaysOlder(point); }
             public ElementInfo Parent(ElementInfo e) { return Copy(Of(e).Around); }
             public long WindowAt(Point point)
             {
@@ -114,6 +116,25 @@ namespace VoidCode.ComputerUse
             return desk;
         }
         static Desk Plain() { Part window; return Plain(out window); }
+
+        /// An open menu of Windows Forms: a window of its own whose entries say that they are inside "File" of the menu bar, and
+        /// of which Windows names only the whole menu at a point. Asked the old way it names the entry.
+        static Desk Menu(out Part menu)
+        {
+            Part window;
+            var desk = Plain(out window);
+            var file = window.Add("menubar", "", 100, 130, 600, 20).Add("menuitem", "File", 100, 130, 50, 20);
+            menu = desk.Window(Dialog, 100, 150, 140, 70);
+            menu.Info.Role = "toolbar";
+            menu.Info.Name = "FileDropDown";
+            foreach (string name in new[] { "New...", "Delete" }) menu.Add("menuitem", name, 102, 152 + 22 * menu.Inside.Count, 136, 22).Around = file;
+            desk.Windows.Reverse();
+            var whole = menu;
+            desk.SaysAt = point => desk.Copy(whole);
+            desk.SaysOlder = point => { var entry = whole.Inside.Find(p => p.Info.Frame.Contains(point)); return entry == null ? null : Said("menuitem", entry.Info.Name, entry.Info.Frame); };
+            return desk;
+        }
+        static ElementInfo Said(string role, string name, Rectangle frame) { return new ElementInfo { Role = role, Name = name, Frame = frame }; }
 
         static void Is(bool condition, string what) { if (!condition) throw new Exception(what); }
         static string Names(List<ElementInfo> list) { return string.Join(", ", list.ConvertAll(e => e.Role + " " + e.Name)); }
@@ -484,6 +505,54 @@ namespace VoidCode.ComputerUse
                         Yes(desk.Name("Save"), 160, 410, false);
                         desk.SaysAt = point => new ElementInfo { Role = "custom", Window = App, Handle = new Part() };
                         Yes(desk.Name("Save"), 160, 410, false);
+                    } },
+                { "a menu of which Windows names only the whole: the entry is confirmed when the app names it there itself", () =>
+                    {
+                        Part menu;
+                        var desk = Menu(out menu);
+                        var found = Yes(desk.Name("New", "menuitem"), 170, 163);
+                        Is(found.Element.Window == Dialog, "window " + found.Element.Window);
+                        // By its number too, when it is looked at once more.
+                        Yes(desk.Look().Known(found.Element), 170, 163);
+                    } },
+                { "and it is not when the app names something else there, a part of it, what is around it, or nothing", () =>
+                    {
+                        Part menu;
+                        var desk = Menu(out menu);
+                        var entry = menu.Inside[0].Info.Frame;
+                        foreach (var said in new[]
+                        {
+                            null, Said("menuitem", "Delete", entry), Said("menuitem", "", entry), Said("menuitem", "New...", Rectangle.Inflate(entry, -20, 0)),
+                            Said("menuitem", "New...", menu.Info.Frame), Said("menuitem", "New...", new Rectangle(entry.X, entry.Y + 22, entry.Width, entry.Height)),
+                        })
+                        {
+                            desk.SaysOlder = point => said;
+                            var result = desk.Name("New", "menuitem");
+                            No(result, "covered");
+                            Same(result.By.Name, "FileDropDown");
+                        }
+                        // A window over it counts whatever the app says.
+                        desk.SaysOlder = point => Said("menuitem", "New...", entry);
+                        desk.Windows.Insert(0, new Part { Info = Part.Make("window", "Over", new Rectangle(0, 0, 900, 700), 7) });
+                        No(desk.Name("New", "menuitem"), "covered");
+                    } },
+                { "an app that names only the window at the point but knows its button when asked the old way: confirmed", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        desk.SaysAt = point => desk.Copy(window);
+                        desk.SaysOlder = point => Said("button", "&Save".Replace("&", ""), new Rectangle(121, 400, 80, 21));
+                        Yes(desk.Name("Save"), 160, 410);
+                    } },
+                { "what a click at a place in such a menu would press: the entry, so that Delete is noticed", () =>
+                    {
+                        Part menu;
+                        var desk = Menu(out menu);
+                        var under = desk.Look().Under(new Point(170, 185));
+                        Same(under.Role + " " + under.Name + " " + under.Window, "menuitem Delete " + Dialog);
+                        desk.SaysOlder = point => null;
+                        Same(desk.Look().Under(new Point(170, 185)).Name, "FileDropDown");
+                        Same(Roles.OfOlder(12) + " " + Roles.OfOlder(43) + " " + Roles.OfOlder(30) + " " + Roles.OfOlder(9999), "menuitem button link custom");
                     } },
                 { "what a click at a place would press: the button around the text", () =>
                     {

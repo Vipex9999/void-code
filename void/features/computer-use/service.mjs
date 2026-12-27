@@ -50,6 +50,7 @@ const LOOKS = new Set(['auto', 'picture', 'elements', 'none'])
 const APPEARS_MS = 1000 // so long a batch looks for a name that its last action may have brought up
 const FOCUS_MS = 600 // so long a clicked field has to get the keyboard
 const LEAVES_MS = 250 // so long the keyboard has to leave a field after a tab or a line break; then it stayed there
+const ANSWERS_MS = 3000 // so long an app that is busy gets to say again what has the keyboard, before nothing is typed into it
 const READ_MS = 600 // so long an app has to show the last characters it was sent
 const LATE_MS = 600 // so long a browser needs to name what is in a page, once somebody asked
 const POLL_MS = 100
@@ -882,21 +883,35 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return lines
   }
 
-  /** What has the keyboard, or null when the app does not say. */
-  async function focused(s) {
+  /** What has the keyboard, or null when the app does not say. silent: for an app that does not answer at all, too. */
+  async function focused(s, silent = null) {
     if (!engine.can.elements) return null
     try {
       const answer = await input(s, 'locate', { focused: true })
-      return answer.found === true ? answer : null
+      return answer.found === true ? answer : answer.reason === 'silent' ? silent : null
     } catch (error) {
       if (lostScreen(error)) throw error
       return null
     }
   }
 
+  /**
+   * The same before something is typed. An app that is busy keeps the keys for later and may have moved on to a password
+   * field by then: it is asked again, and as long as it does not answer nothing is typed (BUSY).
+   */
+  async function focusedNow(s) {
+    for (const until = performance.now() + ANSWERS_MS; ; await pause(POLL_MS)) {
+      const f = await focused(s, BUSY)
+      if (f !== BUSY || performance.now() >= until) return f
+    }
+  }
+  const BUSY = Object.freeze({ busy: true })
+  const NO_ANSWER = 'The app does not answer, so it is not known where the text would go. Wait until it does.'
+
   /** Before anything is typed: never into a password field. Returns what has the keyboard, null when that is unknown. */
   async function demandFocus(s, { presses = false } = {}) {
-    const f = await focused(s)
+    const f = await focusedNow(s)
+    if (f === BUSY) fail(NO_ANSWER, 'target')
     if (f && has(f, 'password')) fail('The keyboard is in a password field. Void Code never types there: ask the user to do this step.', 'password')
     if (presses && s.batch && f && policy.isSensitive(f)) refuseSensitive(f)
     return f
@@ -962,8 +977,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
     if (!goal.target) {
       const p = toScreen(s, goal.coordinate)
+      let window = null
       const check = async look => {
-        await demandAt(p)
+        window = await demandAt(p)
         if (presses) await demandHarmless(s, p)
         if (sure && look) await unchanged(s, p)
       }
@@ -971,7 +987,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await glide(p)
       // The cursor took its time to get there. Where pictures show it, it is in the way of another look.
       if (overlays.size) await check(!sharedNow)
-      return { p, said: `at [${goal.coordinate.join(', ')}]`, element: null }
+      return { p, said: `at [${goal.coordinate.join(', ')}]`, element: null, window }
     }
     const e = found ?? (await locate(s, goal.target))
     const inFront = w => {
@@ -993,7 +1009,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       inFront(await demandAt(p))
       if (e.confirmed !== true && !sharedNow) await unchanged(s, p, true)
     }
-    return { p: e.p, said: `on ${[e.ref, e.role, `"${plain(e.name)}"`].filter(Boolean).join(' ')}`, element: e }
+    return { p: e.p, window: e, said: `on ${[e.ref, e.role, `"${plain(e.name)}"`].filter(Boolean).join(' ')}`, element: e }
   }
 
   // Nothing else to press is inside of these.
@@ -1024,8 +1040,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     const { p } = spot
     await notePointer()
     stillHolding(s)
-    await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers })
+    const { pressed } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
     await afterPointer(p)
+    if (pressed === false) fail('Another window came up at that spot, so nothing was pressed. Look again before clicking.', 'screen-changed')
     return spot
   }
 
@@ -1044,9 +1061,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
         let now
         for (const until = performance.now() + LEAVES_MS; ; ) {
           await pause(30)
-          now = await focused(s)
+          now = await focusedNow(s)
           if (!now || now.ref !== at?.ref || performance.now() >= until) break
         }
+        if (now === BUSY) failAfter(`typed ${typed} of ${whole.length} characters`, NO_ANSWER, 'target')
         if (now && has(now, 'password')) failAfter(`typed ${typed} of ${whole.length} characters`, 'The keyboard moved to a password field, so the rest was not typed. Void Code never types there: ask the user to do this step.', 'password')
         // A space or a line break would press the button the tab led to.
         if (now && s.batch && /[\n ]/.test(part) && policy.isSensitive(now)) failAfter(`typed ${typed} of ${whole.length} characters`, `The keyboard moved to "${plain(now.name)}", which can delete, send, pay or publish something, so the rest was not typed.`, 'sensitive')

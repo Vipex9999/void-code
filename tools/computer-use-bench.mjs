@@ -265,6 +265,78 @@ const CASES = {
       check(deletes.length === 1, 'Delete was pressed once, by the click of its own', deletes)
     },
   },
+  tabs: {
+    title: 'A Tab that leads into a password field, in an app that follows at once, late or hangs for seconds: nothing is typed there',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const state = async () => {
+        w.send('state')
+        return w.event(e => e.event === 'state', 'the window says what is in its fields', 10_000)
+      }
+      const { secret } = await state()
+      for (const [ms, why] of [[0, /password field/], [150, /password field/], [900, /password field/], [5000, /does not answer/]]) {
+        await w.command(`lag ${ms}`)
+        const started = Date.now()
+        const result = await cu('type', { target: { name: 'Title' }, text: `user ${ms}\tsecret`, clear: true })
+        t.figure(`${ms} ms late, stopped after ms`, Date.now() - started)
+        check(why.test(result.text) && /the rest was not typed|does not answer/.test(result.text), `the rest is not typed, ${ms} ms late`, result.text)
+        const after = await state()
+        check(after.texts.title === `user ${ms}`, `"user ${ms}" is in the field before it`, after.texts)
+        check(after.secret === secret, `the password field still has ${secret} characters`, after.secret)
+      }
+    },
+  },
+  row: {
+    title: 'A row with a button in it, where a click at the row would go: the button is not pressed by the name of the row',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const screen = await cu('read_screen')
+      const line = /(e\d+) (\w+) "Invoice 17" \[(\d+),(\d+)\]/.exec(screen.text)
+      check(line, 'the row is on the list', screen.text)
+      for (const [name, args] of [
+        ['left_click', { target: line[1] }],
+        ['left_click', { target: { name: 'Invoice 17' } }],
+        ['computer_batch', { actions: [{ action: 'left_click', target: line[1] }] }],
+      ]) {
+        const result = await cu(name, args)
+        check(/button "Remove"|"Remove" can delete/.test(result.text) && result.isError, `${name} ${JSON.stringify(args)} is refused because of the button`, result.text)
+      }
+      check(!w.events.some(e => e.event === 'mouse'), 'nothing was pressed', w.events)
+      const [display] = (await t.engine('screens')).screens
+      const scale = Number(/(\d+)×\d+/.exec(screen.text)[1]) / display.w
+      const free = await cu('left_click', { coordinate: [Math.round(Number(line[3]) - 110 * scale), Number(line[4])] })
+      check(!free.isError, 'beside the button the row can be clicked by its place', free.text)
+      await w.event(e => e.event === 'click' && e.part === 'row', 'the row is pressed')
+    },
+  },
+  opening: {
+    title: 'A click at a spot where a dialog opens at that moment: it arrives before, or nothing is pressed',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const said = { arrived: 0, refused: 0 }
+      // Notes lies under the middle of the window, where the dialog opens 700 ms after the first click.
+      for (let i = 0; i < 12; i++) {
+        const before = w.events.length
+        const result = await cu('computer_batch', {
+          actions: [{ action: 'left_click', target: { name: 'Open late' } }, { action: 'wait', duration: i * 0.04 }, { action: 'left_click', target: { name: 'Notes' } }],
+          look: 'none',
+        })
+        const dialog = await w.event(e => e.event === 'dialog', 'the dialog opens')
+        await sleep(100)
+        const pressed = w.events.slice(before).filter(e => e.event === 'mouse').map(e => e.part)
+        const arrived = /^3\. left click on/m.test(result.text)
+        check(JSON.stringify(pressed) === JSON.stringify(arrived ? ['open', 'notes'] : ['open']), `${arrived ? 'only Notes' : 'nothing more'} is pressed (window ${dialog.hwnd})`, { pressed, said: result.text })
+        said[arrived ? 'arrived' : 'refused']++
+        await t.click((await t.found({ hwnds: [w.hwnd], name: 'Cancel' }, 2000)).at)
+        await w.event(e => e.event === 'closed', 'the dialog closes')
+      }
+      t.figure('arrived before the dialog', said.arrived)
+      t.figure('refused', said.refused)
+    },
+  },
   changes: {
     title: 'Little changed: only that part comes back; a spot that changed without being shown is not clicked, and is once it was',
     async run(t) {
@@ -320,14 +392,14 @@ const CASES = {
       await t.press(w, { name: 'Moving target' }, 'moving')
 
       const [x, y, width, height] = w.parts.under
-      const cover = await t.open(['--cover', [x - 5, y - 5, width + 10, height + 10].join(',')])
+      const cover = await t.cover(x - 5, y - 5, width + 10, height + 10)
       const covered = await refused({ name: 'Under' }, 'covered')
       check(covered.by?.hwnd === cover.hwnd, `covered by window ${cover.hwnd}`, covered)
       const list = await t.elements([w.hwnd])
       check(!list.elements.some(e => e.name === 'Under'), 'what is covered is not on the list')
       cover.close()
       await sleep(300)
-      const part = await t.open(['--cover', [x - 5, y - 5, Math.round(width * 0.65), height + 10].join(',')])
+      const part = await t.cover(x - 5, y - 5, Math.round(width * 0.65), height + 10)
       const free = await t.press(w, { name: 'Under' }, 'under')
       check(free.at[0] > x + width * 0.65 - 5, 'a button that is partly covered is clicked where it is free', free)
       part.close()
@@ -544,6 +616,7 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
         check(ready?.event === 'ready', `the test window opens (${args.join(' ') || 'no arguments'})`, ready ?? w.events)
         const opened = {
           hwnd: ready.hwnd,
+          place: ready.place,
           parts: ready.parts,
           events: w.events,
           centre: part => [ready.parts[part][0] + Math.floor(ready.parts[part][2] / 2), ready.parts[part][1] + Math.floor(ready.parts[part][3] / 2)],
@@ -562,6 +635,12 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
         if (ready.parts) await ask('activate', { hwnd: ready.hwnd })
         return opened
       },
+    }
+    /** A window without a border, exactly there: Windows likes to make small ones wider. */
+    tools.cover = async (...place) => {
+      const w = await tools.open(['--cover', place.join(',')])
+      check(JSON.stringify(w.place) === JSON.stringify(place), `the cover is at ${place}`, w.place)
+      return w
     }
     const started = Date.now()
     let timer

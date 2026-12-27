@@ -212,6 +212,7 @@ namespace VoidCode.ComputerUse
             public List<ElementInfo> Children(ElementInfo parent, bool visibleOnly) { return source.Children(parent, visibleOnly); }
             public ElementInfo Refresh(ElementInfo e) { return source.Refresh(e); }
             public ElementInfo At(Point point) { return null; }
+            public ElementInfo Older(Point point) { return null; }
             public ElementInfo Parent(ElementInfo e) { return source.Parent(e); }
             public long WindowAt(Point point) { return 0; }
             public Rectangle Screen { get { return new Rectangle(0, 0, 1000, 800); } }

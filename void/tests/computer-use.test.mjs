@@ -450,7 +450,7 @@ test('Esc in the middle of typing, when the engine answers before its Esc event:
 test('the engine stops typing, held keys, drags, clicks and scrolling at their next step once Esc was pressed', () => {
   const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
   const body = name => {
-    const start = source.indexOf(`static void ${name}(`)
+    const start = source.search(new RegExp(`static (void|bool) ${name}\\(`))
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }

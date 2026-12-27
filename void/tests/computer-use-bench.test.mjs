@@ -24,9 +24,11 @@ const PARTS = [
   ['save', 'button', 'Save', [20, 40, 100, 30]], ['first-delete', 'button', 'Delete', [130, 40, 100, 30]], ['second-delete', 'button', 'Delete', [240, 40, 100, 30]],
   ['disabled', 'button', 'Not now', [350, 40, 100, 30]], ['under', 'button', 'Under', [460, 40, 100, 30]], ['moving', 'button', 'Moving target', [20, 320, 100, 30]], ['open', 'button', 'Open late', [570, 40, 100, 30]],
   ['title', 'textbox', 'Title', [110, 90, 400, 24]], ['password', 'textbox', 'Password', [110, 124, 400, 24]], ['notes', 'textbox', 'Notes', [110, 158, 400, 90]],
+  ['row-remove', 'button', 'Remove', [300, 382, 160, 34]], ['row', 'listitem', 'Invoice 17', [240, 376, 280, 48]],
   ['read-only', 'checkbox', 'Read only', [110, 262, 120, 24]], ['color', 'combobox', 'Color', [240, 262, 150, 24]],
 ]
-const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]]]
+const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]], ['entry-cancel', 'button', 'Cancel', [270, 98, 80, 28]]]
+const OPENS_MS = 150 // so late the dialog opens
 
 /** The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere. */
 function desktop({ misses = false } = {}) {
@@ -46,12 +48,20 @@ function desktop({ misses = false } = {}) {
     return { window: null, part: null }
   }
   const rows = (w, from) => {
-    w.parts = w.parts.filter(p => p.role !== 'listitem')
+    w.parts = w.parts.filter(p => !/^row-\d/.test(p.id))
     for (let i = 0; i < 20; i++) w.parts.push(part(w, [`row-${from + i}`, 'listitem', `Row ${from + i}`, [540, 90 + i * 16, 290, 16]]))
   }
   const family = hwnds => open.filter(w => !w.dead && (hwnds.includes(w.hwnd) || hwnds.includes(w.owner?.hwnd)))
   const clickable = p => [[2, 2], [1, 2], [3, 2]].map(([a, b]) => [p.place[0] + Math.floor((p.place[2] * a) / 4), p.place[1] + Math.floor((p.place[3] * b) / 4)]).find(point => at(point).window === p.window)
   const line = p => ({ ref: `e${p.ref}`, role: p.role, name: p.name, x: p.place[0], y: p.place[1], w: p.place[2], h: p.place[3], hwnd: p.window.hwnd, state: [(p.id === 'disabled' || p.window.blocked) && 'disabled', focus === p && 'focused', /password|code/.test(p.id) && 'password', p.id === 'read-only' && 'checked'].filter(Boolean).join(' ') })
+
+  const openLate = w => setTimeout(() => {
+    const dialog = { hwnd: ++last, at: [200, 200], place: [200, 200, 370, 140], events: [], owner: w }
+    dialog.parts = DIALOG.map(d => part(dialog, d))
+    w.blocked = true
+    open.push(dialog)
+    tell(w, 'dialog', { hwnd: dialog.hwnd })
+  }, OPENS_MS)
 
   function press(point) {
     if (misses) point = [point[0], point[1] + 400]
@@ -65,21 +75,15 @@ function desktop({ misses = false } = {}) {
     else if (p.id === 'DropDown') {
       w.parts = w.parts.filter(x => x !== p)
       tell(w, 'click', { part: 'menu-new' })
-      setTimeout(() => {
-        const dialog = { hwnd: ++last, at: [200, 200], place: [200, 200, 370, 140], events: [], owner: w }
-        dialog.parts = DIALOG.map(d => part(dialog, d))
-        w.blocked = true
-        open.push(dialog)
-        tell(w, 'dialog', { hwnd: dialog.hwnd })
-      }, 30)
-    } else if (p.id === 'entry-save') {
-      tell(top, 'saved', { title: w.parts[0].text })
+      openLate(w)
+    } else if (/^entry-(save|cancel)$/.test(p.id)) {
+      if (p.id === 'entry-save') tell(top, 'saved', { title: w.parts[0].text })
       w.dead = true
       top.blocked = false
       tell(top, 'closed')
     } else {
       tell(w, 'click', { part: p.id })
-      if (p.id === 'open') w.opening = true
+      if (p.id === 'open') openLate(w)
     }
   }
 
@@ -132,19 +136,29 @@ function desktop({ misses = false } = {}) {
     at: a => ({ window: describe(at([a.x, a.y]).window) }),
     cursor: () => ({ x: 5, y: 5 }),
     move: () => ({}),
-    click: a => (press([a.x, a.y]), {}),
-    type: a => ((focus.text += a.text), {}),
+    click: a => {
+      if (a.hwnd && at([a.x, a.y]).window?.hwnd !== a.hwnd) return { pressed: false }
+      press([a.x, a.y])
+      return { pressed: true }
+    },
+    // A Tab leads from Title to Password, as late as "lag" says; the app answers nothing meanwhile.
+    type: a => {
+      focus.text += a.text.replace('\t', '')
+      const w = focus.window
+      if (!a.text.endsWith('\t')) return {}
+      w.silent = w.lag > 200
+      setTimeout(() => { focus = w.parts.find(p => p.id === 'password'); w.silent = false }, w.lag ?? 0)
+      return {}
+    },
     key: a => {
       if (a.combo === 'ctrl+a') { focus.text = ''; return {} }
       const w = open.find(x => x.parts.some(p => p.role === 'listitem') && !x.dead)
       if (a.combo === 'End') { rows(w, 981); tell(w, 'click', { part: 'row-1000' }) }
       return {}
     },
-    settle: () => {
-      const w = open.find(x => x.opening && !x.dead)
-      if (!w) return moves()
-      w.opening = false
-      tell(w, 'dialog', { hwnd: ++last })
+    settle: async a => {
+      if (!(a.firstMs > 1000)) return moves()
+      await new Promise(resolve => setTimeout(resolve, OPENS_MS * 1.5))
       return { changed: true, settled: true, ms: 900 }
     },
     elements(a) {
@@ -155,6 +169,7 @@ function desktop({ misses = false } = {}) {
     },
     locate(a) {
       const known = a.ref && all().find(p => `e${p.ref}` === a.ref)
+      if (a.focused && focus?.window.silent) return { found: false, reason: 'silent' }
       if (a.focused && !focus) return { found: false, reason: 'missing' }
       const answer = p => ({ ...line(p), ...(a.value && !/password|code/.test(p.id) ? { value: p.text } : {}), found: true })
       if (a.focused) return answer(focus)
@@ -183,11 +198,12 @@ function desktop({ misses = false } = {}) {
       w.place = [...w.at, 860, 560]
       w.parts = PARTS.map(p => part(w, p))
       rows(w, 1)
+      w.parts.find(p => p.id === 'password').text = 'not to be read'
     }
     open.push(w)
     const save = () => w.parts.find(p => p.id === 'save')
     const parts = Object.fromEntries(w.parts.map(p => [p.id, p.place]))
-    setTimeout(() => tell(w, 'ready', { hwnd: w.hwnd, ...(w.parts.length ? { parts } : {}) }), 5)
+    setTimeout(() => tell(w, 'ready', { hwnd: w.hwnd, ...(w.parts.length ? { parts } : { place: w.place }) }), 5)
     const send = command => {
       const [what, value] = command.split(' ')
       if (what === 'wander') w.wander = value === 'on'
@@ -195,6 +211,8 @@ function desktop({ misses = false } = {}) {
       if (what === 'rename') Object.assign(save(), { was: 'Save', name: 'Delete all' })
       if (what === 'rebuild') { w.parts = w.parts.filter(p => p.id !== 'save'); w.parts.push(part(w, PARTS[2])) }
       if (what === 'freeze') { w.silent = true; setTimeout(() => { w.silent = false; tell(w, 'thawed') }, 400) }
+      if (what === 'lag') w.lag = Number(value)
+      if (what === 'state') return tell(w, 'state', { texts: { title: w.parts.find(p => p.id === 'title').text }, secret: w.parts.find(p => p.id === 'password').text.length })
       tell(w, 'done', { command })
     }
     let taken = 0
@@ -202,7 +220,7 @@ function desktop({ misses = false } = {}) {
   }
   const newEngine = () => {
     const own = { ...answers, ...pictures() }
-    return { call: async (cmd, args = {}) => { if (!own[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...own[cmd](args) } } }
+    return { call: async (cmd, args = {}) => { if (!own[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...(await own[cmd](args)) } } }
   }
   const engine = newEngine()
   // Computer Use's own service in front of the same desktop: its engine's program is a stand-in of its own.

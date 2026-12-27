@@ -40,6 +40,9 @@ namespace VoidCode.ComputerUse
         ElementInfo Refresh(ElementInfo element);
         /// What Windows says is at a point, null when it says nothing. Its Window is 0 when it is in none.
         ElementInfo At(Point point);
+        /// What the app itself names at a point when it is asked the old way (MSAA): only role, name and place. Null when it
+        /// says nothing.
+        ElementInfo Older(Point point);
         /// The element around it, null at the top.
         ElementInfo Parent(ElementInfo element);
         /// The window a click at this point goes to (top level), 0 when there is none.
@@ -82,6 +85,31 @@ namespace VoidCode.ComputerUse
         {
             if (Fields.Contains(e.Role)) return true;
             return e.Name.Length > 0 && (Used.Contains(e.Role) || e.Clickable);
+        }
+
+        /// By the number the old way of describing an app has for it (MSAA).
+        public static string OfOlder(int role)
+        {
+            switch (role)
+            {
+                case 12: return "menuitem";
+                case 43: case 56: case 57: case 58: case 62: return "button";
+                case 44: return "checkbox";
+                case 45: return "radio";
+                case 42: return "textbox";
+                case 46: return "combobox";
+                case 30: return "link";
+                case 34: return "listitem";
+                case 36: return "treeitem";
+                case 37: return "tab";
+                case 28: return "row";
+                case 25: return "columnheader";
+                case 51: return "slider";
+                case 52: return "spinbutton";
+                case 41: return "text";
+                case 40: return "image";
+                default: return "custom";
+            }
         }
 
         public static bool Open(string role, string parentRole) { return !Closed.Contains(role) && !(role == "menubar" && parentRole == "titlebar"); }
@@ -542,13 +570,24 @@ namespace VoidCode.ComputerUse
                 if (around.Count == 0) return Hit.Unknown;
                 hit = around[0];
             }
+            if (hit.Id != null && Holds(around, target)) return Hit.Target;
+            // Many apps name only what holds the thing at the point: for the menus of Windows Forms that is the whole menu,
+            // which is not even around the entry. Asked the old way they look there and name the entry itself.
+            if (Same(target, source.Older(point), point)) return Hit.Target;
             if (hit.Id == null || target.Id == null) return Hit.Unknown;
-            if (Holds(around, target)) return Hit.Target;
             // Only something around the target: the app does not say more.
             if (Holds(Around(target), hit)) return Hit.Unknown;
             by = hit;
             by.Window = window;
             return Hit.Other;
+        }
+
+        /// What the app names at the point is the target: the same name at the same place, not only something in it or around.
+        static bool Same(ElementInfo target, ElementInfo named, Point point)
+        {
+            if (named == null || named.Name.Length == 0 || !named.Frame.Contains(point) || Labels.Key(named.Name) != Labels.Key(target.Name)) return false;
+            return Math.Abs(named.Frame.Left - target.Frame.Left) <= 2 && Math.Abs(named.Frame.Top - target.Frame.Top) <= 2
+                && Math.Abs(named.Frame.Right - target.Frame.Right) <= 2 && Math.Abs(named.Frame.Bottom - target.Frame.Bottom) <= 2;
         }
 
         static long WindowOf(List<ElementInfo> chain)
@@ -574,6 +613,12 @@ namespace VoidCode.ComputerUse
             var hit = source.At(point);
             var around = hit != null ? Around(hit) : new List<ElementInfo>();
             if (window != 0 && WindowOf(around) != window) around = ByPlace(window, point);
+            // Only what holds it was named (a whole menu): asked the old way the app may know the entry.
+            if (around.Count > 0 && !Roles.Usable(around[0]))
+            {
+                var older = source.Older(point);
+                if (older != null && older.Frame.Contains(point) && Roles.Usable(older)) around.Insert(0, older);
+            }
             foreach (var e in around) e.Window = window;
             return around.Find(Roles.Usable) ?? (around.Count > 0 ? around[0] : null);
         }

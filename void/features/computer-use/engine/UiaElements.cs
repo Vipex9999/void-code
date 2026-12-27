@@ -157,6 +157,22 @@ namespace VoidCode.ComputerUse
             return Try(() => { using (basics.Activate()) return Read(AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y))); });
         }
 
+        /// Its own description of what is there, name by name: never a value.
+        public ElementInfo Older(Point point)
+        {
+            Ask(WindowAt(point));
+            return Try(() =>
+            {
+                Accessibility.IAccessible there;
+                object child;
+                if (AccessibleObjectFromPoint(new Native.POINT { X = point.X, Y = point.Y }, out there, out child) != 0 || there == null) return null;
+                int x, y, w, h;
+                there.accLocation(out x, out y, out w, out h, child);
+                var role = there.get_accRole(child);
+                return new ElementInfo { Role = role is int ? Roles.OfOlder((int)role) : "custom", Name = Labels.Clean(there.get_accName(child)), Frame = new Rectangle(x, y, w, h) };
+            });
+        }
+
         public ElementInfo Focused()
         {
             Ask(Native.GetForegroundWindow().ToInt64());
@@ -184,6 +200,8 @@ namespace VoidCode.ComputerUse
             return text != null && text.Length > most ? text.Substring(0, most) : text;
         }
 
+        [DllImport("oleacc.dll")]
+        static extern int AccessibleObjectFromPoint(Native.POINT point, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible there, [MarshalAs(UnmanagedType.Struct)] out object child);
         [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
         [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
     }
