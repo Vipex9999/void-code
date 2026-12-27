@@ -1950,6 +1950,151 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
       assert.ok(limits()[0].includes(new Date(retry).toISOString().slice(11, 16)), `names the next try, not the past reset: ${limits()[0]}`)
     })
 
+    // The same chain with the errors T3 keeps of each run: they say whether a try was refused.
+    const errors = []
+    async function refused(runId, of, { resetAt = null, retryAt = null, completed = null } = {}) {
+      await startRun({ runId })
+      h.clock.advance(3000)
+      const at = completed ?? h.clock.now()
+      runs.push({ ...limitRun(runId, of, at), rootNodeId: `node-${runId}` })
+      errors.push({ type: 'error', status: 'failed', runId, nodeId: `node-${runId}`, updatedAt: iso(at), failure: { class: 'usage_limit', resetAt: resetAt && iso(resetAt) } })
+      h.t3.setProjection('thread-1', { runs: [...runs], turnItems: [...errors] })
+      const shell = sampleThread({
+        status: 'failed', latestRunId: runId, lastErrorClass: 'usage_limit', usageLimitResetAt: resetAt && iso(resetAt), latestRunCompletedAt: iso(at),
+        limitRecovery: retryAt ? { runId, resetAt: iso(retryAt), autoResume: true } : null,
+      })
+      h.t3.emit(updated(shell))
+      await h.watcher.idle()
+      return shell
+    }
+    /** The first limit and the tries T3 makes until just before its last one. */
+    async function untilTheLastTry() {
+      errors.length = 0
+      const reset = h.clock.now() + HOUR
+      await refused('r1', null, { resetAt: reset, retryAt: reset })
+      h.clock.set(reset + 1000)
+      await refused('r2', 'r1', { resetAt: reset, retryAt: h.clock.now() + 2 * 60_000 })
+      h.clock.advance(2 * 60_000)
+      await refused('r3', 'r2', { retryAt: h.clock.now() + 5 * 60_000 })
+      h.clock.advance(5 * 60_000)
+      await refused('r4', 'r3', { retryAt: h.clock.now() + 15 * 60_000 })
+      h.clock.advance(15 * 60_000)
+    }
+    const edits = () => h.queued().filter(r => r.kind === 'edit')
+    const gaveUp = () => limits().filter(text => text.includes('Macht nicht mehr von selbst weiter. Schreib etwas, dann geht es weiter.'))
+
+    it('says once that T3 stopped trying, and takes the promise off the sent card', async () => {
+      errors.length = 0
+      const reset = h.clock.now() + HOUR
+      await refused('r1', null, { resetAt: reset, retryAt: reset })
+      const [card] = h.queued().filter(r => r.kind === 'done')
+      assert.match(textOf(card), /Läuft danach von selbst weiter\./)
+      const mid = deliver(h, card)
+      h.clock.set(reset + 1000)
+      await refused('r2', 'r1', { resetAt: reset, retryAt: h.clock.now() + 2 * 60_000 })
+      await refused('r3', 'r2', { retryAt: h.clock.now() + 5 * 60_000 })
+      await refused('r4', 'r3', { retryAt: h.clock.now() + 15 * 60_000 })
+      assert.deepEqual([limits(), edits()], [[], []], 'another try is still coming')
+      // The last try alone would not count (short, not followed): the card sent for this limit makes it count.
+      h.store.updateThreadLink('thread-1', { follow: false })
+      const last = await refused('r5', 'r4')
+      assert.equal(gaveUp().length, 1, limits().join('\n---\n'))
+      assert.equal(limits().length, 1)
+      const [notice] = h.queued().filter(r => r.kind === 'done')
+      assert.ok(isLoud(notice))
+      assert.deepEqual(buttons(notice), [])
+      assert.doesNotMatch(textOf(notice), /Wieder frei|Läuft danach/)
+      const [edit] = edits()
+      assert.equal(edit.payload_json.params.message_id, mid)
+      assert.match(edit.payload_json.params.text, /Limit\nWieder frei ca\. /)
+      assert.doesNotMatch(edit.payload_json.params.text, /von selbst/)
+      // After a restart of the service the same end is read again: nothing new.
+      h.t3.emit(snapshot([last]))
+      h.t3.emit(updated(last))
+      await h.watcher.idle()
+      h.notifier.handleEvent({ type: 'run.finished', threadId: 'thread-1', runId: 'r5', outcome: 'limit', completedAt: h.clock.now(), limit: { gaveUp: ['r4', 'r3', 'r2', 'r1'] } })
+      assert.equal(limits().length, 1)
+      assert.equal(edits().length, 1)
+    })
+
+    it('changes a card that still waits, and drops the notice once the user goes on', async () => {
+      await untilTheLastTry()
+      await refused('r5', 'r4')
+      const [first, notice] = h.queued().filter(r => r.kind === 'done')
+      assert.doesNotMatch(textOf(first), /von selbst/)
+      assert.match(textOf(notice), /Macht nicht mehr/)
+      await startRun({ runId: 'r6' })
+      assert.equal(gaveUp().length, 0)
+      assert.equal(limits().length, 1)
+    })
+
+    it('says nothing of giving up when the user already wrote, or the thread is archived', async () => {
+      for (const moved of [{ latestUserAuthoredMessageAt: iso(T0 + 100 * HOUR) }, { archivedAt: iso(T0) }]) {
+        await untilTheLastTry()
+        runs.push({ ...limitRun('r5', 'r4', h.clock.now()) })
+        const info = { id: 'thread-1', runId: 'r5', live: false, archived: Boolean(moved.archivedAt), latestUserMessageAt: moved.latestUserAuthoredMessageAt ? Date.parse(moved.latestUserAuthoredMessageAt) : null }
+        const thread = h.watcher.thread
+        h.watcher.thread = () => info
+        h.notifier.handleEvent({ type: 'run.finished', threadId: 'thread-1', runId: 'r5', outcome: 'limit', completedAt: h.clock.now(), limit: { gaveUp: ['r4', 'r3', 'r2', 'r1'] } })
+        h.watcher.thread = thread
+        assert.equal(gaveUp().length, 0)
+        runs.length = 0
+      }
+    })
+
+    it('drops the waiting notice when the thread is deleted', async () => {
+      await untilTheLastTry()
+      await refused('r5', 'r4')
+      assert.equal(gaveUp().length, 1)
+      h.t3.emit({ kind: 'thread.removed', sequence: 3, location: 'active', threadId: 'thread-1' })
+      await h.clock.advance(3000)
+      assert.equal(h.watcher.thread('thread-1'), null)
+      assert.equal(gaveUp().length, 0)
+    })
+
+    it('tells of a last try that ended while the service was off, and not again after the next start', async () => {
+      await h.watcher.stop()
+      const memory = createMemory()
+      h.store.close()
+      h = harness({ memory })
+      h.store.setOwner(OWNER)
+      h.away()
+      await startWith(sampleThread())
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { follow: true })
+      await untilTheLastTry()
+      await h.watcher.stop()
+      const at = h.clock.now()
+      runs.push({ ...limitRun('r5', 'r4', at), rootNodeId: 'node-r5' })
+      errors.push({ type: 'error', status: 'failed', runId: 'r5', nodeId: 'node-r5', updatedAt: iso(at), failure: { class: 'usage_limit', resetAt: null } })
+      const last = sampleThread({ status: 'failed', latestRunId: 'r5', lastErrorClass: 'usage_limit', latestRunCompletedAt: iso(at) })
+      const { store, clock } = h
+      for (const start of ['first', 'second']) {
+        await clock.advance(60_000)
+        const t3 = fakeT3()
+        t3.setProjection('thread-1', { runs: [...runs], turnItems: [...errors] })
+        const requests = createRequests({ store, clock })
+        const watcher = createWatcher({ t3, clock, memory, seed: id => requests.openKeys(id), timing: { detailsDelayMs: 0 } })
+        const notifier = createNotifier({ store, requests, watcher, clock, settings: { timeZone: 'UTC' } })
+        watcher.on(e => notifier.handleEvent(e))
+        watcher.start()
+        notifier.reportPresence({ idleSec: 600, state: 'idle', locked: false, suspended: false })
+        t3.emit(snapshot([last]))
+        await watcher.idle()
+        await watcher.stop()
+        notifier.stop()
+        for (const row of h.queued()) deliver(h, row)
+        assert.equal(h.outbox().filter(r => r.payload_json.gaveUp).length, 1, `${start} start`)
+      }
+    })
+
+    it('does not call it given up when one of the tries named a later reset', async () => {
+      await untilTheLastTry()
+      errors.find(e => e.runId === 'r3').failure.resetAt = iso(h.clock.now() + HOUR)
+      await refused('r5', 'r4')
+      assert.equal(gaveUp().length, 0)
+    })
+
     it('says no time that has passed', async () => {
       await limited('r1', { resetAt: h.clock.now() - HOUR })
       assert.equal(limits().length, 1)

@@ -152,6 +152,7 @@ const de = {
   'limit.asOf': 'Stand {time}',
   'l.freeAt': 'Wieder frei ca. {time}.',
   'l.autoResume': 'Läuft danach von selbst weiter.',
+  'l.gaveUp': 'Macht nicht mehr von selbst weiter. Schreib etwas, dann geht es weiter.',
   'time.tomorrow': 'morgen {time}',
 
   // secrets and reminders
@@ -514,6 +515,7 @@ const en = {
   'limit.asOf': 'as of {time}',
   'l.freeAt': 'Free again around {time}.',
   'l.autoResume': 'It continues on its own then.',
+  'l.gaveUp': 'It no longer continues on its own. Write something and it goes on.',
   'time.tomorrow': 'tomorrow {time}',
 
   's.notice': '{who} needs a secret. Please enter it on the PC.',
