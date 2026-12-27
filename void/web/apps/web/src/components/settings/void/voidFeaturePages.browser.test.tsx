@@ -214,36 +214,49 @@ describe("Telegram Remote", () => {
       .toContain("Speech recognition is ready.");
   });
 
-  it("sends each choice to the service", async () => {
+  // In parts: on a busy computer all of them at once take longer than a test may.
+  it.each<readonly [readonly (readonly [string, string])[], readonly object[]]>([
+    [
+      [
+        ["When to report", "Always"],
+        ["How threads appear", "One tab per thread"],
+        ["Content", "Hint only"],
+        ["Answer with a voice message", "Never"],
+      ],
+      [{ mode: "always" }, { view: "topic" }, { detail: "hint" }, { voiceReplies: "off" }],
+    ],
+    [
+      [
+        ["Speed", "Faster"],
+        ["Finished runs", "All"],
+        ["Language of the bot", "Deutsch"],
+      ],
+      [{ voiceSpeed: 1.3 }, { doneMode: "all" }, { lang: "de" }],
+    ],
+  ])("sends each choice to the service: %j", async (choices, sent) => {
     using services = fakeServices();
     await using _screen = await openTelegram();
-    const choose = async (setting: string, option: string) => {
+    for (const [setting, option] of choices) {
       await page.getByRole("combobox", { name: setting, exact: true }).click();
       await page.getByRole("option", { name: option, exact: true }).click();
-    };
-    await choose("When to report", "Always");
-    await choose("How threads appear", "One tab per thread");
-    await choose("Content", "Hint only");
-    await choose("Answer with a voice message", "Never");
-    await choose("Speed", "Faster");
-    await choose("Finished runs", "All");
-    await choose("Language of the bot", "Deutsch");
+    }
+    await expect
+      .poll(() =>
+        services.sent.filter(({ path }) => path === "telegram/settings").map(({ body }) => body),
+      )
+      .toEqual(sent);
+  });
+
+  it("sends each switch to where it belongs", async () => {
+    using services = fakeServices();
+    await using _screen = await openTelegram();
     await page.getByRole("switch", { name: "Approvals still ring" }).click();
     await page.getByRole("switch", { name: "Quiet hours" }).click();
-    const settings = () =>
-      services.sent.filter(({ path }) => path === "telegram/settings").map(({ body }) => body);
     await expect
-      .poll(settings)
-      .toEqual([
-        { mode: "always" },
-        { view: "topic" },
-        { detail: "hint" },
-        { voiceReplies: "off" },
-        { voiceSpeed: 1.3 },
-        { doneMode: "all" },
-        { lang: "de" },
-        { quiet: { approvalsLoud: false } },
-      ]);
+      .poll(() =>
+        services.sent.filter(({ path }) => path === "telegram/settings").map(({ body }) => body),
+      )
+      .toEqual([{ quiet: { approvalsLoud: false } }]);
     // On and off belong to the extension host.
     await expect
       .poll(() => services.sent.filter(({ path }) => path.startsWith("extensions/")))
