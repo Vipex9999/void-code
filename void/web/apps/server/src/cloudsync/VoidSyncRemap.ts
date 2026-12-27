@@ -192,6 +192,8 @@ export const makeVoidSyncRemap = Effect.fn("VoidSyncRemap.make")(function* (
   const attachments = new Map<string, string>();
   const refs = new Map<string, string>();
 
+  // A side chat names the thread it is in, which is no source: that one keeps its name.
+  const own = new Set((rows.get(VOID_SYNC_THREADS) ?? []).map((row) => row.thread_id));
   for (const version of options.sources ?? []) {
     const sessions = new Set(version.sessions.map(({ nativeId }) => nativeId));
     const name = makeNamer(
@@ -201,7 +203,8 @@ export const makeVoidSyncRemap = Effect.fn("VoidSyncRemap.make")(function* (
     );
     const theirs = new Set(version.threadIds);
     for (const [threadId, named] of sourceIds(rows)) {
-      if (theirs.has(threadId)) for (const id of named) ids.set(id, name(id));
+      if (!theirs.has(threadId) || own.has(threadId)) continue;
+      for (const id of named) ids.set(id, name(id));
     }
   }
 

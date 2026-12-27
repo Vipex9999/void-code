@@ -851,14 +851,15 @@ const missingSource = Effect.fn("VoidSyncImport.missingSource")(function* (incom
 /** Forks elsewhere that show one of the turns that would go or become another one. */
 const shownElsewhere = Effect.fn("VoidSyncImport.shownElsewhere")(function* (
   runIds: ReadonlyArray<string>,
-  threadIds: ReadonlyArray<string>,
+  /** Those that become what the package holds, as JSON. */
+  live: string,
 ) {
   if (runIds.length === 0) return false;
   const sql = yield* SqlClient.SqlClient;
   const found = yield* sql`
     SELECT 1 FROM ${sql(VOID_SYNC_THREADS)} AS fork, json_each(fork.fork_run_ids_json) AS shown
     WHERE fork.fork_run_ids_json IS NOT NULL AND fork.deleted_at IS NULL
-      AND fork.thread_id NOT IN (SELECT value FROM json_each(${JSON.stringify(threadIds)}))
+      AND fork.thread_id NOT IN (SELECT value FROM json_each(${live}))
       AND shown.value IN (SELECT value FROM json_each(${JSON.stringify(runIds)}))
     LIMIT 1
   `;
@@ -1049,7 +1050,8 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
         ),
       ),
     });
-    if (yield* shownElsewhere(replaced, threadIds)) return yield* refuse("changed", "fork");
+    // A side chat that is only deleted there stays here, and shows them like a fork.
+    if (yield* shownElsewhere(replaced, live)) return yield* refuse("changed", "fork");
     const result = {
       threadId,
       rows: changes.reduce(

@@ -278,7 +278,7 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     }
     // Its side chats and subagents went into the copy too, and the other version has no place for
     // them: a side chat would show a turn that is gone.
-    const only = [...mine.said.keys()].filter((own) => !theirs.exported.threadIds.includes(own));
+    const only = [...mine.said.keys()].filter((own) => !theirs.said.has(own));
     for (const nested of only) if (side.said.has(nested)) yield* drop(side, nested);
     if (only.length === 0) return;
     yield* note(side, id, mine.vector);

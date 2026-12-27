@@ -1323,6 +1323,47 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
     );
 
     it.effect(
+      "a side chat deleted there that stays here keeps the turns it shows",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("side-turn-b", "From PC B.");
+          const { pc } = yield* makeOwner("side-turn-a");
+          const sideChat = ThreadId.make("thread:cloud-sync-side-turn");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const { runs } = yield* send(mainThreadId, "From PC A.");
+              yield* forkFrom(sideChat, runs.at(-1)!.id, true);
+              const own = yield* takeOut(pc);
+              const row = own.package.get(THREADS)!.find((entry) => entry.thread_id === sideChat)!;
+              const deletedAt = "2026-03-03T00:00:00.000Z";
+              const there = repack(
+                { ...next, threadIds: [...next.threadIds, sideChat] },
+                new Map(next.package).set(THREADS, [
+                  ...next.package.get(THREADS)!,
+                  {
+                    ...row,
+                    deleted_at: deletedAt,
+                    payload_json: JSON.stringify({ ...json(row.payload_json), deletedAt }),
+                  },
+                ]),
+              );
+              assert.equal(yield* untouched(bringIn(pc, there, { base: own })), "changed");
+              // Its own thread is no source, also when the caller names a copy of an older version.
+              const again = yield* bringIn(pc, own, { base: own, sources: [own] });
+              assert.deepEqual([again.threadId, again.rows], [mainThreadId, 0]);
+              // Once it is deleted here too nothing is in the way.
+              yield* deleteThread(sideChat);
+              yield* bringIn(pc, there, { base: yield* takeOut(pc) });
+              const { runs: now } = yield* projectionOf(mainThreadId);
+              assert.equal(now.at(-1)!.userMessageId, messageAt(next, 3));
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
       "a thread at work, or a part of another one, is not touched",
       () =>
         Effect.gen(function* () {
@@ -1848,6 +1889,13 @@ const maxSequence = Effect.flatMap(
   SqlClient.SqlClient,
   (sql) => sql<{ readonly last: number }>`SELECT MAX(sequence) AS last FROM orchestration_events`,
 ).pipe(Effect.map(([row]) => row!.last));
+
+const messageAt = (from: Exported, turn: number) =>
+  json(
+    from.package
+      .get(`${PROJECTION}runs`)!
+      .find((row) => row.thread_id === mainThreadId && row.ordinal === turn)!.payload_json,
+  ).userMessageId;
 
 const forkFrom = (threadId: ThreadId, runId: RunId, sideChat = false) =>
   run(
