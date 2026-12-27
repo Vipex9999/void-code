@@ -50,7 +50,7 @@ const WORDS = {
     },
     worktree: title => `${title} hat einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
     skipped: {
-      busy: title => `${title} arbeitet noch und folgt danach.`,
+      busy: (title, { other }) => other ? `${title} wartet, weil ${other} noch arbeitet, und folgt danach.` : `${title} arbeitet noch und folgt danach.`,
       question: title => `${title} wartet auf deine Antwort und folgt danach.`,
       viewed: (title, { other }) => other ? `${title} wartet, weil ${other} gerade offen ist. Schließe den Thread und versuche es noch einmal.` : `${title} ist gerade offen. Schließe den Thread auf allen Geräten und versuche es noch einmal.`,
       not_loaded: title => `${title} stammt aus einer älteren Version. Öffne den Thread einmal, dann kommt er mit.`,
@@ -65,7 +65,7 @@ const WORDS = {
       changed: title => `${title} hat sich gerade verändert und folgt beim nächsten Mal.`,
       set_back: title => `${title} ist auf diesem PC auf einem älteren Stand. Hole zuerst die Threads aus der Cloud.`,
       too_large: title => `${title} ist zu groß für die Cloud und bleibt auf diesem PC.`,
-      other: title => `Mit ${title} hat es nicht geklappt. Hier ist nichts verändert, der nächste Versuch kommt beim nächsten Mal.`,
+      other: title => `Mit ${title} hat es diesmal nicht geklappt. Hier ist nichts verloren, beim nächsten Mal wird es noch einmal versucht.`,
     },
     many: {
       busy: n => `${n} arbeiten noch und folgen danach.`,
@@ -75,6 +75,15 @@ const WORDS = {
       project_unmapped: (n, { project }) => `${n} brauchen noch einen Ordner. Wähle ihn für das Projekt ${project} aus.`,
       folder_missing: (n, { project }) => `Der Ordner für das Projekt ${project} ist nicht da. Darum bleiben ${n} noch in der Cloud.`,
       set_back: n => `${n} sind auf diesem PC auf einem älteren Stand. Hole zuerst die Threads aus der Cloud.`,
+      source_missing: n => `${n} sind Abzweigungen und warten auf die Threads, aus denen sie kommen.`,
+      too_old: (n, { from }) => `${n} kommen von einer älteren Version. Aktualisiere Void Code auf ${from} und sichere dort noch einmal.`,
+      damaged: (n, { from }) => `${n} sind in der Cloud beschädigt und bleiben draußen. Sichere sie auf ${from} noch einmal.`,
+      other: n => `Mit ${n} hat es diesmal nicht geklappt. Hier ist nichts verloren, beim nächsten Mal wird es noch einmal versucht.`,
+      worktree: n => `${n} haben einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
+      missing: (n, agent) => `${n} arbeiten mit ${agent}. Richte ${agent} auf diesem PC ein, bevor du weiterschreibst.`,
+      attachment: n => `Bei ${n} ist ein Anhang zu groß und bleibt nur auf diesem PC.`,
+      sessions: n => `Bei ${n} ist das Gedächtnis des Agents zu groß. Auf dem anderen PC geht es mit den Nachrichten weiter.`,
+      folder: n => `Bei ${n} sind die Dateien zu groß und bleiben nur auf diesem PC.`,
     },
     warnings: {
       device_waiting: pc => `Der neueste Stand von ${pc} ist noch nicht ganz in der Cloud angekommen.`,
@@ -110,6 +119,10 @@ const WORDS = {
       bad_file: 'Die gespeicherte Anmeldung ist beschädigt. Verbinde die Cloud noch einmal.',
       blocked: 'Windows erlaubt hier den Schutz der Anmeldung nicht. Das legt meist die Firma fest.',
       unsupported_platform: 'Cloud Sync gibt es auf diesem System noch nicht.',
+      not_ours: 'In diesem Ordner liegt schon etwas anderes unter dem Namen von Cloud Sync. Wähle einen anderen Ordner.',
+      too_large: 'Die Cloud nimmt so große Dateien nicht an.',
+      expired: 'Die Anmeldung hat zu lange gedauert. Versuche es noch einmal.',
+      running: 'Es läuft gerade schon ein Abgleich.',
       other: 'Etwas ist schiefgegangen. Hier ist nichts verloren, versuche es später noch einmal.',
     },
   },
@@ -130,7 +143,7 @@ const WORDS = {
     },
     worktree: title => `${title} has a working folder of its own. The files in it stay on this PC.`,
     skipped: {
-      busy: title => `${title} is still working and follows afterwards.`,
+      busy: (title, { other }) => other ? `${title} waits for ${other}, which is still working, and follows afterwards.` : `${title} is still working and follows afterwards.`,
       question: title => `${title} waits for your answer and follows afterwards.`,
       viewed: (title, { other }) => other ? `${title} has to wait because ${other} is open. Close that thread and try again.` : `${title} is open. Close the thread on all devices and try again.`,
       not_loaded: title => `${title} comes from an older version. Open the thread once, then it comes along.`,
@@ -145,7 +158,7 @@ const WORDS = {
       changed: title => `${title} has just changed and follows next time.`,
       set_back: title => `${title} is at an older state on this PC. Fetch the threads from the cloud first.`,
       too_large: title => `${title} is too large for the cloud and stays on this PC.`,
-      other: title => `${title} did not work out. Nothing has changed here, and it is tried again next time.`,
+      other: title => `${title} did not work out this time. Nothing is lost here, and it is tried again next time.`,
     },
     many: {
       busy: n => `${n} are still working and follow afterwards.`,
@@ -155,6 +168,15 @@ const WORDS = {
       project_unmapped: (n, { project }) => `${n} still need a folder. Choose one for the project ${project}.`,
       folder_missing: (n, { project }) => `The folder of the project ${project} is not there, so ${n} stay in the cloud for now.`,
       set_back: n => `${n} are at an older state on this PC. Fetch the threads from the cloud first.`,
+      source_missing: n => `${n} are forks and wait for the threads they come from.`,
+      too_old: (n, { from }) => `${n} come from an older version. Update Void Code on ${from} and save there once more.`,
+      damaged: (n, { from }) => `${n} are damaged in the cloud and stay out. Save them on ${from} once more.`,
+      other: n => `${n} did not work out this time. Nothing is lost here, and it is tried again next time.`,
+      worktree: n => `${n} have a working folder of their own. The files in it stay on this PC.`,
+      missing: (n, agent) => `${n} work with ${agent}. Set up ${agent} on this PC before you go on.`,
+      attachment: n => `${n} have an attachment that is too large and stays on this PC only.`,
+      sessions: n => `The agent's memory of ${n} is too large. The other PC goes on from the messages.`,
+      folder: n => `The files of ${n} are too large and stay on this PC only.`,
     },
     warnings: {
       device_waiting: pc => `The newest state of ${pc} has not fully arrived in the cloud yet.`,
@@ -190,6 +212,10 @@ const WORDS = {
       bad_file: 'The stored sign-in is damaged. Connect the cloud once more.',
       blocked: 'Windows does not allow the sign-in to be protected here. Usually the company decides that.',
       unsupported_platform: 'Cloud Sync does not work on this system yet.',
+      not_ours: 'Something else already has the name of Cloud Sync in this folder. Choose another folder.',
+      too_large: 'The cloud does not take files this large.',
+      expired: 'The sign-in took too long. Try again.',
+      running: 'The threads are being synced right now.',
       other: 'Something went wrong. Nothing is lost here, try again later.',
     },
   },
@@ -222,16 +248,25 @@ export function describe(report, language = 'en') {
   for (const { code, device } of report.warnings) say('warning', words.warnings[code]?.(pc(device)) ?? describeError(code, language))
   for (const item of of('copied')) say('info', words.copied(quote(item.original), quote(item.title)), item.thread)
   for (const item of of('renamed')) say('info', words.renamed(quote(item.before), quote(item.title)), item.thread)
-  for (const item of report.items) for (const driver of item.missing ?? []) say('warning', words.missing(quote(item.title), agentName(driver)), item.thread)
-  for (const item of of('saved')) {
-    for (const what of new Set(item.left.map(({ what }) => what))) say('warning', words.left[what](quote(item.title)), item.thread)
-    if (item.worktree) say('info', words.worktree(quote(item.title)), item.thread)
+  /** Each thread by itself, or all in one sentence when there are many. */
+  const sayAll = (tone, items, one, many) => {
+    if (items.length >= MANY) say(tone, many(threads(items.length)))
+    else for (const item of items) say(tone, one(quote(item.title)), item.thread)
   }
+  for (const driver of new Set(report.items.flatMap(({ missing = [] }) => missing))) {
+    const agent = agentName(driver)
+    sayAll('warning', report.items.filter(({ missing }) => missing?.includes(driver)), title => words.missing(title, agent), n => words.many.missing(n, agent))
+  }
+  for (const what of ['attachment', 'sessions', 'folder']) sayAll('warning', of('saved').filter(({ left }) => left.some(file => file.what === what)), words.left[what], words.many[what])
+  // Once is enough, not each time somebody goes on.
+  sayAll('info', of('saved').filter(({ worktree, isNew }) => worktree && isNew), words.worktree, words.many.worktree)
   const more = item => ({ from: pc(item.from), project: quote(item.project?.title), other: ['viewed', 'busy'].includes(item.reason) && item.other ? quote(item.other) : null })
-  for (const same of Map.groupBy(of('skipped'), item => JSON.stringify([WORDED(item), item.project?.id ?? null])).values()) {
+  for (const same of Map.groupBy(of('skipped'), item => JSON.stringify([WORDED(item), item.project?.id ?? null, ['too_old', 'damaged'].includes(item.reason) ? item.from : null])).values()) {
     const reason = WORDED(same[0])
-    if (same.length >= MANY && words.many[reason]) say('info', words.many[reason](threads(same.length), more(same[0])))
-    else for (const item of same) say(['busy', 'question', 'viewed', 'waiting', 'changed', 'deleted'].includes(reason) ? 'info' : 'warning', (words.skipped[reason] ?? words.skipped.other)(quote(item.title), more(item)), item.thread)
+    const many = words.many[reason] ?? (words.skipped[reason] ? null : words.many.other)
+    const tone = ['busy', 'question', 'viewed', 'waiting', 'changed', 'deleted', 'source_missing'].includes(reason) ? 'info' : 'warning'
+    if (same.length >= MANY && many) say(tone, many(threads(same.length), more(same[0])))
+    else for (const item of same) say(tone, (words.skipped[reason] ?? words.skipped.other)(quote(item.title), more(item)), item.thread)
   }
   return { headline: headline || lines.shift()?.text || words.nothing, lines }
 }

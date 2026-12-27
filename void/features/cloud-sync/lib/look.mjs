@@ -149,9 +149,16 @@ export async function lookAtAll(run) {
 /** After threads came in: they are known as they are now, and the next look does not have to read them again. */
 export async function markSeen(run) {
   const { state, bridge } = run
-  for (const { threadId, revision, updatedAt, deleted } of await bridge.listThreads()) {
-    const st = deleted ? null : state.thread(threadId)
-    if (isKnown(st) && st.local !== null && st.revision === revision && st.header.seen !== updatedAt) state.putThread(threadId, { header: { ...st.header, seen: updatedAt } })
+  const left = await bridge.listThreads()
+  // Some at a time: each time it is written the disk is waited for, and with it the whole server.
+  while (left.length > 0) {
+    await run.pace()
+    state.atomically(() => {
+      for (const { threadId, revision, updatedAt, deleted } of left.splice(0, 50)) {
+        const st = deleted ? null : state.thread(threadId)
+        if (isKnown(st) && st.local !== null && st.revision === revision && st.header.seen !== updatedAt) state.putThread(threadId, { header: { ...st.header, seen: updatedAt } })
+      }
+    })
   }
 }
 

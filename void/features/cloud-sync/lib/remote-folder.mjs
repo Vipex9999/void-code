@@ -42,6 +42,8 @@ function translated(error) {
   if (code === 'ENOSPC' || code === 'EDQUOT') return cloudError('full', `there is no space left for the cloud folder (${code})`)
   if (code === 'EBUSY' || code === 'ETXTBSY') return cloudError('busy', `another program holds a file of the cloud folder (${code})`)
   if (code === 'EPERM' || code === 'EACCES' || code === 'EROFS') return cloudError('forbidden', `the cloud folder does not let us read or write (${code})`)
+  // One file that cannot be read must not keep the others from it.
+  if (code === 'EISDIR') return cloudError('altered', 'there is a folder in the place of a file')
   if (GONE.has(code)) return cloudError('offline', `the cloud folder does not answer (${code})`)
   return cloudError('unexpected', `the cloud folder answers with ${code}`)
 }

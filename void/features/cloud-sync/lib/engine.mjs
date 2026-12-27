@@ -19,6 +19,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { backUp, tidyBackups } from './backups.mjs'
 import { blobPath } from './blobs.mjs'
 import { decide, deleteAgain, finishRest, reasonOf, settle, settleRest, settleWithSources } from './bring.mjs'
@@ -41,6 +42,7 @@ const STAGING = 'staging'
 /** A long first save shows the other PCs what is there already. */
 const MANIFEST_EVERY_MS = 5 * 60_000
 const ATTEMPTS = 3
+const TURN_MS = 15
 
 /** What ends a whole run. Everything else concerns one thread, and the others go on. */
 const ENDS = new Set(['offline', 'busy', 'full', 'denied', 'forbidden', 'no_cloud', 'certificate', 'insecure', 'insecure_local', 'redirected', 'expired', 'unexpected', 'no_space_for_backup'])
@@ -107,7 +109,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   /** What one run works with, and its end. */
   const perform = (kind, options, work, { connected = true, marked = true } = {}) => alone(kind, async (signal, mine) => {
     const report = createReport(kind, now())
-    let dead = null, backedUp = null
+    let dead = null, backedUp = null, turn = performance.now()
     const emit = () => onEvent({ type: 'progress', kind, ...mine.progress })
     const run = {
       bridge, state, signal, report, language, options, now, count: 0,
@@ -123,7 +125,12 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         }
       },
       over: () => signal.aborted || dead !== null,
+      /** Where a run can be stopped. The server lives in this process and gets its turn as well. */
       async pace() {
+        if (performance.now() - turn > TURN_MS) {
+          await setImmediate()
+          turn = performance.now()
+        }
         signal.throwIfAborted()
         while (mine.paused && !signal.aborted) await mine.paused.promise
         signal.throwIfAborted()
@@ -383,7 +390,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
 
   const skip = (run, id, info, { reason, detail, other = null }) => {
     run.report.add('skipped', {
-      thread: id, title: info.title ?? '', reason, detail, other, from: info.by?.name ?? null,
+      // Some details are what went wrong in the words of JSON.parse, which quote what they stumbled over.
+      thread: id, title: info.title ?? '', reason, detail: /^[\w:.%-]{1,200}$/.test(detail ?? ' ') ? detail : null, other, from: info.by?.name ?? null,
       project: ['project_unmapped', 'folder_missing'].includes(reason) ? { id: info.project, title: run.cloudProjects.get(info.project)?.title ?? null } : null,
     })
   }

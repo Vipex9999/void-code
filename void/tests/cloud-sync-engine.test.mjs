@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { createEngine, openAccess } from '../features/cloud-sync/lib/engine.mjs'
-import { describe } from '../features/cloud-sync/lib/report.mjs'
+import { createReport, describe, describeError } from '../features/cloud-sync/lib/report.mjs'
 import { cloudError } from '../features/cloud-sync/lib/remote.mjs'
 import { createSecrets, ENTROPY, SecretsError } from '../features/cloud-sync/lib/secrets.mjs'
 import { openState } from '../features/cloud-sync/lib/state.mjs'
@@ -573,6 +573,69 @@ test('a damaged content stays out, and a cloud that shows an older state is not 
   await w.close()
 })
 
+test('whatever somebody does to the files in the cloud: nothing false comes in, nothing here goes, and nobody hears a secret', { timeout: 300_000 }, async () => {
+  let seed = 5
+  const below = limit => (seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9 >>> 0) % limit
+  for (let round = 0; round < Number(process.env.VOID_CLOUD_SYNC_ATTACKS ?? 25); round++) {
+    const w = world()
+    const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+    a.say('thread:1', 'Anfang')
+    a.say('thread:2', 'ohne Projekt', { project: null, attachment: 'Bild' })
+    await settleAll(a, b)
+    const cloud = path.join(w.cloud, 'Void Code'), good = `${cloud}-good`, old = `${cloud}-old`
+    fs.cpSync(cloud, old, { recursive: true })
+    a.say('thread:1', 'weiter')
+    a.say('thread:3', 'neu')
+    b.say('thread:2', 'vom Heim-PC')
+    await a.run('save')
+    fs.cpSync(cloud, good, { recursive: true })
+
+    const list = fs.readdirSync(cloud, { recursive: true }).filter(name => fs.statSync(path.join(cloud, name)).isFile())
+    const pick = () => list[below(list.length)]
+    const done = []
+    for (let i = 0; i <= below(6); i++) {
+      const name = pick(), file = path.join(cloud, name), other = path.join(cloud, pick())
+      const isFile = at => fs.existsSync(at) && fs.statSync(at).isFile()
+      const bytes = isFile(file) ? fs.readFileSync(file) : Buffer.alloc(100)
+      if (!isFile(file)) fs.rmSync(file, { recursive: true, force: true })
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const ways = {
+        flip: () => { if (bytes.length) bytes[below(bytes.length)] ^= 1 << below(8); fs.writeFileSync(file, bytes) },
+        cut: () => fs.writeFileSync(file, bytes.subarray(0, below(bytes.length))),
+        longer: () => fs.writeFileSync(file, Buffer.concat([bytes, bytes])),
+        empty: () => fs.writeFileSync(file, Buffer.alloc(bytes.length)),
+        other: () => { if (isFile(other)) fs.copyFileSync(other, file) },
+        old: () => { if (fs.existsSync(path.join(old, name))) fs.copyFileSync(path.join(old, name), file); else fs.rmSync(file, { force: true }) },
+        gone: () => fs.rmSync(file, { force: true }),
+        folder: () => { fs.rmSync(file, { recursive: true, force: true }); fs.mkdirSync(file) },
+        newest: () => { const at = path.join(cloud, 'devices', '0'.repeat(32)); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, '9999999999.vcm'), bytes) },
+        all: () => { fs.rmSync(cloud, { recursive: true }); fs.cpSync(old, cloud, { recursive: true }) },
+      }
+      const way = Object.keys(ways)[below(Object.keys(ways).length)]
+      ways[way]()
+      done.push(`${way} ${name}`)
+    }
+    const label = `round ${round}: ${done.join(', ')}`
+    const before = b.titles()
+    const reports = [await b.engine.fetch(), await b.engine.sync(), await b.engine.preview('fetch').then(({ report }) => report)]
+    const now = b.titles()
+    for (const [title, words] of Object.entries(before)) assert.deepEqual(now[title].slice(0, words.length), words, label)
+    for (const words of Object.values(now)) assert.ok(['Anfang', 'Anfang/weiter', 'neu', 'ohne Projekt/vom Heim-PC'].includes(words.join('/')), `${label}: ${words}`)
+    const { dataKey } = JSON.parse(Buffer.from(JSON.parse(fs.readFileSync(path.join(b.dir, 'secrets.json'), 'utf8')).blob, 'base64').reverse().toString()).vault
+    for (const report of reports) {
+      assert.notEqual(report.error, 'unexpected', label)
+      assert.deepEqual(report.items.filter(({ reason }) => reason === 'unexpected'), [], label)
+      for (const text of [JSON.stringify(report), JSON.stringify(describe(report, 'de'))]) for (const secret of [PASSWORD, dataKey, 'void-cloud', JSON.stringify(w.base).slice(1, -1)]) assert.ok(!text.includes(secret), label)
+    }
+    // With the right files everything is there again.
+    fs.rmSync(cloud, { recursive: true })
+    fs.cpSync(good, cloud, { recursive: true })
+    await assertSame(a, b)
+    assert.deepEqual(Object.values(a.titles()).map(words => words.join('/')).sort(), ['Anfang/weiter', 'neu', 'ohne Projekt/vom Heim-PC'], label)
+    await w.close()
+  }
+})
+
 test('a second PC with the wrong password gets nothing, and asks a server only once with a wrong login', async () => {
   const w = world()
   const a = await w.pc('Laptop')
@@ -963,6 +1026,34 @@ test('the preview says how much it is before anything goes', async () => {
   await a.run('save')
   assert.equal((await b.engine.preview('fetch')).threads[0].state, 'conflict')
   await w.close()
+})
+
+test('the report has a sentence for everything, one for many threads together, and nothing of the inside', () => {
+  const codes = ['offline', 'busy', 'full', 'denied', 'forbidden', 'too_large', 'no_cloud', 'certificate', 'insecure', 'insecure_local', 'redirected', 'expired', 'not_connected', 'vault_missing', 'truncated', 'other_vault',
+    'wrong_password', 'weak_password', 'altered', 'rolled_back', 'too_new', 'not_ours', 'no_space_for_backup', 'disk_full', 'decrypt_failed', 'bad_file', 'blocked', 'unsupported_platform', 'running']
+  const reasons = ['busy', 'viewed', 'not_loaded', 'too_new', 'too_old', 'project_unmapped', 'folder_missing', 'source_missing', 'waiting', 'deleted', 'damaged', 'changed', 'set_back', 'too_large', 'unexpected', 'taken', 'nested']
+  for (const language of ['de', 'en']) {
+    const other = describeError('something new', language)
+    for (const code of codes) assert.notEqual(describeError(code, language), other, code)
+    const report = count => {
+      const made = createReport('sync', 0)
+      made.end = 'done'
+      for (const reason of reasons) for (let i = 0; i < count; i++) made.add('skipped', { thread: `${reason}-${i}`, title: `T${i}`, reason, detail: null, other: null, from: 'Laptop', project: { id: 'p', title: 'App' } })
+      for (let i = 0; i < count; i++) {
+        made.add('saved', { thread: `saved-${i}`, title: `S${i}`, isNew: true, left: [{ what: 'folder' }, { what: 'sessions' }, { what: 'attachment' }], worktree: true })
+        made.add('saved', { thread: `again-${i}`, title: `S${i}`, isNew: false, left: [], worktree: true })
+        made.add('fetched', { thread: `fetched-${i}`, title: `F${i}`, from: 'Laptop', missing: ['codex'] })
+      }
+      return describe(made, language).lines.map(({ text }) => text)
+    }
+    const one = report(1), many = report(40)
+    assert.equal(one.length, reasons.length + 5)
+    // Only what is about one thread each time stays by itself.
+    assert.ok(many.length < 5 * 40, `${many.length} lines`)
+    for (const text of [...one, ...many]) assert.ok(/[.]$/.test(text) && !/undefined|null|NaN|manifest|blob|fingerprint|\u2013|\u2014/i.test(text), text)
+  }
+  // The words of the server for the inside do not get into it.
+  assert.match(describe({ end: 'done', warnings: [], items: [{ what: 'skipped', thread: '1', title: 'Plan', reason: 'busy', detail: 'run', other: 'Test' }] }, 'de').headline, /^„Plan“ wartet, weil „Test“ noch arbeitet/)
 })
 
 test('the access on this PC: nothing readable, nothing half, and only this account opens it', async () => {
