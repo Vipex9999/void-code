@@ -454,6 +454,10 @@ test('when the screen is quiet: the arithmetic of the engine, without a screen (
   assert.ok((await runCSharp('SettleTest.cs', { files: ['Settle.cs'], references: ['System.Drawing.dll'] })) >= 15)
 })
 
+test('what the model has been given of the screen: the bookkeeping of the engine, without a screen (engine/Pictures.cs)', needsCompiler, async () => {
+  assert.ok((await runCSharp('PicturesTest.cs', { files: ['Settle.cs', 'Pictures.cs'], references: ['System.Drawing.dll', 'System.Core.dll'] })) >= 16)
+})
+
 test('buttons and fields: what is on the list, what a name means and when a click is refused, without a screen (engine/Elements.cs)', needsCompiler, async () => {
   assert.ok((await runCSharp('ElementsTest.cs', { files: ['Elements.cs'], references: ['System.Drawing.dll'] })) >= 25)
 })

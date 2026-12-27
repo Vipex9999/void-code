@@ -223,7 +223,8 @@ const CASES = {
         })
         times.push(Date.now() - started)
         check(!result.isError && /^5\. left click on e\d+ button "Save"$/m.test(result.text), 'all five steps ran', result.text)
-        check(result.images === 1 && /button "Delete" \[\d+,\d+\]/.test(result.text), 'the result shows the picture and the list of the window', result.text)
+        check(result.images >= 1 || /Nothing on the screen changed/.test(result.text), 'the result shows the screen', result.text)
+        check(/button "Delete" \[\d+,\d+\]|buttons and fields are as before|others are as before/i.test(result.text), 'and the list of the window', result.text)
         const saved = await w.event(e => e.event === 'saved', 'it is saved')
         check(saved.title === text, `saved as "${text}"`, saved)
         await w.event(e => e.event === 'closed', 'the dialog closes')
@@ -262,6 +263,44 @@ const CASES = {
       await w.event(e => e.event === 'click' && e.part === 'first-delete', 'alone, Delete is pressed')
       const deletes = w.events.filter(e => e.event === 'mouse' && /delete/.test(e.part))
       check(deletes.length === 1, 'Delete was pressed once, by the click of its own', deletes)
+    },
+  },
+  changes: {
+    title: 'Little changed: only that part comes back; a spot that changed without being shown is not clicked, and is once it was',
+    async run(t) {
+      const w = await t.open()
+      // What finding the changes costs, on the whole display.
+      const size = { display: 0, width: 960, height: 540 }
+      await t.engine('capture', { ...size, hold: 1 })
+      const compared = await t.timed('capture', { ...size, hold: 2, changes: true, after: 1 })
+      check(Array.isArray(compared.changed) && compared.data === undefined, 'the engine says what changed', { ...compared, data: undefined })
+      t.figure('comparing the display, ms', compared.took)
+
+      const cu = await t.service()
+      const whole = await cu('read_screen')
+      check(whole.images === 1 && !/only the part/.test(whole.text), 'the first picture is whole', whole.text)
+      const typed = await cu('type', { target: { name: 'Title' }, text: 'a' })
+      check(/shows? only the parts? /.test(typed.text) && typed.images >= 1, 'after one letter only a part comes back', typed.text)
+      check(/others are as before|fields are as before/.test(typed.text), 'and only the buttons and fields that are different', typed.text)
+      t.figure('whole picture, KB', Math.round(whole.bytes / 1000))
+      t.figure('after one letter, KB', Math.round(typed.bytes / 1000))
+
+      // The menu opens without the agent being shown it.
+      await cu('computer_batch', { actions: [{ action: 'left_click', target: { name: 'Entry', role: 'menuitem' } }, { action: 'wait_for', name: 'New entry', role: 'menuitem' }], look: 'none' })
+      await t.engine('settle', { display: 0 })
+      const { at } = await t.found({ hwnds: [w.hwnd], name: 'New entry', role: 'menuitem' })
+      const [screen] = (await t.engine('screens')).screens
+      const [, width, height] = /(\d+)×(\d+)/.exec(whole.text).map(Number)
+      const coordinate = [Math.floor(((at[0] - screen.x) * width) / screen.w), Math.floor(((at[1] - screen.y) * height) / screen.h)]
+      const before = w.events.length
+      const refused = await cu('left_click', { coordinate })
+      check(refused.isError && /screen changed at that spot/.test(refused.text), 'a click into the menu is refused', refused.text)
+      check(!w.events.slice(before).some(e => e.event === 'mouse'), 'and nothing was pressed', w.events.slice(before))
+      const shown = await cu('wait', { duration: 0.1 })
+      check(shown.images >= 1, 'now the menu is shown', shown.text)
+      const click = await cu('left_click', { coordinate })
+      check(!click.isError, 'and the same click is made', click.text)
+      await w.event(e => e.event === 'dialog', 'the dialog opens')
     },
   },
   refused: {
@@ -458,14 +497,15 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
         others.push(other)
         return (cmd, args = {}) => other.call(cmd, args)
       },
-      /** Calls a tool as an agent does: { isError, text, images }. */
+      /** Calls a tool as an agent does: { isError, text, images, bytes }. */
       service: async () => {
         const service = await newService()
         services.push(service)
         return async (name, args = {}) => {
           const started = performance.now()
           const { isError = false, content } = await service.run(name, args)
-          const result = { isError, text: content.filter(c => c.type === 'text').map(c => c.text).join('\n'), images: content.filter(c => c.type === 'image').length }
+          const pictures = content.filter(c => c.type === 'image')
+          const result = { isError, text: content.filter(c => c.type === 'text').map(c => c.text).join('\n'), images: pictures.length, bytes: pictures.reduce((sum, c) => sum + Buffer.byteLength(c.data, 'base64'), 0) }
           const line = { service: name, args, took: Math.round(performance.now() - started), answer: result }
           recent = [...recent, line].slice(-6)
           fs.appendFileSync(trace, JSON.stringify(line) + '\n')

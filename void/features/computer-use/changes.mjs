@@ -6,6 +6,7 @@ import { elementLine, LIST, listText } from './targets.mjs'
 export const PARTS = {
   share: 0.15, // up to this part of the picture; above it the whole one says more
   most: 3, // pictures in one result
+  areas: 40, // more changed areas than an engine should name: the whole picture
   inARow: 4, // then a whole one: every fifth at the latest, the model may have lost the older ones
   margin: 16, // pixels of the picture around a change, so it can be recognised
   width: 280, // the smallest part; models read tiny pictures badly
@@ -28,6 +29,7 @@ function span(low, high, least, end) {
  * the picture `shot`; null when the whole picture is better.
  */
 export function partsOf(changed, shot) {
+  if (changed.length > PARTS.areas) return null
   let parts = []
   for (const [x, y, w, h] of changed) {
     const low = (value, at, full, size) => Math.max(0, Math.floor(((value - at) * size) / full) - PARTS.margin)

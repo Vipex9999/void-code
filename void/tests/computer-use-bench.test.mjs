@@ -83,20 +83,55 @@ function desktop({ misses = false } = {}) {
     }
   }
 
+  // What the engine keeps of the screen for the model (engine/Pictures.cs): here everything drawn, back to front.
+  const drawn = () => open.filter(w => !w.dead && !w.overlay).flatMap(w => [{ place: w.place, look: `${w.hwnd}` }, ...visible(w).map(p => ({ place: p.place, look: `${p.ref} ${p.name} ${p.text} ${focus === p}` }))])
+  const key = d => `${d.place} ${d.look}`
+  const within = ([x, y, w, h], [px, py, pw, ph]) => px >= x && py >= y && px + pw <= x + w && py + ph <= y + h
+  const pictures = () => {
+    let seen = null, held = null, fresh = null
+    const take = number => { if (number && held?.number === number) [seen, held] = [held.drawn, null] }
+    const picture = Buffer.from('picture').toString('base64')
+    return {
+      capture(a) {
+        take(a.seen)
+        const now = drawn()
+        const frame = { x: 0, y: 0, screenWidth: 1920, screenHeight: 1080, width: a.width, height: a.height }
+        const before = a.after ? (held?.number === a.after ? held.drawn : null) : seen
+        if (a.hold && a.changes && before) {
+          const [had, has] = [new Set(before.map(key)), new Set(now.map(key))]
+          const changed = [...before.filter(d => !has.has(key(d))), ...now.filter(d => !had.has(key(d)))].map(d => d.place)
+          if (changed.length) fresh = { number: a.hold, drawn: now, before }
+          return { changed, ...frame }
+        }
+        if (a.hold) held = { number: a.hold, drawn: now }
+        else [seen, held] = [now, null]
+        return { data: picture, ...frame }
+      },
+      give(a) {
+        const given = d => (a.parts ?? [[0, 0, 1920, 1080]]).some(part => within(part, d.place))
+        held = { number: a.hold, drawn: [...fresh.before.filter(d => !given(d)), ...fresh.drawn.filter(given)] }
+        return { pictures: (a.parts ?? [null]).map(() => picture) }
+      },
+      patch(a) {
+        take(a.seen)
+        const there = list => list.filter(d => inside(d.place, [a.x, a.y])).map(key).sort().join('|')
+        return seen ? { known: true, same: there(seen) === there(drawn()) } : { known: false }
+      },
+    }
+  }
+
   const moves = () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 })
   const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form' }
   const answers = {
     ping: () => ({ pong: true }),
     arm: a => ({ armed: a.on }),
     activate: () => ({ activated: true }),
-    capture: a => ({ data: Buffer.from('picture').toString('base64'), x: 0, y: 0, screenWidth: 1920, screenHeight: 1080, width: a.width, height: a.height }),
     screens: () => ({ screens: [{ index: 0, x: 0, y: 0, w: 1920, h: 1080 }] }),
     windows: () => ({ windows: open.filter(w => !w.dead && !w.owner && !w.overlay).map(describe).reverse() }),
     foreground: () => ({ window: describe(open.findLast(w => !w.dead && !w.overlay)) }),
     at: a => ({ window: describe(at([a.x, a.y]).window) }),
     cursor: () => ({ x: 5, y: 5 }),
     move: () => ({}),
-    patch: () => ({ known: true, same: true }),
     click: a => (press([a.x, a.y]), {}),
     type: a => ((focus.text += a.text), {}),
     key: a => {
@@ -165,18 +200,23 @@ function desktop({ misses = false } = {}) {
     let taken = 0
     return { events: w.events, send, kill: () => { w.dead = true }, next: takeNext(w.events, () => taken, n => { taken = n }) }
   }
-  const engine = { call: async (cmd, args = {}) => { if (!answers[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...answers[cmd](args) } } }
-  // Computer Use's own service in front of the same desktop: its engine's program is a stand-in that asks `engine`.
+  const newEngine = () => {
+    const own = { ...answers, ...pictures() }
+    return { call: async (cmd, args = {}) => { if (!own[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...own[cmd](args) } } }
+  }
+  const engine = newEngine()
+  // Computer Use's own service in front of the same desktop: its engine's program is a stand-in of its own.
   const newService = () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-bench-service-'))
     const exe = path.join(dir, 'engine')
     fs.writeFileSync(exe, '')
     const spawnEngine = () => {
+      const mine = newEngine()
       const proc = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, kill() {} })
       const say = message => proc.stdout.write(`${JSON.stringify(message)}\n`)
       readline.createInterface({ input: proc.stdin }).on('line', line => {
         const { id, cmd, ...args } = JSON.parse(line)
-        engine.call(cmd, args).then(answer => say({ id, ...answer }), error => say({ id, ok: false, error: error.message }))
+        mine.call(cmd, args).then(answer => say({ id, ...answer }), error => say({ id, ok: false, error: error.message }))
       })
       proc.stdin.on('end', () => { proc.exitCode = 0; proc.emit('exit') })
       say({ ready: true, protocol: 2, platform: 'win32', scope: 'screen', can: { elements: true, settle: true, hideOthers: true, clipboard: true } })

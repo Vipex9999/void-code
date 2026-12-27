@@ -83,3 +83,78 @@ export function setup({ ready = {}, answers = {}, options = {} }) {
 }
 
 export const words = result => result.content.filter(c => c.type === 'text').map(c => c.text).join('\n')
+
+/**
+ * What the screen shows and what the engine keeps of it for the model, like engine/Pictures.cs: 100 × 80 fields of 10
+ * pixels, each a number. `answers` go to setup(); a picture is the JSON of its fields, so a test can read what the model
+ * got. paint(x, y, w, h, value) takes pixels in whole fields.
+ */
+export function paintedScreen() {
+  const [columns, rows, size] = [100, 80, 10]
+  const screen = new Uint32Array(columns * rows)
+  let seen = null
+  let held = null // { number, fields }
+  let fresh = null // { number, fields, before }
+  const take = number => {
+    if (number && held?.number === number) [seen, held] = [held.fields, null]
+  }
+  const each = ([x, y, w, h], visit) => {
+    for (let row = Math.floor(y / size); row < Math.ceil((y + h) / size); row++) for (let column = Math.floor(x / size); column < Math.ceil((x + w) / size); column++) visit(row * columns + column)
+  }
+  const read = (fields, area) => {
+    const values = []
+    each(area, i => values.push(fields[i]))
+    return Buffer.from(JSON.stringify(values)).toString('base64')
+  }
+  const all = [0, 0, columns * size, rows * size]
+  const frame = r => ({ x: 0, y: 0, screenWidth: all[2], screenHeight: all[3], width: r.width, height: r.height })
+  return {
+    all,
+    size,
+    at: (x, y) => screen[Math.floor(y / size) * columns + Math.floor(x / size)],
+    paint: (x, y, w, h, value) => each([x, y, w, h], i => void (screen[i] = value)),
+    answers: {
+      capture(r) {
+        if (r.test) return { data: read(screen, all), ...frame(r) }
+        take(r.seen)
+        const fields = screen.slice()
+        const before = r.after ? (held?.number === r.after ? held.fields : null) : seen
+        if (r.hold && r.changes && before) {
+          let changed = []
+          each(all, i => fields[i] !== before[i] && changed.push([(i % columns) * size, Math.floor(i / columns) * size, size, size]))
+          // A few areas, as the contract says; they may be larger than what changed.
+          if (changed.length > 12) {
+            const [x0, y0] = [0, 1].map(n => Math.min(...changed.map(c => c[n])))
+            const [x1, y1] = [0, 1].map(n => Math.max(...changed.map(c => c[n])) + size)
+            changed = [[x0, y0, x1 - x0, y1 - y0]]
+          }
+          fresh = changed.length ? { number: r.hold, fields, before } : null
+          return { changed, ...frame(r) }
+        }
+        fresh = null
+        if (r.hold) held = { number: r.hold, fields }
+        else [seen, held] = [fields, null]
+        return { data: read(fields, all), ...frame(r) }
+      },
+      give(r) {
+        if (fresh?.number !== r.hold) throw new Error(`no picture ${r.hold}`)
+        const known = r.parts ? fresh.before.slice() : fresh.fields
+        for (const part of r.parts ?? []) {
+          // What is only partly on it is not known.
+          const [x, y, w, h] = part
+          const inside = [Math.ceil(x / size) * size, Math.ceil(y / size) * size]
+          each([...inside, Math.floor((x + w) / size) * size - inside[0], Math.floor((y + h) / size) * size - inside[1]], i => void (known[i] = fresh.fields[i]))
+        }
+        const pictures = (r.parts ?? [all]).map(part => read(fresh.fields, part))
+        held = { number: r.hold, fields: known }
+        fresh = null
+        return { pictures }
+      },
+      patch(r) {
+        take(r.seen)
+        const i = Math.floor(r.y / size) * columns + Math.floor(r.x / size)
+        return seen ? { known: true, same: seen[i] === screen[i] } : { known: false }
+      },
+    },
+  }
+}

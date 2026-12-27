@@ -19,9 +19,10 @@
 // windows of the app in front, with `whole` at the display, without the parts and windows to ignore. Esc ends it.
 // An engine with it also keeps what the model has been given, for `patch`: `hold` in capture is the number of a picture
 // the model has not answered to yet; `seen` in capture and patch says that it has, and only then clicks are checked
-// against that one. With `changes: true` in capture the engine may answer {changed: [[x, y, w, h], ...]} (pixels of the
-// screen) instead of `data`: where the screen differs from what the model has been given, which is the held picture
-// `after`, or without it the one it has seen. Empty: nothing did, and all stays as it is. Otherwise give follows.
+// against that one. With `changes: true` in capture the engine may answer {changed: [[x, y, w, h], ...]} (a dozen areas
+// at most, pixels of the screen) instead of `data`: where the screen differs from what the model has been given, which is
+// the held picture `after`, or without it the one it has seen. Empty: nothing did, and all stays as it is. Otherwise give
+// follows.
 // `test: true` in capture: no model gets the picture, so it changes nothing of this.
 // give {display, hold, width, height, quality, parts} -> {pictures}: the model gets these parts of the picture just
 // compared, each [x, y, w, h, width, height] (on the screen, and how large it is drawn), or without parts all of it as
