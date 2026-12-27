@@ -1,0 +1,61 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 476b0c15755b0f83133df0561f14afa5899d04a3..27e2a5df16f8def10a2693ca8bdb83b990114947 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -11389,10 +11389,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             }
+           }
+           const liveQuery = yield* Ref.get(queryContext);
++          // Agents and background tasks outlive a failed turn while the process that ran it stays open.
++          const processKeepsTasks =
++            input.status === "failed" &&
++            liveQuery !== null &&
++            !liveQuery.stopping &&
++            liveQuery.lastTurn === input.context;
++          // Agents do not outlive a stalled turn, whose process T3 is closing, or a replayed failure
++          // from a process that has since exited.
++          const resultSource = input.result && bufferedWakeSources.get(input.result);
++          const agentsContinue =
++            processKeepsTasks &&
++            requested.status === "failed" &&
++            (resultSource === undefined || resultSource === liveQuery.query);
+           const runningChildThreadIds = new Set(
+             [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].flatMap((subagent) =>
+               subagent.task.status === "running" &&
+               (input.status === "completed" ||
++                agentsContinue ||
+                 (liveQuery !== null && subagent.task.runId !== input.context.input.runId)) &&
+               liveQuery?.subagentsFromEarlierProcesses.has(subagent) !== true
+                 ? [subagent.childThreadId]
+@@ -11552,6 +11566,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+                       }),
+                   threadDisposition,
+                   ...(promptDropped ? { promptDropped: true as const } : {}),
++                  ...(agentsContinue && runningChildThreadIds.size > 0
++                    ? { childTurnsContinue: true as const }
++                    : {}),
+                 }
+               : {
+                   type: "turn.terminal",
+@@ -11600,12 +11617,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+               Effect.gen(function* () {
+                 const nativeThreadId = input.context.nativeThreadId;
+                 const liveQuery = yield* Ref.get(queryContext);
+-                // Background tasks outlive a failed turn while the process that ran it stays open.
+-                const processKeepsTasks =
+-                  input.status === "failed" &&
+-                  liveQuery !== null &&
+-                  !liveQuery.stopping &&
+-                  liveQuery.lastTurn === input.context;
+                 const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
+                 if (held !== undefined && held.turn !== input.context) {
+                   yield* releaseHeldTurnNotifications(nativeThreadId);
+@@ -11727,7 +11738,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+           }
+           yield* reportCliGone;
+           yield* clearUnansweredRequestWatch(input.context);
+-          if (input.status === "completed") {
++          if (input.status === "completed" || agentsContinue) {
+             settledTurnByNativeThread.set(input.context.nativeThreadId, input.context);
+           } else {
+             settledTurnByNativeThread.delete(input.context.nativeThreadId);

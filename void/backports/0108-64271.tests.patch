@@ -1,0 +1,224 @@
+diff --git a/apps/server/src/orchestration-v2/ThreadPullRequestService.test.ts b/apps/server/src/orchestration-v2/ThreadPullRequestService.test.ts
+index 4a3fc47d28dbfa7ead16dadb17911393ff07dad7..9a5fcce9f2aef4783e8d1b8b73a886587001ea94 100644
+--- a/apps/server/src/orchestration-v2/ThreadPullRequestService.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadPullRequestService.test.ts
+@@ -73,6 +73,97 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+     };
+   };
+ 
++  const turnEvent = (event: Record<string, unknown>) =>
++    event as unknown as OrchestrationV2DomainEvent;
++  const checkpointCapturedEvent = (threadId: ThreadId, status: "ready" | "stale" = "ready") =>
++    turnEvent({ type: "checkpoint.captured", threadId, payload: { status } });
++  const runCompletedEvent = (
++    threadId: ThreadId,
++    checkpointId: string | null = null,
++    overrides: Record<string, unknown> = {},
++  ) =>
++    turnEvent({
++      type: "run.updated",
++      threadId,
++      payload: { status: "completed", requestedAt: NOW, checkpointId, ...overrides },
++    });
++  const scopeCreatedEvent = (threadId: ThreadId) =>
++    turnEvent({
++      type: "checkpoint-scope.created",
++      threadId,
++      payload: { repositoryPath: "/workspace/project/api" },
++    });
++
++  /** The branches a service asks the host about again while it reads `domainEvents`. */
++  const makeRefreshedBranches = (
++    thread: OrchestrationV2ThreadShell,
++    domainEvents: Stream.Stream<OrchestrationV2DomainEvent>,
++  ) => {
++    const project: OrchestrationProjectShell = {
++      id: thread.projectId,
++      title: "Project",
++      workspaceRoot: "/workspace/project",
++      defaultModelSelection: null,
++      scripts: [],
++      createdAt: "2026-08-01T00:00:00.000Z",
++      updatedAt: "2026-08-01T00:00:00.000Z",
++    };
++    const refreshedBranches: Array<string> = [];
++    const dependencies = Layer.mergeAll(
++      Layer.mock(Orchestrator.OrchestratorV2)({
++        streamDomainEvents: domainEvents,
++        getPullRequestSnapshot: () =>
++          Effect.succeed({
++            schemaVersion: 2,
++            snapshotSequence: 1,
++            threads: [thread],
++            archivedThreads: [],
++          }),
++        getThreadRecords: () => Effect.succeed({ checkpointScopes: [] } as never),
++      }),
++      Layer.mock(ProjectStore.ProjectStoreV2)({
++        listShells: () => Effect.succeed([project]),
++        getShell: () => Effect.succeedSome(project),
++      }),
++      Layer.mock(GitManager.GitManager)({
++        branchPullRequest: (input, options) =>
++          Effect.sync(() => {
++            if (options?.refresh) refreshedBranches.push(input.branch);
++            return null;
++          }),
++      }),
++      Layer.mock(PullRequestService.PullRequestService)({
++        notifyLinkedThreadsChanged: Effect.void,
++      }),
++      Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
++        resolve: () =>
++          Effect.succeed({
++            canonicalKey: "github.com/acme/project",
++            locator: {
++              source: "git-remote" as const,
++              remoteName: "origin",
++              remoteUrl: "git@github.com:acme/project.git",
++            },
++            provider: SourceControlProviderKind.make("github"),
++            owner: "acme",
++            name: "project",
++          }),
++      }),
++      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
++        shouldRunScopeWork: () => Effect.succeed(false),
++        shouldRunOpportunisticWork: Effect.succeed(false),
++      }),
++      Layer.succeed(ServerActivation.ServerActivation, undefined),
++      Layer.succeed(
++        SecureRandom.SecureRandom,
++        SecureRandom.make((size) => new Uint8Array(size).fill(1)),
++      ),
++      FileSystem.layerNoop({}),
++      Path.layer,
++    );
++    return { refreshedBranches, dependencies };
++  };
++
+   it.effect("does not sweep branch pull requests while no client is connected", () =>
+     Effect.gen(function* () {
+       // Polling active branches without a connected client wastes GitHub requests.
+@@ -150,10 +241,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+         yield* Deferred.succeed(activation, undefined);
+ 
+         // A finished turn still discovers the pull request for its branch.
+-        yield* Queue.offer(domainEvents, {
+-          type: "checkpoint.captured",
+-          threadId: thread.id,
+-        } as OrchestrationV2DomainEvent);
++        yield* Queue.offer(domainEvents, runCompletedEvent(thread.id));
+         yield* Deferred.await(turnLookup);
+         yield* service.drain;
+         const lookupsBeforeIdle = lookups.length;
+@@ -166,6 +254,86 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+     }),
+   );
+ 
++  it.effect.each([
++    {
++      name: "looks up a finished turn's branch once when its checkpoint lands later",
++      settlesFirst: true,
++      requestedAt: NOW,
++    },
++    // A run left waiting by an older server settles in the commit that captures its checkpoint.
++    {
++      name: "looks up the branch of a run first settled by its checkpoint",
++      settlesFirst: false,
++      requestedAt: DateTime.subtract(NOW, { hours: 1 }),
++    },
++  ])("$name", ({ settlesFirst, requestedAt }) =>
++    Effect.gen(function* () {
++      yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
++      const thread = { ...threadShell("finished-turn-thread"), branch: "feature/finished" };
++      const completionHandled = yield* Deferred.make<void>();
++      const captureCheckpoint = yield* Deferred.make<void>();
++      const captureHandled = yield* Deferred.make<void>();
++      const { refreshedBranches, dependencies } = makeRefreshedBranches(
++        thread,
++        // Normally the run completes in its own commit and checkpoint capture commits afterwards.
++        Stream.fromIterable(settlesFirst ? [runCompletedEvent(thread.id)] : []).pipe(
++          Stream.concat(
++            Stream.fromEffectDrain(
++              Deferred.succeed(completionHandled, undefined).pipe(
++                Effect.andThen(Deferred.await(captureCheckpoint)),
++              ),
++            ),
++          ),
++          Stream.concat(
++            Stream.make(
++              scopeCreatedEvent(thread.id),
++              checkpointCapturedEvent(thread.id),
++              runCompletedEvent(thread.id, `checkpoint:${thread.id}:1`, { requestedAt }),
++            ),
++          ),
++          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(captureHandled, undefined))),
++          Stream.concat(Stream.never),
++        ),
++      );
++      yield* Effect.gen(function* () {
++        const service = yield* ThreadPullRequestService.make;
++        yield* service.start();
++        yield* Deferred.await(completionHandled);
++        yield* service.drain;
++        yield* Deferred.succeed(captureCheckpoint, undefined);
++        yield* Deferred.await(captureHandled);
++        yield* service.drain;
++      }).pipe(Effect.provide(dependencies));
++
++      expect(refreshedBranches).toEqual(["feature/finished"]);
++    }),
++  );
++
++  it.effect("asks the host again after a rollback", () =>
++    Effect.gen(function* () {
++      const thread = { ...threadShell("rolled-back-thread"), branch: "feature/rolled-back" };
++      const handled = yield* Deferred.make<void>();
++      const { refreshedBranches, dependencies } = makeRefreshedBranches(
++        thread,
++        Stream.make(
++          checkpointCapturedEvent(thread.id, "stale"),
++          runCompletedEvent(thread.id, `checkpoint:${thread.id}:1`, { status: "rolled_back" }),
++        ).pipe(
++          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(handled, undefined))),
++          Stream.concat(Stream.never),
++        ),
++      );
++      yield* Effect.gen(function* () {
++        const service = yield* ThreadPullRequestService.make;
++        yield* service.start();
++        yield* Deferred.await(handled);
++        yield* service.drain;
++      }).pipe(Effect.provide(dependencies));
++
++      expect(refreshedBranches).toEqual(["feature/rolled-back"]);
++    }),
++  );
++
+   it.effect("refreshes linked-thread readers at most every 10s while activity reorders them", () =>
+     Effect.gen(function* () {
+       const link = {
+@@ -465,11 +633,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+             yield* service.drain;
+             expect(lookups).toEqual([]);
+ 
+-            const turnEnd = {
+-              type: "checkpoint.captured",
+-              threadId: thread.id,
+-            } as OrchestrationV2DomainEvent;
+-            yield* Queue.offer(domainEvents, turnEnd);
++            // The first capture that finds a changed repository records its scope.
++            yield* Queue.offer(domainEvents, scopeCreatedEvent(thread.id));
+             yield* Queue.take(lookedUp);
+             yield* service.drain;
+ 
+@@ -502,7 +667,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+                 },
+               ],
+             };
+-            yield* Queue.offer(domainEvents, turnEnd);
++            yield* Queue.offer(domainEvents, runCompletedEvent(thread.id));
+             yield* Queue.take(lookedUp);
+             yield* service.drain;
+             expect(dispatched).toHaveLength(1);

@@ -1501,6 +1501,140 @@
       "adapted": false,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0107",
+      "pr": 58188,
+      "commit": "eb9dca952c2f1ecab7fe3cd43d526411641691e5",
+      "kind": "fix",
+      "title": "fix(server): a PowerShell setup script that calls exit still reports completion",
+      "why": "A setup script that ends with exit still reports that it is done.",
+      "needs": [
+        "0025"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/project/ProjectSetupScriptRunner.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0108",
+      "pr": 64271,
+      "commit": "6a555d11337aebcfaef3919fb0b82742db943a87",
+      "kind": "fix",
+      "title": "fix(server): a finished turn looks up its branch's pull request once again",
+      "why": "The pull request of a branch is looked up once at the end of an answer instead of several times.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ThreadPullRequestService.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0109",
+      "pr": 64477,
+      "commit": "2fe9a2bc0c5d831f452ed094b7498ebe5206f3c5",
+      "kind": "fix",
+      "title": "fix(server): checkpoints capture and restore when a Windows folder holds a file named NUL",
+      "why": "Checkpoints also work when a file named NUL was created on Windows by mistake.",
+      "needs": [
+        "0041"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0110",
+      "pr": 64567,
+      "commit": "2cae9b5e5e8c85ac2704294cc5141ccf9aee4b16",
+      "kind": "fix",
+      "title": "fix(claude): background agents keep reporting after an API error ends the turn",
+      "why": "Background agents still report back when the main turn ended with an API error.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0111",
+      "pr": 65192,
+      "commit": "ee286838328d3b94b0dd0753772d071190d60660",
+      "kind": "fix",
+      "title": "fix(server): a failed worktree removal no longer overwrites newer files",
+      "why": "When removing a worktree fails, newer files in it are no longer overwritten.",
+      "needs": [
+        "0053"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriverCore.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0112",
+      "pr": 64727,
+      "commit": "e7cc2327c546b4ae77cc0f348dcaf1ac2f243f57",
+      "kind": "fix",
+      "title": "fix(server): Stop no longer kills a new worktree's background setup script",
+      "why": "Stop no longer breaks off the setup script of a new worktree once the answer is already running.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0113",
+      "pr": 52272,
+      "commit": "e086fcbb03f13d3aaafa55b96b1fff0b95a5f34d",
+      "kind": "fix",
+      "title": "fix(desktop): replace the local session before it expires",
+      "why": "An app that runs for weeks renews its sign-in by itself in time.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/backend/DesktopLocalEnvironmentAuth.test.ts",
+        "apps/web/src/cloud/linkEnvironment.test.ts",
+        "apps/web/src/environments/primary/httpLayer.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0114",
+      "pr": 65801,
+      "commit": "b52ad2b6d8764a182f742b91395199f24f0167dd",
+      "kind": "fix",
+      "title": "fix(desktop): text typed just before quitting is kept in the composer",
+      "why": "Text typed just before a restart for an update stays in the message field.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/electron/ElectronWindow.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0115",
+      "pr": 65050,
+      "commit": "38a3ed1bd11810251e6ec52900e6e633517ebda0",
+      "kind": "fix",
+      "title": "perf(server): more git reads on Windows start without a console host",
+      "why": "More Git queries start without a console helper process, which makes them faster on Windows.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/shared/src/shell.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
