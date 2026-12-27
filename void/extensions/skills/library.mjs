@@ -450,6 +450,41 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
   if (isObject(state?.pending)) problems.push({ source: 'library', name: 'state.json', code: 'change-unfinished' })
   const record = id => (isObject(own(state?.skills, id)) ? state.skills[id] : {})
 
+  // Switched off by Void Code.
+  const disabled = path.join(places.data, 'disabled')
+  const claimed = new Set()
+  const off = []
+  for (const id of Object.keys(isObject(state?.skills) ? state.skills : {})) {
+    const { off: isOff, folder, link, shared } = record(id)
+    const [source, name] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)]
+    if (isOff !== true || !SOURCES.includes(source) || source === 'claude-cloud' || !safeName(name)) continue
+    if (typeof link === 'string' && path.isAbsolute(link)) off.push({ source, name, folder: link, link: true, shared })
+    else if (safeName(folder)) {
+      claimed.add(pathKey(folder))
+      off.push({ source, name, folder: path.join(disabled, folder), link: false, shared })
+    }
+  }
+  // Where those lay, and Claude's links to them. Another program's link that leads there is not broken: it works again
+  // as soon as the skill is back.
+  const taken = new Set()
+  const placeKey = async at => pathKey(path.join(await attempt(fs.realpath(path.dirname(at)), path.dirname(at)), path.basename(at)))
+  const takenFrom = async (source, name, links) => {
+    const spots = [path.join(source === 'claude-own' ? path.join(places.claude, 'skills') : places[source], name)]
+    for (const link of Array.isArray(links) ? links : []) if (typeof link?.at === 'string') spots.push(link.at)
+    for (const at of spots) taken.add(await placeKey(at))
+  }
+  for (const { source, name } of off) await takenFrom(source, name, record(`${source}:${name}`).links)
+  /** Also over further links on the way, such as one to Claude's link to the skill. */
+  async function leadsToTaken(link) {
+    for (let at = link, hop = 0; hop < 8; hop++) {
+      const raw = await attempt(fs.readlink(at), null)
+      if (raw === null) return false
+      at = path.resolve(path.dirname(at), raw)
+      if (taken.has(await placeKey(at))) return true
+    }
+    return false
+  }
+
   const skills = []
   const byId = new Map()
   const byReal = new Map()
@@ -466,6 +501,7 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
     for (const { entry, read } of await readAll([...entries].sort((a, b) => a.link - b.link))) {
       if (!read) continue
       const known = read.real ? byReal.get(pathKey(read.real)) : null
+      if (read.problem === 'broken-link' && entry.link && (await leadsToTaken(entry.folder))) continue
       if (read.problem) problems.push({ source, name: entry.name, code: read.problem })
       else if (!known) take(source, entry.name, entry, read, more(entry))
       else if (source === 'claude-own' && known.source === 'library') {
@@ -494,20 +530,6 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
   }
   for (const source of ['codex', 'antigravity', 'gemini-cli', 'opencode']) await collect(source, await foldersIn(places[source]))
 
-  // Switched off by Void Code.
-  const disabled = path.join(places.data, 'disabled')
-  const claimed = new Set()
-  const off = []
-  for (const id of Object.keys(isObject(state?.skills) ? state.skills : {})) {
-    const { off: isOff, folder, link, shared } = record(id)
-    const [source, name] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)]
-    if (isOff !== true || !SOURCES.includes(source) || source === 'claude-cloud' || !safeName(name)) continue
-    if (typeof link === 'string' && path.isAbsolute(link)) off.push({ source, name, folder: link, link: true, shared })
-    else if (safeName(folder)) {
-      claimed.add(pathKey(folder))
-      off.push({ source, name, folder: path.join(disabled, folder), link: false, shared })
-    }
-  }
   // Without a record (state.json is lost) a skill still shows, under the library.
   for (const entry of await foldersIn(disabled)) if (!claimed.has(pathKey(entry.name))) off.push({ ...entry, source: 'library', shared: false })
   for (const { entry, read } of await readAll(off)) {

@@ -481,3 +481,27 @@ test('changes asked for at the same time run one after the other', async () => {
   assert.deepEqual(picture(places), before)
   assert.deepEqual((await app.store.ledger()).map(line => line.kind), ['switched-off', 'switched-on', 'switched-off', 'switched-on'])
 })
+
+test('another program\'s link to a skill that is switched off is not broken: nothing is said, and it works again', async () => {
+  const places = world('bread', 'routes')
+  const app = open(places)
+  // Codex links into the library, Gemini CLI to Claude's link there, OpenCode to one of Claude's own.
+  link(path.join(places.library, 'bread'), path.join(places.codex, 'bread'))
+  link(path.join(places.claude, 'skills', 'bread'), path.join(places['gemini-cli'], 'bread'))
+  link(path.join(places.claude, 'skills', 'routes'), path.join(places.opencode, 'routes'))
+  link(path.join(places.codex, 'never-there'), path.join(places.antigravity, 'gone'))
+  const gone = { source: 'antigravity', name: 'gone', code: 'broken-link' }
+  const before = flags(await app.view())
+  assert.deepEqual((await app.view()).problems, [gone])
+  await app.changes.switch(['library:bread', 'claude-own:routes'], false)
+  const off = await app.view()
+  // A link that leads somewhere else is still reported.
+  assert.deepEqual(off.problems, [gone])
+  assert.deepEqual(off.skills.map(s => s.id), ['library:bread', 'claude-own:routes'])
+  await app.changes.switch(['library:bread', 'claude-own:routes'], true)
+  const on = await app.view()
+  assert.deepEqual([on.problems, flags(on)], [[gone], before])
+  // A folder that somebody took away for good is reported, switched off by Void Code or not.
+  fs.rmSync(path.join(places.library, 'bread'), { recursive: true })
+  assert.deepEqual((await app.view()).problems.map(p => p.name).sort(), ['bread', 'bread', 'bread', 'gone'])
+})
