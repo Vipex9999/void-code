@@ -4,6 +4,7 @@
  */
 import { assert, it } from "@effect/vitest";
 import { type RunId, ThreadId } from "@t3tools/contracts";
+import { DatabaseSync } from "node:sqlite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { VoidSyncImportRefused, type VoidSyncImportStep } from "./VoidSyncImport.ts";
+import { voidSyncIsMuted } from "./VoidSyncMuted.ts";
 import {
   addProject,
   allRows,
@@ -46,6 +48,7 @@ import {
   projectId,
   projectionOf,
   repack,
+  replaceIds,
   type Row,
   run,
   runStatuses,
@@ -123,6 +126,34 @@ const changeThread = (threadId: string, fields: Row) =>
   });
 const payloadOf = (rows: Package, table: string, index = 0) =>
   json(rows.get(`${PROJECTION}${table}`)![index]!.payload_json);
+
+/** Something happens to the thread at this very moment: what it changes and the event that says so. */
+const happenNow = (pc: Pc, change: string, ...values: ReadonlyArray<string>) => {
+  // The connection of the server is at work.
+  const database = new DatabaseSync(pc.config.dbPath);
+  try {
+    const { sequence: _next, ...last } = database
+      .prepare("SELECT * FROM orchestration_events WHERE stream_id = ? ORDER BY sequence DESC")
+      .get(mainThreadId)!;
+    const event = {
+      ...last,
+      event_id: crypto.randomUUID(),
+      stream_version: Number(last.stream_version) + 1,
+    };
+    const columns = Object.keys(event);
+    database.exec("BEGIN");
+    database
+      .prepare(
+        `INSERT INTO orchestration_events (${columns.join(", ")})
+         VALUES (${columns.map(() => "?").join(", ")})`,
+      )
+      .run(...Object.values(event));
+    database.prepare(change).run(...values);
+    database.exec("COMMIT");
+  } finally {
+    database.close();
+  }
+};
 
 /** A PC that has the thread, and what it and the cloud have in common. */
 const makeOwner = Effect.fn("makeOwner")(function* (name: string) {
@@ -247,6 +278,7 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
               yield* bringIn(b, base);
               const thread = yield* send(mainThreadId, "Go on with PC B.");
               assert.deepEqual(runStatuses(thread), ["completed", "completed", "completed"]);
+              yield* changeThread(mainThreadId, { branch: "main" });
               return yield* takeOut(b);
             }),
           );
@@ -358,12 +390,19 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
             Effect.gen(function* () {
               const viewers = yield* ThreadViewers.ThreadViewers;
               const [main, child] = next.threadIds;
+              const steps: Array<VoidSyncImportStep> = [];
+              const onStep = (step: VoidSyncImportStep) => Effect.sync(() => void steps.push(step));
               for (const threadId of [main!, child!]) {
                 const reason = yield* viewers
                   .view(threadId)
-                  .pipe(Effect.andThen(untouched(bringIn(pc, next, { base }))), Effect.scoped);
+                  .pipe(
+                    Effect.andThen(untouched(bringIn(pc, next, { base, onStep }))),
+                    Effect.scoped,
+                  );
                 assert.equal(reason, "viewed");
               }
+              // Its session goes on as well.
+              assert.notInclude(steps, "quiet");
               const late = yield* untouched(
                 bringIn(pc, next, {
                   base,
@@ -439,7 +478,14 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
       "a write that fails halfway leaves nothing behind",
       () =>
         Effect.gen(function* () {
-          const { next } = yield* goOn("halfway-b", "From PC B.");
+          // The silent runs belong to the process, and the other tests know this one by its id.
+          const own = "run:cloud-sync:halfway";
+          const { next: theirs } = yield* goOn("halfway-b", "From PC B.");
+          const run = theirs.package.get(`${PROJECTION}runs`)!.find((row) => row.ordinal === 3)!;
+          const next = repack(
+            theirs,
+            replaceIds(theirs.package, new Map([[String(run.run_id), own]])),
+          );
           const { pc, base } = yield* makeOwner("halfway-a");
           yield* onPc(
             pc,
@@ -453,7 +499,18 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
               assert.isTrue(Exit.isFailure(yield* Effect.exit(bringIn(pc, next, { base }))));
               assert.deepEqual(yield* allRows, before);
               yield* sql`DROP TRIGGER full_disk`;
+              // The very last thing that is written. The run it brought has not come, so one that
+              // is made here gets the same id and is news for the phone.
+              yield* sql`
+                CREATE TRIGGER full_disk BEFORE INSERT ON orchestration_events
+                BEGIN SELECT RAISE(ABORT, 'full'); END
+              `;
+              assert.isTrue(Exit.isFailure(yield* Effect.exit(bringIn(pc, next, { base }))));
+              assert.deepEqual(yield* allRows, before);
+              assert.isFalse(voidSyncIsMuted(mainThreadId, own));
+              yield* sql`DROP TRIGGER full_disk`;
               assert.isTrue((yield* bringIn(pc, next, { base })).same);
+              assert.isTrue(voidSyncIsMuted(mainThreadId, own));
             }),
           );
         }),
@@ -486,6 +543,82 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
               assert.equal((yield* shellOf(mainThreadId))!.title, "Named on PC A");
               yield* send(mainThreadId, "From PC A.");
               assert.equal(yield* untouched(bringIn(pc, next, { base })), "changed");
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "what happens here while the package is compared is seen and kept",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("meanwhile-b", "From PC B.");
+          const { pc: a, base } = yield* makeOwner("meanwhile-a");
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              const own = yield* takeOut(a);
+              const { fromPackage } = foldersOf(a);
+              let compared = 0;
+              const { same, revision } = yield* bringIn(a, next, {
+                base: { ...own, info: base.info },
+                fromPackage: (table, row) => {
+                  if (table === THREADS && row.thread_id === mainThreadId && ++compared === 1) {
+                    happenNow(
+                      a,
+                      `UPDATE orchestration_v2_projection_threads
+                       SET payload_json = json_set(payload_json, '$.title', ?) WHERE thread_id = ?`,
+                      "Renamed meanwhile",
+                      mainThreadId,
+                    );
+                  }
+                  return fromPackage(table, row);
+                },
+              });
+              assert.equal(compared, 2);
+              assert.isTrue(same);
+              const { thread, runs } = yield* projectionOf(mainThreadId);
+              assert.equal(thread.title, "Renamed meanwhile");
+              assert.lengthOf(runs, 3);
+              assert.equal(revision, yield* maxSequence);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "words a session leaves behind while it ends are not replaced",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("last-words-b", "From PC B.");
+          const { pc: a, base } = yield* makeOwner("last-words-a");
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              const last = Effect.map(projectionOf(mainThreadId), ({ messages }) =>
+                messages.at(-1)!,
+              );
+              const { id } = yield* last;
+              const reason = yield* refusal(
+                bringIn(a, next, {
+                  base,
+                  onStep: (step) =>
+                    Effect.sync(() => {
+                      if (step !== "quiet") return;
+                      happenNow(
+                        a,
+                        `UPDATE orchestration_v2_projection_messages
+                         SET payload_json = json_set(payload_json, '$.text', ?) WHERE message_id = ?`,
+                        "Last words",
+                        id,
+                      );
+                    }),
+                }),
+              );
+              assert.equal(reason, "changed");
+              assert.equal((yield* last).text, "Last words");
             }),
           );
         }),
@@ -988,6 +1121,28 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
                 source.projections[0]!.turnItems,
               );
               assert.sameMembers(yield* searchHits("zebrafish"), [mainThreadId]);
+              // Only in another order over there: what is open here has to hear of that as well.
+              const own = main.package.get(messages)!;
+              const [first, second] = own.flatMap((row, index) =>
+                row.thread_id === mainThreadId ? [index] : [],
+              );
+              const swapped = own.with(first!, own[second!]!).with(second!, own[first!]!);
+              const all = yield* takeOut(b);
+              const moved = yield* bringIn(
+                b,
+                repack(main, new Map(main.package).set(messages, swapped)),
+                {
+                  base: all,
+                },
+              );
+              assert.isAbove(moved.rows, 0);
+              assert.isAbove(moved.revision, all.revision);
+              const orderOf = (rows: ReadonlyArray<Row>) =>
+                rows.flatMap((row) => (row.thread_id === mainThreadId ? [row.message_id] : []));
+              assert.deepEqual(
+                orderOf((yield* takeOut(b)).package.get(messages)!),
+                orderOf(swapped),
+              );
               // Rows that are gone over there go here too, and so does their place in the search.
               const now = yield* takeOut(b);
               yield* bringIn(b, repack(main, new Map(main.package).set(messages, [])), {

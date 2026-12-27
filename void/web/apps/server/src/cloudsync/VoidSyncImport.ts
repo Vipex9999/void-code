@@ -634,7 +634,8 @@ const compare = Effect.fn("VoidSyncImport.compare")(function* (
       if (skipped.has(owner)) continue;
       const at = here.get(key);
       const move = at !== undefined && at < (last.get(owner) ?? -1);
-      if (!move) last.set(owner, at ?? Number.POSITIVE_INFINITY);
+      // Stored anew it comes after all that are here, so the next ones have to follow it.
+      last.set(owner, move || at === undefined ? Number.POSITIVE_INFINITY : at);
       if (move) touch(row);
       const changed = next.get(key);
       if (move || changed !== undefined) write.push({ key, row: changed, move });
@@ -677,8 +678,6 @@ const writeChanges = Effect.fn("VoidSyncImport.writeChanges")(function* (
       let stored = row;
       if (move) {
         const where = isKey(sql, entry, key);
-        // In the order they come, or the row would be stored before the ones that wait.
-        yield* store;
         if (stored === undefined) {
           [stored] = yield* sql<VoidSyncRow>`SELECT ${names} FROM ${sql(table)} WHERE ${where}`;
         }
@@ -835,19 +834,23 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
   yield* options.placeFiles?.(placed) ?? Effect.void;
   yield* step("files");
 
-  /** Whether the thread here may be replaced, with what stays of it. */
+  const lockedIds = [...new Set([...threadIds, ...(before?.ids ?? [])])];
+  /** Whether the thread here may be replaced, and up to which of its events that is certain. */
   const check = Effect.fn("VoidSyncImport.check")(function* (here: Here) {
+    const revision = yield* readRevision(JSON.stringify(lockedIds));
     const viewed = [...threadIds, ...(here?.ids ?? [])].find((id) => viewers.isViewed(id));
     if (viewed !== undefined) return yield* refuse("viewed", viewed);
-    if (here === null) return;
+    if (here === null) return revision;
     const open = yield* unfinished(JSON.stringify(here.ids));
     if (open !== null) return yield* refuse("busy", open);
     if (here.root.deleted !== 0) {
       if (options.restoreDeleted !== true) return yield* refuse("deleted");
-      return;
+      return revision;
     }
     const { base } = options;
-    if (base !== null && (yield* readRevision(JSON.stringify(here.ids))) === base.revision) return;
+    if (base !== null && (yield* readRevision(JSON.stringify(here.ids))) === base.revision) {
+      return revision;
+    }
     const now = yield* voidSyncExport({ threadId, place: options.place }).pipe(
       Effect.catchIf(isExportRefused, ({ reason, detail }) =>
         refuse(reason === "busy" || reason === "not_loaded" ? reason : "changed", detail),
@@ -857,22 +860,17 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
     if (now.fingerprint !== base?.fingerprint && now.fingerprint !== options.header.fingerprint) {
       return yield* refuse("changed");
     }
+    return revision;
   });
 
-  const write = Effect.fn("VoidSyncImport.write")(function* (here: Here) {
-    const all = [...new Set([...threadIds, ...(here?.ids ?? [])])];
-    const ids = JSON.stringify(all);
-    const revision = yield* readRevision(ids);
+  const write = Effect.fn("VoidSyncImport.write")(function* (here: Here, revision: number) {
+    const ids = JSON.stringify(lockedIds);
     const open = yield* unfinished(ids);
     if (open !== null) return yield* refuse("busy", open);
     const isGone = (id: string) => here?.nodes.get(id)?.deleted;
     const kept = threadIds.filter((id) => incoming.gone.has(id) && isGone(id) === 0);
     const deletedHere = threadIds.filter(
-      (id) =>
-        id !== threadId &&
-        !incoming.gone.has(id) &&
-        isGone(id) === 1 &&
-        options.restoreDeleted !== true,
+      (id) => !incoming.gone.has(id) && isGone(id) === 1 && options.restoreDeleted !== true,
     );
     const now = yield* DateTime.now;
     const [main] = yield* sql<{ readonly project_id: string }>`
@@ -960,9 +958,7 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
           // Since the rows were compared nothing may have happened to the thread, by an agent's
           // session that was ending or by somebody who opened it.
           if ((yield* readRevision(ids)) !== revision) return false;
-          if (all.some((id) => viewers.isViewed(id))) {
-            return false;
-          }
+          if (lockedIds.some((id) => viewers.isViewed(id))) return false;
           if ((yield* missingSource(incoming)) !== null) return false;
           yield* writeChanges(changes);
           // Before the events are out, and only when they will be.
@@ -977,21 +973,25 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
   });
 
   const replace = Effect.fn("VoidSyncImport.replace")(function* () {
-    const here = yield* threadsHere(incoming);
-    const locked = new Set([...threadIds, ...(before?.ids ?? [])]);
-    if (here?.ids.some((id) => !locked.has(id)) === true) return yield* refuse("changed");
-    yield* check(here);
-    if (here !== null && !(yield* endSessions(JSON.stringify(here.ids)))) {
-      return yield* refuse("busy", "agent");
-    }
-    yield* step("quiet");
     for (let attempt = 1; ; attempt += 1) {
-      const viewed = [...locked].find((id) => viewers.isViewed(id));
+      const here = yield* threadsHere(incoming);
+      if (here?.ids.some((id) => !lockedIds.includes(id)) === true) {
+        return yield* refuse("changed");
+      }
+      // Again after everything that happened since: a session that ended may have left something.
+      const revision = yield* check(here);
+      if (attempt === 1) {
+        if (here !== null && !(yield* endSessions(JSON.stringify(here.ids)))) {
+          return yield* refuse("busy", "agent");
+        }
+        yield* step("quiet");
+      }
+      const viewed = lockedIds.find((id) => viewers.isViewed(id));
       if (viewed !== undefined) return yield* refuse("viewed", viewed);
-      const result = yield* write(here);
+      const result = yield* write(here, revision);
       if (result !== null) return result;
       if (attempt === ATTEMPTS) return yield* refuse("changed");
-      yield* Effect.sleep("200 millis");
+      yield* Effect.sleep("50 millis");
     }
   });
 
@@ -1005,9 +1005,6 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
   // T3 Code takes the locks from a thread down to those below it, and before them the one that
   // keeps the source of a fork from being deleted meanwhile.
   return yield* executor.withDeletionLock(
-    [...new Set([...threadIds, ...(before?.ids ?? [])])].reduceRight(
-      (inner, id) => executor.withLock(ThreadId.make(id), inner),
-      whole,
-    ),
+    lockedIds.reduceRight((inner, id) => executor.withLock(ThreadId.make(id), inner), whole),
   );
 });
