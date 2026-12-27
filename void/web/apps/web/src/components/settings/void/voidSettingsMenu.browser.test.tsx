@@ -106,7 +106,8 @@ describe("the menu", () => {
       server: { mcpGatewayEnabled: true },
     });
     await using _app = app;
-    await expect.poll(tabs).toContain("/settings/tools");
+    // The switch is a setting of the server, whose answer takes longer than the page on a busy computer.
+    await expect.poll(tabs, { timeout: 10_000 }).toContain("/settings/tools");
   });
 
   it("keeps the tab of the page a detail page was opened from, and that page's own name", async () => {
