@@ -7,7 +7,7 @@
 //
 // Errors besides those of crypto.mjs:
 //   unsafe_path  a name that could lead out of its folder, or one an honest package never has
-//   changed      a file changed while it was read; pack the thread again later
+//   changed      a file changed while it was read or replaced; it is as it was, try the thread again later
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -155,14 +155,15 @@ export function checkNames(names, { excluded = isExcluded } = {}) {
  */
 export async function stageFiles(staging, files, load, opts) {
   checkNames(files.map(file => file.name), opts)
-  await fs.promises.mkdir(path.dirname(staging), { recursive: true })
-  await fs.promises.mkdir(staging)
+  // Only for this account, as Claude keeps its sessions too: elsewhere than on Windows others could read them.
+  await fs.promises.mkdir(path.dirname(staging), { recursive: true, mode: 0o700 })
+  await fs.promises.mkdir(staging, { mode: 0o700 })
   const result = []
   for (const { name, size, ...rest } of files) {
     const staged = below(staging, name)
-    await fs.promises.mkdir(path.dirname(staged), { recursive: true })
+    await fs.promises.mkdir(path.dirname(staged), { recursive: true, mode: 0o700 })
     const hash = crypto.createHash('sha256')
-    const handle = await fs.promises.open(staged, 'wx')
+    const handle = await fs.promises.open(staged, 'wx', 0o600)
     let total = 0
     try {
       for await (const chunk of load({ name, size, ...rest })) {
@@ -193,6 +194,18 @@ async function patiently(action) {
   }
 }
 
+/** A copy counts only once it is on the disk: what it stands for is replaced right after. */
+async function copyWhole(from, to) {
+  await fs.promises.copyFile(from, to, fs.constants.COPYFILE_EXCL)
+  const handle = await fs.promises.open(to, 'r+')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** @returns {Promise<{ backup: string, linked: boolean }>}  linked: it is the file itself under a second name */
 async function keepBackup(file) {
   const own = await fs.promises.lstat(file, { bigint: true })
   for (let i = 1; i <= 1000; i++) {
@@ -200,18 +213,18 @@ async function keepBackup(file) {
     try {
       // A second name for the same bytes: at no moment is the file missing or only half copied.
       await fs.promises.link(file, backup)
-      return backup
+      return { backup, linked: true }
     } catch (error) {
       if (error.code === 'EEXIST') {
         const stat = await fs.promises.lstat(backup, { bigint: true })
         // This very copy was made before, then something stopped us.
-        if (stat.ino === own.ino && stat.dev === own.dev && own.ino !== 0n) return backup
+        if (stat.ino === own.ino && stat.dev === own.dev && own.ino !== 0n) return { backup, linked: true }
         continue
       }
       // A drive without such second names (exFAT).
       try {
-        await fs.promises.copyFile(file, backup, fs.constants.COPYFILE_EXCL)
-        return backup
+        await copyWhole(file, backup)
+        return { backup, linked: false }
       } catch (copyError) {
         if (copyError.code !== 'EEXIST') throw copyError
       }
@@ -220,34 +233,46 @@ async function keepBackup(file) {
   return fail('invalid', 'a file has too many backups')
 }
 
-/** Replaces `target` in one step, also from another drive. */
-async function moveOver(staged, target) {
+/** Replaces `target` in one step, also from another drive. check() runs right before it, each time it is tried. */
+async function moveOver(staged, target, check) {
+  const replaceWith = file => patiently(async () => {
+    await check()
+    await fs.promises.rename(file, target)
+  })
   try {
-    await patiently(() => fs.promises.rename(staged, target))
+    await replaceWith(staged)
   } catch (error) {
     if (error.code !== 'EXDEV') throw error
     const part = `${target}.void-part`
-    await fs.promises.copyFile(staged, part)
-    await patiently(() => fs.promises.rename(part, target))
-    await fs.promises.rm(staged, { force: true })
+    // One left from before may be half a file, and a link would lead the copy elsewhere.
+    await fs.promises.rm(part, { force: true })
+    try {
+      await copyWhole(staged, part)
+      await replaceWith(part)
+    } catch (copyError) {
+      await fs.promises.rm(part, { force: true }).catch(() => {})
+      throw copyError
+    }
+    await fs.promises.rm(staged, { force: true }).catch(() => {})
   }
 }
 
 /** Makes the folders on the way to a file. False when a link or a file is in the way: writing would end up elsewhere. */
 async function makeWay(root, name) {
-  await fs.promises.mkdir(root, { recursive: true })
+  await fs.promises.mkdir(root, { recursive: true, mode: 0o700 })
   let dir = root
   for (const part of name.split('/').slice(0, -1)) {
     dir = path.join(dir, part)
     const stat = await lstat(dir)
-    if (!stat) await fs.promises.mkdir(dir)
+    if (!stat) await fs.promises.mkdir(dir, { mode: 0o700 })
     else if (!stat.isDirectory()) return false
   }
   return true
 }
 
 /**
- * Puts one staged file into its place.
+ * Puts one staged file into its place. Whatever goes wrong, and whoever writes at the same moment: the file that was
+ * here is either still in its place or beside the new one, with everything that was written to it.
  * @param {string} root
  * @param {{ name: string, staged: string }} file  the staged file is used up
  * @param {{ grows?: boolean, known?: string }} rule
@@ -261,19 +286,32 @@ export async function putFile(root, { name, staged }, { grows = false, known } =
   if (!await makeWay(root, name)) return { result: 'blocked' }
   const there = await lstat(target)
   if (there && !there.isFile()) return { result: 'blocked' }
-  let backup
-  if (there) {
-    const { size } = await fs.promises.lstat(staged)
-    if (there.size === size || grows) {
-      const start = await sameStart(target, staged, Math.min(there.size, size))
-      if (start && there.size === size) return { result: 'same' }
-      if (start && there.size > size) return { result: 'ahead' }
-      if (!start) backup = !known || await hashFile(target) !== known
-    } else backup = !known || await hashFile(target) !== known
-    if (backup) backup = await keepBackup(target)
+  // Also a file nobody will miss keeps its second name until it is replaced: an agent may add to it at any moment.
+  const untouched = stat => stat?.size === there?.size && stat?.mtimeMs === there?.mtimeMs && stat?.ino === there?.ino
+  const check = async () => untouched(await lstat(target)) || fail('changed', 'a file changed while it was replaced')
+  if (!there) {
+    await moveOver(staged, target, check)
+    return { result: 'placed' }
   }
-  await moveOver(staged, target)
-  return backup ? { result: 'placed', backup } : { result: 'placed' }
+  const { size } = await fs.promises.lstat(staged)
+  const start = (there.size === size || grows) && await sameStart(target, staged, Math.min(there.size, size))
+  if (start && there.size === size) return { result: 'same' }
+  if (start && there.size > size) return { result: 'ahead' }
+  const spare = start || (!!known && await hashFile(target) === known)
+  const { backup, linked } = await keepBackup(target)
+  try {
+    await moveOver(staged, target, check)
+  } catch (error) {
+    if (await lstat(target).catch(() => null)) await fs.promises.rm(backup, { force: true }).catch(() => {})
+    throw error
+  }
+  if (spare && (!linked || untouched(await lstat(backup)))) {
+    try {
+      await patiently(() => fs.promises.rm(backup, { force: true }))
+      return { result: 'placed' }
+    } catch {}
+  }
+  return { result: 'placed', backup }
 }
 
 /**

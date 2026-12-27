@@ -107,10 +107,15 @@ test('between Windows and Linux a path has one spelling in the package', () => {
   assert.deepEqual(linux.toPackage(table, there), packed)
   // Upper and lower case are two folders there.
   assert.deepEqual(payload(linux.toPackage(table, row({ fileName: '/home/JO/shop/a' }))), { fileName: '/home/JO/shop/a' })
+  assert.throws(() => linux.fromPackage(table, row({ fileName: `${T}/folder/a\\..\\..\\b` })), code('unsafe_path'))
   // A project on a network share.
   const share = createFolderMap({ folder: '\\\\nas\\daten\\shop' })
   assert.deepEqual(payload(share.fromPackage(table, packed)), { fileName: '\\\\nas\\daten\\shop\\src\\a.ts' })
   assert.deepEqual(share.toPackage(table, share.fromPackage(table, packed)), packed)
+  const script = { scripts_json: JSON.stringify([{ command: `bash "${T}/folder/run.sh" & type "${T}\\folder\\a.txt"` }]) }
+  const run = share.fromPackage('projection_projects', script)
+  assert.equal(JSON.parse(run.scripts_json)[0].command, 'bash "//nas/daten/shop/run.sh" & type "\\\\nas\\daten\\shop\\a.txt"')
+  assert.deepEqual(share.toPackage('projection_projects', run), script)
 })
 
 test('a neighbour with a longer name is another folder, and what is only shown keeps a path outside', () => {
@@ -122,10 +127,11 @@ test('a neighbour with a longer name is another folder, and what is only shown k
   }
   // A folder an agent worked in is always one of the thread, even if nobody knows it any more.
   assert.deepEqual(payload(map.toPackage(`${V2}checkpoint_scopes`, row({ cwd: 'E:\\weg\\alt' }))), { cwd: `${T}/folder` })
+  assert.deepEqual(payload(map.toPackage(`${V2}checkpoint_scopes`, row({ cwd: PC_B.attachments }))), { cwd: `${T}/folder` })
   // A thread that works in the top folder of a drive does not own the drive.
   const drive = createFolderMap({ folder: 'D:\\' })
   assert.deepEqual(payload(drive.toPackage(`${V2}threads`, row({ worktreePath: 'D:\\' }))), { worktreePath: `${T}/folder` })
-  assert.deepEqual(payload(drive.toPackage(`${V2}turn_items`, row({ fileName: 'D:\\x' }))), { fileName: 'D:\\x' })
+  for (const fileName of ['D:\\x', 'D:\\']) assert.deepEqual(payload(drive.toPackage(`${V2}turn_items`, row({ fileName }))), { fileName })
 })
 
 test('scripts of a project: paths inside a command change and keep their kind of slash', () => {
@@ -154,7 +160,7 @@ test('a place this PC does not have stays a placeholder and goes back as the sam
 
 test('a package cannot point an agent at another folder', () => {
   const map = createFolderMap(PC_B)
-  for (const cwd of ['C:\\Windows', '/etc', '..', `${T}/folder/../../Windows`, `${T}/folder/a\\..\\..\\b`]) {
+  for (const cwd of ['C:\\Windows', '/etc', '..', `${T}/claude`, `${T}/attachments/x`, `${T}/folder/../../Windows`, `${T}/folder/a\\..\\..\\b`]) {
     assert.throws(() => map.fromPackage(`${V2}provider_sessions`, row({ cwd })), code('unsafe_path'), cwd)
   }
   assert.throws(() => map.fromPackage(`${V2}turn_items`, row({ fileName: `${T}/folder/../../a` })), code('unsafe_path'))
@@ -185,14 +191,14 @@ test('in the app the files of the move lie beside the extension', async () => {
 // ---- names ----
 
 const BAD = ['', '.', '..', '../a', 'a/../b', 'a/..', '/a', '//server/a', 'C:/a', 'C:a', 'c:', 'a\\b', '..\\a', 'a//b', 'a/', './a', 'a:strom', 'a ', 'a.', 'a./b', '... ', 'CON', 'con.txt',
-  'a/NUL', 'nul .txt', 'Aux.tar.gz', 'COM1', 'lpt9.log', 'COM¹', 'CONIN$', 'a\0b', 'a\nb', 'a*', 'a?', 'a|b', '<a>', '"a"', '\ud800', 'x'.repeat(256), 'a/'.repeat(3000) + 'a', null, undefined, 5, ['a']]
+  'a/NUL', 'nul .txt', 'Aux.tar.gz', 'COM1', 'lpt9.log', 'COM¹', 'CONIN$', 'a\0b', 'a\nb', 'a*', 'a?', 'a|b', '<a>', '"a"', '\ud800', 'x'.repeat(239), 'ü'.repeat(120), 'a/'.repeat(3000) + 'a', null, undefined, 5, ['a']]
 
 test('a name that could lead elsewhere is never one of ours', () => {
   for (const name of BAD) {
     assert.equal(isSafePath(name), false, JSON.stringify(name)?.slice(0, 40))
     assert.throws(() => below(root, name), code('unsafe_path'))
   }
-  for (const name of ['a', 'Grüße aus Köln.txt', 'a/b c/ü.md', '.gitignore', '..a', 'a..b', 'console.log', 'com10', 'nula', 'conx.txt', '日本語', 'x'.repeat(255)]) {
+  for (const name of ['a', 'Grüße aus Köln.txt', 'a/b c/ü.md', '.gitignore', '..a', 'a..b', 'console.log', 'com10', 'nula', 'conx.txt', '日本語', 'x'.repeat(238), 'ü'.repeat(119)]) {
     assert.equal(isSafePath(name), true, name)
     assert.ok(below(root, name).startsWith(root + path.sep))
   }
@@ -259,11 +265,14 @@ test('a file that changes while it is read is noticed, and one that did not arri
   const read = async entry => { for await (const _ of readEntry(entry)); }
   const { files: [entry] } = await collectFolder(dir)
   await read(entry)
+  fs.utimesSync(entry.file, 1000, 1000)
+  await assert.rejects(read(entry), code('changed'), 'as long as before, but written again')
   fs.appendFileSync(entry.file, 'x')
   await assert.rejects(read(entry), code('changed'))
   fs.writeFileSync(entry.file, '123')
   await assert.rejects(read(entry), code('changed'))
-  fs.rmSync(entry.file)
+  // Not rmSync: with an umlaut in the path Node 24.13 on Windows leaves the file there and says nothing.
+  fs.unlinkSync(entry.file)
   await assert.rejects(read(entry), code('changed'))
   await assert.rejects(collectFolder(path.join(dir, 'weg')), { code: 'ENOENT' })
   for (const size of [4, 6]) await assert.rejects(stageFiles(path.join(place(), 'neu'), [{ name: 'a', size, content: '12345' }], load), code('altered'))
@@ -308,6 +317,93 @@ test('a backup that was made before the PC went off is used, not made again', as
   const [file] = await stage({ 'a.txt': 'neu' })
   await putFile(folder, file)
   assert.deepEqual(tree(folder), { 'a.txt': 'neu', 'a.txt.void-backup': 'alt' })
+})
+
+// Each of these stands for something that happens between two steps of putFile().
+const real = { rename: fs.promises.rename, link: fs.promises.link }
+const restore = () => Object.assign(fs.promises, real)
+const instead = (t, name, action) => {
+  t.after(restore)
+  fs.promises[name] = action
+}
+const refuse = code => async () => { throw Object.assign(new Error('made up'), { code }) }
+const names = dir => fs.readdirSync(dir).sort()
+
+test('what an agent adds while its session is replaced is not lost', async t => {
+  const folder = place(), target = path.join(folder, 'a.jsonl')
+  const arrive = async rule => putFile(folder, (await stage({ 'a.jsonl': '1\n2\n' }))[0], rule)
+  for (const [rule, suffix] of [[{ grows: true }, ''], [{ known: true }, '-2']]) {
+    fs.writeFileSync(target, '1\n')
+    // Right after the last look at the file, before it is replaced.
+    instead(t, 'rename', async (...args) => {
+      fs.appendFileSync(target, 'mine\n')
+      return real.rename(...args)
+    })
+    const { result, backup } = await arrive(rule.known ? { known: await hashFile(target) } : rule)
+    assert.deepEqual([result, backup], ['placed', `${target}.void-backup${suffix}`])
+    assert.deepEqual([text(target), text(backup)], ['1\n2\n', '1\nmine\n'])
+  }
+  restore()
+  // A little earlier: nothing is replaced, and nothing is left over.
+  for (const change of [() => fs.appendFileSync(target, 'mine\n'), () => { fs.writeFileSync(`${target}.neu`, '3\n'); fs.renameSync(`${target}.neu`, target) }]) {
+    fs.writeFileSync(target, '1\n')
+    const before = names(folder)
+    instead(t, 'link', async (...args) => {
+      await real.link(...args)
+      change()
+    })
+    await assert.rejects(arrive({ grows: true }), code('changed'))
+    assert.ok(['1\nmine\n', '3\n'].includes(text(target)))
+    assert.deepEqual(names(folder), before)
+  }
+})
+
+test('a file that cannot be replaced stays as it is, and the next try finds nothing in its way', async t => {
+  const folder = put(place(), { 'a.txt': 'hier' })
+  instead(t, 'rename', refuse('ENOSPC'))
+  for (const link of [real.link, refuse('EPERM')]) {
+    instead(t, 'link', link)
+    for (const rule of [{}, { grows: true }]) {
+      await assert.rejects(putFile(folder, (await stage({ 'a.txt': 'hier und dort' }))[0], rule), { code: 'ENOSPC' })
+      assert.deepEqual(tree(folder), { 'a.txt': 'hier' })
+    }
+  }
+})
+
+test('from another drive, and on one without second names, the same rules hold', async t => {
+  const folder = place(), outside = put(place('Außen'), { x: 'unberührt' })
+  instead(t, 'rename', async (from, to) => {
+    if (path.dirname(from) !== path.dirname(to)) await refuse('EXDEV')()
+    return real.rename(from, to)
+  })
+  instead(t, 'link', refuse('EPERM'))
+  const arrive = async (content, rule) => (await putFile(folder, (await stage({ a: content }))[0], rule)).result
+  // Half a copy from the last time, or a link with its name.
+  put(folder, { 'a.void-part': 'halb und viel zu lang' })
+  assert.equal(await arrive('1'), 'placed')
+  if (!WINDOWS) fs.symlinkSync(path.join(outside, 'x'), path.join(folder, 'a.void-part'))
+  assert.equal(await arrive('12', { grows: true }), 'placed')
+  assert.deepEqual(tree(folder), { a: '12' })
+  assert.equal(await arrive('3'), 'placed')
+  assert.equal(await arrive('4'), 'placed')
+  assert.deepEqual(tree(folder), { a: '4', 'a.void-backup': '12', 'a.void-backup-2': '3' })
+  assert.deepEqual(tree(outside), { x: 'unberührt' })
+  // Copying takes a while: what an agent writes meanwhile, also into a file that was not there, is seen before the last step.
+  instead(t, 'rename', async () => {
+    fs.appendFileSync(path.join(folder, 'a'), 'mehr')
+    await refuse('EXDEV')()
+  })
+  for (const before of ['4mehr', 'mehr']) {
+    await assert.rejects(arrive('4 und 5', { grows: true }), code('changed'))
+    assert.deepEqual(tree(folder), { a: before, 'a.void-backup': '12', 'a.void-backup-2': '3' })
+    fs.unlinkSync(path.join(folder, 'a'))
+  }
+})
+
+test('only this account can read what was put in place', { skip: WINDOWS && 'Windows takes the rights from the folder' }, async () => {
+  const folder = path.join(place(), 'neu')
+  await placeFolder(folder, await stage({ 'b/a.txt': '1' }))
+  assert.deepEqual(['', 'b', 'b/a.txt'].map(name => fs.statSync(path.join(folder, name)).mode & 0o777), [0o700, 0o700, 0o600])
 })
 
 test('every thread without a project gets a folder of its own, whatever its name was', async () => {
@@ -397,9 +493,11 @@ test('a session that is here is never destroyed', async () => {
 
 test('files beside a session: what only this PC has stays, a changed one keeps its old state', async () => {
   const configDir = claude(), cwd = place()
-  const folder = put(projectFolder(configDir, cwd), { [`${S1}/custom-title.json`]: '{"t":"alt"}', [`${S1}/tool-results/hier.txt`]: 'x', [`${S2}.jsonl`]: 'fremd' })
-  await placeSessions({ configDir, sessions: [{ id: S1, cwd }], files: await sessionStage({ [`${S1}/custom-title.json`]: '{"t":"alt, neu"}', [`${S1}.jsonl`]: '1' }) })
-  assert.deepEqual(tree(folder), { [`${S1}.jsonl`]: '1', [`${S1}/custom-title.json`]: '{"t":"alt, neu"}', [`${S1}/custom-title.json.void-backup`]: '{"t":"alt"}', [`${S1}/tool-results/hier.txt`]: 'x', [`${S2}.jsonl`]: 'fremd' })
+  const folder = put(projectFolder(configDir, cwd), { [`${S1}/custom-title.json`]: '{"t":"alt"}', [`${S1}/tool-results/hier.txt`]: 'x', [`${S1}/state.json`]: '[1]\n\n', [`${S2}.jsonl`]: 'fremd' })
+  await placeSessions({ configDir, sessions: [{ id: S1, cwd }], files: await sessionStage({ [`${S1}/custom-title.json`]: '{"t":"alt, neu"}', [`${S1}/state.json`]: '[1]\n', [`${S1}.jsonl`]: '1' }) })
+  assert.deepEqual(tree(folder), { [`${S1}.jsonl`]: '1', [`${S1}/custom-title.json`]: '{"t":"alt, neu"}', [`${S1}/custom-title.json.void-backup`]: '{"t":"alt"}', [`${S1}/tool-results/hier.txt`]: 'x',
+    // Only a .jsonl grows: a shorter one of these is not an older one.
+    [`${S1}/state.json`]: '[1]\n', [`${S1}/state.json.void-backup`]: '[1]\n\n', [`${S2}.jsonl`]: 'fremd' })
 })
 
 test('a folder name Claude would cut: no copy, and the page can say so', async () => {

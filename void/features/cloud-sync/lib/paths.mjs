@@ -45,8 +45,10 @@ const PLACE_IN_TEXT = /<void-cloud-sync>([\\/]+)(folder|claude|attachments)(?![\
 // ---- names that come from the cloud ----
 
 const RESERVED = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i
+/** Linux allows 255 bytes ("ü" is two), and ".void-backup-1000" has to fit behind the name. */
+const MAX_NAME = 255 - '.void-backup-1000'.length
 /** One part of a path that means the same on every PC: nothing Windows reads in another way or refuses. */
-export const isSafeName = name => typeof name === 'string' && name !== '' && name.length <= 255 && name.isWellFormed() &&
+export const isSafeName = name => typeof name === 'string' && name !== '' && Buffer.byteLength(name) <= MAX_NAME && name.isWellFormed() &&
   // eslint-disable-next-line no-control-regex -- control characters are exactly what must not be in a name
   !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(name) && !/[. ]$/.test(name) && !RESERVED.test(name)
 /** A path below a folder, with "/": no "..", no drive, no device, no second meaning. */
@@ -137,8 +139,9 @@ export function createFolderMap({ folder, former = [], claude = [], attachments 
     // `\\?\C:\…` and `/C:/…` are the same place written differently, and so are "/" and "\" on Windows.
     const plain = native.normalize(windows ? value.replace(/^(?:\\\\\?\\|\/)(?=[A-Za-z]:[\\/])/, '') : value)
     const next = mapper.path(plain)
-    if (next !== plain) return (windows ? next.replaceAll('\\', '/') : next).replace(/\/+$/, '')
-    return work ? `${TOKEN}/folder` : value
+    const packed = next === plain ? value : (windows ? next.replaceAll('\\', '/') : next).replace(/\/+$/, '')
+    // An agent works in the folder of its thread, never in one of the other places.
+    return work && PLACE.exec(packed)?.[1] !== 'folder' ? `${TOKEN}/folder` : packed
   }
   const portable = (name, kind, value) =>
     kind === 'path' ? portablePath(value, WORK.has(name)) : kind === 'text' ? mapper.text(value) : inJson(value, mapper.text)
@@ -147,6 +150,7 @@ export function createFolderMap({ folder, former = [], claude = [], attachments 
     const [, place, rest] = PLACE.exec(value) ?? []
     if (place === undefined) return work ? fail('unsafe_path', 'a package names a folder of another PC') : value
     if (!Object.hasOwn(places, place)) fail('too_new', `a package names a place this Void Code does not know: ${place.slice(0, 40)}`)
+    if (work && place !== 'folder') fail('unsafe_path', 'a package lets an agent work outside the folder of its thread')
     // A device name or a colon may well be in the name of a file on Linux, and is only shown. ".." leads out.
     if (rest?.split(/[\\/]/).includes('..')) fail('unsafe_path', 'a package names a path that leads out of its folder')
     // Not known here: it stays a placeholder and goes back as the same one.
@@ -155,7 +159,7 @@ export function createFolderMap({ folder, former = [], claude = [], attachments 
   }
   const localText = value => value.replace(PLACE_IN_TEXT, (matched, separator, place) =>
     // The way the separator is written stays: a command for a shell may need "/", also on Windows.
-    !places[place] ? matched : windows ? places[place].replace(/(?<!^)[\\/]/g, () => separator) : places[place])
+    !places[place] ? matched : windows ? places[place].replace(/[\\/]/g, () => separator) : places[place])
   const local = (name, kind, value) =>
     kind === 'path' ? localPath(value, WORK.has(name)) : kind === 'text' ? localText(value) : inJson(value, localText)
 
