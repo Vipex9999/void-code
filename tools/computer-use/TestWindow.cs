@@ -6,9 +6,11 @@
 //   TestWindow.exe --overlay                     a see-through window over the whole screen that lets every click through,
 //                                                with the same window styles as Void Code's gold frame
 //   TestWindow.exe --cover x,y,w,h               an ordinary window without a border at this place
+//   TestWindow.exe --hand x,y,w,h                no window: a hand on the mouse, that moves it on and on within this place
 //
 // It tells what happens as one JSON object per line (on stdout and in the log): "ready" with the real places of its
 // parts, "mouse" for every press of a button with the part that got it, "click", "saved" and "done" for each command.
+// The hand takes other commands: move on|off, clicks on|off, where (see Hand).
 // Commands come as lines on stdin: wander on|off, slow on|off, freeze <ms>, lag <ms> (that long the window does nothing
 // after each Tab, before the keyboard moves), rename, rebuild, state, quit.
 // --legacy describes itself to Windows the way programs before .NET Framework 4.7.1 do. --row adds a row with a button in
@@ -322,6 +324,99 @@ namespace VoidCode.ComputerUse.Test
         }
     }
 
+    /// A hand on the mouse, as Windows sees one: small moves from where the pointer is, every few milliseconds, never the same
+    /// twice; with "clicks on" it also presses now and then. It knows where its pointer ought to be when nobody else takes
+    /// it, and notices when a move of its own does nothing, because somebody holds it back.
+    static class Hand
+    {
+        // INPUT of a 64-bit program, as far as a mouse needs it.
+        [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public int dx; [FieldOffset(12)] public int dy; [FieldOffset(20)] public uint flags; }
+        [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, ref INPUT input, int size);
+        [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint number, int[] value, uint flags);
+        [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint number, IntPtr value, uint flags);
+        [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+        static readonly Queue<string> Commands = new Queue<string>();
+
+        static void Mouse(uint flags, int dx, int dy)
+        {
+            var input = new INPUT { type = 0, dx = dx, dy = dy, flags = flags };
+            if (SendInput(1, ref input, 40) != 1) Told.Tell("error", "message", "Windows refused the hand: " + Marshal.GetLastWin32Error());
+        }
+
+        public static int Run(Rectangle place)
+        {
+            // It moves the real mouse and changes its speed: only on the build machine.
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || IntPtr.Size != 8) { Told.Tell("error", "message", "only on GitHub"); return 1; }
+            timeBeginPeriod(1);
+            // One pixel for each step of the mouse, no acceleration, so that it knows how far it went.
+            SystemParametersInfo(0x04 /* SPI_SETMOUSE */, 0, new[] { 0, 0, 0 }, 0);
+            SystemParametersInfo(0x71 /* SPI_SETMOUSESPEED */, 0, new IntPtr(10), 0);
+            new Thread(() => Move(place)) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
+            Told.Tell("ready", "hwnd", 0, "place", new[] { place.X, place.Y, place.Width, place.Height });
+            var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+            string line;
+            while ((line = input.ReadLine()) != null) lock (Commands) Commands.Enqueue(line.Trim());
+            return 0;
+        }
+
+        static void Move(Rectangle place)
+        {
+            var random = new Random(7);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool moving = false, clicks = false;
+            Point mine = Cursor.Position;
+            int vx = 5, vy = 2, moves = 0, kept = 0, presses = 0;
+            double keptSince = -1, longest = 0, pressAt = 0;
+            for (;;)
+            {
+                string command = null;
+                lock (Commands) if (Commands.Count > 0) command = Commands.Dequeue();
+                if (command == "where")
+                {
+                    // Asked between two clicks: the pointer is where this hand has got to, or somebody left it elsewhere.
+                    var now = Cursor.Position;
+                    Told.Tell("where", "x", now.X, "y", now.Y, "off", Math.Max(Math.Abs(now.X - mine.X), Math.Abs(now.Y - mine.Y)), "moves", moves, "kept", kept, "longest", Math.Round(longest), "presses", presses);
+                    mine = now;
+                }
+                else if (command != null)
+                {
+                    if (command.StartsWith("move ")) { moving = command.EndsWith("on"); mine = Cursor.Position; }
+                    if (command.StartsWith("clicks ")) { clicks = command.EndsWith("on"); pressAt = clock.Elapsed.TotalMilliseconds + 200; }
+                    Told.Tell("done", "command", command);
+                }
+                if (!moving) { Thread.Sleep(2); continue; }
+
+                if (random.Next(6) == 0) { vx = random.Next(-9, 10); vy = random.Next(-5, 6); }
+                if (mine.X < place.Left) vx = Math.Abs(vx) + 1;
+                if (mine.X > place.Right) vx = -Math.Abs(vx) - 1;
+                if (mine.Y < place.Top) vy = Math.Abs(vy) + 1;
+                if (mine.Y > place.Bottom) vy = -Math.Abs(vy) - 1;
+                if (vx == 0 && vy == 0) vx = 3;
+                var before = Cursor.Position;
+                double at = clock.Elapsed.TotalMilliseconds;
+                Mouse(0x0001 /* move */, vx, vy);
+                mine.Offset(vx, vy);
+                moves++;
+                if (Cursor.Position == before)
+                {
+                    kept++;
+                    if (keptSince < 0) keptSince = at;
+                    longest = Math.Max(longest, clock.Elapsed.TotalMilliseconds - keptSince);
+                }
+                else keptSince = -1;
+                if (clicks && clock.Elapsed.TotalMilliseconds >= pressAt)
+                {
+                    Mouse(0x0002 /* left down */, 0, 0);
+                    Thread.Sleep(random.Next(20, 50));
+                    Mouse(0x0004 /* left up */, 0, 0);
+                    presses++;
+                    pressAt = clock.Elapsed.TotalMilliseconds + random.Next(150, 400);
+                }
+                Thread.Sleep(random.Next(1, 9));
+            }
+        }
+    }
+
     static class Start
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -351,6 +446,8 @@ namespace VoidCode.ComputerUse.Test
                 Application.AddMessageFilter(new Presses());
                 Application.ThreadException += (s, e) => Told.Tell("error", "message", e.Exception.ToString());
                 if (Array.IndexOf(args, "--overlay") >= 0) { Application.Run(new Bare(SystemInformation.VirtualScreen, true)); return 0; }
+                string hand = Option(args, "--hand");
+                if (hand != null) { var h = Numbers(hand, 4); return Hand.Run(new Rectangle(h[0], h[1], h[2], h[3])); }
                 string cover = Option(args, "--cover");
                 if (cover != null) { var c = Numbers(cover, 4); Application.Run(new Bare(new Rectangle(c[0], c[1], c[2], c[3]), false)); return 0; }
                 var at = Numbers(Option(args, "--at") ?? "60,40", 2);

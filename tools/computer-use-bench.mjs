@@ -17,6 +17,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import readline from 'node:readline'
 import { execFile, spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Engine } from '../void/features/computer-use/engine/client.mjs'
@@ -30,6 +31,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const LIST_GOAL_MS = 150
 const LIST_MS = 200 // median
 const LIST_CALLS = 40 // questions to Windows, 35 at the time of writing
+const HOLD_MS = 120 // the longest the engine may hold the user's mouse still at a time (LastLook.HoldMs)
 const HANG_MS = 1000 // the longest an app that hangs may keep the engine
 const CASE_MS = 90_000
 const ENTRY_MS = 6000 // at most, for each time the dialog is filled in
@@ -424,6 +426,73 @@ const CASES = {
       check(w.events.filter(e => e.event === 'mouse').length === presses, 'nor later', w.events.slice(-5))
     },
   },
+  hand: {
+    title: `A hand that never stops moving the mouse, across Save and both Delete: 30 clicks arrive where they were meant, and the hand is held still for ${HOLD_MS} ms at most`,
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const hand = await t.hand(w, ['save', 'first-delete', 'second-delete'])
+      await hand.command('move on')
+      const off = [], times = []
+      for (let i = 0; i < 30; i++) {
+        const started = Date.now()
+        const result = await cu('left_click', { target: { name: 'Save', role: 'button' } })
+        times.push(Date.now() - started)
+        check(!result.isError, 'the click is made', result.text)
+        // Nothing jumps: the pointer goes on from where the hand has got to meanwhile.
+        off.push((await hand.where()).off)
+      }
+      await hand.command('move off')
+      const { moves, kept, longest } = await hand.where()
+      await sleep(200)
+      const pressed = w.events.filter(e => e.event === 'mouse').map(e => e.part)
+      check(pressed.length === 30 && pressed.every(part => part === 'save'), 'all 30 are on Save, none on Delete', pressed)
+      check(w.events.filter(e => e.event === 'click').length === 30, 'and the button takes each of them', w.events.filter(e => e.event === 'click').length)
+      const held = cu.clicks.map(c => c.heldMs)
+      t.figure('moves of the hand', moves)
+      t.figure('of them held back', kept)
+      t.figure('held at a time, ms: the median / the longest / as the hand saw it', `${median(held)} / ${Math.max(...held)} / ${longest}`)
+      t.figure('tries that were not made', cu.clicks.filter(c => !c.pressed).length)
+      t.figure('median of one click, ms', median(times))
+      t.figure('pointer beside the hand after a click, pixels: the median / the most', `${median(off)} / ${Math.max(...off)}`)
+      check(kept > 0, 'the hand was moving while the clicks were made', { moves, kept })
+      // The hand only looks every few milliseconds, on a computer that is busy.
+      check(Math.max(...held) <= HOLD_MS && longest <= HOLD_MS + 40, `never held for longer than ${HOLD_MS} ms`, { held, longest })
+      check(median(off) <= 20 && Math.max(...off) <= 80, 'the pointer goes on where the hand is', off)
+    },
+  },
+  wins: {
+    title: 'The user moves the mouse and clicks with it at the same time: every press of the user arrives, ours is made after it or not at all',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const hand = await t.hand(w, ['first-delete', 'second-delete'])
+      await hand.command('move on')
+      await hand.command('clicks on')
+      const gaveWay = () => cu.clicks.filter(c => c.reason === 'user').length
+      let arrived = 0, refused = 0
+      for (let i = 0; i < 30 || (gaveWay() < 3 && i < 120); i++) {
+        const result = await cu('left_click', { target: { name: 'Save', role: 'button' } })
+        check(!result.isError || /The user is pressing a mouse button/.test(result.text), 'made, or refused because of the user', result.text)
+        result.isError ? refused++ : arrived++
+        await hand.where()
+      }
+      await hand.command('clicks off')
+      await hand.command('move off')
+      const { presses, longest } = await hand.where()
+      await sleep(300)
+      const pressed = w.events.filter(e => e.event === 'mouse').map(e => e.part)
+      const count = part => pressed.filter(p => p === part).length
+      t.figure('presses of the user', presses)
+      t.figure('clicks that arrived / were refused', `${arrived} / ${refused}`)
+      t.figure('times ours gave way', gaveWay())
+      t.figure('held at a time as the hand saw it, ms', longest)
+      check(pressed.length === presses + arrived, `every press of the user (${presses}) and ours (${arrived}) arrives, and no other`, { total: pressed.length, save: count('save'), deletes: count('first-delete') + count('second-delete') })
+      check(count('save') >= arrived, 'ours are on Save', { save: count('save'), arrived })
+      check(gaveWay() > 0, 'the user pressed at the very moment at least once', cu.clicks.map(c => c.reason))
+      check(arrived >= refused * 5, 'nearly all of ours are made', { arrived, refused })
+    },
+  },
   changes: {
     title: 'Little changed: only that part comes back; a spot that changed without being shown is not clicked, and is once it was',
     async run(t) {
@@ -618,8 +687,8 @@ export const caseIds = Object.keys(CASES)
 
 /**
  * Runs the cases and writes the results. engine: { call(cmd, args) }; freshEngine: () => a second one; openWindow: args => the running test window with
- * events, send(line), kill() and next(predicate, ms); newService: () => { run(name, args), close() }, Computer Use's service
- * with an engine of its own that may use the test window; from outside, so a test can go through all of it without a screen
+ * events, send(line), kill() and next(predicate, ms); newService: () => { run(name, args), clicks, close() }, Computer Use's
+ * service with an engine of its own that may use the test window (clicks: what that engine answered to each click); from outside, so a test can go through all of it without a screen
  * (void/tests/computer-use-bench.test.mjs).
  */
 export async function runBench({ engine, freshEngine, openWindow, newService, out, only = [], repeat = 10, apps = [], about = {}, log = console.log }) {
@@ -665,7 +734,7 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
       service: async () => {
         const service = await newService()
         services.push(service)
-        return async (name, args = {}) => {
+        return Object.assign(async (name, args = {}) => {
           const started = performance.now()
           const { isError = false, content } = await service.run(name, args)
           const pictures = content.filter(c => c.type === 'image')
@@ -674,7 +743,7 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
           recent = [...recent, line].slice(-6)
           fs.appendFileSync(trace, JSON.stringify(line) + '\n')
           return result
-        }
+        }, { clicks: service.clicks })
       },
       figure: (name, value) => { result.figures[name] = value },
       save: (name, text) => fs.writeFileSync(path.join(out, name), text),
@@ -733,6 +802,13 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
       const w = await tools.open(['--cover', place.join(',')])
       check(JSON.stringify(w.place) === JSON.stringify(place), `the cover is at ${place}`, w.place)
       return w
+    }
+    /** A hand on the mouse that stays around these parts of the window. */
+    tools.hand = async (w, parts) => {
+      const [x, y, right, bottom] = [Math.min, Math.min, Math.max, Math.max].map((pick, i) => pick(...parts.map(part => (i < 2 ? w.parts[part][i] : w.parts[part][i - 2] + w.parts[part][i]))))
+      await ask('move', { x: Math.round((x + right) / 2), y: Math.round((y + bottom) / 2) })
+      const hand = await tools.open(['--hand', [x + 10, y + 5, right - x - 20, bottom - y - 10].join(',')])
+      return { ...hand, where: async () => (hand.send('where'), hand.event(e => e.event === 'where', 'the hand says where it is')) }
     }
     const started = Date.now()
     let timer
@@ -897,10 +973,17 @@ async function main() {
     }
     if (!ready.can.elements) throw new Error(`the engine does not name "elements": ${JSON.stringify(ready)}`)
     const newService = () => {
-      const service = createService({ engineExe: () => windows.engineExe(root), spawnEngine: windows.launch, enabled: () => true, dataDir: fs.mkdtempSync(path.join(work, 'service-')), t3Db: null, sameAnswerMs: 0 })
+      const clicks = []
+      const spawnEngine = exe => {
+        const proc = windows.launch(exe)
+        readline.createInterface({ input: proc.stdout }).on('line', line => { if (/"heldMs"/.test(line)) clicks.push(JSON.parse(line)) })
+        return proc
+      }
+      const service = createService({ engineExe: () => windows.engineExe(root), spawnEngine, enabled: () => true, dataDir: fs.mkdtempSync(path.join(work, 'service-')), t3Db: null, sameAnswerMs: 0 })
       service.grant('bench', [{ found: true, name: 'Test window', exes: ['testwindow.exe'], tier: 'full' }], {})
       return {
         run: (name, args) => service.runTool('bench', name, args),
+        clicks,
         close: async () => {
           await service.release('bench')
           service.stopEngine()

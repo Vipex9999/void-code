@@ -33,10 +33,12 @@ const OPENS_MS = 400 // so late the dialog opens
 /**
  * The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere;
  * `vanishes`: the first window an engine shows is gone (Windows' rule for programs that were started without a window);
- * `drifts`: a click lands where the user moved the mouse meanwhile.
+ * `drifts`: a click lands where the user moved the mouse meanwhile; `swallows`: what the user presses during a click is lost;
+ * `clings`: it holds the user's mouse for too long.
  */
-function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
+function desktop({ misses = false, vanishes = false, drifts = false, swallows = false, clings = false } = {}) {
   const open = [] // back to front
+  let holding = null // what a click of the engine keeps of the user's hand: { moved, theirs }
   let last = 100, refs = 0, focus = null
   let pointer = [5, 5]
   const inside = ([x, y, w, h], [px, py]) => px >= x && py >= y && px < x + w && py < y + h
@@ -129,6 +131,33 @@ function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
     }
   }
 
+  /** TestWindow.exe --hand: moves the mouse on and on around its place, and presses. */
+  function handOn(w) {
+    const hand = { on: false, clicks: false, mine: [0, 0], moves: 0, kept: 0, longest: 0, presses: 0, step: 7 }
+    let since = 0, kept = null
+    const timer = setInterval(() => {
+      if (w.dead) return clearInterval(timer)
+      if (!hand.on) return
+      if (hand.mine[0] < w.place[0]) hand.step = 7
+      if (hand.mine[0] > w.place[0] + w.place[2]) hand.step = -7
+      hand.moves++
+      hand.mine[0] += hand.step
+      if (holding && !drifts) {
+        holding.moved += hand.step
+        if (kept !== holding) [kept, since] = [holding, Date.now()]
+        hand.kept++
+        hand.longest = Math.max(hand.longest, Date.now() - since)
+      } else {
+        pointer = drifts ? [...hand.mine] : [pointer[0] + hand.step, pointer[1]]
+      }
+      if (!hand.clicks || hand.moves % 7) return
+      hand.presses++
+      if (holding) holding.theirs = true
+      if (!holding || !swallows) press(pointer)
+    }, 3)
+    return hand
+  }
+
   const moves = () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 })
   const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form', minimized: w.minimized === true }
   const named = (hwnds, change) => open.filter(w => hwnds.includes(w.hwnd)).forEach(change)
@@ -147,7 +176,17 @@ function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
     move: a => ((pointer = [a.x, a.y]), {}),
     // As VoidComputer.cs does it: an app that is busy is waited for, but its click is not made without another look.
     click: async a => {
+      const from = pointer
       pointer = [a.x, a.y]
+      if (open.some(w => w.hand?.on && !w.dead)) {
+        const mine = (holding = { moved: 0, theirs: false })
+        await new Promise(resolve => setTimeout(resolve, clings ? 200 : 12))
+        holding = null
+        const said = { heldMs: clings ? 200 : 12, user: { x: from[0] + mine.moved, y: from[1] } }
+        if (mine.theirs) return { pressed: false, reason: 'user', ...said }
+        press(pointer)
+        return { pressed: true, reason: null, ...said }
+      }
       const meant = a.hwnd && open.find(w => w.hwnd === a.hwnd)
       if (meant?.silent) {
         for (const until = Date.now() + 1000; meant.silent && Date.now() < until; ) await new Promise(resolve => setTimeout(resolve, 10))
@@ -209,6 +248,7 @@ function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
     const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null)
     const w = { hwnd: ++last, events: [], at: (option('--at') ?? '60,40').split(',').map(Number), parts: [] }
     if (option('--cover')) w.place = option('--cover').split(',').map(Number)
+    else if (option('--hand')) Object.assign(w, { overlay: true, place: option('--hand').split(',').map(Number) }, { hand: handOn(w) })
     else if (args.includes('--overlay')) Object.assign(w, { overlay: true, place: [0, 0, 1920, 1080] })
     else {
       w.place = [...w.at, 860, 560]
@@ -222,6 +262,15 @@ function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
     setTimeout(() => tell(w, 'ready', { hwnd: w.hwnd, ...(w.parts.length ? { parts } : { place: w.place }) }), 5)
     const send = command => {
       const [what, value] = command.split(' ')
+      if (w.hand) {
+        const { hand } = w
+        if (what === 'where') {
+          tell(w, 'where', { x: pointer[0], y: pointer[1], off: Math.abs(pointer[0] - hand.mine[0]), moves: hand.moves, kept: hand.kept, longest: hand.longest, presses: hand.presses })
+          return void (hand.mine = [...pointer])
+        }
+        if (what === 'move') Object.assign(hand, { on: value === 'on', mine: [...pointer] })
+        if (what === 'clicks') hand.clicks = value === 'on'
+      }
       if (what === 'wander') w.wander = value === 'on'
       if (what === 'slow') w.silent = value === 'on'
       if (what === 'rename') Object.assign(save(), { was: 'Save', name: 'Delete all' })
@@ -246,13 +295,14 @@ function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-bench-service-'))
     const exe = path.join(dir, 'engine')
     fs.writeFileSync(exe, '')
+    const clicks = []
     const spawnEngine = () => {
       const mine = newEngine()
       const proc = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, kill() {} })
       const say = message => proc.stdout.write(`${JSON.stringify(message)}\n`)
       readline.createInterface({ input: proc.stdin }).on('line', line => {
         const { id, cmd, ...args } = JSON.parse(line)
-        mine.call(cmd, args).then(answer => say({ id, ...answer }), error => say({ id, ok: false, error: error.message }))
+        mine.call(cmd, args).then(answer => (cmd === 'click' && clicks.push(answer), say({ id, ...answer })), error => say({ id, ok: false, error: error.message }))
       })
       proc.stdin.on('end', () => { proc.exitCode = 0; proc.emit('exit') })
       say({ ready: true, protocol: 2, platform: 'win32', scope: 'screen', can: { elements: true, settle: true, hideOthers: true, clipboard: true } })
@@ -262,6 +312,7 @@ function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
     service.grant('bench', [{ found: true, name: 'Test window', exes: ['testwindow.exe'], tier: 'full' }], {})
     return {
       run: (name, args) => service.runTool('bench', name, args),
+      clicks,
       close: async () => {
         await service.release('bench')
         await service.metricsWritten()
@@ -317,6 +368,13 @@ test('an engine whose first call makes the window vanish: the cases that look at
 test('an engine that clicks where the user moved the mouse: the case for a busy app fails', async () => {
   const r = await bench({ only: ['busy'] }, desktop({ drifts: true }))
   assert.match(r.json.results[0].error, /^expected: only Save is pressed; got \{"pressed":\["first-delete"\]/)
+})
+
+test('an engine that lets a moving hand take the pointer along, swallows its presses or holds it for too long: the cases for the hand fail', async () => {
+  const error = async (id, options) => (await bench({ only: [id] }, desktop(options))).json.results[0].error
+  assert.match(await error('hand', { drifts: true }), /^expected: all 30 are on Save, none on Delete; got .*"first-delete"/)
+  assert.match(await error('hand', { clings: true }), /^expected: never held for longer than 120 ms/)
+  assert.match(await error('wins', { swallows: true }), /^expected: every press of the user \(\d+\) and ours \(\d+\) arrives, and no other/)
 })
 
 test('the whole task in one call of the service: a click that goes elsewhere fails the case, with what the service said', async () => {
