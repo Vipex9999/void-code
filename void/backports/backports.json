@@ -3023,6 +3023,38 @@
         "apps/web/src/fileContextMenu.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0217",
+      "pr": 65805,
+      "commit": "bcca36d610265c11c0f90bad357604f9186c7693",
+      "kind": "feature",
+      "title": "feat(desktop): keep agents running when closing to the tray",
+      "why": "With the new setting on, closing the window leaves Void Code running in the notification area, so agents and scheduled tasks go on.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/desktop/src/app/DesktopApp.test.ts",
+        "apps/desktop/src/window/DesktopWindow.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0218",
+      "pr": null,
+      "commit": null,
+      "kind": "own",
+      "title": "Say once in the notification area that Void Code keeps running after its window was closed",
+      "why": "The first time a closed window leaves Void Code running, a notice at its icon says so and how to open or quit it.",
+      "needs": [
+        "0217"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/window/DesktopTray.test.ts",
+        "apps/desktop/src/window/DesktopWindow.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }

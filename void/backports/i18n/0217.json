@@ -1,0 +1,160 @@
+{
+  "apps/desktop": {
+    "de": {
+      "e7526290d42a763c": [
+        [
+          "appName"
+        ],
+        " öffnen"
+      ]
+    },
+    "en": {
+      "e7526290d42a763c": [
+        "Open ",
+        [
+          "appName"
+        ]
+      ]
+    },
+    "es": {
+      "e7526290d42a763c": [
+        "Abrir ",
+        [
+          "appName"
+        ]
+      ]
+    },
+    "fr": {
+      "e7526290d42a763c": [
+        "Ouvrir ",
+        [
+          "appName"
+        ]
+      ]
+    },
+    "ja": {
+      "e7526290d42a763c": [
+        [
+          "appName"
+        ],
+        " を開く"
+      ]
+    },
+    "ko": {
+      "e7526290d42a763c": [
+        [
+          "appName"
+        ],
+        " 열기"
+      ]
+    },
+    "pl": {
+      "e7526290d42a763c": [
+        "Otwórz ",
+        [
+          "appName"
+        ]
+      ]
+    },
+    "pt-BR": {
+      "e7526290d42a763c": [
+        "Abrir ",
+        [
+          "appName"
+        ]
+      ]
+    },
+    "ru": {
+      "e7526290d42a763c": [
+        "Открыть ",
+        [
+          "appName"
+        ]
+      ]
+    },
+    "sv": {
+      "e7526290d42a763c": [
+        "Öppna ",
+        [
+          "appName"
+        ]
+      ]
+    },
+    "zh": {
+      "e7526290d42a763c": [
+        "打开 ",
+        [
+          "appName"
+        ]
+      ]
+    }
+  },
+  "apps/web": {
+    "de": {
+      "50fa13919a50fc53": "Beim Schließen des Fensters läuft T3 Code im Infobereich der Taskleiste weiter, sodass Agenten und Verbindungen von anderen Geräten aktiv bleiben. Über das Symbol dort kannst du es öffnen oder beenden.",
+      "49bce89fbd863d75": "Im Infobereich weiterlaufen",
+      "7263725d90c38e3d": "Benachrichtigungen einschalten",
+      "5dab637fd6b25da1": "beta infobereich hintergrund schließen fenster minimieren ausblenden server agenten remote"
+    },
+    "en": {
+      "50fa13919a50fc53": "Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.",
+      "49bce89fbd863d75": "Keep running in tray",
+      "7263725d90c38e3d": "Turn on notifications",
+      "5dab637fd6b25da1": "beta system tray background close window minimize hide server agents remote"
+    },
+    "es": {
+      "50fa13919a50fc53": "Al cerrar la ventana, T3 Code sigue ejecutándose en la bandeja del sistema para mantener activos los agentes y las conexiones remotas. Ábrelo o ciérralo desde el icono de la bandeja.",
+      "49bce89fbd863d75": "Seguir ejecutándose en la bandeja",
+      "7263725d90c38e3d": "Activar notificaciones",
+      "5dab637fd6b25da1": "beta bandeja sistema segundo plano cerrar ventana minimizar ocultar servidor agentes remoto"
+    },
+    "fr": {
+      "50fa13919a50fc53": "Fermer la fenêtre laisse T3 Code actif dans la zone de notification pour que les agents et les connexions distantes continuent de fonctionner. Ouvrez ou quittez l’application depuis son icône.",
+      "49bce89fbd863d75": "Rester actif dans la zone de notification",
+      "7263725d90c38e3d": "Activer les notifications",
+      "5dab637fd6b25da1": "bêta zone notification arrière-plan fermer fenêtre réduire masquer serveur agents distant"
+    },
+    "ja": {
+      "50fa13919a50fc53": "ウィンドウを閉じても T3 Code はシステムトレイで動作を続け、エージェントやリモート接続を維持します。トレイアイコンから開くか終了できます。",
+      "49bce89fbd863d75": "トレイで動作を続ける",
+      "7263725d90c38e3d": "通知をオンにする",
+      "5dab637fd6b25da1": "ベータ システムトレイ バックグラウンド 閉じる ウィンドウ 最小化 非表示 サーバー エージェント リモート"
+    },
+    "ko": {
+      "50fa13919a50fc53": "창을 닫아도 T3 Code가 시스템 트레이에서 계속 실행되어 에이전트와 원격 연결이 유지됩니다. 트레이 아이콘에서 열거나 종료할 수 있습니다.",
+      "49bce89fbd863d75": "트레이에서 계속 실행",
+      "7263725d90c38e3d": "알림 켜기",
+      "5dab637fd6b25da1": "베타 시스템 트레이 백그라운드 닫기 창 최소화 숨기기 서버 에이전트 원격"
+    },
+    "pl": {
+      "50fa13919a50fc53": "Po zamknięciu okna T3 Code nadal działa w zasobniku systemowym, więc agenci i połączenia zdalne pozostają aktywne. Za pomocą ikony w zasobniku możesz otworzyć lub zamknąć aplikację.",
+      "49bce89fbd863d75": "Działaj dalej w zasobniku systemowym",
+      "7263725d90c38e3d": "Włącz powiadomienia",
+      "5dab637fd6b25da1": "beta zasobnik systemowy tło zamknij okno minimalizuj ukryj serwer agenci zdalny"
+    },
+    "pt-BR": {
+      "50fa13919a50fc53": "Ao fechar a janela, o T3 Code continua em execução na bandeja do sistema, mantendo os agentes e as conexões remotas ativos. Abra ou encerre pelo ícone da bandeja.",
+      "49bce89fbd863d75": "Continuar em execução na bandeja",
+      "7263725d90c38e3d": "Ativar notificações",
+      "5dab637fd6b25da1": "beta bandeja sistema segundo plano fechar janela minimizar ocultar servidor agentes remoto"
+    },
+    "ru": {
+      "50fa13919a50fc53": "После закрытия окна T3 Code продолжает работать в системном трее, сохраняя работу агентов и удалённых подключений. Открыть или завершить приложение можно через значок в трее.",
+      "49bce89fbd863d75": "Продолжать работу в трее",
+      "7263725d90c38e3d": "Включить уведомления",
+      "5dab637fd6b25da1": "бета системный трей фон закрыть окно свернуть скрыть сервер агенты удалённый"
+    },
+    "sv": {
+      "50fa13919a50fc53": "När fönstret stängs fortsätter T3 Code att köras i systemfältet så att agenter och fjärranslutningar fortsätter fungera. Öppna eller avsluta via ikonen i systemfältet.",
+      "49bce89fbd863d75": "Fortsätt köra i systemfältet",
+      "7263725d90c38e3d": "Slå på aviseringar",
+      "5dab637fd6b25da1": "beta systemfält bakgrund stäng fönster minimera dölj server agenter fjärr"
+    },
+    "zh": {
+      "50fa13919a50fc53": "关闭窗口后，T3 Code 会继续在系统托盘中运行，保持代理和远程连接正常工作。可通过托盘图标打开或退出。",
+      "49bce89fbd863d75": "在托盘中继续运行",
+      "7263725d90c38e3d": "开启通知",
+      "5dab637fd6b25da1": "测试 系统托盘 后台 关闭 窗口 最小化 隐藏 服务器 代理 远程"
+    }
+  }
+}

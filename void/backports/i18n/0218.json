@@ -1,0 +1,37 @@
+{
+  "apps/desktop": {
+    "de": {
+      "6125600ae271506b": "Läuft weiter, damit deine Agenten weiterarbeiten. Ein Klick auf dieses Symbol öffnet das Fenster, ein Rechtsklick zeigt „Beenden“."
+    },
+    "en": {
+      "6125600ae271506b": "Still running, so your agents keep working. Click this icon to open the window, right-click it to quit."
+    },
+    "es": {
+      "6125600ae271506b": "Sigue en ejecución para que tus agentes continúen trabajando. Haz clic en este icono para abrir la ventana o clic derecho para salir."
+    },
+    "fr": {
+      "6125600ae271506b": "Toujours en cours d’exécution, vos agents continuent donc de travailler. Cliquez sur cette icône pour ouvrir la fenêtre, faites un clic droit pour quitter."
+    },
+    "ja": {
+      "6125600ae271506b": "引き続き実行中のため、エージェントは作業を続けます。このアイコンをクリックするとウィンドウが開き、右クリックで終了できます。"
+    },
+    "ko": {
+      "6125600ae271506b": "계속 실행 중이므로 에이전트가 작업을 이어갑니다. 이 아이콘을 클릭하면 창이 열리고, 마우스 오른쪽 버튼을 클릭하면 종료할 수 있습니다."
+    },
+    "pl": {
+      "6125600ae271506b": "Nadal działa, więc agenci pracują dalej. Kliknij tę ikonę, aby otworzyć okno, lub kliknij ją prawym przyciskiem, aby zakończyć."
+    },
+    "pt-BR": {
+      "6125600ae271506b": "Continua em execução para que seus agentes sigam trabalhando. Clique neste ícone para abrir a janela ou clique com o botão direito para sair."
+    },
+    "ru": {
+      "6125600ae271506b": "Приложение продолжает работать, поэтому агенты не останавливаются. Нажмите на этот значок, чтобы открыть окно, или правой кнопкой, чтобы выйти."
+    },
+    "sv": {
+      "6125600ae271506b": "Körs fortfarande så att dina agenter kan fortsätta arbeta. Klicka på den här ikonen för att öppna fönstret eller högerklicka för att avsluta."
+    },
+    "zh": {
+      "6125600ae271506b": "仍在运行，您的代理会继续工作。单击此图标可打开窗口，右键单击可退出。"
+    }
+  }
+}
