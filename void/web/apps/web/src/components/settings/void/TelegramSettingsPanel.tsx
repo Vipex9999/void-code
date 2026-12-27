@@ -487,8 +487,8 @@ function PairedSettings({
         />
         {shown.view === "topic" ? <TabsNote telegram={telegram} /> : null}
         <ToggleLine
-          label={gt`Pictures for finished runs and /status`}
-          description={gt`A small picture with the thread, agent, runtime and model; the text stays below it.`}
+          label={gt`Pictures for finished runs, /threads and /status`}
+          description={gt`Shows duration, changed files, tasks and limits. Names of tasks and files can go to Telegram with it, but not with "Hint only".`}
           checked={shown.imageCards !== false}
           onChange={(imageCards) => void save({ imageCards })}
         />

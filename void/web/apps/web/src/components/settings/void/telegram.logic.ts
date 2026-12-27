@@ -56,7 +56,7 @@ export interface TelegramSettings {
   readonly timeZone?: string;
   /** "flat": one chat for everything (the default); "topic": one Telegram tab (forum topic) per thread. */
   readonly view: "flat" | "topic";
-  /** A finished run and /status as a small picture with the text below it (default on). */
+  /** Finished runs, /threads and /status as small pictures (default on). */
   readonly imageCards?: boolean;
   /** While away, a running thread shows one silent card that updates itself (default on). */
   readonly liveCards?: boolean;
