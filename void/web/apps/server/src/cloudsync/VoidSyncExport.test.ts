@@ -148,9 +148,9 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
               assert.deepEqual(yield* allRows, before);
 
               assert.deepEqual(main.threadIds, source.threadIds.slice(0, 3));
-              assert.deepEqual([main.needs, main.sources], [[], []]);
+              assert.deepEqual([main.needs, main.awaits, main.sources], [[], [], []]);
               assert.deepEqual(fork.threadIds, [forkThreadId]);
-              assert.deepEqual([fork.needs, fork.sources], [[mainThreadId], []]);
+              assert.deepEqual([fork.needs, fork.awaits, fork.sources], [[mainThreadId], [], []]);
               assert.notEqual(fork.fingerprint, main.fingerprint);
 
               const taken = [...main.package].filter(([, rows]) => rows.length > 0);
@@ -234,6 +234,66 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
           );
           assert.equal(only.fingerprint, onA[0]!.fingerprint);
           assert.deepEqual(only.sections, []);
+          // It is about the rows as they are in the package.
+          const messages = `${PROJECTION}messages`;
+          const other = yield* onPc(
+            b,
+            voidSyncExport({
+              threadId: mainThreadId,
+              place: () =>
+                Effect.succeed({
+                  keepsFolder: false,
+                  toPackage: (table, row) =>
+                    table === messages
+                      ? {
+                          ...row,
+                          payload_json: JSON.stringify({ ...json(row.payload_json), text: "" }),
+                        }
+                      : row,
+                }),
+            }),
+          );
+          assert.notEqual(other.fingerprint, only.fingerprint);
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "counts nothing of a deleted subagent, and not in which order the rows were stored",
+      () =>
+        Effect.gen(function* () {
+          const source = yield* Source;
+          const b = yield* makeCopy("gone");
+          const childId = source.threadIds[1]!;
+          yield* onPc(
+            b,
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const { fingerprint } = yield* exportThread(mainThreadId);
+              for (const table of ["messages", "turn_items"]) {
+                yield* sql`
+                  UPDATE ${sql(PROJECTION + table)} SET rowid = rowid + 1000000
+                  WHERE rowid = (SELECT MIN(rowid) FROM ${sql(PROJECTION + table)})
+                `;
+              }
+              assert.equal((yield* exportThread(mainThreadId)).fingerprint, fingerprint);
+
+              // T3 Code marks the thread first, and empties it once no fork shows it any more.
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01'
+                WHERE thread_id = ${childId}
+              `;
+              const marked = yield* exportThread(mainThreadId);
+              assert.include(marked.threadIds, childId);
+              assert.notEqual(marked.fingerprint, fingerprint);
+              for (const table of ["messages", "turn_items", "runs", "plans"]) {
+                yield* sql`DELETE FROM ${sql(PROJECTION + table)} WHERE thread_id = ${childId}`;
+              }
+              const emptied = yield* exportThread(mainThreadId);
+              assert.notDeepEqual(emptied.rows, marked.rows);
+              assert.equal(emptied.fingerprint, marked.fingerprint);
+            }),
+          );
         }),
       60_000,
     );
@@ -577,6 +637,33 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
               // An agent's own subagent the user went on with is no open task.
               yield* childRun;
               yield* exportThread(mainThreadId);
+
+              // Nor is a task whose thread is deleted, or in which nothing ever ran.
+              yield* sql`
+                UPDATE orchestration_v2_projection_subagents SET origin = 'app_owned' WHERE ${task}
+              `;
+              assert.deepEqual(yield* refusal({ threadId: mainThreadId }), ["busy", "result"]);
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads SET deleted_at = ${time}
+                WHERE thread_id = ${childId}
+              `;
+              yield* exportThread(mainThreadId);
+              yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = NULL`;
+              yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ${childId}`;
+              yield* exportThread(mainThreadId);
+
+              // Going back to an earlier turn leaves the steps after it as they were.
+              yield* sql`
+                UPDATE orchestration_v2_projection_turn_items SET status = 'running'
+                WHERE ${oneItem("subagent")}
+              `;
+              assert.deepEqual(yield* refusal({ threadId: mainThreadId }), ["busy", "step"]);
+              yield* sql`
+                UPDATE orchestration_v2_projection_runs SET status = 'rolled_back'
+                WHERE run_id = (SELECT run_id FROM orchestration_v2_projection_turn_items
+                  WHERE ${oneItem("subagent")})
+              `;
+              yield* exportThread(mainThreadId);
             }),
           );
         }),
@@ -670,6 +757,15 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
                   source_provider_instance_id, target_provider_instance_id
                 FROM orchestration_v2_projection_context_transfers LIMIT 1
               `;
+              // Where an agent of this thread worked last, although its session stays here.
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_provider_sessions
+                  (provider_session_id, provider, status, updated_at, payload_json)
+                SELECT provider_session_id, 'claudeAgent', 'stopped', updated_at,
+                  '{"cwd":"/somewhere/session"}'
+                FROM orchestration_v2_projection_provider_threads
+                WHERE thread_id = ${mainThreadId} LIMIT 1
+              `;
               const places: Array<VoidSyncPlace> = [];
               const read = (keepsFolder: boolean) =>
                 exportThread(mainThreadId, {
@@ -688,7 +784,10 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
                 threadFolder: worktree,
               });
               // The rows still name the folder of the PC they come from.
-              assert.sameMembers([...folders], [b.workspace, worktree, source.pc.workspace]);
+              assert.sameMembers(
+                [...folders],
+                [b.workspace, worktree, source.pc.workspace, "/somewhere/session"],
+              );
               const folderIn = (result: typeof stays) =>
                 json(result.package.get(THREADS)![0]!.payload_json).worktreePath;
               assert.deepEqual([folderIn(stays), stays.worktrees], [null, [mainThreadId]]);
@@ -699,7 +798,66 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
                 [source.attachmentId, answered!, recorded!],
               );
               // It can be read without the thread some context came from.
-              assert.deepEqual([stays.needs, stays.sources], [[], [forkThreadId]]);
+              assert.deepEqual(
+                [stays.needs, stays.awaits, stays.sources],
+                [[], [], [forkThreadId]],
+              );
+              // Until the next message has read it: that one fails without the thread.
+              yield* sql`
+                UPDATE orchestration_v2_projection_context_transfers SET status = 'pending'
+                WHERE context_transfer_id = 'transfer-2'
+              `;
+              const waits = yield* read(false);
+              assert.deepEqual(
+                [waits.needs, waits.awaits, waits.sources],
+                [[], [forkThreadId], []],
+              );
+              assert.equal(waits.fingerprint, stays.fingerprint);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "leaves out the steps of a workflow, takes a subagent whose thread names no parent, and says when a fork's source is missing",
+      () =>
+        Effect.gen(function* () {
+          const source = yield* Source;
+          const [, first, second] = source.threadIds;
+          const b = yield* makeCopy("kinship");
+          yield* onPc(
+            b,
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const setLineage = (threadId: string, field: string, value: string | null) => sql`
+                UPDATE orchestration_v2_projection_threads
+                SET payload_json = json_set(payload_json, ${`$.lineage.${field}`}, json(${value}))
+                WHERE thread_id = ${threadId}
+              `;
+              // A fork of a subagent needs the package that subagent is in.
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads
+                SET payload_json = json_set(payload_json, '$.forkedFrom.threadId', ${first})
+                WHERE thread_id = ${forkThreadId}
+              `;
+              yield* sql`
+                UPDATE orchestration_v2_projection_context_transfers SET source_thread_id = ${first}
+                WHERE target_thread_id = ${forkThreadId}
+              `;
+              assert.deepEqual((yield* exportThread(forkThreadId)).needs, [mainThreadId]);
+
+              yield* setLineage(first!, "parentThreadId", "null");
+              yield* setLineage(second!, "workflowStep", "true");
+              const main = yield* exportThread(mainThreadId);
+              assert.deepEqual(main.threadIds, [mainThreadId, first!]);
+
+              yield* setLineage(mainThreadId, "workflowStep", "true");
+              assert.deepEqual(yield* refusal({ threadId: mainThreadId }), ["nested", null]);
+              yield* sql`
+                DELETE FROM orchestration_v2_projection_threads WHERE thread_id = ${first}
+              `;
+              assert.deepEqual((yield* exportThread(forkThreadId)).needs, [first!]);
             }),
           );
         }),
@@ -716,6 +874,7 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient;
               yield* fillThread(sql, 20_000);
+              yield* addLargeSteps(sql, 80);
               const first = yield* exportThread(mainThreadId);
               const total = Object.values(first.rows).reduce((sum, rows) => sum + rows, 0);
               assert.isAtLeast(total, 20_000);
@@ -856,6 +1015,18 @@ const fillThread = Effect.fn("fillThread")(function* (sql: SqlClient.SqlClient, 
     }),
   );
 });
+
+/** Steps of a megabyte each, as some tools print them. */
+const addLargeSteps = (sql: SqlClient.SqlClient, steps: number) => sql`
+  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${steps})
+  INSERT INTO orchestration_v2_projection_turn_items
+  SELECT 'large-' || i, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+    parent_item_id, 100000 + i, type, status, updated_at,
+    json_set(payload_json, '$.id', 'large-' || i, '$.text', i || ${"Printed by a tool. ".repeat(52_000)}),
+    inline_work_output
+  FROM n, (SELECT * FROM orchestration_v2_projection_turn_items
+    WHERE thread_id = ${mainThreadId} AND type = 'assistant_message' LIMIT 1)
+`;
 
 /** Until it is called: the longest time the event loop did not come round, in milliseconds. */
 const watchEventLoop = () => {

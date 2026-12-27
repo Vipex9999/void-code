@@ -438,6 +438,12 @@ export const VOID_SYNC_PULL_REQUEST = {
   local: ["watch", "endedWatch"],
 } as const;
 
+/** The parts of a failed step. The link confirms the user's Google account and is only for them. */
+export const VOID_SYNC_FAILURE = {
+  travels: names(`class message code retryable resetAt`),
+  local: ["verificationUrl"],
+} as const;
+
 /** What a row cannot say about itself. */
 export interface VoidSyncRowContext {
   /** Works in a folder of its own that travels too, so its place in there does as well. */
@@ -494,6 +500,10 @@ export const voidSyncCleanRow = (
   let next = without(payload, LOCAL.get(table) ?? []);
   let columns: VoidSyncRow = {};
   if (table === VOID_SYNC_THREADS) next = cleanThread(row, next, context);
+  if (table === TURN_ITEMS && isJson(next.failure)) {
+    const failure = without(next.failure, VOID_SYNC_FAILURE.local);
+    if (failure !== next.failure) next = { ...next, failure };
+  }
   if (table === PROVIDER_THREADS) next = { ...next, pendingBackgroundTasks: [] };
   if (table === CHECKPOINTS) {
     // With "ready", going back in a copy would delete the snapshot of the original.

@@ -13,6 +13,7 @@ import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2ExecutionNodeJson,
   OrchestrationV2PlanArtifact,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2ProviderTurnJson,
   OrchestrationV2RunAttemptJson,
@@ -28,6 +29,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
+  VOID_SYNC_FAILURE,
   VOID_SYNC_NEVER,
   VOID_SYNC_PROJECT_COLUMNS,
   VOID_SYNC_PROJECTS,
@@ -185,6 +187,11 @@ describe("the fields of a row", () => {
       Object.keys(ThreadPullRequestLink.fields),
       "pullRequests",
     );
+    sameNames(
+      [...VOID_SYNC_FAILURE.travels, ...VOID_SYNC_FAILURE.local],
+      Object.keys(OrchestrationV2ProviderFailure.fields),
+      "failure",
+    );
   });
 
   it("make a new version when they count and none when they do not", () => {
@@ -281,6 +288,17 @@ describe("a row that leaves this PC", () => {
     const watched = { number: 7, snapshot: null, watch: { until: "merged" }, endedWatch: {} };
     const cleaned = clean(VOID_SYNC_THREADS, { id: "t1", pullRequests: [watched, "odd"] });
     assert.deepEqual(cleaned?.pullRequests, [{ number: 7, snapshot: null }, "odd"]);
+  });
+
+  it("keeps the link that confirms the user's account to itself", () => {
+    const items = `${V2}turn_items`;
+    const failure = { class: "permission_error", message: "Verify", code: "VALIDATION_REQUIRED" };
+    const verificationUrl = "https://accounts.google.com/signin/continue?token=t";
+    const failed = { id: "i1", type: "error", failure: { ...failure, verificationUrl } };
+    assert.deepEqual(clean(items, failed), { ...failed, failure });
+    // The failure of a link request is a text.
+    const refused = row({ id: "i2", type: "link_request", failure: "offline" });
+    assert.strictEqual(voidSyncCleanRow(items, refused, NONE).row, refused);
   });
 
   it("names its folder only when that travels along", () => {

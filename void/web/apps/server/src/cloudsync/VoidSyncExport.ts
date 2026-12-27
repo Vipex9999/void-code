@@ -106,8 +106,16 @@ export interface VoidSyncExport {
   readonly revision: number;
   /** The thread itself first. */
   readonly threadIds: ReadonlyArray<string>;
-  /** Forks show the history of these threads, so those have to be there first. */
+  /**
+   * Forks show the history of these threads, so those have to be there first. One that cannot be
+   * exported itself is named all the same: without it, this package is of no use elsewhere.
+   */
   readonly needs: ReadonlyArray<string>;
+  /**
+   * The next message still has to read these threads (a fork that was merged back), and fails
+   * without them. They may come later, and need this one first when they are its forks.
+   */
+  readonly awaits: ReadonlyArray<string>;
   /** Threads some context came from. The package is whole without them. */
   readonly sources: ReadonlyArray<string>;
   readonly rows: Readonly<Record<string, number>>;
@@ -411,31 +419,37 @@ const readPlace = Effect.fn("VoidSyncExport.readPlace")(function* (threadId: str
   } satisfies VoidSyncPlace;
 });
 
-/** The packages this one refers to, split by whether it can be read without them. */
+/** The packages this one refers to, split by what it can do without them. */
 const readReferences = Effect.fn("VoidSyncExport.readReferences")(function* (
   threadId: string,
   ids: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly id: string; readonly shown: number }>`
-    SELECT json_extract(payload_json, '$.forkedFrom.threadId') AS id, 1 AS shown
+  const rows = yield* sql<{ readonly id: string; readonly use: "needs" | "awaits" | "sources" }>`
+    SELECT json_extract(payload_json, '$.forkedFrom.threadId') AS id, 'needs' AS use
     FROM orchestration_v2_projection_threads
     WHERE thread_id IN (SELECT value FROM json_each(${ids}))
       AND json_extract(payload_json, '$.forkedFrom.type') = 'run'
     UNION
-    SELECT source_thread_id, type = 'fork' FROM orchestration_v2_projection_context_transfers
+    SELECT source_thread_id, CASE
+      WHEN type = 'fork' THEN 'needs'
+      WHEN type = 'merge_back' AND status = 'pending' THEN 'awaits'
+      ELSE 'sources'
+    END FROM orchestration_v2_projection_context_transfers
     WHERE target_thread_id IN (SELECT value FROM json_each(${ids}))
     ORDER BY id
   `;
-  const needs = new Set<string>();
-  const sources = new Set<string>();
-  for (const row of rows) {
-    const owner = yield* ownerOf(row.id);
-    if (owner !== null && owner !== threadId) (row.shown === 0 ? sources : needs).add(owner);
+  const found = { needs: new Set<string>(), awaits: new Set<string>(), sources: new Set<string>() };
+  for (const { id, use } of rows) {
+    const owner = yield* ownerOf(id);
+    if (owner === null && use === "sources") continue;
+    if (owner !== threadId) found[use].add(owner ?? id);
   }
+  const { needs, awaits, sources } = found;
   return {
     needs: [...needs].toSorted(),
-    sources: [...sources].filter((id) => !needs.has(id)).toSorted(),
+    awaits: [...awaits].filter((id) => !needs.has(id)).toSorted(),
+    sources: [...sources].filter((id) => !needs.has(id) && !awaits.has(id)).toSorted(),
   };
 });
 
@@ -590,16 +604,18 @@ const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, 
   let info: Record<string, unknown> = {};
   let sliceStart = performance.now();
 
-  const take = (table: string, stored: VoidSyncRow) => {
+  const take = ({ table, thread }: VoidSyncTable, stored: VoidSyncRow) => {
     const clean = voidSyncCleanRow(table, stored, context);
     const row = toPackage(table, clean.row);
     const payload =
       row === clean.row || typeof row.payload_json !== "string"
         ? clean.payload
         : (JSON.parse(row.payload_json) as Record<string, unknown>);
-    const owner = String(row.thread_id);
-    // Of a deleted subagent or side chat only an empty row is left, and that is no content.
-    const gone = table === VOID_SYNC_THREADS && nodes.get(owner)?.deleted === 1;
+    const owner = String(row[thread]);
+    // T3 Code empties a deleted thread at some later time, or never while a fork shows it. That is
+    // no change of content, so a deleted subagent or side chat counts for nothing from the start.
+    const gone =
+      nodes.get(owner)?.deleted === 1 && (table === VOID_SYNC_THREADS || owner !== threadId);
     const content = gone ? null : voidSyncContent(table, payload);
     if (content !== null) fingerprint.add(content);
     if (payload === undefined) return row;
@@ -628,7 +644,7 @@ const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, 
       Effect.gen(function* () {
         sliceStart = performance.now();
         for (const stored of page) {
-          yield* sections.add(entry.table, take(entry.table, stored));
+          yield* sections.add(entry.table, take(entry, stored));
           taken += 1;
           if (performance.now() - sliceStart < SLICE_MS) continue;
           yield* pause;
