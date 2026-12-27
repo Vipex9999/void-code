@@ -559,5 +559,22 @@
   "Uses unknown": "Nutzung unbekannt",
   "Never used": "Nie benutzt",
   "Once": "1-mal",
-  "{uses} times": "{uses}-mal"
+  "{uses} times": "{uses}-mal",
+  "No plugins yet": "Noch keine Plugins",
+  "Claude's plugins show up here by themselves.": "Die Plugins von Claude erscheinen hier von selbst.",
+  "hidden in Void Code": "in Void Code ausgeblendet",
+  "Hide only in Void Code": "Nur in Void Code ausblenden",
+  "Connections": "Verbindungen",
+  "Works by itself at": "Wirkt von selbst bei",
+  "1 skill": "1 Skill",
+  "{count} skills": "{count} Skills",
+  "1 connection": "1 Verbindung",
+  "{count} connections": "{count} Verbindungen",
+  "works by itself": "wirkt von selbst",
+  "Turn off unused …": "Ungenutzte ausschalten …",
+  "Turn off unused": "Ungenutzte ausschalten",
+  "Claude has never used these. They are only turned off, and you can turn them on again at any time.": "Claude hat das hier noch nie benutzt. Es wird nur ausgeschaltet, und du kannst es jederzeit wieder einschalten.",
+  "Only Claude's uses are counted. What you turn off is also missing in Claude Code outside Void Code, and skills from the library are missing in your other providers.": "Gezählt wird nur, was Claude benutzt. Ausgeschaltetes fehlt auch in Claude Code außerhalb von Void Code, und Skills aus der Bibliothek fehlen dann auch deinen anderen Anbietern.",
+  "Turn off {count}": "{count} ausschalten",
+  "Open": "Öffnen"
 }

@@ -15,6 +15,7 @@ import {
   MenuTrigger,
 } from "../../../ui/menu";
 import { Switch } from "../../../ui/switch";
+import { canHide } from "./HideInVoid";
 import { isKeptOutOfClaude, usageOf, type Skill } from "./skills.logic";
 import { sourceName, splitSkillId, usageLines } from "./skillTexts";
 
@@ -25,6 +26,7 @@ export function ListRow({
   description,
   lines,
   off,
+  below,
   children,
   ...marker
 }: {
@@ -33,6 +35,8 @@ export function ListRow({
   readonly description: string;
   readonly lines: readonly [string, string];
   readonly off: boolean;
+  /** More about it, across the whole row. */
+  readonly below?: ReactNode;
   readonly children: ReactNode;
   readonly "data-void-skill"?: string;
   readonly "data-void-plugin"?: string;
@@ -67,6 +71,7 @@ export function ListRow({
         </div>
         <div className="flex shrink-0 items-center gap-2">{children}</div>
       </div>
+      {below}
     </div>
   );
 }
@@ -77,8 +82,10 @@ export function SkillRow({
   locked,
   counting,
   now,
+  hidden,
   onSwitch,
   onShare,
+  onHide,
   onOpenFolder,
 }: {
   readonly skill: Skill;
@@ -88,8 +95,12 @@ export function SkillRow({
   readonly locked: boolean;
   readonly counting: boolean;
   readonly now: number;
+  /** Hidden in Void Code alone. */
+  readonly hidden: boolean;
   readonly onSwitch: (on: boolean) => void;
   readonly onShare: (on: boolean) => void;
+  /** Left out where hiding would have no effect, and while that is being saved. */
+  readonly onHide: ((hide: boolean) => void) | undefined;
   readonly onOpenFolder: () => void;
 }) {
   const gt = useGT();
@@ -100,6 +111,7 @@ export function SkillRow({
     sourceName(skill.source),
     skill.source === "library" && !skill.shared ? gt`not in Claude` : null,
     isKeptOutOfClaude(skill) ? gt`off in Claude's settings` : null,
+    hidden ? gt`hidden in Void Code` : null,
     skill.duplicateOf
       ? gt`also in ${{ source: sourceName(splitSkillId(skill.duplicateOf).source) }}`
       : null,
@@ -137,17 +149,24 @@ export function SkillRow({
               {gt`Turn on in Claude again`}
             </MenuItem>
           ) : null}
+          {canHide(skill) ? <MenuSeparator /> : null}
           {skill.source === "library" ? (
-            <>
-              <MenuSeparator />
-              <MenuCheckboxItem
-                checked={skill.shared}
-                disabled={busy}
-                onCheckedChange={(checked) => onShare(Boolean(checked))}
-              >
-                {gt`Also use in Claude and Antigravity`}
-              </MenuCheckboxItem>
-            </>
+            <MenuCheckboxItem
+              checked={skill.shared}
+              disabled={busy}
+              onCheckedChange={(checked) => onShare(Boolean(checked))}
+            >
+              {gt`Also use in Claude and Antigravity`}
+            </MenuCheckboxItem>
+          ) : null}
+          {canHide(skill) ? (
+            <MenuCheckboxItem
+              checked={hidden}
+              disabled={busy || onHide === undefined}
+              onCheckedChange={(checked) => onHide?.(Boolean(checked))}
+            >
+              {gt`Hide only in Void Code`}
+            </MenuCheckboxItem>
           ) : null}
         </MenuPopup>
       </Menu>

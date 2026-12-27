@@ -119,3 +119,39 @@ describe("the list", () => {
     await expect.element(row("bread-baking")).toHaveAttribute("aria-disabled", "true");
   });
 });
+
+describe("the plugins", () => {
+  it("show what they bring, and Void Code's own ones lead to their page", async () => {
+    using _host = service();
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("tab", { name: /Plugins/ }).click();
+    await page.getByRole("button", { name: "bookshop", exact: true }).click();
+    await expect.element(text("mail, warehouse")).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Open Token Optimizer" }))
+      .toHaveAttribute("href", "/settings/token-optimizer");
+    expect(row("Token Optimizer").query()).toBeNull();
+  });
+});
+
+describe("turning off what is unused", () => {
+  it("asks first, and only turns off what is ticked", async () => {
+    using host = service();
+    host.answers["POST switch"] = (body) => ({
+      ok: true,
+      results: (body as { ids: string[] }).ids.map((id) => ({ id, ok: true, error: null })),
+    });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "Turn off unused …" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("checkbox", { name: /find-skills/ }).click();
+    expect(host.asks("POST switch")).toEqual([]);
+    await dialog.getByRole("button", { name: /^Turn off \d+$/ }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    const { ids, on } = host.asks("POST switch")[0]!.body as { ids: string[]; on: boolean };
+    expect(on).toBe(false);
+    expect(ids).toContain("bookshop@synced");
+    expect(ids).not.toContain("claude-own:find-skills");
+    expect(ids).not.toContain("door-guard@synced");
+  });
+});

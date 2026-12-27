@@ -167,6 +167,35 @@ export function skillsSummary(skills: readonly Skill[], hidden: ReadonlySet<stri
   };
 }
 
+/** Plugins, the most used one first. */
+export function sortPlugins(plugins: readonly SkillPlugin[], locale?: string) {
+  const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+  return plugins.toSorted(
+    (a, b) => (b.uses ?? -1) - (a.uses ?? -1) || collator.compare(a.name, b.name),
+  );
+}
+
+/**
+ * What "Turn off unused" offers: on, known to have never been used, and taking up space in a Claude thread here. A
+ * plugin with hooks works without ever being called, and Void Code's own ones have their own pages.
+ */
+export function unusedOf(
+  view: Pick<SkillsView, "skills" | "plugins" | "usageAt">,
+  hidden: ReadonlySet<string> = NONE,
+): { readonly skills: readonly Skill[]; readonly plugins: readonly SkillPlugin[] } {
+  if (view.usageAt === null) return { skills: [], plugins: [] };
+  return {
+    skills: view.skills
+      .filter((skill) => skill.loaded && skill.uses === 0 && !hidden.has(skill.id))
+      .toSorted((a, b) => b.tokens - a.tokens),
+    plugins: view.plugins
+      .filter(
+        (plugin) => plugin.on && !plugin.managed && plugin.uses === 0 && plugin.hooks.length === 0,
+      )
+      .toSorted((a, b) => b.tokens - a.tokens),
+  };
+}
+
 /** It is on, but Claude's own settings keep it out of Claude. */
 export const isKeptOutOfClaude = (skill: Skill) => skill.on && skill.shared && !skill.loaded;
 

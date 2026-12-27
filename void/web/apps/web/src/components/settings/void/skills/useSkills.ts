@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../../../hooks/useStableCallback";
 import { voidServiceUrl } from "../../../void/voidPorts";
-import { pollDelay, type SkillResult, type SkillsView } from "./skills.logic";
+import { isTakingOver, pollDelay, type SkillResult, type SkillsView } from "./skills.logic";
 
 const skillsUrl = () => `${voidServiceUrl("extensions")}/v1/skills`;
 
@@ -42,11 +42,15 @@ export interface SkillsHandle {
   readonly change: <T = object>(path: string, body?: unknown) => Promise<SkillsAnswer<T>>;
 }
 
+/** What the agents' own lists of skills notice. Taking over goes on after its answer, see `takingOver`. */
+const CHANGING: ReadonlySet<string> = new Set(["/switch", "/share", "/save", "/undo", "/archive"]);
+
 // The last answer, kept while the app runs: opening the page again shows it at once, and the host's answer
 // follows in a moment.
 let lastKnown: SkillsView | null = null;
 
-export function useSkills(active: boolean): SkillsHandle {
+/** `onChanged` is called after everything that changed which skills there are, also when taking them over is done. */
+export function useSkills(active: boolean, onChanged: () => void): SkillsHandle {
   const [view, setView] = useState<SkillsView | null>(lastKnown);
   const [problem, setProblem] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -54,6 +58,7 @@ export function useSkills(active: boolean): SkillsHandle {
   const asked = useRef(0);
   const shown = useRef(0);
   const open = useRef(0);
+  const takingOver = useRef(isTakingOver(lastKnown));
 
   // Called from the polling effect, so it keeps one identity.
   const refresh = useStableCallback(async () => {
@@ -66,6 +71,8 @@ export function useSkills(active: boolean): SkillsHandle {
     if (answer.ok && Array.isArray(answer.skills)) {
       setView(answer);
       setProblem(null);
+      if (takingOver.current && !isTakingOver(answer)) onChanged();
+      takingOver.current = isTakingOver(answer);
     } else {
       setProblem(answer.ok || answer.error === "not-found" ? "unreachable" : answer.error);
     }
@@ -75,6 +82,7 @@ export function useSkills(active: boolean): SkillsHandle {
     const answer = await send(path, body);
     shown.current = Math.max(shown.current, asked.current);
     await refresh();
+    if (answer.ok && CHANGING.has(path)) onChanged();
     return answer;
   }) as SkillsHandle["change"];
 

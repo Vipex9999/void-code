@@ -8,8 +8,10 @@ import {
   roughTokens,
   SKILL_SOURCES,
   skillsSummary,
+  sortPlugins,
   sortProblems,
   sourcesOf,
+  unusedOf,
   usageOf,
   visibleSkills,
   whenOf,
@@ -184,5 +186,48 @@ describe("words for codes", () => {
       source: "claude-own",
       name: "choir: spring",
     });
+  });
+});
+
+describe("the plugins", () => {
+  it("come with the most used one first, then by name", () => {
+    expect(sortPlugins(view.plugins, "en").map(({ name }) => name)).toEqual([
+      "Token Optimizer",
+      "bookshop",
+      "Door Guard",
+      "Paint Box",
+    ]);
+  });
+});
+
+describe("what was never used", () => {
+  it("offers what is on and known to be unused, the most expensive first", () => {
+    const unused = unusedOf(view);
+    expect(unused.skills.length).toBeGreaterThan(0);
+    expect(unused.skills.every((entry) => entry.on && entry.loaded && entry.uses === 0)).toBe(true);
+    const tokens = unused.skills.map((entry) => entry.tokens);
+    expect(tokens).toEqual(tokens.toSorted((a, b) => b - a));
+    expect(unused.plugins.map(({ id }) => id)).toEqual(["bookshop@synced"]);
+  });
+
+  it("leaves out unknown uses, hooks, Void Code's own plugins and what is hidden here", () => {
+    const [plugin] = view.plugins;
+    const changed = {
+      ...view,
+      skills: view.skills.map((entry) => ({ ...entry, on: true, loaded: true, uses: null })),
+      plugins: [
+        { ...plugin!, managed: true, hooks: [], uses: 0 },
+        { ...plugin!, managed: false, hooks: ["Stop"], uses: 0 },
+        { ...plugin!, managed: false, hooks: [], uses: null },
+      ],
+    };
+    expect(unusedOf(changed)).toEqual({ skills: [], plugins: [] });
+    const all = new Set(view.skills.map(({ id }) => id));
+    expect(unusedOf(view, all).skills).toEqual([]);
+  });
+
+  it("offers nothing before the uses are counted", () => {
+    expect(unusedOf(running)).toEqual({ skills: [], plugins: [] });
+    expect(unusedOf({ ...view, usageAt: null })).toEqual({ skills: [], plugins: [] });
   });
 });

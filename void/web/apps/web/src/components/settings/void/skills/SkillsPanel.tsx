@@ -17,12 +17,14 @@ import { VoidIcon } from "../../../void/ui/VoidIcon";
 import { VoidNotice } from "../../../void/ui/VoidNotice";
 import { SettingsGroup } from "../../SettingsGroup";
 import { SettingsUnavailableGroup } from "../../settingsLayout";
+import { PluginRow } from "./PluginRow";
 import { SkillRow } from "./SkillRow";
 import {
   isCounting,
   isTakingOver,
   SKILL_SORTS,
   skillsSummary,
+  sortPlugins,
   sortProblems,
   sourcesOf,
   visibleSkills,
@@ -32,7 +34,10 @@ import {
   type SkillsView,
 } from "./skills.logic";
 import { skillErrorText, skillProblemText, sourceName, tokensText } from "./skillTexts";
+import { TurnOffUnused } from "./TurnOffUnusedDialog";
+import { useHideInVoid, type HideInVoid } from "./useHideInVoid";
 import { useSkillActions, type SkillActions } from "./useSkillActions";
+import { useSkillMenuRefresh } from "./useSkillMenuRefresh";
 import { useSkills } from "./useSkills";
 
 const TAB =
@@ -41,9 +46,11 @@ const TAB =
 /** The service answers the desktop app only; a browser says so instead (`desktop` differs in tests alone). */
 export function SkillsPanel({ desktop = isElectron }: { readonly desktop?: boolean }) {
   const gt = useGT();
-  const handle = useSkills(desktop);
+  const refreshMenu = useSkillMenuRefresh();
+  const handle = useSkills(desktop, refreshMenu);
   const actions = useSkillActions(handle);
   const { view, problem } = handle;
+  const hiding = useHideInVoid(view?.skills ?? [], refreshMenu);
 
   return (
     <section className="space-y-4" aria-labelledby="void-skills-title" data-void-skills="">
@@ -99,9 +106,11 @@ export function SkillsPanel({ desktop = isElectron }: { readonly desktop?: boole
           </Tabs.List>
           <Notices view={view} problem={problem} />
           <Tabs.Panel value="skills" className="space-y-3 outline-none">
-            <SkillsList view={view} actions={actions} />
+            <SkillsList view={view} actions={actions} hiding={hiding} />
           </Tabs.Panel>
-          <Tabs.Panel value="plugins" className="space-y-3 outline-none" />
+          <Tabs.Panel value="plugins" className="space-y-3 outline-none">
+            <PluginsList view={view} actions={actions} hiding={hiding} />
+          </Tabs.Panel>
           <p className="px-3 text-muted-foreground text-xs sm:px-4">
             {gt`Changes are certain in new threads. A thread that is already running may keep its old list.`}
           </p>
@@ -207,13 +216,59 @@ export function ListSummary({
   );
 }
 
-function SkillsList({
-  view,
-  actions,
-}: {
+interface ListProps {
   readonly view: SkillsView;
   readonly actions: SkillActions;
-}) {
+  readonly hiding: HideInVoid;
+}
+
+function PluginsList({ view, actions, hiding }: ListProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const counting = isCounting(view);
+  const on = view.plugins.filter((plugin) => plugin.on);
+  if (view.plugins.length === 0)
+    return (
+      <Empty size="compact" data-void-skills-state="empty">
+        <EmptyHeader>
+          <EmptyTitle>{gt`No plugins yet`}</EmptyTitle>
+          <EmptyDescription>{gt`Claude's plugins show up here by themselves.`}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  return (
+    <>
+      <ListSummary
+        counting={counting}
+        action={<TurnOffUnused view={view} actions={actions} hidden={hiding.hidden} />}
+      >
+        {gt`${{ on: on.length }} of ${{ total: view.plugins.length }} on`}
+        {" · "}
+        {gt`in Claude ${{
+          tokens: tokensText(
+            on.reduce((sum, plugin) => sum + plugin.tokens, 0),
+            locale,
+          ),
+        }} per new thread`}
+      </ListSummary>
+      <SettingsGroup>
+        {sortPlugins(view.plugins, locale).map((plugin) => (
+          <PluginRow
+            key={plugin.id}
+            plugin={plugin}
+            pending={actions.pending.get(plugin.id)}
+            locked={isTakingOver(view)}
+            counting={counting}
+            now={view.scannedAt}
+            onSwitch={(next) => void actions.turn([plugin.id], next)}
+          />
+        ))}
+      </SettingsGroup>
+    </>
+  );
+}
+
+function SkillsList({ view, actions, hiding }: ListProps) {
   const gt = useGT();
   const locale = useLocale();
   const [filter, setFilter] = useState<SkillFilter>({ query: "", source: "all", sort: "used" });
@@ -221,7 +276,7 @@ function SkillsList({
   // The last skill of the chosen source may have gone in the meantime.
   const source = sources.some((entry) => entry.source === filter.source) ? filter.source : "all";
   const shown = visibleSkills(view.skills, { ...filter, source }, locale);
-  const summary = skillsSummary(view.skills);
+  const summary = skillsSummary(view.skills, hiding.hidden);
   const counting = isCounting(view);
   const sortNames: Readonly<Record<SkillSort, string>> = {
     used: gt`Most used`,
@@ -296,7 +351,10 @@ function SkillsList({
           </SelectPopup>
         </Select>
       </div>
-      <ListSummary counting={counting}>
+      <ListSummary
+        counting={counting}
+        action={<TurnOffUnused view={view} actions={actions} hidden={hiding.hidden} />}
+      >
         {gt`${{ on: summary.on }} of ${{ total: summary.total }} on`}
         {" · "}
         {gt`in Claude ${{ tokens: tokensText(summary.tokens, locale) }} per new thread`}
@@ -329,6 +387,8 @@ function SkillsList({
               locked={isTakingOver(view)}
               counting={counting}
               now={view.scannedAt}
+              hidden={hiding.hidden.has(skill.id)}
+              onHide={hiding.saving ? undefined : (hide) => void hiding.setHidden([skill], hide)}
               onSwitch={(on) => void actions.turn([skill.id], on)}
               onShare={(on) => void actions.share(skill.id, on)}
               onOpenFolder={() => void actions.openFolder(skill.id)}
