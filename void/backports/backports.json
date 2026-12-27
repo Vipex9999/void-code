@@ -1365,6 +1365,142 @@
         "scripts/build-desktop-artifact.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0097",
+      "pr": 62771,
+      "commit": "caaa8a86c8e6eeda3bd80b01cd0ab70978434d9a",
+      "kind": "fix",
+      "title": "fix(server): HTML previews in subfolders reload when their CSS or JS changes on Windows",
+      "why": "HTML previews in subfolders reload when their CSS or JavaScript changes.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0098",
+      "pr": 63090,
+      "commit": "2df0ccd63f1e80619529578fdbe7e84dac593873",
+      "kind": "fix",
+      "title": "fix(server): keep messages out of the project checkout after a restart during worktree setup",
+      "why": "After a restart during the setup of a worktree, the next message no longer works in the real project folder by mistake.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/runtimeLayer.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0099",
+      "pr": 63290,
+      "commit": "dae274ea78fb8dec8b156846eb5f3685ebf1001e",
+      "kind": "fix",
+      "title": "fix(desktop): GPU process crashes no longer take down the server and running agents",
+      "why": "When the graphics driver crashes several times, the app and its running agents stay alive.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0100",
+      "pr": 63293,
+      "commit": "60cc48b4e94c87ecdd4f1887b6e521cddde0eb4e",
+      "kind": "fix",
+      "title": "fix(desktop): agents' commands no longer inherit the Windows health detector",
+      "why": "Commands of the agents no longer inherit a Windows compatibility setting that disturbs, for example, headless Edge.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0101",
+      "pr": 63542,
+      "commit": "b14c7b7aaa864520970ccdf9a71cc9970b457825",
+      "kind": "fix",
+      "title": "fix(server): Claude threads pick up an updated CLI on Windows",
+      "why": "After an update of Claude Code, open threads use the new version too.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0102",
+      "pr": 27360,
+      "commit": "e3397489f8522b1e71edafa0e465fb08e4f786a8",
+      "kind": "fix",
+      "title": "fix(desktop): Local network pairing links prefer Wi-Fi or Ethernet over Hyper-V adapters",
+      "why": "Pairing links in the home network use Wi-Fi or cable instead of a virtual WSL adapter.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/desktop/src/backend/DesktopServerExposure.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0103",
+      "pr": 32462,
+      "commit": "75283d498e9d417f027da3b51bc534cc043ddafc",
+      "kind": "fix",
+      "title": "fix(server): Windows Antigravity install no longer rolls back after validation passes",
+      "why": "Installing Antigravity on Windows is no longer rolled back after it has passed the check.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/AntigravityInstallation.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0104",
+      "pr": 63823,
+      "commit": "b7869e32f16a730ea11fcc066b8b542f864b3b8f",
+      "kind": "fix",
+      "title": "fix(server): checking out a PR works after its worktree folder was deleted",
+      "why": "A pull request can be checked out again even when its worktree folder was deleted by hand.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/git/GitManager.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0105",
+      "pr": 64024,
+      "commit": "1b6a4dd77c41fdf9c9bccadff3987f6a745dd6fb",
+      "kind": "fix",
+      "title": "fix(server): a client whose live buffer overflows always resubscribes",
+      "why": "A device that falls behind while reading along reconnects reliably instead of standing still.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/LiveStreamBudget.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0106",
+      "pr": 64061,
+      "commit": "0ab4c232bb8efd88ab604654dd094e968ecc12ec",
+      "kind": "fix",
+      "title": "fix(desktop): preview tabs survive pages that close themselves",
+      "why": "A preview tab no longer breaks when the page closes itself.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
     }
   ]
 }

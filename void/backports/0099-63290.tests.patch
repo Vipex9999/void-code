@@ -1,0 +1,12 @@
+diff --git a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
+index f418a6f3fcbda3b20b3ed3782ef8641e694822eb..27b4e862b21a8e88f2251f25fb1eaf049ca547b7 100644
+--- a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
++++ b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
+@@ -32,6 +32,7 @@ const {
+ 
+ vi.mock("electron", () => ({
+   app: {
++    on: vi.fn(),
+     setDesktopName: setDesktopNameMock,
+     getVersion: () => "0.0.37",
+     isPackaged: true,
