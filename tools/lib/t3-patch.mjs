@@ -22,8 +22,8 @@ export function kindOf(file) {
   return /\.(?:test|story)\.[^/]*$/.test(file) ? 'test' : 'code'
 }
 
-/** T3 Code's tests that `vp test` can run here (its .story.ts files are tests of whole turns): those in a real browser need one, and the web app's unit run skips them. */
-export const runnable = file => /\.(?:test|story)\.[cm]?[jt]sx?$/.test(file) && !/\.browser\.test\./.test(file)
+/** T3 Code's tests that `vp test` can run here (its .story.ts files are tests of whole turns). */
+export const runnable = file => /\.(?:test|story)\.[cm]?[jt]sx?$/.test(file)
 
 // "a/x b/x", or each in quotes with escapes for unusual names. Without renames both sides name the same file.
 function headerPath(line) {

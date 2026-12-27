@@ -1659,8 +1659,10 @@
       "why": "The chat stays at its end when the question panel below it gets smaller, instead of jumping to an earlier answer.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
-      "tests": "own"
+      "testFiles": [
+        "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx"
+      ],
+      "tests": "adapted"
     },
     {
       "id": "0118",
@@ -1673,7 +1675,9 @@
         "0117"
       ],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -1749,7 +1753,9 @@
       "why": "Typing in a draft no longer makes the sidebar draw all drafts again with every character.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/sidebar/SidebarDraftBlock.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -1824,6 +1830,7 @@
       "needs": [],
       "adapted": false,
       "testFiles": [
+        "apps/web/src/components/ChatMarkdown.browser.test.tsx",
         "apps/web/src/components/chat/markdownRenderer.test.tsx"
       ],
       "tests": "own"
@@ -1837,7 +1844,9 @@
       "why": "Chats with links to other threads do less work while those threads are busy.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -1849,7 +1858,9 @@
       "why": "Ctrl+Z in the comment field of a quote no longer wipes the draft in the message field.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -1873,7 +1884,9 @@
       "why": "A file edit that could not be saved while the connection was gone is saved once it is back.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/files/fileSaveSessions.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -1899,7 +1912,9 @@
       "why": "Escape stops the running answer from the empty message field too.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx"
+      ],
       "tests": "adapted"
     },
     {
@@ -1950,6 +1965,7 @@
       "needs": [],
       "adapted": false,
       "testFiles": [
+        "apps/web/src/components/sidebar/SidebarDraftBlock.browser.test.tsx",
         "apps/web/src/sidebarPendingFileDropStore.test.ts"
       ],
       "tests": "own"
@@ -2044,7 +2060,9 @@
       "why": "The first terminal opened in the right panel takes the keyboard right away.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/lib/workspaceFocus.browser.test.ts"
+      ],
       "tests": "adapted"
     },
     {
@@ -2056,7 +2074,9 @@
       "why": "Undoing an edit in a file with mixed line endings brings its original line endings back.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -2080,7 +2100,9 @@
       "why": "Keys typed in the browser preview no longer land in the message field of the chat.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx"
+      ],
       "tests": "adapted"
     },
     {
@@ -2092,7 +2114,9 @@
       "why": "Text typed while a comment on a pull request is being sent stays in the field.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/pullRequest/PullRequestReviewAnnotation.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -2104,7 +2128,9 @@
       "why": "A change to a queued message that you have not saved yet survives a reload or a crash.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx"
+      ],
       "tests": "adapted"
     },
     {
@@ -2116,7 +2142,9 @@
       "why": "The settings and usage windows no longer reach under the window buttons.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/AppRouteModal.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -2128,7 +2156,9 @@
       "why": "The shortcut hints in the sidebar show again after the app missed the release of a Shift key.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/shortcutModifierState.browser.test.ts"
+      ],
       "tests": "own"
     },
     {
@@ -2156,7 +2186,9 @@
       "why": "Back leaves the issue list at once, because typing in its search no longer adds a step per character.",
       "needs": [],
       "adapted": false,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/issue/IssuesPage.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -2228,7 +2260,9 @@
       "why": "A commit message stays after a failed commit, also when you switched to another thread in between.",
       "needs": [],
       "adapted": true,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx"
+      ],
       "tests": "adapted"
     },
     {
@@ -2439,6 +2473,7 @@
       "adapted": true,
       "testFiles": [
         "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+        "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
         "packages/client-runtime/src/turnFoldReplies.test.ts"
       ],
       "tests": "own"
@@ -2567,6 +2602,7 @@
       "needs": [],
       "adapted": true,
       "testFiles": [
+        "apps/web/src/components/ChatMarkdown.browser.test.tsx",
         "apps/web/src/markdown/wordsHast.test.ts",
         "packages/shared/src/markdownLinks.test.ts",
         "packages/shared/src/threadFindText.test.ts"
@@ -2674,7 +2710,9 @@
       "why": "A message you sent is no longer lost when the app reloads while its attachments are still uploading.",
       "needs": [],
       "adapted": true,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/ChatView.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -2770,7 +2808,9 @@
         "0118"
       ],
       "adapted": true,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -2783,6 +2823,7 @@
       "needs": [],
       "adapted": true,
       "testFiles": [
+        "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
         "packages/client-runtime/src/work-log/userInput.test.ts"
       ],
       "tests": "adapted"
@@ -2796,7 +2837,9 @@
       "why": "Coming back to a very large diff no longer crashes the thread.",
       "needs": [],
       "adapted": true,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/diffs/useReviewFilePatches.browser.test.tsx"
+      ],
       "tests": "own"
     },
     {
@@ -2815,7 +2858,9 @@
       "adapted": true,
       "testFiles": [
         "apps/server/src/workspace/WorkspaceFileSystem.test.ts",
+        "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
         "apps/web/src/components/files/fileSaveCoordinator.test.ts",
+        "apps/web/src/components/files/fileSaveSessions.browser.test.tsx",
         "apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx",
         "apps/web/src/components/files/projectFilesQueryState.test.ts",
         "packages/client-runtime/src/state/projectCommands.test.ts"
@@ -2863,7 +2908,9 @@
       "why": "One press of the down arrow moves to the second result in the command palette.",
       "needs": [],
       "adapted": true,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/CommandPalette.browser.test.tsx"
+      ],
       "tests": "adapted"
     },
     {
@@ -2965,7 +3012,9 @@
       "why": "Notifications and sounds can be limited to approvals, questions and failures, while finished answers stay quiet.",
       "needs": [],
       "adapted": true,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts"
+      ],
       "tests": "own"
     },
     {
@@ -3006,7 +3055,9 @@
         "0214"
       ],
       "adapted": true,
-      "testFiles": [],
+      "testFiles": [
+        "apps/web/src/components/chat/TimelineMinimap.browser.test.tsx"
+      ],
       "tests": "adapted"
     },
     {
