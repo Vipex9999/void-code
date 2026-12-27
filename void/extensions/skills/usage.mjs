@@ -65,7 +65,11 @@ export function createUsage({ projects = path.join(paths.claude, 'projects'), fi
       child.unref()
       child.channel?.unref()
       const own = child
-      const timer = setTimeout(() => own.kill(), timeoutMs)
+      const timer = setTimeout(() => {
+        own.kill()
+        // Not every program can be ended at once; the page must not wait for its end.
+        done(false)
+      }, timeoutMs)
       timer.unref()
       const done = ok => {
         clearTimeout(timer)

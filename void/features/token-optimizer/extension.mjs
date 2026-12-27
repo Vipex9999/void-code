@@ -462,9 +462,11 @@ export default {
     const bar = startBridge({ enabled: ctx.enabled })
     await syncLimits(ctx, 'repair')
     watchFirstRead(ctx, bar)
-    // A Python found in a folder this server's PATH misses (a fresh install) is handed to every Claude thread.
-    const python = await ctx.findPython()
-    if (python) pythonDirs(python.executable).forEach(ctx.addToPath)
+    // A Python found in a folder this server's PATH misses (a fresh install) is handed to every Claude thread. In the
+    // background: the other extensions start after this one and need not wait for a slow Python.
+    void ctx.findPython().then(python => {
+      if (python) pythonDirs(python.executable).forEach(ctx.addToPath)
+    }, () => {})
   },
 
   /** The switch is the whole of Token Optimizer: off also switches the plugin off in Claude Code. */
