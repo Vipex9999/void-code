@@ -17,7 +17,11 @@ folders added later are covered too.
    the same licence as the part. Today that is:
      void/backports/                  fixes and features from newer versions of T3 Code, by T3 Tools Inc. and
                                       contributors, as patches, some of them adapted, MIT License; the commit
-                                      and pull request of each one are in backports.json
+                                      and pull request of each one are in backports.json.
+                                      Except the patches listed there as "kind": "own" (*-own.patch,
+                                      *-own.tests.patch and their texts in i18n/): Void Code's own
+                                      work, under rule 3 like every file here that builds on one of
+                                      T3 Code's
      void/features/token-optimizer/   Token Optimizer by Alex Greenshpun, modified,
                                       PolyForm Noncommercial License 1.0.0, and the libraries inside it
                                       under their own licences
