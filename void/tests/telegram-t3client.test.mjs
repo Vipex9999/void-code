@@ -473,9 +473,9 @@ test('a CLI that cannot issue leaves the client in no-access; calls fail at once
   const { client, fake, assertNoSecrets } = await setup(t, { cli: { issue: 'fail' } })
   await waitFor(() => client.state === 'no-access', { what: 'no-access' })
   assert.match(client.status().lastError, /scripted/)
-  const started = Date.now()
-  await assert.rejects(client.dispatch(commands.stopThread({ commandId: 'x', threadId: 'T' })), { code: 'no-access' })
-  assert.ok(Date.now() - started < 500)
+  // At once: before any timer or answer from outside gets a turn.
+  const first = await Promise.race([client.dispatch(commands.stopThread({ commandId: 'x', threadId: 'T' })).catch(e => e.code), new Promise(r => setImmediate(r, 'waited'))])
+  assert.equal(first, 'no-access')
   assert.equal(fake.record.ticketRequests.length, 0)
   assertNoSecrets()
 })

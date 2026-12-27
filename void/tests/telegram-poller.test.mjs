@@ -496,13 +496,26 @@ describe('poller', () => {
 
   test('stop() ends the long poll at once and leaves the offset', async () => {
     const s = store()
-    const p = poller(s)
+    // A long poll that lasts: only a cut one ends within this test.
+    fake.longPollMaxMs = 25_000
+    cleanup.push(() => (fake.longPollMaxMs = 250))
+    let poll = null
+    const real = api()
+    const call = (method, ...rest) => {
+      const answer = real.call(method, ...rest)
+      if (method === 'getUpdates') {
+        const mine = (poll = { end: null })
+        answer.then(() => (mine.end = 'answered'), () => (mine.end = 'cut'))
+      }
+      return answer
+    }
+    const p = poller(s, { api: { ...real, call } })
     p.start()
     const m = push('x')
     await until(() => p.delivered.length === 1, 'delivery')
-    const t0 = Date.now()
+    await until(() => fake.poll, 'the next long poll waiting at Telegram')
     await p.stop()
-    assert.ok(Date.now() - t0 < 200, 'stop does not wait for the long poll')
+    assert.equal(poll.end, 'cut', 'stop does not wait for the long poll')
     assert.equal(s.getPollState().offset, m + 1)
     assert.equal(p.state, 'off')
   })
@@ -545,17 +558,22 @@ describe('outbox', () => {
 
   test('paces one chat to minGapMs, but a callback answer does not wait', async () => {
     const s = store()
-    const o = outbox(s, { timing: { minGapMs: 300 } })
+    const cb = fake.pushCallback({ chatId: OWNER, messageId: 1, data: 'x' }).callback_query.id
+    // When the outbox starts its calls, not when they arrive: that is what it paces, whatever the network does. The
+    // user taps while the first message is on its way.
+    const started = []
+    const real = api()
+    const call = (method, ...rest) => {
+      if (started.push({ method, at: Date.now() }) === 1) queueMicrotask(() => o.answerCallback(OWNER, cb))
+      return real.call(method, ...rest)
+    }
+    const o = outbox(s, { timing: { minGapMs: 300 }, api: { ...real, call } })
     o.start()
     for (const t of ['1', '2', '3']) o.enqueue({ chatId: OWNER, kind: 'info', payload: card(t) })
-    await until(() => fake.sent(OWNER).length === 1, 'first send')
-    const cb = fake.pushCallback({ chatId: OWNER, messageId: 1, data: 'x' }).callback_query.id
-    const tCb = Date.now()
-    o.answerCallback(OWNER, cb)
-    await until(() => fake.callbackAnswer(cb), 'callback answered')
-    assert.ok(Date.now() - tCb < 200, 'callback answer is not paced')
     await until(() => fake.sent(OWNER).length === 3, 'all sends')
-    const at = fake.sent(OWNER).map(m => m.at)
+    assert.ok(await until(() => fake.callbackAnswer(cb), 'callback answered'))
+    assert.deepEqual(started.map(c => c.method), ['sendMessage', 'answerCallbackQuery', 'sendMessage', 'sendMessage'], 'callback answer is not paced')
+    const at = started.filter(c => c.method === 'sendMessage').map(c => c.at)
     assert.ok(at[1] - at[0] >= 290 && at[2] - at[1] >= 290, `gaps ${at[1] - at[0]}, ${at[2] - at[1]}`)
   })
 

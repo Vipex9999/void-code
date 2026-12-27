@@ -492,7 +492,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await until(() => h.fake.record.commands.find(c => c.type === 'message.dispatch'), { what: 'the voice note at T3' })
     const said = iso(Date.now())
     h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', activityRunStartedAt: said, latestUserMessageAt: said }))
-    await pause(300)
+    await until(() => h.svc._engine.watcher.thread('thread-1')?.status === 'running', { what: 'the watcher sees the run' })
     h.fake.setProjection('thread-1', { messages: [{ id: 'msg-a', role: 'assistant', runId: 'run-1', text: 'Erledigt: **alle 38 Tests** sind grün.', createdAt: iso(Date.now()) }] })
     h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'completed', latestRunId: 'run-1', activeRunId: null, latestRunCompletedAt: iso(Date.now()), latestUserMessageAt: said }))
     const sent = await until(() => bot.callsOf('sendVoice')[0], { what: 'the spoken answer', timeoutMs: 10_000 })
