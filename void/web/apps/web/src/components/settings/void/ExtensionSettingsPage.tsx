@@ -145,6 +145,26 @@ function FeatureSettings({
     />
   );
 
+  // A feature that did not load has nothing to set up; its line above says why.
+  const setupSection = (offeredAbove = false) =>
+    loadError && extension.builtIn ? null : (
+      <VoidSection title={gt`Setup`}>
+        {loadError ? null : (
+          <SetupRow
+            extension={extension}
+            offeredAbove={offeredAbove}
+            onOpenSetup={() => onOpenSetup()}
+          />
+        )}
+        {extension.builtIn ? null : <AboutRow extension={extension} />}
+        {actions
+          .filter((action) => action.kind === "danger")
+          .map((action) => (
+            <ActionRow key={action.id} extension={extension} action={action} handle={handle} />
+          ))}
+      </VoidSection>
+    );
+
   return (
     <>
       {extension.enabled && panel ? (
@@ -160,47 +180,39 @@ function FeatureSettings({
               </>,
             )
           }
+          setup={setupSection}
         />
       ) : (
-        main(
-          <>
-            {switchRow}
-            {extension.enabled ? (
-              <>
-                {(extension.options ?? []).map((option) => (
-                  <OptionRow
-                    key={option.id}
-                    extension={extension}
-                    option={option}
-                    handle={handle}
-                  />
-                ))}
-                {actions
-                  .filter((action) => action.kind !== "danger")
-                  .map((action) => (
-                    <ActionRow
-                      key={action.id}
+        <>
+          {main(
+            <>
+              {switchRow}
+              {extension.enabled ? (
+                <>
+                  {(extension.options ?? []).map((option) => (
+                    <OptionRow
+                      key={option.id}
                       extension={extension}
-                      action={action}
+                      option={option}
                       handle={handle}
                     />
                   ))}
-              </>
-            ) : null}
-          </>,
-        )
-      )}
-      {/* A feature that did not load has nothing to set up; its line above says why. */}
-      {loadError && extension.builtIn ? null : (
-        <VoidSection title={gt`Setup`}>
-          {loadError ? null : <SetupRow extension={extension} onOpenSetup={() => onOpenSetup()} />}
-          {extension.builtIn ? null : <AboutRow extension={extension} />}
-          {actions
-            .filter((action) => action.kind === "danger")
-            .map((action) => (
-              <ActionRow key={action.id} extension={extension} action={action} handle={handle} />
-            ))}
-        </VoidSection>
+                  {actions
+                    .filter((action) => action.kind !== "danger")
+                    .map((action) => (
+                      <ActionRow
+                        key={action.id}
+                        extension={extension}
+                        action={action}
+                        handle={handle}
+                      />
+                    ))}
+                </>
+              ) : null}
+            </>,
+          )}
+          {setupSection()}
+        </>
       )}
     </>
   );

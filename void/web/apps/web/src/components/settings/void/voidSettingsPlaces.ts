@@ -5,7 +5,12 @@ import type { Msg } from "gt-react";
 
 // Types only: settingsSearch.ts itself reads this file.
 import type { SettingsPath, SettingsSearchItem } from "../settingsSearch";
-import { VOID_AREA_LABELS, VOID_SECTION_TITLES, VOID_TAB_LABELS } from "./voidSettingsLabels";
+import {
+  VOID_AREA_LABELS,
+  VOID_MORE_TERMS,
+  VOID_SECTION_TITLES,
+  VOID_TAB_LABELS,
+} from "./voidSettingsLabels";
 
 export type VoidAreaId =
   | "general"
@@ -284,9 +289,17 @@ export const VOID_VIEWS = {
       },
     },
   ],
+  // The version and the button for updates first, then what is new, the source and the licences.
   "/settings/void-about": [
+    {
+      panel: "about",
+      rule: {
+        sections: { only: ["about"] },
+        parts: { about: { rows: { except: ["mobile-app"] } } },
+      },
+    },
     { panel: "void-about" },
-    { panel: "about", rule: { parts: { about: { rows: { except: ["mobile-app"] } } } } },
+    { panel: "about", rule: { sections: { except: ["about"] } } },
   ],
 } as const satisfies Readonly<Partial<Record<VoidTabPath, readonly VoidViewPart[]>>>;
 
@@ -299,10 +312,12 @@ export type VoidViewPanel<P extends VoidViewPath> = Extract<
 >["panel"];
 
 /**
- * The search ids of the rows that VOID_VIEWS shows on another page than T3 Code has them, by that page. The search and
- * old links lead there. A row missing here is found on its old page: voidSettingsPages.browser.test.tsx says so.
+ * The search ids of the rows that stand on another page than T3 Code has them, by that page. The search and old links
+ * lead there. A row missing here is found on its old page: voidSettingsPages.browser.test.tsx says so. VOID_VIEWS moves
+ * them all but one: void/settings-source.mjs puts "Keep running in tray" beside the other row about quitting.
  */
 export const VOID_MOVED_ROWS: Readonly<Partial<Record<VoidViewPath, readonly string[]>>> = {
+  "/settings/general": ["keep-running-in-tray"],
   "/settings/sidebar": [
     "navigation-entries",
     "project-grouping",
@@ -384,7 +399,7 @@ const NEW_PAGE_OF_ROW: ReadonlyMap<string, SettingsPath> = new Map(
 
 /**
  * T3 Code's settings with each one at its place in the menu, for the search, the command palette and old links. A setting
- * is also found by the names of its area and its tab, and by the name its page has in T3 Code.
+ * is also found by the names of its area and its tab, by the name its page has in T3 Code, and by a few more words.
  */
 export function voidPlacedItems(
   items: readonly SettingsSearchItem[],
@@ -393,7 +408,9 @@ export function voidPlacedItems(
   return items.map((item) => {
     const to = NEW_PAGE_OF_ROW.get(item.id) ?? NEW_PAGE_OF_PAGE.get(item.to) ?? item.to;
     const place = voidPlaceOf(to);
+    const more = VOID_MORE_TERMS[item.id];
     const names = [
+      ...(more === undefined ? [] : [more]),
       ...(to === item.to ? [] : [t3Pages[item.to]]),
       ...(place === null
         ? []

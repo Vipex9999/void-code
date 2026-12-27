@@ -76,7 +76,7 @@ export function SkillsPanel({
             className="flex items-center gap-2 font-semibold text-base text-foreground"
           >
             <VoidIcon icon={BookOpenIcon} on />
-            {gt`Skills & Plugins`}
+            {gt`Skills & plugins`}
           </h2>
           {view === null || !desktop ? null : (
             <Button size="xs" variant="outline" onClick={setup.show}>

@@ -13,7 +13,7 @@ export const VOID_PAGES = [
   { path: 'typography', label: 'Fonts', icon: 'TypeIcon' },
   { path: 'sidebar', label: 'Sidebar', icon: 'PanelLeftIcon' },
   { path: 'models', label: 'Model & permissions', icon: 'SlidersHorizontalIcon', scoped: true },
-  { path: 'skills', label: 'Skills & Plugins', icon: 'BookOpenIcon' },
+  { path: 'skills', label: 'Skills & plugins', icon: 'BookOpenIcon' },
   { path: 'computer-use', label: 'Computer Use', icon: 'MousePointerIcon', feature: 'computer-use' },
   { path: 'telegram', label: 'Telegram Remote', icon: 'SendIcon', feature: 'telegram' },
   { path: 'token-optimizer', label: 'Token Optimizer', icon: 'GaugeIcon', feature: 'token-optimizer' },
@@ -25,7 +25,7 @@ const FEATURE_TERMS = 'extensions add-ons features'
 
 /** The id is also the id of the section on the page, so a search hit jumps there and lights it up. */
 export const VOID_SEARCH = [
-  { id: 'skills', page: 'skills', title: 'Skills & Plugins', terms: ['skills plugins library abilities', FEATURE_TERMS] },
+  { id: 'skills', page: 'skills', title: 'Skills & plugins', terms: ['skills plugins library abilities', FEATURE_TERMS] },
   { id: 'computer-use', page: 'computer-use', title: 'Computer Use', terms: ['screen mouse keyboard control apps', FEATURE_TERMS] },
   { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote quiet hours night notifications', FEATURE_TERMS] },
   { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings', FEATURE_TERMS] },

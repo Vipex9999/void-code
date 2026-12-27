@@ -39,6 +39,8 @@ export interface ExtensionPanel {
     onOpenSetup: (kind?: string) => void;
     /** The page's first section with the switch; the panel's own rows follow in it. */
     main: (rows: ReactNode) => ReactNode;
+    /** The page's last section, the setup; `offeredAbove` when the panel has the button for the next step already. */
+    setup: (offeredAbove: boolean) => ReactNode;
   }>;
   readonly Setup: ComponentType<{
     extension: ExtensionView;
@@ -162,9 +164,12 @@ export function ExtensionSwitch({
 /** What the feature needs on this computer: that all of it is there, or the first thing that is missing. */
 export function SetupRow({
   extension,
+  offeredAbove = false,
   onOpenSetup,
 }: {
   extension: ExtensionView;
+  /** The feature's own settings have the button for the next step already. */
+  offeredAbove?: boolean;
   onOpenSetup: () => void;
 }) {
   const gt = useGT();
@@ -211,7 +216,7 @@ export function SetupRow({
       }
       control={
         <>
-          {needsSetup ? (
+          {needsSetup && (busy || !offeredAbove) ? (
             <Button
               size="sm"
               variant="outline"

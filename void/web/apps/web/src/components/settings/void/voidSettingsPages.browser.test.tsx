@@ -36,7 +36,7 @@ const PLACED = voidPlacedItems(T3_SETTINGS_SEARCH_ITEMS, SETTINGS_SECTION_LABELS
 /** Settings that this environment has no row for, by their page. On no other page either: the test says so. */
 const NO_ROW_HERE: Readonly<Partial<Record<VoidViewPath, readonly string[]>>> = {
   // Only in the desktop app.
-  "/settings/general": ["quit-confirmation"],
+  "/settings/general": ["keep-running-in-tray", "quit-confirmation"],
   "/settings/access": ["wsl-backend"],
   "/settings/void-about": ["update-track", "cli-command"],
   // Only on a Mac.
@@ -79,6 +79,39 @@ describe("a page made of parts", () => {
     await expect.element(heading("Display in the chat")).toBeVisible();
     // Only the heading is new: T3 Code calls the section this.
     expect(heading("Interface").query()).toBeNull();
+  });
+});
+
+describe("About Void Code", () => {
+  it("has the version first, then what is new, then the licences", async () => {
+    const { app } = await openSettings("/settings/void-about");
+    await using _app = app;
+    const headings = () =>
+      [...document.querySelectorAll("[data-settings-page-scroll] section h2")].map((heading) =>
+        heading.textContent?.trim(),
+      );
+    await expect.poll(headings).toEqual(["App", "About Void Code", "Licenses", "Legal"]);
+    expect(document.querySelector("section#about #app-version")).not.toBeNull();
+  });
+});
+
+describe("a setting for the whole computer", () => {
+  const section = () => document.querySelector("section#new-projects")?.textContent;
+  const why = "This applies to the whole computer, not to a single project.";
+
+  it("says why it is greyed out while a project is chosen", async () => {
+    const { app } = await openSettings(
+      "/settings/worktrees?project=environment-render:/workspace/render",
+    );
+    await using _app = app;
+    await expect.poll(section).toContain(why);
+  });
+
+  it("says nothing of it for all projects", async () => {
+    const { app } = await openSettings("/settings/worktrees");
+    await using _app = app;
+    await expect.poll(section).toContain("Add project starts in");
+    expect(section()).not.toContain(why);
   });
 });
 

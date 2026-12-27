@@ -12,6 +12,8 @@ import {
   type SettingsPath,
   type SettingsSearchItem,
 } from "../settingsSearch";
+import de from "../../../i18n/translations/de.json";
+import en from "../../../i18n/translations/en.json";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../SettingsScopeSentence";
 import { VOID_AREA_LABELS, VOID_SECTION_TITLES, VOID_TAB_LABELS } from "./voidSettingsLabels";
 import {
@@ -177,7 +179,7 @@ describe("the search and old links", () => {
     expect(MOVED.filter(({ from }) => from !== "/settings/about").map(({ id }) => id)).toEqual(
       expect.arrayContaining(ids.filter((id) => id !== "mobile-app")),
     );
-    expect(MOVED).toHaveLength(37);
+    expect(MOVED).toHaveLength(38);
   });
 
   it("bring an old link to the row's new page, and leave one that is still right", () => {
@@ -221,6 +223,8 @@ describe("the search and old links", () => {
     // Before, a setting without a scope of its own had the one of its page; so does the new page's.
     const before = new Map(BEFORE.map((item) => [item.id, item.scope]));
     for (const { id, from, to } of MOVED) {
+      // Beta has the choice for its other rows; this one was saved on this device there too.
+      if (id === "keep-running-in-tray") continue;
       expect(SETTINGS_DEVICE_ONLY_PATHS.has(to), id).toBe(SETTINGS_DEVICE_ONLY_PATHS.has(from));
       const scope = getSettingsSearchTargetScope(id)!.scope;
       for (const kind of ["all", "environment", "project", "checkout"] as const) {
@@ -235,6 +239,7 @@ describe("the search and old links", () => {
         "/settings/general",
         "/settings/appearance",
         "/settings/threads",
+        "/settings/labs",
         "/settings/about",
       ]),
     );
@@ -250,6 +255,56 @@ describe("the search and old links", () => {
     expect(ids("model & permissions")).toContain("default-model");
     // The area's name does not list every key binding.
     expect(ids("general").filter((id) => id.startsWith("keybinding-"))).toEqual([]);
+  });
+
+  it("find a setting by everyday words, in English and in German", () => {
+    const german = de as Readonly<Record<string, unknown>>;
+    const words = new Map(
+      Object.entries(en).flatMap(([key, text]) =>
+        typeof text === "string" && typeof german[key] === "string"
+          ? [[text, german[key]] as const]
+          : [],
+      ),
+    );
+    const translate = (message: Parameters<typeof mFallback>[0]) => {
+      const text = String(mFallback(message));
+      return words.get(text) ?? text;
+    };
+    // Some rows show only in the desktop app on Windows; the search is asked for them all the same.
+    const everywhere = AFTER.map((item) => ({ ...item, desktopOnly: false, windowsOnly: false }));
+    const looked: Readonly<Record<string, readonly string[]>> = {
+      "keep-running-in-tray": [
+        "tray",
+        "taskbar",
+        "close window",
+        "background",
+        "Infobereich",
+        "Taskleiste",
+        "Fenster schließen",
+        "im Hintergrund",
+        "minimieren",
+      ],
+      "quit-confirmation": ["quit", "close app", "beenden", "Fenster schließen"],
+      "keep-awake-while-agents-work": [
+        "sleep",
+        "hibernate",
+        "standby",
+        "schlafen",
+        "Ruhezustand",
+        "Energie sparen",
+        "wach",
+      ],
+      "thread-notifications": ["mute", "stumm", "Benachrichtigungen", "Meldungen"],
+      "notifications-only-when-needed": ["silent", "lautlos", "weniger Meldungen", "nicht stören"],
+      "resize-image-attachments": ["picture size", "photo", "Bilder", "Fotos", "volle Größe"],
+      archive: ["search archive", "old chats", "Archiv durchsuchen", "alte Chats"],
+    };
+    for (const [id, queries] of Object.entries(looked)) {
+      for (const query of queries) {
+        const found = searchSettings(query, everywhere, translate).map((item) => item.id);
+        expect(found, `${query} finds ${id}`).toContain(id);
+      }
+    }
   });
 
   it("find Void Code's own features by the word for the former overview", () => {

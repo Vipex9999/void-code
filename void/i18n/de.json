@@ -465,7 +465,6 @@
   "Another Void Code server is using this data folder. Stop that server, then reopen Void Code. You can also set a separate VOIDCODE_HOME and pair with the running server.": "Ein anderer Void-Code-Server benutzt diesen Datenordner. Beende ihn und öffne Void Code dann erneut. Du kannst auch ein separates VOIDCODE_HOME setzen und dich mit dem laufenden Server koppeln.",
   "Use at your own risk.": "Nutzung auf eigene Gefahr.",
   "If another app on this computer already uses this port with Tailscale, choose a different one, such as 8443.": "Benutzt eine andere App auf diesem Computer den Port schon mit Tailscale, wähle einen anderen, zum Beispiel 8443.",
-  "Skills & Plugins": "Skills & Plugins",
   "Instructions your agents look up when they need them. Kept once, for every provider.": "Anleitungen, die deine Agenten bei Bedarf nachschlagen. Einmal hier, für alle Anbieter nutzbar.",
   "Skills are files on this computer. Open the Void Code desktop app to manage them.": "Skills sind Dateien auf diesem Computer. Öffne die Void-Code-Desktop-App, um sie zu verwalten.",
   "Skills": "Skills",
@@ -721,5 +720,14 @@
   "Remove": "Entfernen",
   "Telegram Remote then answers nothing until you unlock it here.": "Telegram Remote beantwortet dann nichts, bis du es hier entsperrst.",
   "Unlock": "Entsperren",
-  "Lock": "Sperren"
+  "Lock": "Sperren",
+  "Window & quitting": "Fenster & Beenden",
+  "This applies to the whole computer, not to a single project. Choose “All projects” above to change it.": "Das gilt für den ganzen Rechner, nicht für ein einzelnes Projekt. Wähle oben „Alle Projekte“, um es zu ändern.",
+  "tray icon taskbar close x button keep open stay on": "Tray Symbol Taskleiste zumachen X offen lassen weiterlaufen im Hintergrund",
+  "close app window quit by accident": "App schließen zumachen Fenster aus Versehen",
+  "sleep mode standby hibernate energy saving overnight": "schlafen Schlafmodus einschlafen Ruhezustand Standby Energie sparen über Nacht",
+  "notify message ping silent mute": "Meldungen melden Bescheid stumm lautlos Ton",
+  "fewer notifications silent mute finished": "weniger Meldungen Bescheid stumm lautlos nicht stören fertig",
+  "picture photo size quality shrink full size": "Bilder Bildgröße Fotos Qualität volle Größe verkleinern",
+  "search find old threads chats": "suchen Suche durchsuchen finden alte Threads Chats"
 }

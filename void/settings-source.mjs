@@ -89,7 +89,7 @@ const SETTINGS_SEARCH_ITEMS = voidPlacedItems(T3_SETTINGS_SEARCH_ITEMS, SETTINGS
 `],
     // Old links.
     ['  ["/settings/beta", "/settings/labs"],\n', '  ["/settings/beta", "/settings/labs"],\n  ...VOID_RENAMED_PATHS,\n'],
-    ['  ...RENAMED_SETTINGS_PATHS.keys(),\n', '  // Void Code: its settings stand in several places now.\n  "/settings/threads",\n  ...RENAMED_SETTINGS_PATHS.keys(),\n'],
+    ['  ...RENAMED_SETTINGS_PATHS.keys(),\n', '  // Void Code: its settings stand in several places now.\n  "/settings/threads",\n  "/settings/labs",\n  ...RENAMED_SETTINGS_PATHS.keys(),\n'],
     ['  ["about", "/settings/about"],\n', '  ["about", "/settings/about"],\n  // Void Code: the last entry of a name counts.\n  ...VOID_MOVED_SECTIONS,\n'])
   // T3 Code's own check of the search names the page it had the fallback model on.
   edit('apps/web/src/components/settings/settingsSearch.test.ts',
@@ -189,6 +189,54 @@ export const Route = createFileRoute("/_chat/settings/worktrees")({
   edit('apps/web/src/routes/_chat.settings.access.tsx',
     ['import { ConnectionsSettings } from "../components/settings/ConnectionsSettings";\n', `import { ConnectionsSettings } from "../components/settings/ConnectionsSettings";\nimport { AboutSettingsPanel } from "../components/settings/SettingsPanels";\n${viewImport}`],
     ['  return <ConnectionsSettings view="access" />;\n', '  return (\n    <VoidSettingsPage\n      path="/settings/access"\n      panels={{ access: <ConnectionsSettings view="access" />, about: <AboutSettingsPanel /> }}\n    />\n  );\n'])
+
+  // "Keep running in tray" (a newer T3 Code version's, among its Beta rows) is about closing the window: it stands beside
+  // the other row about quitting, and both leave the confirmations for a section of their own.
+  edit('apps/web/src/components/settings/LabsSettingsPanel.tsx',
+    ['        {isElectron && isWindowsPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}\n', ''],
+    ['function KeepRunningInTrayRow() {\n', 'export function KeepRunningInTrayRow() {\n'],
+    ['import { isElectron } from "~/env";\nimport { isWindowsPlatform } from "~/lib/utils";\n', ''])
+  edit('apps/web/src/components/settings/SettingsPanels.tsx',
+    ['import { NotificationSettings } from "./NotificationSettings";\n', 'import { KeepRunningInTrayRow } from "./LabsSettingsPanel";\nimport { NotificationSettings } from "./NotificationSettings";\nimport { VOID_SECTION_TITLES } from "./void/voidSettingsLabels";\nimport { VoidWholeComputerGroup } from "./void/VoidWholeComputerGroup";\n'],
+    ['import { isMacPlatform } from "../../lib/utils";\n', 'import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";\n'],
+    ['        {isElectron ? (\n          <SettingsRow\n            {...setting("quit-confirmation")}\n', `      </SettingsSection>
+
+      {isElectron ? (
+        <SettingsSection id="closing" title={m(VOID_SECTION_TITLES.closing)}>
+          <SettingsRow
+            {...setting("quit-confirmation")}
+`],
+    [`          />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection id="display" title={gt\`Display\`}>
+`, `          />
+          {isWindowsPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
+        </SettingsSection>
+      ) : null}
+
+      <SettingsSection id="display" title={gt\`Display\`}>
+`],
+    // On its page for this device now, so "Restore defaults" there has it as well.
+    ['    ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),\n', `    ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt\`Quit shortcut\`] : []),
+    ...(settings.keepRunningInTray !== DEFAULT_UNIFIED_SETTINGS.keepRunningInTray
+      ? [gt\`Keep running in tray\`]
+      : []),
+`],
+    ['      confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,\n', '      confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,\n      keepRunningInTray: DEFAULT_UNIFIED_SETTINGS.keepRunningInTray,\n'],
+    // Rows for the whole computer say why they are greyed out while a project is chosen.
+    ['      <SettingsSection id="new-projects" title={gt`New projects`}>\n', '      <SettingsSection id="new-projects" title={gt`New projects`}>\n        <VoidWholeComputerGroup>\n'],
+    [`              aria-label={gt\`Clone into host folders\`}
+            />
+          }
+        />
+`, `              aria-label={gt\`Clone into host folders\`}
+            />
+          }
+        />
+        </VoidWholeComputerGroup>
+`])
 
   // The filter behind views made of several of T3 Code's pages (void/web/…/settings/void/VoidSettingsView.tsx). T3 Code's
   // components go on under another name; the ones its panels import ask the view first which sections and rows are its

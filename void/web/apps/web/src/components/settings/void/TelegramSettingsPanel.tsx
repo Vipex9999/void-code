@@ -91,12 +91,15 @@ export function TelegramSettingsPanel({
   handle,
   onOpenSetup,
   main,
+  setup,
 }: {
   extension: ExtensionView;
   handle: ExtensionsHandle;
   onOpenSetup: (kind?: WizardKind) => void;
   /** The page's first section with the switch; the state follows it there. */
   main: (rows: ReactNode) => ReactNode;
+  /** The page's last section, the setup; it leaves out the button that stands above already. */
+  setup: (offeredAbove: boolean) => ReactNode;
 }) {
   const telegram = useTelegram(true);
   const [openedAt] = useState(() => Date.now());
@@ -146,6 +149,9 @@ export function TelegramSettingsPanel({
           onOpenSetup={onOpenSetup}
         />
       ) : null}
+      {setup(
+        status.action === "setup" || status.action === "pair" || status.action === "replace_token",
+      )}
     </>
   );
 }

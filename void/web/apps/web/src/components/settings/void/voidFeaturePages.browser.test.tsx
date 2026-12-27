@@ -348,6 +348,10 @@ describe("Telegram Remote", () => {
         "# Setup",
         "Still to set up: Paired with your Telegram",
       ]);
+    // One button leads on, where the state is said; the setup below only names what is missing.
+    expect(words(row("Not paired with your Telegram yet")!)).toContain("Pair");
+    expect(page.getByRole("button", { name: "Set up" }).query()).toBeNull();
+    expect(document.querySelector("[data-void-open-setup]")).toBeNull();
   });
 
   it("says what to check when another program uses the bot", async () => {

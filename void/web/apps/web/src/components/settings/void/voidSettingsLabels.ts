@@ -48,10 +48,22 @@ export const VOID_TAB_LABELS: Readonly<Record<VoidTabPath, string | Msg>> = {
   "/settings/void-about": msg({ context: "settings tab" })`About Void Code`,
 };
 
-/** Headings for the part of a section that moved away from the rest of it. */
+/** Headings for a part of a section of T3 Code's that stands apart from the rest of it. */
 export const VOID_SECTION_TITLES = {
+  closing: msg({ context: "settings section" })`Window & quitting`,
   threadRows: msg({ context: "settings section" })`Thread rows`,
   chatDisplay: msg({ context: "settings section" })`Display in the chat`,
   usageBars: msg({ context: "settings section" })`Usage bars`,
   phone: msg({ context: "settings section" })`Phone`,
 } as const satisfies Readonly<Record<string, string | Msg>>;
+
+/** Everyday words by which one looks for a setting of T3 Code's, where its own search terms have none, by search id. */
+export const VOID_MORE_TERMS: Readonly<Partial<Record<string, string | Msg>>> = {
+  "keep-running-in-tray": msg("tray icon taskbar close x button keep open stay on"),
+  "quit-confirmation": msg("close app window quit by accident"),
+  "keep-awake-while-agents-work": msg("sleep mode standby hibernate energy saving overnight"),
+  "thread-notifications": msg("notify message ping silent mute"),
+  "notifications-only-when-needed": msg("fewer notifications silent mute finished"),
+  "resize-image-attachments": msg("picture photo size quality shrink full size"),
+  archive: msg("search find old threads chats"),
+};

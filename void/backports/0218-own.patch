@@ -60,7 +60,7 @@ index 28437fafbbbfe593930f31cbc8ab12f3c48d71f9..39992f01cedca41adb4d5adf7d20750e
 +      title: environment.displayName,
 +      content: m(
 +        msg(
-+          "Still running, so your agents keep working. Click this icon to open the window, right-click it to quit.",
++          "Still running, so your agents keep working. Click this icon to open the window, right-click it to quit. You can change this in Settings → General → Basics.",
 +        ),
 +      ),
 +      noSound: true,

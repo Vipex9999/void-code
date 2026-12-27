@@ -200,7 +200,7 @@ describe("what is switched on", () => {
     await expect
       .poll(results)
       .toEqual([
-        "Skills & PluginsAgents › Skills & plugins",
+        "Skills & pluginsAgents › Skills & plugins",
         "Computer UseAgents › Computer Use · on",
         "Telegram RemoteConnections › Telegram Remote · needs help",
         "Token OptimizerChat › Usage display · off",

@@ -146,7 +146,7 @@ index 0000000000000000000000000000000000000000..f97c83f8e3ee3565400613db5d35f2bb
 +            yield* hide;
 +            const notices = trays[0]?.displayBalloon.mock.calls ?? [];
 +            assert.equal(notices.length, 1);
-+            assert.match(notices[0]?.[0].content, /^Still running/);
++            assert.match(notices[0]?.[0].content, /^Still running.* Settings → General → Basics\.$/);
 +            assert.isNotEmpty(notices[0]?.[0].title);
 +            trays[0]?.listeners.get("balloon-click")?.();
 +            yield* Effect.promise(() => Promise.resolve());
