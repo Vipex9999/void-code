@@ -414,8 +414,8 @@ test('buttons and fields with a part: only what is different, and the numbers fr
     assert.match(words(pressed), /Buttons and fields are as before\.$/)
     // The whole picture brings the whole list.
     let whole
-    do whole = await cu.run('key', { text: 'a' })
-    while (!isWhole(whole))
+    for (let i = 0; i < 5 && !(whole && isWhole(whole)); i++) whole = await cu.run('key', { text: 'a' })
+    assert.ok(isWhole(whole), 'at the latest the fifth')
     assert.match(words(whole), /e1 button "Button 1"[\s\S]*e20 button "Button 20"/)
     // The list asked for with look "elements" is whole as well.
     assert.match(words(await cu.run('computer_batch', { ...quiet, look: 'elements' })), /e1 button "Button 1"[\s\S]*e20/)

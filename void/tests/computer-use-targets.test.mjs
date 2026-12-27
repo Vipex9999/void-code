@@ -316,6 +316,7 @@ test('rule: with the overlay cursor gliding there, the place is looked at again:
     [{ coordinate: [240, 110] }, {}, cu => void cu.desk.windows.splice(0, 1, MUSIC), /"Music", which is not granted/],
     [{ target: 'e1' }, { unsure: true }, (cu, look) => void (look.same = false), /does not say what is at that spot/],
   ]
+  ways.push([{ target: 'e1' }, {}, cu => void (cu.desk.elements[0].unsure = true), /not certain that a click would reach/])
   for (const [goal, more, change, reason] of ways) {
     const look = { known: true, same: true }
     await closing(await screen([el('e1', 'button', 'Save', 200, 100, more)], { answers: { patch: () => look } }), async cu => {
@@ -381,6 +382,8 @@ test('rule: the user stopped the agent: a batch does not go on, and what was sti
     assert.equal(first.isError, true, words(first))
     assert.equal(second.isError, true, words(second))
     assert.deepEqual(cu.pressed(), ['click'])
+    assert.equal((await cu.svc.runTool('t', 'open_application', { app: 'Editor' }, { lost: () => true })).isError, true)
+    assert.ok(!cu.commands().includes('activate'))
   })
 })
 
@@ -485,6 +488,15 @@ test('rule: an app that did not come to the front, or has no window yet: a batch
     const result = await cu.run(...goes)
     assert.match(words(result), /THE BATCH STOPPED EARLY[\s\S]*did not bring it to the front; "Other" is there[\s\S]*1\. opened Editor/)
     assert.deepEqual(cu.pressed(), [])
+  })
+  const starting = { options: { appStartMs: 60 }, answers: { launch: {} }, windows: [TERMINAL] }
+  await closing(await screen([el('e1', 'button', 'Run', 200, 100, { hwnd: TERMINAL.hwnd })], starting), async cu => {
+    cu.svc.grant('t', [{ found: true, name: 'Paint', exes: ['paint.exe'], tier: 'full', launch: 'paint' }], {})
+    cu.desk.front = EDITOR // granted as well, so the text would have gone there
+    const open = { action: 'open_application', app: 'Paint' }
+    assert.match(words(await cu.run(...batch(open, { action: 'type', text: 'x' }))), /THE BATCH STOPPED EARLY[\s\S]*No window of it showed up yet/)
+    assert.deepEqual(cu.pressed(), [])
+    assert.match(words(await cu.run('open_application', { app: 'Paint' })), /Paint was started but no window showed up yet/)
   })
   // Its own dialog is in front instead: that is the app.
   await closing(await screen([SAVE()], { answers: { activate: { activated: false } } }), async cu => assert.match(words(await cu.run(...goes)), /1\. Editor is in front/))

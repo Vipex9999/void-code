@@ -127,7 +127,7 @@ const NOT_OURS = 'Computer use works only in Void Code threads.'
 // thread what they are. (Windows can leave a window out of all captures or none, not out of ours only.)
 const OWN_MARKS = " The gold frame around the screen, the bar at its top, the gold cursor and a small Void Code window at the top right (when shown) are Void Code's own: ignore them and do not click them."
 
-export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500, sameAnswerMs = 800 }) {
+export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500, sameAnswerMs = 800, appStartMs = APP_START_MS }) {
   let compactNow = false
   let sharedNow = false
   let shownSince = 0
@@ -1392,7 +1392,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       if (!app.launch) fail(`Void Code does not know how to start ${app.name}. Ask the user to open it.`)
       const known = new Set(before.map(w => w.hwnd))
       await engine.call('launch', { target: app.launch })
-      for (const until = performance.now() + APP_START_MS; performance.now() < until; ) {
+      for (const until = performance.now() + appStartMs; performance.now() < until; ) {
         await pause(engine.can.settle ? 50 : 250)
         // Esc while the app starts: stop waiting for it, and do not bring it to the front.
         stillHolding(s)
