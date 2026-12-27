@@ -95,6 +95,12 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
   const linkAt = async at => ({ at, raw: await store.fs.readlink(at) })
   const claudeLinksOf = entry => Promise.all((entry.claudeLinks ?? []).map(linkAt))
 
+  /** Whether that very link is there already: made again by somebody while the skill was away, it leads there again. */
+  async function linkIsThere({ at, raw }) {
+    const old = await store.fs.readlink(at).catch(() => null)
+    return old !== null && samePlace(path.resolve(path.dirname(at), old), path.resolve(path.dirname(at), raw))
+  }
+
   /** Claude's link to a library skill, unless Claude has it already (its folder may be a link to the library). */
   async function planClaudeLink(plan, name, target, links = []) {
     if (!(await there(places.claude))) return
@@ -103,6 +109,7 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
     if (ofClaude && ofLibrary && samePlace(ofClaude, ofLibrary)) return
     for (const { at, raw } of links.length > 0 ? links : [{ at: path.join(claudeSkills, name), raw: target }]) {
       if (await plan.occupied(at)) {
+        if (await linkIsThere({ at, raw })) continue
         const [there1, there2] = await Promise.all([real(at), real(raw)])
         if (there1 && there2 && samePlace(there1, there2)) continue
       }
@@ -676,6 +683,7 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
     known,
     createPlan,
     claudeLinksOf,
+    linkIsThere,
     planClaudeLink,
     setRecord,
     connect,

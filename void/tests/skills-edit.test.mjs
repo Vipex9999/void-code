@@ -187,3 +187,48 @@ test('another program\'s link to a skill that was put away is not broken', async
   await app.editor.undo(changeId)
   assert.deepEqual([(await app.view()).problems, flags(await app.view())], [[], { 'library:bread': 'on shared' }])
 })
+
+test('asked for twice at the same time, as from two windows: it comes back once and stays whole', async () => {
+  const places = world('bread')
+  const app = open(places)
+  const before = picture(places)
+  const { changeId } = await app.editor.archive('library:bread')
+  const answers = await Promise.allSettled([app.editor.undo(changeId), app.editor.undo(changeId)])
+  assert.deepEqual(answers.map(answer => answer.reason?.code), [undefined, 'nothing-to-undo'])
+  assert.deepEqual(picture(places), before)
+})
+
+test('Claude\'s link that somebody made again meanwhile does not keep a skill from coming back', async () => {
+  const places = world('bread')
+  const app = open(places)
+  const before = picture(places)
+  const again = () => link(path.join(places.library, 'bread'), path.join(places.claude, 'skills', 'bread'))
+  const { changeId } = await app.editor.archive('library:bread')
+  again()
+  await app.editor.undo(changeId)
+  assert.deepEqual(picture(places), before)
+  await app.changes.switch(['library:bread'], false)
+  again()
+  assert.deepEqual(await app.changes.switch(['library:bread'], true), [{ id: 'library:bread', ok: true, error: null }])
+  assert.deepEqual(picture(places), before)
+  // One that leads somewhere else is the user's and stays.
+  const off = await app.editor.archive('library:bread')
+  link(path.join(places.codex, 'other'), path.join(places.claude, 'skills', 'bread'))
+  const now = picture(places)
+  await assert.rejects(app.editor.undo(off.changeId), { code: 'name-taken' })
+  assert.deepEqual(picture(places), now)
+})
+
+test('an old message never brings back a later skill that lies in the same folder of the archive', async () => {
+  const places = world('routes')
+  const app = open(places)
+  const first = await app.editor.archive('claude-own:routes')
+  // Taken out of the archive by hand, and one of the same name put away on the same day.
+  fs.rmSync((await app.scan()).archived.get(first.changeId), { recursive: true })
+  skill(path.join(places.claude, 'skills', 'routes'), 'two')
+  const second = await app.editor.archive('claude-own:routes')
+  await assert.rejects(app.editor.undo(first.changeId), { code: 'gone' })
+  assert.deepEqual((await app.view()).archived.map(entry => entry.changeId), [second.changeId])
+  await app.editor.undo(second.changeId)
+  assert.match(fs.readFileSync(path.join(places.claude, 'skills', 'routes', 'SKILL.md'), 'utf8'), /Does two/)
+})
