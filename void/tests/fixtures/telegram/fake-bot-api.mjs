@@ -559,7 +559,6 @@ export class FakeBotApi extends EventEmitter {
     if (!m) return this._json(res, 404, { ok: false, error_code: 404, description: 'Not Found' })
     const [, token, method] = m
     const call = { seq: this.seq++, method, params: {}, files: {}, at: this.now(), status: null, response: null, done: false, injected: null, lost: false, hung: false, epoch: this.epoch }
-    this.calls.push(call)
     const finish = (status, body) => {
       call.status = status
       call.response = body
@@ -572,11 +571,15 @@ export class FakeBotApi extends EventEmitter {
       parsed = await this._params(req, url)
       if (this._stale(call, res)) return
     } catch (err) {
+      // A client that went away while a test ended: not a call of the next one.
+      if (call.epoch === this.epoch) this.calls.push(call)
       if (err instanceof ApiError) return finish(err.code, { ok: false, error_code: err.code, description: err.description })
       throw err
     }
     call.params = parsed.params
     call.files = parsed.files
+    // Not before: reading an upload takes a moment, and a test that polls would find a call without its params.
+    this.calls.push(call)
     if (decodeURIComponent(token) !== this.token) return finish(401, { ok: false, error_code: 401, description: 'Unauthorized' })
 
     const rule = this._takeRule(method, call.params)
