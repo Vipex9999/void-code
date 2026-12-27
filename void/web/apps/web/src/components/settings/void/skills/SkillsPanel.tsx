@@ -18,6 +18,7 @@ import { VoidNotice } from "../../../void/ui/VoidNotice";
 import { SettingsGroup } from "../../SettingsGroup";
 import { SettingsUnavailableGroup } from "../../settingsLayout";
 import { PluginRow } from "./PluginRow";
+import { Question } from "./Question";
 import { SkillDetails } from "./SkillDetails";
 import { SkillRow } from "./SkillRow";
 import {
@@ -35,34 +36,53 @@ import {
   type SkillsView,
 } from "./skills.logic";
 import { skillErrorText, skillProblemText, sourceName, tokensText } from "./skillTexts";
+import { SkillsSetupDialog } from "./SkillsSetupDialog";
 import { TurnOffUnused } from "./TurnOffUnusedDialog";
 import { useHideInVoid, type HideInVoid } from "./useHideInVoid";
 import { useSkillActions, type SkillActions } from "./useSkillActions";
 import { useSkillMenuRefresh } from "./useSkillMenuRefresh";
 import { useSkills, type SkillsHandle } from "./useSkills";
+import { useSkillsSetup, type SkillsSetup } from "./useSkillsSetup";
 
 const TAB =
   "-mb-px flex cursor-pointer items-baseline gap-1.5 border-transparent border-b-2 px-0.5 pb-2 font-medium text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-active:border-void-gold data-active:text-foreground";
 
 /** The service answers the desktop app only; a browser says so instead (`desktop` differs in tests alone). */
-export function SkillsPanel({ desktop = isElectron }: { readonly desktop?: boolean }) {
+export function SkillsPanel({
+  desktop = isElectron,
+  setup: asked = false,
+  onSetupClose,
+}: {
+  readonly desktop?: boolean;
+  /** Opened to take skills over (?setup=skills). */
+  readonly setup?: boolean;
+  readonly onSetupClose?: () => void;
+}) {
   const gt = useGT();
   const refreshMenu = useSkillMenuRefresh();
   const handle = useSkills(desktop, refreshMenu);
   const actions = useSkillActions(handle);
   const { view, problem } = handle;
   const hiding = useHideInVoid(view?.skills ?? [], refreshMenu);
+  const setup = useSkillsSetup(handle, hiding, asked, onSetupClose);
 
   return (
     <section className="space-y-4" aria-labelledby="void-skills-title" data-void-skills="">
       <header className="space-y-1 px-3 sm:px-4">
-        <h2
-          id="void-skills-title"
-          className="flex min-h-7 items-center gap-2 font-semibold text-base text-foreground"
-        >
-          <VoidIcon icon={BookOpenIcon} on />
-          {gt`Skills & Plugins`}
-        </h2>
+        <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+          <h2
+            id="void-skills-title"
+            className="flex items-center gap-2 font-semibold text-base text-foreground"
+          >
+            <VoidIcon icon={BookOpenIcon} on />
+            {gt`Skills & Plugins`}
+          </h2>
+          {view === null || !desktop ? null : (
+            <Button size="xs" variant="outline" onClick={setup.show}>
+              {gt`Take over skills …`}
+            </Button>
+          )}
+        </div>
         <p className="text-pretty text-muted-foreground text-xs">
           {gt`Instructions your agents look up when they need them. Kept once, for every provider.`}
         </p>
@@ -105,7 +125,7 @@ export function SkillsPanel({ desktop = isElectron }: { readonly desktop?: boole
               <Count of={view.plugins.length} />
             </Tabs.Tab>
           </Tabs.List>
-          <Notices view={view} problem={problem} />
+          <Notices view={view} problem={problem} setup={setup} />
           <Tabs.Panel value="skills" className="space-y-3 outline-none">
             <SkillsList view={view} actions={actions} hiding={hiding} change={handle.change} />
           </Tabs.Panel>
@@ -115,7 +135,9 @@ export function SkillsPanel({ desktop = isElectron }: { readonly desktop?: boole
           <p className="px-3 text-muted-foreground text-xs sm:px-4">
             {gt`Changes are certain in new threads. A thread that is already running may keep its old list.`}
           </p>
+          <TakenOver setup={setup} view={view} />
           <OtherProblems problems={sortProblems(view.problems).others} />
+          <SkillsSetupDialog setup={setup} view={view} problem={problem} hidden={hiding.hidden} />
         </Tabs.Root>
       )}
     </section>
@@ -147,27 +169,87 @@ function LoadingRows() {
   );
 }
 
-/** What the user has to know at once: an old list, and what stands in the way of switching. */
+/** What the user has to know at once: skills being taken over, an old list, and what stands in the way of switching. */
 function Notices({
   view,
   problem,
+  setup,
 }: {
   readonly view: SkillsView;
   readonly problem: string | null;
+  readonly setup: SkillsSetup;
 }) {
+  const gt = useGT();
+  const { step } = setup;
+  const undoing = "operation" in step && step.operation.kind === "undo";
+  const progress =
+    step.step === "running"
+      ? undoing
+        ? gt`Skills are being put back: ${{ done: step.operation.done }} of ${{ total: step.operation.total }}`
+        : gt`Skills are being taken over: ${{ done: step.operation.done }} of ${{ total: step.operation.total }}`
+      : step.step === "finished"
+        ? undoing
+          ? gt`Your skills have been put back.`
+          : gt`Your skills have been taken over.`
+        : null;
   const lines = [
     ...(problem === null ? [] : [skillErrorText(problem)]),
     ...sortProblems(view.problems).urgent.map((entry) => skillProblemText(entry)),
   ];
-  if (lines.length === 0) return null;
+  if (lines.length === 0 && progress === null) return null;
   return (
     <SettingsGroup>
+      {progress === null ? null : (
+        <VoidNotice
+          placement="settings"
+          icon={step.step === "running" ? <Spinner size="xs" tone="muted" /> : undefined}
+          action={
+            <Button size="xs" variant="outline" onClick={setup.show}>
+              {gt`Show`}
+            </Button>
+          }
+        >
+          {progress}
+        </VoidNotice>
+      )}
       {lines.map((line) => (
         <VoidNotice key={line} placement="settings" tone="needs-you">
           {line}
         </VoidNotice>
       ))}
     </SettingsGroup>
+  );
+}
+
+/** When skills were taken over, and the way back. */
+function TakenOver({ setup, view }: { readonly setup: SkillsSetup; readonly view: SkillsView }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [asking, setAsking] = useState(false);
+  const { backupAt } = view.setup;
+  if (!setup.canUndo || isTakingOver(view)) return null;
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(backupAt ?? 0);
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 px-3 text-muted-foreground text-xs sm:px-4">
+      {backupAt === null
+        ? gt`Taking over hid skills in Void Code.`
+        : gt`Skills were taken over on ${{ date }}.`}
+      <Button size="xs" variant="link" onClick={() => setAsking(true)}>
+        {gt`Undo taking over …`}
+      </Button>
+      <Question
+        open={asking}
+        title={gt`Undo taking over?`}
+        confirm={gt`Undo`}
+        onCancel={() => setAsking(false)}
+        onConfirm={() => {
+          setAsking(false);
+          void setup.undo();
+        }}
+      >
+        {gt`Your skills go back to where they were, and what was turned off or hidden is there again.`}
+      </Question>
+    </p>
   );
 }
 

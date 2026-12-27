@@ -2,18 +2,9 @@
 // text it started from, so a change made elsewhere in the meantime is never overwritten.
 import { useGT, useLocale } from "gt-react";
 import { ArchiveIcon, FolderOpenIcon, PencilIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import ChatMarkdown from "../../../ChatMarkdown";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../../../ui/alert-dialog";
 import { Button } from "../../../ui/button";
 import {
   Dialog,
@@ -37,6 +28,7 @@ import {
   sizeText,
   type SkillItem,
 } from "./SkillDetails.logic";
+import { Question } from "./Question";
 import { isTakingOver, type SkillsView } from "./skills.logic";
 import {
   historyText,
@@ -94,38 +86,6 @@ export function SkillDetails({
         </Question>
       </DialogPopup>
     </Dialog>
-  );
-}
-
-function Question({
-  open,
-  title,
-  confirm,
-  children,
-  onCancel,
-  onConfirm,
-}: {
-  readonly open: boolean;
-  readonly title: string;
-  readonly confirm: string;
-  readonly children: ReactNode;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <AlertDialog open={open} onOpenChange={(next) => (next ? undefined : onCancel())}>
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{children}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>{gt`Cancel`}</AlertDialogClose>
-          <Button onClick={onConfirm}>{confirm}</Button>
-        </AlertDialogFooter>
-      </AlertDialogPopup>
-    </AlertDialog>
   );
 }
 

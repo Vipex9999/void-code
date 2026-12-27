@@ -123,6 +123,21 @@ const HISTORY_TEXTS: Readonly<Record<string, Text>> = {
 export const historyText = (kind: string, resolve: MessageResolver = m): string =>
   Object.hasOwn(HISTORY_TEXTS, kind) ? resolve(HISTORY_TEXTS[kind]!) : kind;
 
+/** Why taking over leaves something as it is. */
+const KEPT_REASONS: Readonly<Record<string, Text>> = {
+  "in-library": msg`Already in the library`,
+  linked: msg`Belongs to another program`,
+  "already-off": msg`Already turned off`,
+  "has-hooks": msg`Works by itself, without being called`,
+  "not-counted": msg`Uses unknown`,
+  "in-use": msg`In use`,
+  "kept-up-to-date": msg`From claude.ai, updated there`,
+  "claude-app-needs-it": msg`For the Claude app, already hidden or off`,
+};
+
+export const keptReasonText = (reason: string, resolve: MessageResolver = m): string =>
+  Object.hasOwn(KEPT_REASONS, reason) ? resolve(KEPT_REASONS[reason]!) : reason;
+
 /** "today", "5 weeks ago", "in September", "in September 2025". */
 export function whenText(
   at: number,
