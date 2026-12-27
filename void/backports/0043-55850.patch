@@ -1,0 +1,25 @@
+diff --git a/apps/web/src/terminal/ghostty/surface.ts b/apps/web/src/terminal/ghostty/surface.ts
+index e7de96f381e641be21ae862fa799e3d8a689bb61..af7402f4282a91307a4fb2fc539683e8c4d8dba9 100644
+--- a/apps/web/src/terminal/ghostty/surface.ts
++++ b/apps/web/src/terminal/ghostty/surface.ts
+@@ -3,7 +3,7 @@ import {
+   countThreadSearchOccurrences,
+   findThreadSearchOccurrences,
+ } from "@t3tools/shared/threadSearch";
+-import { isMacPlatform } from "../../lib/utils";
++import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
+ import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
+ import {
+   collectWrappedTerminalLinkLine,
+@@ -394,7 +394,10 @@ function isTerminalPasteShortcut(
+     return event.shiftKey && !event.ctrlKey && !event.metaKey;
+   }
+   if (!keys.has("v")) return false;
+-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
++  if (isMacPlatform(platform)) return event.metaKey;
++  // Windows terminals paste on Ctrl+V; Linux terminals keep it for the shell's ^V.
++  if (isWindowsPlatform(platform)) return event.ctrlKey && !event.altKey && !event.metaKey;
++  return event.ctrlKey && event.shiftKey;
+ }
+ 
+ // X11/Wayland expects middle-click paste; macOS and Windows use it for autoscroll.

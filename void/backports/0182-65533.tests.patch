@@ -1,0 +1,22 @@
+diff --git a/packages/shared/src/nodeSqliteClient.test.ts b/packages/shared/src/nodeSqliteClient.test.ts
+index 3cce7c8f751a4230c8ebd84dbf61ed6efa5ddf90..41371cc12fca8da59b7d1e3a0e5086949858e1e9 100644
+--- a/packages/shared/src/nodeSqliteClient.test.ts
++++ b/packages/shared/src/nodeSqliteClient.test.ts
+@@ -475,6 +475,17 @@ it.effect("gives a queued read the first reader that frees up", () =>
+   ),
+ );
+ 
++it.effect("gives readers a cache that holds a page of thread history", () =>
++  withReaderClient((sql) =>
++    Effect.gen(function* () {
++      const [cache] = yield* sql<{ cache_size: number }>`PRAGMA cache_size`.pipe(
++        SqliteClient.readOnly,
++      );
++      assert.equal(cache?.cache_size, -16_384);
++    }),
++  ),
++);
++
+ // regression: #19226 read-only transactions run on the separate reader connection
+ it.effect("rejects a write in a read-only transaction", () =>
+   withReaderClient((sql) =>

@@ -1,0 +1,35 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index edb4fc3e1e594bf226657d73133ad02d4891f977..70bd2f394c73a32b91b8d9c4423b2c5ac75a4aa9 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -4949,16 +4949,22 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
+           newHeader: undefined,
+           hunks: result.structuredPatch,
+         };
++  // Diff parsers read `new file mode` only after a `diff --git` line.
++  const header =
++    patch.oldFileName === "/dev/null"
++      ? `diff --git ${quoteGitPatchPath(`a/${result.filePath}`)} ${quoteGitPatchPath(`b/${result.filePath}`)}\nnew file mode 100644\n`
++      : "";
+   return patch.hunks.length === 0
+     ? ""
+-    : formatPatch(
+-        {
+-          ...patch,
+-          oldFileName: quoteGitPatchPath(patch.oldFileName),
+-          newFileName: quoteGitPatchPath(patch.newFileName),
+-        },
+-        FILE_HEADERS_ONLY,
+-      );
++    : header +
++        formatPatch(
++          {
++            ...patch,
++            oldFileName: quoteGitPatchPath(patch.oldFileName),
++            newFileName: quoteGitPatchPath(patch.newFileName),
++          },
++          FILE_HEADERS_ONLY,
++        );
+ }
+ 
+ function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {

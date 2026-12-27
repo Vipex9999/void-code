@@ -1,0 +1,16 @@
+diff --git a/packages/client-runtime/src/voice-input/controller.ts b/packages/client-runtime/src/voice-input/controller.ts
+index 38043bad895d638d09be52621ddece7f4a66d2d5..d46176b0f56cf0efa3599eae9d11dc716ecd6eff 100644
+--- a/packages/client-runtime/src/voice-input/controller.ts
++++ b/packages/client-runtime/src/voice-input/controller.ts
+@@ -188,7 +188,10 @@ export function resolveTranscriptCommit(
+         mapPosition(captured.text, text, captured.selection.end, false),
+         mapPosition(captured.text, text, captured.selection.end, true),
+       );
+-  const start = unchanged ? captured.selection.start : end;
++  // A select-all is usually left over from copying the draft, not a request to replace it.
++  const keepsDraft =
++    text.length > 0 && captured.selection.start === 0 && captured.selection.end === text.length;
++  const start = unchanged && !keepsDraft ? captured.selection.start : end;
+   const isEmptySelection = start === end;
+   const language = locale.split(/[-_]/)[0]!.toLowerCase();
+   let insertion = replacement;

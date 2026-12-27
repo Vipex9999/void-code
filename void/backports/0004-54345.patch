@@ -1,0 +1,32 @@
+diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
+index 0fec07bf5ef3fbd173bd4af6f79b636406361c2f..d93ce476876424e8cd52fc8a9506dbdc7593362a 100644
+--- a/packages/client-runtime/src/state/threadShell.ts
++++ b/packages/client-runtime/src/state/threadShell.ts
+@@ -172,9 +172,11 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
+   ) {
+     return null;
+   }
++  // A link card still asks the user after the run that posted it ends.
+   return (
+-    (isChildRunLive(thread) ? requestOf(thread) : null) ??
+-    (waitsOnUser(thread) ? "user_input" : null)
++    (isChildRunLive(thread) || thread.pendingRuntimeRequest?.userOnly === true
++      ? requestOf(thread)
++      : null) ?? (waitsOnUser(thread) ? "user_input" : null)
+   );
+ }
+ 
+diff --git a/packages/shared/src/agentAwareness.ts b/packages/shared/src/agentAwareness.ts
+index cc5c2d653ea7dc41526d98b187c270b7497c2c61..772e1d9565e066b56eb62a3a592cbb93b971c991 100644
+--- a/packages/shared/src/agentAwareness.ts
++++ b/packages/shared/src/agentAwareness.ts
+@@ -65,7 +65,8 @@ export function subagentUserWait(
+     request.kind !== "auth_refresh" &&
+     (request.kind !== "user_input" || request.userOnly === true) &&
+     // The activity run stays set when a follow-up is queued behind a blocked run.
+-    thread.activityRunStatus != null
++    // A link card still asks the user after the run that posted it ends.
++    (thread.activityRunStatus != null || request.kind === "user_input")
+   ) {
+     return { id: request.id, waitsForInput: request.kind === "user_input" };
+   }

@@ -1,0 +1,60 @@
+diff --git a/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx b/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx
+index a8a3b62ae42cb6ec2cafce4f66ccc3f22a5465af..511f0b1756778e326fe743a55fb2469e5ff45027 100644
+--- a/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx
++++ b/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx
+@@ -2,8 +2,10 @@ import {
+   AuthFilesystemReadScope,
+   EnvironmentId,
+   type AuthSessionState,
++  ProjectReadFileError,
+   type ProjectReadFileResult,
+ } from "@t3tools/contracts";
++import * as Option from "effect/Option";
+ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+ 
+@@ -141,6 +143,44 @@ describe("project query refresh", () => {
+     }
+   });
+ 
++  it("drops cached contents once a refreshed read finds the file gone", () => {
++    const read = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>>(
++      AsyncResult.success(file("cached contents")),
++    ).pipe(Atom.keepAlive);
++    projectMocks.readFile.mockReturnValue(read);
++    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
++    const registry = AtomRegistry.make();
++    atomHooks.registry = registry;
++    try {
++      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data).not.toBeNull();
++
++      // An agent renamed the file; the next read after its turn fails to resolve the path.
++      const previous = registry.get(read);
++      registry.set(
++        read,
++        AsyncResult.fail(
++          new ProjectReadFileError({
++            cwd: "/repo",
++            relativePath: "src/preview.ts",
++            failure: "operation_failed",
++            operation: "realpath-target",
++            operationPath: "/repo/src/preview.ts",
++          }),
++          { previousSuccess: AsyncResult.isSuccess(previous) ? Option.some(previous) : undefined },
++        ),
++      );
++
++      const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
++      expect(query.error).not.toBeNull();
++      // Keeping the old contents leaves the editor live, and its autosave recreates the file.
++      expect(query.data).toBeNull();
++      expect(query.isFile).toBe(false);
++    } finally {
++      registry.dispose();
++      atomHooks.registry = null;
++    }
++  });
++
+   it("refetches a listing when the workspace mutation changes, not when it is first read", async () => {
+     let fetches = 0;
+     const listing = Atom.make(() => {

@@ -1,0 +1,149 @@
+diff --git a/apps/web/src/components/chat/ChatCanvas.tsx b/apps/web/src/components/chat/ChatCanvas.tsx
+index 67c45d8b4f612edcc930ab8d900c6a7023a52c60..a51096ec5e16d9a7425e4e9825571a10e6430be5 100644
+--- a/apps/web/src/components/chat/ChatCanvas.tsx
++++ b/apps/web/src/components/chat/ChatCanvas.tsx
+@@ -40,10 +40,15 @@ function measureTransitionWidths(element: HTMLElement, transitions: CSSTransitio
+     if (startWidth < element.clientWidth) animation.currentTime = 0;
+   }
+   const narrowestWidth = element.clientWidth;
++  for (const animation of transitions) {
++    const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
++    animation.currentTime = animation.currentTime === 0 ? end : 0;
++  }
++  const widestWidth = element.clientWidth;
+   transitions.forEach((animation, index) => {
+     animation.currentTime = times[index] ?? null;
+   });
+-  return { transitions, narrowestWidth };
++  return { transitions, narrowestWidth, widestWidth };
+ }
+ 
+ export function ChatCanvas({
+@@ -125,6 +130,7 @@ export function ChatCanvas({
+               : null,
+           width,
+           narrowestWidth: transitionWidths?.narrowestWidth ?? width,
++          widestWidth: transitionWidths?.widestWidth ?? width,
+           height: element.clientHeight,
+           padding: Number.parseFloat(styles.paddingLeft),
+           maxChatWidth: Number.parseFloat(styles.width),
+@@ -198,7 +204,7 @@ export function ChatCanvas({
+           {
+             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
+             "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
+-            "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
++            "--chat-lane-inset-end": model.chatLaneInsetEnd,
+             ...htmlPreviewLane,
+           } as CSSProperties
+         }
+diff --git a/apps/web/src/components/chat/canvasStore.ts b/apps/web/src/components/chat/canvasStore.ts
+index 944bcad38cc99bb26c35209136fe955b9d76e252..59c3d889ca0813fb7ea2ba4be3b9b979dcaae220 100644
+--- a/apps/web/src/components/chat/canvasStore.ts
++++ b/apps/web/src/components/chat/canvasStore.ts
+@@ -14,6 +14,7 @@ interface CanvasEdges {
+ export interface ChatCanvasMeasurements {
+   readonly width: number;
+   readonly narrowestWidth?: number;
++  readonly widestWidth?: number;
+   readonly height: number;
+   readonly padding: number;
+   readonly maxChatWidth: number;
+@@ -62,6 +63,7 @@ const sameEdges = (a: CanvasEdges | null, b: CanvasEdges | null) =>
+ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) =>
+   a.width === b.width &&
+   a.narrowestWidth === b.narrowestWidth &&
++  a.widestWidth === b.widestWidth &&
+   a.height === b.height &&
+   a.padding === b.padding &&
+   a.maxChatWidth === b.maxChatWidth &&
+@@ -170,7 +172,17 @@ export function resolveChatCanvasModel({
+       detailsCard: card,
+       findBar,
+     });
+-  const layout = resolveLayout(detailsCardInlineOpen ? detailsCard : null);
++  const { layout, chatLaneInsetEnd } = clampToSettledLane(
++    resolveLayout(detailsCardInlineOpen ? detailsCard : null),
++    {
++      measurements,
++      preview,
++      lane,
++      topInset: detailsCardTopInset,
++      cardWaitsForTransition:
++        detailsCardInlineOpen && threadRef !== null && preferredDetailsCard === null,
++    },
++  );
+   // A closed card reports the presentation it would open in; otherwise opening it under a
+   // dragged preview lands inline, flips to a closed popover, and the click does nothing.
+   // Before it has measured, it is assumed to fill its column.
+@@ -199,9 +211,71 @@ export function resolveChatCanvasModel({
+     container,
+     lane,
+     layout,
++    chatLaneInsetEnd,
+     detailsCardTopInset,
+     preferredDetailsCard,
+     detailsCardPlacement,
+     detailsCardMode,
+   };
+ }
++
++// An open card that fits only at the wide end of a panel transition appears when it ends. Until
++// then the chat stays left of where that card will put it, so it never recenters and snaps back.
++// Measurements trail the transition by a frame, so the pinned lane's end follows the live width.
++function clampToSettledLane(
++  layout: ReturnType<typeof resolveChatCanvasLayout>,
++  {
++    measurements,
++    preview,
++    lane,
++    topInset,
++    cardWaitsForTransition,
++  }: {
++    measurements: ChatCanvasMeasurements;
++    preview: ChatCanvasPreview | null;
++    lane: { padding: number; minChatWidth: number };
++    topInset: number;
++    cardWaitsForTransition: boolean;
++  },
++) {
++  const widestWidth = measurements.widestWidth ?? measurements.width;
++  const unchanged = { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
++  if (!cardWaitsForTransition || preview !== null) return unchanged;
++  const container = { width: widestWidth, height: measurements.height };
++  const card = resolveThreadDetailsCardLayout({
++    container,
++    width: measurements.detailsCardWidth,
++    lane,
++    frame: null,
++    topInset,
++  });
++  if (!card) return unchanged;
++  const settledLeft = resolveChatCanvasLayout({
++    container,
++    preview: null,
++    padding: measurements.padding,
++    maxChatWidth: measurements.maxChatWidth,
++    minChatWidth: measurements.minChatWidth,
++    detailsCard: { left: card.x, right: card.x + card.width, bottom: card.y + card.height },
++  }).chat.left;
++  const { chat, htmlPreview } = layout;
++  const left = Math.min(chat.left, settledLeft);
++  const laneEnd = settledLeft * 2 + chat.width;
++  return {
++    layout: {
++      ...layout,
++      htmlPreview: {
++        left: Math.max(measurements.padding, htmlPreview.left - (chat.left - left)),
++        width: htmlPreview.width,
++      },
++      chat: {
++        left,
++        width: chat.width,
++        insetStart: 0,
++        insetEnd: Math.max(0, measurements.width - laneEnd),
++      },
++    },
++    // Centered while the canvas is narrower than the settled lane, pinned there once wider.
++    chatLaneInsetEnd: `max(0px, 100% - ${laneEnd}px)`,
++  };
++}

@@ -1,0 +1,13 @@
+diff --git a/apps/web/src/components/files/fileSaveCoordinator.ts b/apps/web/src/components/files/fileSaveCoordinator.ts
+index 43cf4d14ea8bce81fd993844d75ca8496469a09c..e30e06d0748c576bfdc43aa834f3d5c0825fd8b4 100644
+--- a/apps/web/src/components/files/fileSaveCoordinator.ts
++++ b/apps/web/src/components/files/fileSaveCoordinator.ts
+@@ -29,6 +29,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
+ 
+   change(contents: string): void {
+     if (this.disposed) return;
++    this.flushing = false;
++    this.retryFailedWrite = false;
+     this.latestContents = contents;
+     this.latestRevision += 1;
+     this.lastChangeAt = Date.now();

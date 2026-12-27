@@ -1,0 +1,562 @@
+diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
+index 07abbc85b7816265e077c74063314961ad677f6b..4b95a8163bcd4aab346d05cd315f9d9d31144cb7 100644
+--- a/apps/desktop/src/app/DesktopApp.ts
++++ b/apps/desktop/src/app/DesktopApp.ts
+@@ -42,6 +42,7 @@ import * as DesktopState from "./DesktopState.ts";
+ import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
+ import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+ import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
++import * as DesktopTray from "../window/DesktopTray.ts";
+ import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
+ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+@@ -315,13 +316,14 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
+   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+   const desktopWindow = yield* DesktopWindow.DesktopWindow;
+   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
++  const tray = yield* DesktopTray.DesktopTray;
+   const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
+   const settings = yield* desktopSettings.get;
+   if (settings.localEnvironmentEnabled && (!backendStarted || (yield* Ref.get(state.quitting)))) {
+     return;
+   }
+ 
+-  // Register capture shortcuts concurrently so window creation does not wait on OS shortcut APIs.
++  // Register capture shortcuts and tray concurrently so window creation does not wait on OS APIs.
+   const snapShotInitFiber = yield* Effect.forkScoped(snapShot.initialize, {
+     startImmediately: true,
+   });
+@@ -330,6 +332,9 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
+     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
+     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
+   );
++  yield* Effect.forkScoped(tray.initialize, {
++    startImmediately: true,
++  });
+   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
+   // no cached one. Without it, the command is left to Settings.
+   const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
+diff --git a/apps/desktop/src/app/DesktopState.ts b/apps/desktop/src/app/DesktopState.ts
+index 39d3dabdf7864777c3865137b16e2779924fa756..71ec687056e3e40f06b53143468365da6db47d19 100644
+--- a/apps/desktop/src/app/DesktopState.ts
++++ b/apps/desktop/src/app/DesktopState.ts
+@@ -20,6 +20,8 @@ export class DesktopState extends Context.Service<
+     readonly quitting: Ref.Ref<boolean>;
+     // Set by DesktopUpdates.configure, which runs before the first backend start.
+     readonly canInstallUpdates: Ref.Ref<boolean>;
++    /** True only while keepRunningInTray is on and a tray icon exists. */
++    readonly closeToTray: Ref.Ref<boolean>;
+     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
+     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
+   }
+@@ -29,6 +31,7 @@ const make = Effect.all({
+   backendReady: Ref.make(false),
+   quitting: Ref.make(false),
+   canInstallUpdates: Ref.make(false),
++  closeToTray: Ref.make(false),
+   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
+   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
+ });
+diff --git a/apps/desktop/src/ipc/methods/clientSettings.ts b/apps/desktop/src/ipc/methods/clientSettings.ts
+index 56e861944871d34725a37a1dd66672c74f2e804d..f84cd90a1587570a1352d6c9f9459860a55fca33 100644
+--- a/apps/desktop/src/ipc/methods/clientSettings.ts
++++ b/apps/desktop/src/ipc/methods/clientSettings.ts
+@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
+ import { applyLanguage } from "../../i18n/messages.ts";
+ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
+ import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
++import * as DesktopTray from "../../window/DesktopTray.ts";
+ import * as IpcChannels from "../channels.ts";
+ import * as DesktopIpc from "../DesktopIpc.ts";
+ 
+@@ -26,8 +27,10 @@ export const setClientSettings = DesktopIpc.makeIpcMethod({
+   handler: Effect.fn("desktop.ipc.clientSettings.set")(function* (settings) {
+     const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+     const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
++    const tray = yield* DesktopTray.DesktopTray;
+     yield* clientSettings.set(settings);
+     yield* snapShot.configure(settings);
++    yield* tray.configure(settings.keepRunningInTray);
+     yield* applyLanguage(settings.language);
+   }),
+ });
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 3cee37466734c3889f89963ce28de4c97652c190..51efae1af4a6378b15799c3d563692a6a6303d8e 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -79,6 +79,7 @@ import * as DesktopBrowserHost from "./preview/DesktopBrowserHost.ts";
+ import * as LoopbackTunnel from "./preview/LoopbackTunnel.ts";
+ import * as PreviewManager from "./preview/Manager.ts";
+ import * as PreviewPasskeys from "./preview/Passkeys.ts";
++import * as DesktopTray from "./window/DesktopTray.ts";
+ import * as DesktopWindow from "./window/DesktopWindow.ts";
+ import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
+ import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
+@@ -195,6 +196,11 @@ const layerDesktopAppActivation = DesktopAppActivation.layer.pipe(
+   Layer.provide(layerDesktopWindow),
+ );
+ 
++const layerDesktopTray = DesktopTray.layer.pipe(
++  Layer.provideMerge(layerDesktopWindow),
++  Layer.provideMerge(layerDesktopFoundation),
++);
++
+ const layerDesktopBackend = DesktopBackendPool.layer.pipe(
+   Layer.provideMerge(DesktopAppIdentity.layer),
+   Layer.provideMerge(DesktopBackendConfiguration.layer),
+@@ -223,6 +229,7 @@ const layerDesktopApplication = Layer.mergeAll(
+ ).pipe(
+   Layer.provideMerge(DesktopCustomFrontend.layer),
+   Layer.provideMerge(layerDesktopSnapShot),
++  Layer.provideMerge(layerDesktopTray),
+   Layer.provideMerge(
+     DesktopUpdates.layer.pipe(
+       Layer.provide(DesktopUpdatePolicy.layer),
+diff --git a/apps/desktop/src/window/DesktopTray.ts b/apps/desktop/src/window/DesktopTray.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..28437fafbbbfe593930f31cbc8ab12f3c48d71f9
+--- /dev/null
++++ b/apps/desktop/src/window/DesktopTray.ts
+@@ -0,0 +1,162 @@
++import * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Ref from "effect/Ref";
++import * as Semaphore from "effect/Semaphore";
++import { msg } from "gt-i18n";
++
++import * as Electron from "electron";
++
++import * as DesktopAssets from "../app/DesktopAssets.ts";
++import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
++import { makeComponentLogger } from "../app/DesktopObservability.ts";
++import * as DesktopState from "../app/DesktopState.ts";
++import * as ElectronApp from "../electron/ElectronApp.ts";
++import * as ElectronWindow from "../electron/ElectronWindow.ts";
++import { m, onLocaleChange } from "../i18n/messages.ts";
++import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
++import * as DesktopWindow from "./DesktopWindow.ts";
++
++export class DesktopTray extends Context.Service<
++  DesktopTray,
++  {
++    readonly initialize: Effect.Effect<void>;
++    readonly configure: (enabled: boolean) => Effect.Effect<void>;
++  }
++>()("@t3tools/desktop/window/DesktopTray") {}
++
++const { logWarning } = makeComponentLogger("desktop-tray");
++
++/** @public */
++export const make = Effect.gen(function* () {
++  const environment = yield* DesktopEnvironment.DesktopEnvironment;
++  const assets = yield* DesktopAssets.DesktopAssets;
++  const state = yield* DesktopState.DesktopState;
++  const desktopWindow = yield* DesktopWindow.DesktopWindow;
++  const electronApp = yield* ElectronApp.ElectronApp;
++  const electronWindow = yield* ElectronWindow.ElectronWindow;
++  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
++  const context = yield* Effect.context<never>();
++  const runPromise = Effect.runPromiseWith(context);
++  const configureMutex = yield* Semaphore.make(1);
++  let tray: Electron.Tray | null = null;
++
++  const activate = () => {
++    void runPromise(
++      desktopWindow.activate.pipe(
++        Effect.catchCause((cause) => logWarning("failed to focus the desktop window", { cause })),
++      ),
++    );
++  };
++
++  const applyContextMenu = (target: Electron.Tray) => {
++    target.setContextMenu(
++      Electron.Menu.buildFromTemplate([
++        { label: m(msg`Open ${{ appName: environment.displayName }}`), click: activate },
++        { type: "separator" },
++        {
++          label: m(msg`Quit ${{ appName: environment.displayName }}`),
++          click: () => {
++            void runPromise(electronApp.quit);
++          },
++        },
++      ]),
++    );
++  };
++
++  const unsubscribeLocaleChange = onLocaleChange(() => {
++    if (tray === null) return;
++    try {
++      applyContextMenu(tray);
++    } catch (error) {
++      void runPromise(logWarning("failed to refresh the tray menu for locale change", { error }));
++    }
++  });
++
++  const destroyTray = Effect.sync(() => {
++    const previous = tray;
++    tray = null;
++    previous?.destroy();
++  });
++
++  yield* Effect.addFinalizer(() =>
++    Effect.sync(() => {
++      unsubscribeLocaleChange();
++    }).pipe(Effect.andThen(Ref.set(state.closeToTray, false)), Effect.andThen(destroyTray)),
++  );
++
++  const applyEnabled = Effect.gen(function* () {
++    // Linux desktops often show no tray icon at all, and macOS keeps apps without a window anyway.
++    if (tray !== null || environment.platform !== "win32") return;
++    const iconPaths = yield* assets.iconPaths;
++    // Without its icon the feature stays off, so closing the window keeps its normal quit behavior.
++    const icoPath = Option.getOrNull(iconPaths.ico);
++    const created = icoPath === null ? null : yield* Effect.sync(() => new Electron.Tray(icoPath));
++    if (created === null) {
++      yield* logWarning("no tray icon image is available; close to tray stays off");
++      return;
++    }
++    tray = created;
++    tray.setToolTip(environment.displayName);
++    applyContextMenu(tray);
++    tray.on("click", activate);
++    yield* Ref.set(state.closeToTray, true);
++  }).pipe(
++    Effect.catchCause((cause) =>
++      Ref.set(state.closeToTray, false).pipe(
++        Effect.andThen(
++          destroyTray.pipe(
++            Effect.catchCause((cleanupCause) =>
++              logWarning("failed to destroy the unfinished tray", { cause: cleanupCause }),
++            ),
++          ),
++        ),
++        Effect.andThen(logWarning("failed to configure the system tray", { cause })),
++      ),
++    ),
++  );
++
++  const applyDisabled = Effect.gen(function* () {
++    if (tray === null) return;
++    yield* Ref.set(state.closeToTray, false);
++    yield* destroyTray;
++    const mainWindow = yield* electronWindow.currentMainOrFirst;
++    if (
++      Option.isSome(mainWindow) &&
++      !mainWindow.value.isDestroyed() &&
++      !mainWindow.value.isVisible()
++    ) {
++      yield* desktopWindow.activate.pipe(
++        Effect.catchCause((cause) =>
++          logWarning("failed to reveal the hidden desktop window", { cause }),
++        ),
++      );
++    }
++  });
++
++  return DesktopTray.of({
++    initialize: clientSettings.get.pipe(
++      Effect.flatMap((stored) =>
++        Option.isSome(stored) && stored.value.keepRunningInTray ? applyEnabled : Effect.void,
++      ),
++      // Covers the read too, so a toggle made meanwhile is applied after it, not overwritten.
++      configureMutex.withPermits(1),
++      Effect.catch((error) =>
++        logWarning("could not read client settings for the tray toggle", {
++          message: error.message,
++        }),
++      ),
++      Effect.withSpan("desktop.tray.initialize"),
++    ),
++    configure: Effect.fn("desktop.tray.configure")(function* (enabled) {
++      yield* configureMutex
++        .withPermits(1)(enabled ? applyEnabled : applyDisabled)
++        .pipe(
++          Effect.catchCause((cause) => logWarning("failed to update the system tray", { cause })),
++        );
++    }),
++  });
++});
++
++export const layer = Layer.effect(DesktopTray, make);
+diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
+index 1120f58f62d94db38c0991fc0df6d1b286e2538a..29cd52adb17ff61eb3e685f0d7d0367d3662a848 100644
+--- a/apps/desktop/src/window/DesktopWindow.ts
++++ b/apps/desktop/src/window/DesktopWindow.ts
+@@ -425,6 +425,7 @@ export const make = Effect.gen(function* () {
+   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
+   const runFork = Effect.runForkWith(context);
+   const runPromise = Effect.runPromiseWith(context);
++  const runSync = Effect.runSyncWith(context);
+   const mainWindowMutex = yield* Semaphore.make(1);
+   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
+   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
+@@ -1019,8 +1020,20 @@ export const make = Effect.gen(function* () {
+     window.on("move", scheduleBoundsPersist);
+     window.on("maximize", scheduleBoundsPersist);
+     window.on("unmaximize", scheduleBoundsPersist);
+-    window.on("close", () => {
++    const shouldHideOnClose = Effect.gen(function* () {
++      if (yield* Ref.get(desktopState.quitting)) return false;
++      return yield* Ref.get(desktopState.closeToTray);
++    });
++    let sessionEnding = false;
++    // A session-end query can be canceled; bypass the tray only once logoff is final.
++    window.on("session-end", () => {
++      sessionEnding = true;
++    });
++    window.on("close", (event) => {
+       runFork(flushBoundsPersist);
++      if (sessionEnding || !runSync(shouldHideOnClose)) return;
++      event.preventDefault();
++      window.hide();
+     });
+ 
+     if (environment.platform === "darwin") {
+diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+index c2db4b4e94f6a5fc8c964dbf485b425df3019a99..c0123ae8fa80b5f6dab3591a049ddf088e6bafe8 100644
+--- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
++++ b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+@@ -13,6 +13,8 @@ import {
+ import { T, useGT, useMessages } from "gt-react";
+ 
+ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
++import { isElectron } from "~/env";
++import { isWindowsPlatform } from "~/lib/utils";
+ import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+ import { Button } from "../ui/button";
+ import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+@@ -34,7 +36,9 @@ import {
+ } from "./useScopedSettings";
+ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
++import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
+ import { threadPopoutsSupported } from "~/threadPopoutStore";
++import { useNotificationMode } from "./useNotificationMode";
+ 
+ /** Features still settling in. */
+ export function LabsSettingsPanel() {
+@@ -53,6 +57,7 @@ export function LabsSettingsPanel() {
+         <McpGatewayRow />
+         <SimlockHostsRow />
+         <FastWorktreeCheckoutRow />
++        {isElectron && isWindowsPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
+         <AgentFeedbackRow />
+       </SettingsSection>
+     </SettingsPageContainer>
+@@ -133,6 +138,45 @@ function BoringSidebarMultilineRow() {
+   );
+ }
+ 
++function KeepRunningInTrayRow() {
++  const searchableSetting = useSearchableSetting();
++  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
++  const gt = useGT();
++  const settings = useScopedSettings();
++  const updateSettings = useUpdateScopedSettings();
++  return (
++    <SettingsRow
++      {...searchableSetting("keep-running-in-tray")}
++      devicePreference
++      description={gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`}
++      status={permissionMessage}
++      control={
++        <>
++          {settings.keepRunningInTray && !hasDesktopNotifications(mode) ? (
++            <Button
++              size="xs"
++              variant="secondary"
++              disabled={requesting}
++              onClick={() =>
++                void setMode(
++                  hasNotificationSound(mode) ? "notifications-and-sound" : "notifications",
++                )
++              }
++            >
++              <T>Turn on notifications</T>
++            </Button>
++          ) : null}
++          <Switch
++            checked={settings.keepRunningInTray}
++            onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
++            aria-label={gt`Keep running in tray`}
++          />
++        </>
++      }
++    />
++  );
++}
++
+ function ThreadPopoutWindowsRow() {
+   const searchableSetting = useSearchableSetting();
+   const settings = useScopedSettings();
+diff --git a/apps/web/src/components/settings/NotificationSettings.tsx b/apps/web/src/components/settings/NotificationSettings.tsx
+index d2340566e82087e608f28388cb3a7fbaf89b5b89..09007b42d6c794d984ab9b0c5137e6b0d1c69ba1 100644
+--- a/apps/web/src/components/settings/NotificationSettings.tsx
++++ b/apps/web/src/components/settings/NotificationSettings.tsx
+@@ -1,26 +1,16 @@
+-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+ import { useGT, useMessages } from "gt-react";
+-import { useState } from "react";
+ 
+-import {
+-  hasDesktopNotifications,
+-  hasNotificationSound,
+-  NOTIFICATION_MODE_LABELS,
+-  unlockNotificationAudio,
+-} from "../../threadNotifications";
++import { NOTIFICATION_MODE_LABELS } from "../../threadNotifications";
+ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+ import { SettingsRow } from "./settingsLayout";
+ import { useSearchableSetting } from "./settingsSearch";
+-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
++import { useNotificationMode } from "./useNotificationMode";
+ 
+ export function NotificationSettings() {
+   const searchableSetting = useSearchableSetting();
+   const gt = useGT();
+   const m = useMessages();
+-  const mode = useScopedSettings((settings) => settings.notificationMode);
+-  const updateSettings = useUpdateScopedSettings();
+-  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
+-  const [requesting, setRequesting] = useState(false);
++  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
+ 
+   return (
+     <SettingsRow
+@@ -41,32 +31,7 @@ export function NotificationSettings() {
+               value !== "notifications-and-sound"
+             )
+               return;
+-            setPermissionMessage(null);
+-            if (hasNotificationSound(value)) unlockNotificationAudio();
+-            if (hasDesktopNotifications(value)) {
+-              if (typeof Notification === "undefined" || !window.isSecureContext) {
+-                setPermissionMessage(
+-                  gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`,
+-                );
+-                return;
+-              }
+-              setRequesting(true);
+-              const permission = await settlePromise(() => Notification.requestPermission());
+-              setRequesting(false);
+-              if (permission._tag === "Failure") {
+-                setPermissionMessage(
+-                  gt`Notifications are unavailable in this browser. Sound only is still available.`,
+-                );
+-                return;
+-              }
+-              if (permission.value !== "granted") {
+-                setPermissionMessage(
+-                  gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`,
+-                );
+-                return;
+-              }
+-            }
+-            updateSettings({ notificationMode: value });
++            await setMode(value);
+           }}
+         >
+           <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Thread notifications`}>
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index 58a5aefef4f26afb3fbd0e9b58cd1dd6052f05c6..14c8ee3321d74dd9670d4ac093150823fb448f5a 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -793,6 +793,16 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/voice",
+     searchTerms: [msg("test voice speech model transcription recognition")],
+   },
++  {
++    id: "keep-running-in-tray",
++    title: msg("Keep running in tray"),
++    to: "/settings/labs",
++    searchTerms: [
++      msg("beta system tray background close window minimize hide server agents remote"),
++    ],
++    desktopOnly: true,
++    windowsOnly: true,
++  },
+   {
+     id: "auto-settle-inactive-threads",
+     title: msg("Auto-settle inactive threads"),
+diff --git a/apps/web/src/components/settings/useNotificationMode.ts b/apps/web/src/components/settings/useNotificationMode.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..386fa5e210e3aa224d461715b5c903776a8974ec
+--- /dev/null
++++ b/apps/web/src/components/settings/useNotificationMode.ts
+@@ -0,0 +1,54 @@
++import { settlePromise } from "@t3tools/client-runtime/state/runtime";
++import type { ClientSettings } from "@t3tools/contracts/settings";
++import { useGT } from "gt-react";
++import { useState } from "react";
++
++import {
++  hasDesktopNotifications,
++  hasNotificationSound,
++  unlockNotificationAudio,
++} from "../../threadNotifications";
++import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
++
++/**
++ * The thread notification setting for any row that edits it. `setMode` asks for permission first
++ * and leaves the setting alone when it is refused, with the reason in `permissionMessage`.
++ */
++export function useNotificationMode() {
++  const gt = useGT();
++  const mode = useScopedSettings((settings) => settings.notificationMode);
++  const updateSettings = useUpdateScopedSettings();
++  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
++  const [requesting, setRequesting] = useState(false);
++
++  const setMode = async (value: ClientSettings["notificationMode"]) => {
++    setPermissionMessage(null);
++    if (hasNotificationSound(value)) unlockNotificationAudio();
++    if (hasDesktopNotifications(value)) {
++      if (typeof Notification === "undefined" || !window.isSecureContext) {
++        setPermissionMessage(
++          gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`,
++        );
++        return;
++      }
++      setRequesting(true);
++      const permission = await settlePromise(() => Notification.requestPermission());
++      setRequesting(false);
++      if (permission._tag === "Failure") {
++        setPermissionMessage(
++          gt`Notifications are unavailable in this browser. Sound only is still available.`,
++        );
++        return;
++      }
++      if (permission.value !== "granted") {
++        setPermissionMessage(
++          gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`,
++        );
++        return;
++      }
++    }
++    updateSettings({ notificationMode: value });
++  };
++
++  return { mode, setMode, requesting, permissionMessage };
++}
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index 070a53809e6a7619919a73d7326f3e8e884f54a8..5eaed00147b4285ec6c6917642212d405025bc03 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -503,6 +503,7 @@ export const ClientSettingsSchema = Schema.Struct({
+   confirmQuit: QuitConfirmationModeSetting.pipe(
+     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
+   ),
++  keepRunningInTray: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+   confirmThreadArchive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+   confirmTerminalClose: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+   confirmThreadDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+@@ -2499,6 +2500,7 @@ export const ClientSettingsPatch = Schema.Struct({
+   browserProfiles: Schema.optionalKey(Schema.Array(BrowserProfile)),
+   browserDefaultProfileId: Schema.optionalKey(BrowserProfileId),
+   confirmQuit: Schema.optionalKey(QuitConfirmationMode),
++  keepRunningInTray: Schema.optionalKey(Schema.Boolean),
+   confirmThreadArchive: Schema.optionalKey(Schema.Boolean),
+   confirmTerminalClose: Schema.optionalKey(Schema.Boolean),
+   confirmThreadDelete: Schema.optionalKey(Schema.Boolean),

@@ -1,0 +1,79 @@
+diff --git a/apps/web/src/components/ChatMarkdown.browser.test.tsx b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+index 4845293d9b2f88bdb2a0f7882a16f568b0e11cc6..e26c1b3b1883639e7b42b105d388926b59d850a4 100644
+--- a/apps/web/src/components/ChatMarkdown.browser.test.tsx
++++ b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+@@ -1341,6 +1341,24 @@ describe("ChatMarkdown Windows file links", () => {
+       chip.getAttribute("href"),
+     );
+ 
++  it("links Windows and POSIX paths written in prose", async () => {
++    setup();
++    for (const parseRawHtml of [true, false]) {
++      await using screen = await renderWindows(
++        String.raw`See C:\Users\shawn\.t3\report.pdf and /home/shawn/notes/plan.md.`,
++        parseRawHtml,
++      );
++      const { container } = screen;
++      // A drive path in prose links as a Markdown link to it does, through a file URL.
++      await vi.waitFor(() =>
++        expect(fileHrefs(container)).toEqual([
++          "C:/Users/shawn/.t3/report.pdf",
++          "/home/shawn/notes/plan.md",
++        ]),
++      );
++    }
++  });
++
+   it("still rejects unsafe schemes", async () => {
+     setup();
+     for (const parseRawHtml of [true, false]) {
+diff --git a/apps/web/src/markdown/wordsHast.test.ts b/apps/web/src/markdown/wordsHast.test.ts
+index 69a9cf7e66cc146f0b346799dedc7a4e89c5ac60..11f52eede1a4b0f393a4fbcd118bc1a97855617d 100644
+--- a/apps/web/src/markdown/wordsHast.test.ts
++++ b/apps/web/src/markdown/wordsHast.test.ts
+@@ -61,7 +61,7 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
+   ],
+   [
+     "[file](C:\\work\\a.ts) and C:\\Users\\me\\.t3\\shot.png and \\*kept\\*",
+-    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and C:\\Users\\me\\.t3\\shot.png and *kept*</p>',
++    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
+   ],
+   [
+     '```ts title="a.ts"\nconst a = 1;\n```',
+diff --git a/packages/shared/src/markdownLinks.test.ts b/packages/shared/src/markdownLinks.test.ts
+index c26edbdf84321e62233af470327deb914e90b499..f0b6e39220812665d35c72644581f3a6723f99d6 100644
+--- a/packages/shared/src/markdownLinks.test.ts
++++ b/packages/shared/src/markdownLinks.test.ts
+@@ -292,6 +292,13 @@ describe("absoluteFilePathMatches", () => {
+     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+   });
+ 
++  it.each([
++    ["see C:\\Users\\me\\clip.mp4 now", "C:\\Users\\me\\clip.mp4"],
++    ["see C:/Users/me/clip.mp4 now", "C:/Users/me/clip.mp4"],
++  ])("finds the Windows drive path in %s", (text, path) => {
++    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
++  });
++
+   it("ends a path at an ellipsis", () => {
+     expect(
+       absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
+diff --git a/packages/shared/src/threadFindText.test.ts b/packages/shared/src/threadFindText.test.ts
+index 032fd73e7bc5bec7e2e64941a8771ce2d2ce9b9f..aa6bb274bb02aed4ec75281673fac9c46ab42efe 100644
+--- a/packages/shared/src/threadFindText.test.ts
++++ b/packages/shared/src/threadFindText.test.ts
+@@ -230,3 +230,14 @@ it("searches skill chip labels inside table cells as the chat renders them", ()
+     ]),
+   ).toEqual(["Design", "Use Design"]);
+ });
++
++it("names inline and prose drive paths by their file, as the chat shows them", () => {
++  const message = {
++    role: "assistant",
++    text: "Open `C:\\work\\app.ts:42`, C:\\work\\.t3\\a.md and `src/app.ts`.",
++    streaming: false,
++  } as const;
++  expect(searchableMessageSegments(message, "/work")).toEqual([
++    "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
++  ]);
++});

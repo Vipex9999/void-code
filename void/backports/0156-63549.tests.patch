@@ -1,0 +1,34 @@
+diff --git a/apps/web/src/components/issue/IssuesPage.browser.test.tsx b/apps/web/src/components/issue/IssuesPage.browser.test.tsx
+index 2ca0bc9c664b1783cf1664d6e290a40c4d169362..56de714dbb6f4696b8b391efa738f7f76cad8efc 100644
+--- a/apps/web/src/components/issue/IssuesPage.browser.test.tsx
++++ b/apps/web/src/components/issue/IssuesPage.browser.test.tsx
+@@ -208,6 +208,29 @@ describe("IssuesPage selection", () => {
+     expect(panelOpen()).toBe(true);
+   });
+ 
++  it("does not add a history entry for every character typed into the search", async () => {
++    using setupState = setup();
++    setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
++    const ui = () => (
++      <RegistryContext value={setupState.registry}>
++        <IssuesPage />
++      </RegistryContext>
++    );
++    state.search = selectedIssue;
++    await using screen = await render(ui());
++    const input = screen.getByRole("searchbox", { name: "Search issues" });
++
++    for (const q of ["a", "ab", "abc"]) {
++      await input.fill(q);
++      state.search = { ...selectedIssue, q };
++      await screen.rerender(ui());
++    }
++
++    const edits = state.navigate.mock.calls.map(([options]) => options);
++    expect(edits.at(-1)?.search).toMatchObject({ q: "abc", key: "7" });
++    expect(edits.filter((options) => options.replace !== true).length).toBeLessThanOrEqual(1);
++  });
++
+   it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
+     using setupState = setup();
+     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);

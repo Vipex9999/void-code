@@ -1,0 +1,13 @@
+diff --git a/apps/web/src/components/ChatView.logic.ts b/apps/web/src/components/ChatView.logic.ts
+index 0e7f82fb7105c123766b29d11c1c150496f4c513..80cd133f47a8556066c5528c1585ee401d28c6b6 100644
+--- a/apps/web/src/components/ChatView.logic.ts
++++ b/apps/web/src/components/ChatView.logic.ts
+@@ -1569,7 +1569,7 @@ export function planComposerTurn(input: {
+     shouldQueueBehindActiveRun:
+       compactBeforeSend ||
+       input.sendQueuesBehindSetup ||
+-      (input.phase === "running" && dispatchMode === "queue"),
++      ((input.phase === "running" || input.phase === "connecting") && dispatchMode === "queue"),
+   };
+ }
+ 

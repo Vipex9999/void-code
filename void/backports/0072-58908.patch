@@ -1,0 +1,103 @@
+diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
+index 1c6222f15bf7a1e5286f69c0f01f01679b8220e0..5815bce399f5ffcdaddf6856c6cb546ebe0d7e6b 100644
+--- a/apps/desktop/src/preview/Manager.ts
++++ b/apps/desktop/src/preview/Manager.ts
+@@ -1242,6 +1242,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     }
+   });
+ 
++  // A new tab's webview starts on about:blank; going back there shows a blank page under the old URL.
++  const canGoBack = (wc: Electron.WebContents) => {
++    const history = wc.navigationHistory;
++    return (
++      history.canGoBack() &&
++      !(history.getActiveIndex() === 1 && history.getEntryAtIndex(0)?.url === "about:blank")
++    );
++  };
++
+   const computeNavStatus = (wc: Electron.WebContents): PreviewNavStatus => {
+     const url = wc.getURL();
+     const title = wc.getTitle();
+@@ -1277,7 +1286,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     ) {
+       if (wc.isDestroyed()) return;
+       const computedNavStatus = computeNavStatus(wc);
+-      const canGoBack = wc.navigationHistory.canGoBack();
++      const canGoBackNow = canGoBack(wc);
+       const canGoForward = wc.navigationHistory.canGoForward();
+       const updatedAt = yield* currentIso;
+       const next = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
+@@ -1301,7 +1310,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+         const state: PreviewTabState = {
+           ...(clearFavicon ? currentWithoutFavicon : current),
+           navStatus,
+-          canGoBack,
++          canGoBack: canGoBackNow,
+           canGoForward,
+           // Guest zoom inherits app zoom; mirroring it would overwrite the tab's own setting.
+           updatedAt,
+@@ -1629,7 +1638,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+       runFork(
+         attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () => {
+           const history = wc.navigationHistory;
+-          if (!(button === "back" ? history.canGoBack() : history.canGoForward())) return;
++          if (!(button === "back" ? canGoBack(wc) : history.canGoForward())) return;
+           leavingGuests.add(wc.id);
+           if (button === "back") history.goBack();
+           else history.goForward();
+@@ -2094,7 +2103,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+               : pendingUrl === null
+                 ? computeNavStatus(wc)
+                 : current.navStatus,
+-          canGoBack: wc.navigationHistory.canGoBack(),
++          canGoBack: canGoBack(wc),
+           canGoForward: wc.navigationHistory.canGoForward(),
+           audible: attachedAudible,
+           updatedAt: registeredAt,
+@@ -2351,7 +2360,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+ 
+   const goBack = (tabId: string) =>
+     leavePage("goBack", tabId, (wc) => {
+-      if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
++      if (canGoBack(wc)) wc.navigationHistory.goBack();
+       else leavingGuests.delete(wc.id);
+     });
+   const goForward = (tabId: string) =>
+diff --git a/apps/server/src/preview/ServerBrowser.ts b/apps/server/src/preview/ServerBrowser.ts
+index d6f1bfb27fd1a105b8bba2c5d4282900cb80ad75..89fac83ac428c9b9d20180ab8f6c4a32ff4d38b6 100644
+--- a/apps/server/src/preview/ServerBrowser.ts
++++ b/apps/server/src/preview/ServerBrowser.ts
+@@ -980,6 +980,12 @@ const make = Effect.gen(function* () {
+     ]);
+   };
+ 
++  // A tab's page starts on about:blank; going back there shows a blank page under the old URL.
++  const canGoBack = (history: { currentIndex: number; entries: Array<{ url: string }> } | null) =>
++    history !== null &&
++    history.currentIndex > 0 &&
++    !(history.currentIndex === 1 && history.entries[0]?.url === "about:blank");
++
+   const report = (tab: ServerTab, navStatus: PreviewNavStatus) => {
+     const generation = tab.navigationGeneration;
+     const loadError = tab.loadError;
+@@ -1001,7 +1007,7 @@ const make = Effect.gen(function* () {
+           tabId: tab.tabId,
+           serverControlled: true,
+           navStatus,
+-          canGoBack: index > 0,
++          canGoBack: canGoBack(history),
+           canGoForward: index < count - 1,
+         };
+         if (NodeUtil.isDeepStrictEqual(tab.lastReport, input)) return;
+@@ -3684,6 +3690,11 @@ const make = Effect.gen(function* () {
+         }
+         return;
+       case "history":
++        if (
++          num(message.delta) < 0 &&
++          !canGoBack(await tab.cdp.send("Page.getNavigationHistory").catch(() => null))
++        )
++          return;
+         tab.pendingInitialRequestUrl = null;
+         await leaveBusyPage(tab, session);
+         tab.control.trackUntilHandoff(

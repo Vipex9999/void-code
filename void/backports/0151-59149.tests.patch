@@ -1,0 +1,44 @@
+diff --git a/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.browser.test.tsx b/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.browser.test.tsx
+index e9b2df04dfd5b46389bbf47dc7799cde28f0fd19..a42aaa160f55e04c960dc9e513b25732335fca18 100644
+--- a/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.browser.test.tsx
++++ b/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.browser.test.tsx
+@@ -133,3 +133,39 @@ it("keeps the indentation of a reply that opens with indented code", async () =>
+   // Four leading spaces open an indented code block on the host.
+   expect(onReply).toHaveBeenCalledExactlyOnceWith("    const name = user.name;\n    return name;");
+ });
++
++it("keeps a reply typed while the previous one was sending", async () => {
++  const sends: Array<(sent: boolean) => void> = [];
++  const onReply = vi.fn(() => new Promise<boolean>((resolve) => sends.push(resolve)));
++  await using screen = await render(
++    <ReviewThreadCard
++      thread={{ ...thread, id: "typing-while-sending" }}
++      workspaceRoot="/workspace"
++      canReply
++      canResolve={false}
++      canReact={false}
++      environmentId={EnvironmentId.make("environment")}
++      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
++      completionScope={null}
++      pending={false}
++      onReply={onReply}
++      onLoadMore={async () => null}
++      canEditComment={() => false}
++      onEditComment={async () => false}
++      onToggleResolved={() => {}}
++      onReacted={() => {}}
++    />,
++  );
++  const reply = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
++  await screen.getByRole("button", { name: "Reply", exact: true }).click();
++  await reply().fill("First");
++  await userEvent.keyboard("{Control>}{Enter}{/Control}");
++  await reply().fill("Second");
++  await act(() => sends[0]?.(true));
++  await expect.element(reply()).toHaveValue("Second");
++
++  await userEvent.keyboard("{Control>}{Enter}{/Control}");
++  await act(() => sends[1]?.(true));
++  expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
++  await expect.element(reply()).not.toBeInTheDocument();
++});

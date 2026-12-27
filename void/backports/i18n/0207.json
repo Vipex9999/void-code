@@ -1,0 +1,70 @@
+{
+  "apps/web": {
+    "de": {
+      "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
+      "7396d44bd1e6a2d7": "Suche leeren",
+      "17465962a6b31078": "Keine passenden archivierten Threads",
+      "bf48d23c0e9359d6": "Versuch einen anderen Titel, ein anderes Projekt oder eine andere Umgebung."
+    },
+    "en": {
+      "a1cf50ddc345b7f3": "Search archived threads",
+      "7396d44bd1e6a2d7": "Clear search",
+      "17465962a6b31078": "No matching archived threads",
+      "bf48d23c0e9359d6": "Try another title, project, or environment."
+    },
+    "es": {
+      "a1cf50ddc345b7f3": "Buscar hilos archivados",
+      "7396d44bd1e6a2d7": "Borrar búsqueda",
+      "17465962a6b31078": "No hay hilos archivados que coincidan",
+      "bf48d23c0e9359d6": "Prueba otro título, proyecto o entorno."
+    },
+    "fr": {
+      "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
+      "7396d44bd1e6a2d7": "Effacer la recherche",
+      "17465962a6b31078": "Aucun fil archivé correspondant",
+      "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement."
+    },
+    "ja": {
+      "a1cf50ddc345b7f3": "アーカイブ済みのスレッドを検索",
+      "7396d44bd1e6a2d7": "検索をクリア",
+      "17465962a6b31078": "一致するアーカイブ済みのスレッドはありません",
+      "bf48d23c0e9359d6": "別のタイトル、プロジェクト、または環境を試してください。"
+    },
+    "ko": {
+      "a1cf50ddc345b7f3": "보관된 스레드 검색",
+      "7396d44bd1e6a2d7": "검색어 지우기",
+      "17465962a6b31078": "일치하는 보관된 스레드 없음",
+      "bf48d23c0e9359d6": "다른 제목, 프로젝트 또는 환경을 사용해 보세요."
+    },
+    "pl": {
+      "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
+      "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
+      "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
+      "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska."
+    },
+    "pt-BR": {
+      "a1cf50ddc345b7f3": "Pesquisar threads arquivadas",
+      "7396d44bd1e6a2d7": "Limpar pesquisa",
+      "17465962a6b31078": "Nenhuma thread arquivada correspondente",
+      "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente."
+    },
+    "ru": {
+      "a1cf50ddc345b7f3": "Поиск архивных тредов",
+      "7396d44bd1e6a2d7": "Очистить поиск",
+      "17465962a6b31078": "Нет подходящих архивных тредов",
+      "bf48d23c0e9359d6": "Попробуйте другое название, проект или окружение."
+    },
+    "sv": {
+      "a1cf50ddc345b7f3": "Sök arkiverade trådar",
+      "7396d44bd1e6a2d7": "Rensa sökning",
+      "17465962a6b31078": "Inga matchande arkiverade trådar",
+      "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö."
+    },
+    "zh": {
+      "a1cf50ddc345b7f3": "搜索已归档的会话",
+      "7396d44bd1e6a2d7": "清除搜索",
+      "17465962a6b31078": "没有匹配的已归档会话",
+      "bf48d23c0e9359d6": "请尝试其他标题、项目或环境。"
+    }
+  }
+}

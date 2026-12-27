@@ -1,0 +1,32 @@
+diff --git a/apps/server/src/orchestration-v2/ThreadTitleRegenerationService.ts b/apps/server/src/orchestration-v2/ThreadTitleRegenerationService.ts
+index ef513cdfc91a99883a08f8e3bc54cfae1e186d7f..92445f5487d7662b689c910137515eb639d5f066 100644
+--- a/apps/server/src/orchestration-v2/ThreadTitleRegenerationService.ts
++++ b/apps/server/src/orchestration-v2/ThreadTitleRegenerationService.ts
+@@ -29,6 +29,7 @@ import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./
+ import * as ThreadManagementService from "./ThreadManagementService.ts";
+ 
+ import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
++import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
+ 
+ export class ThreadTitleRegenerationService extends Context.Service<
+   ThreadTitleRegenerationService,
+@@ -55,6 +56,8 @@ type Outcome =
+   | { readonly status: "failed"; readonly message: string };
+ 
+ const MAX_FAILURE_MESSAGE_LENGTH = 300;
++// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
++const INITIAL_TITLE_TIMEOUT = "45 seconds";
+ const isTextGenerationError = Schema.is(TextGenerationError);
+ const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
+ // An auth, permission or quota refusal fails the same way on every attempt.
+@@ -246,6 +249,10 @@ const make = Effect.gen(function* () {
+         schedule: Schedule.exponential("2 seconds"),
+         while: isRetryableFailure,
+       }),
++      timeoutResponse({
++        operation: "generateThreadTitle",
++        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
++      }),
+       Effect.catchCause((cause) =>
+         Cause.hasInterruptsOnly(cause)
+           ? Effect.interrupt

@@ -1,0 +1,58 @@
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 40a4e2526ca7a5c960740de87aef43942b55dff5..6e548c21520a2e77f0e032dd95415e56a5fb583b 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -940,26 +940,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   const openPrLink = useOpenPrLink(routeThreadRef);
+   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+-  const composerContextActions = {
++  const expandComposerImage = (imageId: string) => {
++    const preview =
++      buildExpandedImagePreview(
++        composerImages,
++        imageId,
++        copyComposerSnapshotStable,
++        saveComposerImageEditStable,
++      ) ??
++      buildExpandedImagePreview(
++        (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
++          isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
++        ),
++        imageId,
++      );
++    if (preview) onExpandImage(preview);
++  };
++  const composerContextActionsBase = {
+     environmentId,
+     cwd: gitCwd ?? undefined,
+     projectId: activeProjectId ?? undefined,
+-    expandImage: (imageId: string) => {
+-      const preview =
+-        buildExpandedImagePreview(
+-          composerImages,
+-          imageId,
+-          copyComposerSnapshotStable,
+-          saveComposerImageEditStable,
+-        ) ??
+-        buildExpandedImagePreview(
+-          (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
+-            isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
+-          ),
+-          imageId,
+-        );
+-      if (preview) onExpandImage(preview);
+-    },
+     openFile: (fileId: string) => {
+       if (composerFiles.some((file) => file.id === fileId)) {
+         setPreviewFileId(fileId);
+@@ -1698,6 +1698,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     return stored ? { src: stored.previewUrl, file: stored.file } : null;
+   };
+   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
++  // Stable after the callbacks it reads, so the compiler can cache the actions every chip reads.
++  const expandImageStable = useStableCallback(expandComposerImage);
++  const composerContextActions = { ...composerContextActionsBase, expandImage: expandImageStable };
+   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
+   const {
+     loadThreadTranscript,

@@ -1,0 +1,114 @@
+{
+  "apps/web": {
+    "de": {
+      "f438fadd0a448d3c": [
+        "Terminal ausblenden (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Terminal ausblenden"
+    },
+    "en": {
+      "f438fadd0a448d3c": [
+        "Hide Terminal (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Hide Terminal"
+    },
+    "es": {
+      "f438fadd0a448d3c": [
+        "Ocultar terminal (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Ocultar terminal"
+    },
+    "fr": {
+      "f438fadd0a448d3c": [
+        "Masquer le terminal (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Masquer le terminal"
+    },
+    "ja": {
+      "f438fadd0a448d3c": [
+        "ターミナルを非表示にする (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "ターミナルを非表示にする"
+    },
+    "ko": {
+      "f438fadd0a448d3c": [
+        "터미널 숨기기(",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "터미널 숨기기"
+    },
+    "pl": {
+      "f438fadd0a448d3c": [
+        "Ukryj terminal (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Ukryj terminal"
+    },
+    "pt-BR": {
+      "f438fadd0a448d3c": [
+        "Ocultar terminal (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Ocultar terminal"
+    },
+    "ru": {
+      "f438fadd0a448d3c": [
+        "Скрыть терминал (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Скрыть терминал"
+    },
+    "sv": {
+      "f438fadd0a448d3c": [
+        "Dölj terminal (",
+        [
+          "shortcut"
+        ],
+        ")"
+      ],
+      "e78f574e0e98f656": "Dölj terminal"
+    },
+    "zh": {
+      "f438fadd0a448d3c": [
+        "隐藏终端（",
+        [
+          "shortcut"
+        ],
+        "）"
+      ],
+      "e78f574e0e98f656": "隐藏终端"
+    }
+  }
+}

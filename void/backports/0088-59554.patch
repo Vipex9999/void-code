@@ -1,0 +1,60 @@
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index fa5e0845c88ceb47ebe4a03532ed36d30a4eb362..f40a41f7de66743b8e9c2241550bb9075dab6a62 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -8167,7 +8167,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+             ...(recovery?.autoResume &&
+             recovery.requestId === command.usageLimitRecoveryRequestId &&
+             recovery.runId === command.usageLimitContinuationOfRunId &&
+-            (projection.thread.providerInstanceId !== run?.providerInstanceId ||
++            (projection.thread.archivedAt !== null ||
++              projection.thread.providerInstanceId !== run?.providerInstanceId ||
+               projection.runtimeRequests.some((request) => request.status === "pending") ||
+               (projection.thread.snoozedUntil != null &&
+                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+@@ -18481,6 +18482,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         }),
+       );
+     }
++    // Archive refusal receipts outlive their events. A queued continuation already
++    // has a message even while the failed run is still the latest executed run.
++    if (
++      command.type === "message.dispatch" &&
++      command.usageLimitContinuationOfRunId !== undefined
++    ) {
++      const [candidate] = yield* projectionStore
++        .getLimitRecoveryCandidates({
++          threadId: command.threadId,
++          now: yield* DateTime.now,
++          autoResume: false,
++          snooze: false,
++        })
++        .pipe(mapDispatchError(command));
++      const recovery = candidate?.limitRecovery;
++      if (
++        recovery?.autoResume &&
++        recovery.runId === command.usageLimitContinuationOfRunId &&
++        recovery.requestId === command.usageLimitRecoveryRequestId &&
++        !(yield* projectionStore
++          .getMessagesById(command.threadId, [command.messageId])
++          .pipe(mapDispatchError(command))).has(command.messageId)
++      ) {
++        const rotateCommandId = yield* idAllocator.allocate
++          .command({ fixtureName: "usage-limit-recovery", commandName: "rotate-archive" })
++          .pipe(mapDispatchError(command));
++        yield* dispatchCommandWithReceipt({
++          type: "thread.metadata.update",
++          commandId: rotateCommandId,
++          threadId: command.threadId,
++          limitRecovery: {
++            runId: recovery.runId,
++            resetAt: recovery.resetAt,
++            autoResume: true,
++            snooze: false,
++          },
++        }).pipe(Effect.ignore);
++      }
++    }
+     return {
+       sequence: receipt.resultSequence,
+       storedEvents,

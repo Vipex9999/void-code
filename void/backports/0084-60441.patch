@@ -1,0 +1,20 @@
+diff --git a/apps/server/src/orchestration-v2/assistantStreaming.ts b/apps/server/src/orchestration-v2/assistantStreaming.ts
+index bacdce11fc0171c3b0a8da0a104ba29f37daecb2..2470e8be4a670afcb0af0a75a1f8bc4eaa59269d 100644
+--- a/apps/server/src/orchestration-v2/assistantStreaming.ts
++++ b/apps/server/src/orchestration-v2/assistantStreaming.ts
+@@ -261,7 +261,14 @@ export function makeAssistantStreamingFilter(
+         text: delivered,
+         at: previous?.at ?? Number.NEGATIVE_INFINITY,
+         held: message.text !== delivered ? event : null,
+-        dueAt: now + idleFlushMs,
++        // Continuous reasoning may never pause or reach a paragraph break. Keep the first
++        // pending deadline while replacing the snapshot it will deliver.
++        dueAt:
++          event.type === "turn_item.updated" &&
++          event.turnItem.type === "reasoning" &&
++          previous?.held
++            ? previous.dueAt
++            : now + idleFlushMs,
+         scan,
+       },
+     });

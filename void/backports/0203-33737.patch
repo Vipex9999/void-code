@@ -1,0 +1,605 @@
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index d363ea73daaf851a7fd09797791ad7366dd3db72..563c8df0deb74a5c1749665d01f7c29645eb5633 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -14,6 +14,8 @@ import {
+   orchestrationV2WorktreePending,
+   runRanAfter,
+   usageLimitBlockedRun,
++  usageLimitContinuationChain,
++  usageLimitRecoveryResetAt,
+ } from "@t3tools/shared/orchestrationV2ThreadError";
+ import { threadIssueKeysEqual } from "@t3tools/contracts";
+ import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+@@ -5382,7 +5384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         { turnItemTypes: ["error"] },
+       );
+       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
+-      const failure = latestRootProviderFailure(run, projection.turnItems);
++      const resetAt = usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems);
+       const resetMs = Date.parse(command.limitRecovery.resetAt);
+       if (command.limitRecovery.snooze === true && resetMs <= DateTime.toEpochMillis(now)) {
+         return yield* new OrchestratorDispatchError({
+@@ -5402,9 +5404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         !Number.isFinite(resetMs) ||
+         thread.archivedAt !== null ||
+         run?.id !== command.limitRecovery.runId ||
+-        failure?.class !== "usage_limit" ||
+-        failure.resetAt !== command.limitRecovery.resetAt ||
+-        resetMs <= DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) ||
++        resetAt !== command.limitRecovery.resetAt ||
+         projection.runtimeRequests.some((request) => request.status === "pending")
+       ) {
+         return yield* new OrchestratorDispatchError({
+@@ -8129,17 +8129,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     }
+     if (command.usageLimitContinuationOfRunId !== undefined) {
+       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
+-      const failure = latestRootProviderFailure(run, projection.turnItems);
+       const recovery = projection.thread.limitRecovery;
+       const now = yield* DateTime.now;
+       if (
+         run?.id !== command.usageLimitContinuationOfRunId ||
+-        failure?.class !== "usage_limit" ||
+         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
+         !recovery?.autoResume ||
+         recovery.requestId !== command.usageLimitRecoveryRequestId ||
+         recovery.runId !== run.id ||
+-        recovery.resetAt !== failure.resetAt ||
++        recovery.resetAt !==
++          usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
+         Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
+         projection.thread.archivedAt !== null ||
+         projection.thread.deletedAt !== null ||
+@@ -15070,22 +15069,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     let recovery = thread.limitRecovery;
+     const latest = latestExecutedRun(runs);
+     if (latest?.status === "failed") {
++      // A refused continuation's retry reads the failures of the runs it continued.
+       const { turnItems } = yield* projectionStore
+         .getThreadRecords(thread.id, ["turnItems"], {
+           turnItemTypes: ["error"],
+-          turnItemRunIds: [latest.id],
++          turnItemRunIds: usageLimitContinuationChain(latest, runs).map((run) => run.id),
+         })
+         .pipe(mapDispatchError(input.command));
+       const failure = latestRootProviderFailure(latest, turnItems);
++      const resetAt =
++        usageLimitRecoveryResetAt(latest, runs, turnItems) ??
++        (failure?.class === "usage_limit" ? failure.resetAt : null);
+       if (
+-        failure?.class === "usage_limit" &&
+-        failure.resetAt != null &&
+-        Number.isFinite(Date.parse(failure.resetAt)) &&
+-        (recovery?.runId !== latest.id || recovery.resetAt !== failure.resetAt)
++        resetAt != null &&
++        Number.isFinite(Date.parse(resetAt)) &&
++        (recovery?.runId !== latest.id || recovery.resetAt !== resetAt)
+       ) {
+         recovery = {
+           runId: latest.id,
+-          resetAt: failure.resetAt,
++          resetAt,
+           autoResume: false,
+           snooze: false,
+         };
+@@ -19668,7 +19670,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
+           )
+             return;
+-          let command = { type: "thread.metadata.update", ...input } as const;
++          // An automatic arm never shortens a snooze the user chose.
++          const keepsSnooze =
++            thread.snoozedUntil != null &&
++            DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(input.limitRecovery.resetAt);
++          let command = {
++            type: "thread.metadata.update",
++            ...input,
++            limitRecovery: keepsSnooze
++              ? { ...input.limitRecovery, snooze: false }
++              : input.limitRecovery,
++          } as const;
+           const receipt = yield* commandReceipts
+             .getByCommandId(input.commandId)
+             .pipe(mapDispatchError(command));
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
+index 8c22618b25c3c6076d9858870d5209f17ccf5531..6aa05e064413cc88d43fe2d1fd30ce50adf80f91 100644
+--- a/apps/server/src/orchestration-v2/ProjectionStore.ts
++++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
+@@ -24,6 +24,7 @@ import type {
+ import {
+   latestRootProviderFailure,
+   latestUnheldRun,
++  refusedContinuationRetryAt,
+   runRanAfter,
+   threadErrorSummary,
+   usageLimitRunPresentedAsLatest,
+@@ -237,11 +238,15 @@ export type ProjectionLimitRecoveryCandidate = Pick<
+   | "archivedAt"
+   | "settledOverride"
+   | "pendingRuntimeRequest"
++  | "latestRunRequestedAt"
+   | "latestRunCompletedAt"
+   | "updatedAt"
+   | "limitRecovery"
+   | "snoozedUntil"
+->;
++> & {
++  /** Set when the latest run is a continuation the provider refused with no later reset. */
++  readonly refusedContinuationOfRunId?: RunId;
++};
+ 
+ export type ProjectionThreadPullRequests = Pick<
+   OrchestrationV2AppThread,
+@@ -6231,17 +6236,51 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+         ),
+     );
+ 
++    // The latest run's usage-limit reset is after the run ended.
++    const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
++    const refusedContinuation = sql`(
++      json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
++    )`;
++    // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
++    const refusedSourceOf = (alias: string, from: string) => {
++      const run = sql.literal(alias);
++      return sql`LEFT JOIN orchestration_v2_projection_runs ${run}
++        ON ${run}.run_id = json_extract(${sql.literal(from)}.payload_json, '$.usageLimitContinuationOfRunId')
++        AND ${run}.thread_id = t.thread_id
++        AND ${run}.status = 'failed'
++        AND json_extract(${run}.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
++        AND COALESCE((
++          SELECT json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
++            AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
++              > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
++          FROM orchestration_v2_projection_turn_items error
++          WHERE error.thread_id = t.thread_id AND error.run_id = ${run}.run_id
++            AND error.type = 'error' AND error.status = 'failed'
++            AND error.node_id IS json_extract(${run}.payload_json, '$.rootNodeId')
++          ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
++          LIMIT 1
++        ), 0)`;
++    };
++
+     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
+       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+         const rows = yield* sql<{
+           readonly payload_json: string;
+           readonly run_id: string;
+           readonly completed_at: string | null;
++          readonly requested_at: string;
+           readonly failure_payload_json: string;
++          readonly continuation_of_run_id: string | null;
++          readonly refusals: number;
+           readonly last_error: string | null;
+         }>`
+-          SELECT t.payload_json, r.run_id, r.completed_at,
++          SELECT t.payload_json, r.run_id, r.completed_at, r.requested_at,
+             item.payload_json AS failure_payload_json,
++            json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
++            CASE WHEN ${refusedContinuation}
++              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
++              ELSE 0
++            END AS refusals,
+             (
+               SELECT json_extract(session.payload_json, '$.lastError')
+               -- Keep bindings outermost: one provider instance can hold every session.
+@@ -6275,6 +6314,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+             ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+             LIMIT 1
+           )
++          ${refusedSourceOf("c1", "r")}
++          ${refusedSourceOf("c2", "c1")}
++          ${refusedSourceOf("c3", "c2")}
+           WHERE t.deleted_at IS NULL
+             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
+             AND t.provider_instance_id = r.provider_instance_id
+@@ -6294,17 +6336,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+             AND json_valid(item.payload_json)
+             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+-            AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+-            AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
++            AND (${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
+             AND (
+               (
+                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+-                AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
++                AND (
++                  json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
++                  OR NOT ${laterReset}
++                )
+                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                 AND (
+                   ${booleanInt(options.includePendingResumes === true)}
+                   OR (
+-                    julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
++                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                     AND (
+                       json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                       OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+@@ -6315,11 +6359,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+               OR (
+                 (
+                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
+-                  OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
++                  OR (
++                    json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
++                    AND ${laterReset}
++                  )
+                 )
+                 AND (
+                   ${booleanInt(options.autoResume)}
+                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
++                  -- A per-thread resume of the run a refused continuation retries carries over.
++                  OR (
++                    ${refusedContinuation}
++                    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
++                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
++                  )
+                 )
+                 -- A subagent of a settled, archived or deleted parent is abandoned work.
+                 AND NOT EXISTS (
+@@ -6349,12 +6402,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+             row.last_error,
+           );
+           if (summary.lastErrorClass !== "usage_limit") continue;
++          const refusedSource = row.refusals > 0 ? row.continuation_of_run_id : null;
+           candidates.push({
+             id: thread.id,
+             status: "failed",
+             lastErrorClass: summary.lastErrorClass,
+-            usageLimitResetAt: summary.usageLimitResetAt,
++            usageLimitResetAt:
++              refusedSource !== null
++                ? refusedContinuationRetryAt(
++                    DateTime.makeUnsafe(row.completed_at ?? row.requested_at),
++                    row.refusals,
++                  )
++                : summary.usageLimitResetAt,
++            ...(refusedSource === null
++              ? {}
++              : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
+             latestRunId: RunId.make(row.run_id),
++            ...(row.completed_at === null
++              ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }
++              : {}),
+             latestRunCompletedAt:
+               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
+             updatedAt: thread.updatedAt,
+diff --git a/apps/server/src/orchestration-v2/usageLimitRecovery.ts b/apps/server/src/orchestration-v2/usageLimitRecovery.ts
+index 770cb8d7921d2ec488ac2b9dfe872e02459c9fdc..eaa206608a53ec0b2c5c0abff5fcfc2051daeb2d 100644
+--- a/apps/server/src/orchestration-v2/usageLimitRecovery.ts
++++ b/apps/server/src/orchestration-v2/usageLimitRecovery.ts
+@@ -24,14 +24,21 @@ export function limitRecoveryCommand(
+   // An already-expired window reported with a fresh failure cannot start a retry loop.
+   if (
+     !Number.isFinite(resetMs) ||
+-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
++    resetMs <=
++      DateTime.toEpochMillis(
++        thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
++      )
+   )
+     return null;
+   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
+   const recovery = thread.limitRecovery;
+   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
+     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
+-    if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
++    // A per-thread resume of the run a refused continuation retries still applies.
++    const resumes =
++      autoResume ||
++      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
++    if (!resumes && (!snooze || resetMs <= nowMs)) return null;
+     return {
+       type: "thread.metadata.update",
+       commandId: CommandId.make(`limit-arm:${identity}`),
+@@ -39,7 +46,7 @@ export function limitRecoveryCommand(
+       limitRecovery: {
+         runId: thread.latestRunId,
+         resetAt: thread.usageLimitResetAt,
+-        autoResume,
++        autoResume: resumes,
+         snooze: snooze && resetMs > nowMs,
+       },
+     };
+diff --git a/apps/server/src/storageCleanup.ts b/apps/server/src/storageCleanup.ts
+index c3fe8bcb9eb744d1c1994bb9dc94bb4915bc43ff..9596b7a9d193e7d545f3d97706979e07425fb77c 100644
+--- a/apps/server/src/storageCleanup.ts
++++ b/apps/server/src/storageCleanup.ts
+@@ -21,6 +21,7 @@ import type {
+   TaskFolder,
+   ThreadId,
+ } from "@t3tools/contracts";
++import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
+ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+ import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+@@ -210,24 +211,32 @@ function heldForLimitRecovery(
+   if (
+     thread.status !== "failed" ||
+     thread.lastErrorClass !== "usage_limit" ||
+-    !thread.usageLimitResetAt ||
+     thread.archivedAt !== null ||
+     thread.settledOverride === "settled"
+   )
+     return false;
+-  const resetMs = Date.parse(thread.usageLimitResetAt);
++  const stoppedAtMs = DateTime.toEpochMillis(
++    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
++  );
+   const recovery = thread.limitRecovery;
+-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt)
++  // A refused continuation's armed retry stands in for a missing or expired reset.
++  const resetAt = usageLimitNoticeResetAt({
++    runId: thread.latestRunId,
++    resetAt: thread.usageLimitResetAt,
++    stoppedAtMs,
++    recovery,
++    snoozedUntilMs: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
++    nowMs: now,
++  });
++  if (!resetAt) return false;
++  const resetMs = Date.parse(resetAt);
++  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
+     // An auto-resume holds until its continuation replaces the failed run.
+     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
+   // The recovery worker arms this failure on a later tick; hold it until then.
+   // Like the worker, skip a reset that had already passed when the run ended
+   // or that is too overdue to arm.
+-  if (
+-    !Number.isFinite(resetMs) ||
+-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) ||
+-    now - resetMs > MAX_OVERDUE_ARM_MS
+-  )
++  if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
+     return false;
+   return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
+ }
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 9da00f99a390212166f0b9036bf3f622ff96f4ad..71537f5300703183d8da7042ef9423418078f538 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -127,6 +127,7 @@ import {
+   pendingProviderStartup,
+   deriveThreadStructureRuntime,
+   limitRecoveryOwnsSnooze,
++  threadLimitNoticeResetAt,
+ } from "@t3tools/client-runtime/state/thread-execution";
+ import {
+   resolveWorkflowOpening,
+@@ -273,6 +274,7 @@ import {
+   useClientSettingsHydrated,
+   useEnvironmentSettings,
+ } from "../hooks/useSettings";
++import { useNowAfter } from "../hooks/useDeadline";
+ import { useNowMinute } from "../hooks/useNowMinute";
+ import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
+ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+@@ -1284,10 +1286,18 @@ export default function ChatView(props: ChatViewProps) {
+     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
+       ? (activeThreadShell?.latestRun ?? null)
+       : null;
++  const snoozedUntilMs = activeThreadShell?.snoozedUntil
++    ? Date.parse(activeThreadShell.snoozedUntil)
++    : null;
++  const limitRecoveryNowMs = useNowAfter(snoozedUntilMs);
++  const limitRecoveryResetAt =
++    limitRecoveryRun === null || activeThreadShell === null
++      ? null
++      : threadLimitNoticeResetAt(activeThreadShell, limitRecoveryNowMs);
+   // The recovery banner offers Wake now for a snooze it set.
+   const limitRecoveryHoldsSnooze = limitRecoveryOwnsSnooze({
+     runId: limitRecoveryRun?.runId,
+-    resetAt: serverRuntime?.usageLimitResetAt,
++    resetAt: limitRecoveryResetAt,
+     recovery: activeThreadShell?.limitRecovery,
+     snoozedUntil: activeThreadShell?.snoozedUntil,
+   });
+@@ -3062,8 +3072,12 @@ export default function ChatView(props: ChatViewProps) {
+       ? {
+           runId: limitRecoveryRun.runId,
+           errorCode: serverRuntime?.lastErrorCode ?? null,
+-          resetAt: serverRuntime?.usageLimitResetAt ?? null,
+-          stoppedAt: limitRecoveryRun.completedAt ?? activeThreadShell.updatedAt,
++          resetAt: limitRecoveryResetAt,
++          isRetry: limitRecoveryResetAt !== (activeThreadShell.runtime?.usageLimitResetAt ?? null),
++          stoppedAt:
++            limitRecoveryRun.completedAt ??
++            limitRecoveryRun.requestedAt ??
++            activeThreadShell.updatedAt,
+           settled: activeThreadShell.settledOverride === "settled",
+           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
+           recovery: activeThreadShell.limitRecovery ?? null,
+diff --git a/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx b/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
+index ce23d25af593a6658712c6b260f4cebb1e2e89f5..d48a4b3d5a926e8f7c0cdcc9e3dc4281f084a226 100644
+--- a/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
++++ b/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
+@@ -28,6 +28,7 @@ type RecoveryProps = {
+   runId: RunId;
+   errorCode: string | null;
+   resetAt: string | null;
++  isRetry: boolean;
+   stoppedAt: string;
+   settled: boolean;
+   requestPending: boolean;
+@@ -104,13 +105,15 @@ function usageLimitRecoveryBannerItem(
+     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
+     : null;
+   const resetDescription =
+-    formattedTime !== null
+-      ? resumesUpcoming
+-        ? resolve(msg`Resumes ${{ time: formattedTime }}`)
+-        : resetPassed
+-          ? resolve(msg`Reset ${{ time: formattedTime }}`)
+-          : resolve(msg`Resets ${{ time: formattedTime }}`)
+-      : resolve(msg("Reset time unavailable; retry manually"));
++    props.isRetry && displayPassed
++      ? resolve(msg("Waiting to retry"))
++      : formattedTime !== null
++        ? resumesUpcoming
++          ? resolve(msg`Resumes ${{ time: formattedTime }}`)
++          : resetPassed
++            ? resolve(msg`Reset ${{ time: formattedTime }}`)
++            : resolve(msg`Resets ${{ time: formattedTime }}`)
++        : resolve(msg("Reset time unavailable; retry manually"));
+   if (!chatGptLimit) {
+     return {
+       id: `usage-limit-recovery:${runId}`,
+@@ -136,6 +139,9 @@ function usageLimitRecoveryBannerItem(
+       : resetDescription,
+     actions: (
+       <>
++        {workspaceLimit && props.isRetry && resumes ? (
++          <span className="text-muted-foreground">{resetDescription}</span>
++        ) : null}
+         {recoveryActions}
+         {workspaceLimit ? (
+           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
+diff --git a/packages/client-runtime/src/state/threadExecution.ts b/packages/client-runtime/src/state/threadExecution.ts
+index 19f847592614538425b13e3e81e098539a9a7d5a..2da4356059b836fe35d0008124fdd7ebc7fe00b3 100644
+--- a/packages/client-runtime/src/state/threadExecution.ts
++++ b/packages/client-runtime/src/state/threadExecution.ts
+@@ -5,6 +5,7 @@ import {
+   latestUnheldRun,
+   threadErrorSummary,
+   usageLimitRunPresentedAsLatest,
++  usageLimitNoticeResetAt,
+ } from "@t3tools/shared/orchestrationV2ThreadError";
+ import {
+   isOrchestrationV2WorkActive,
+@@ -46,6 +47,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+ import * as DateTime from "effect/DateTime";
+ 
+ import {
++  type EnvironmentThreadShell,
+   threadRuntimeIsActive,
+   type ThreadRunSummary,
+   type ThreadRuntimeSummary,
+@@ -686,6 +688,19 @@ export function limitRecoveryOwnsSnooze(input: {
+   );
+ }
+ 
++export function threadLimitNoticeResetAt(thread: EnvironmentThreadShell, nowMs: number) {
++  return usageLimitNoticeResetAt({
++    runId: thread.latestRun?.runId,
++    resetAt: thread.runtime?.usageLimitResetAt,
++    stoppedAtMs: Date.parse(
++      thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
++    ),
++    recovery: thread.limitRecovery,
++    snoozedUntilMs: thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null,
++    nowMs,
++  });
++}
++
+ export function threadRuntimeHasInterruptibleRun(
+   runtime: ThreadStructureRuntime | null | undefined,
+ ): boolean {
+diff --git a/packages/shared/src/orchestrationV2ThreadError.ts b/packages/shared/src/orchestrationV2ThreadError.ts
+index 1e011eb1c64fd7fb62d420ae69c06c44e2c0d660..04f8e9f8b86a9d5a4fe7c52ba1cdb880c0ca0a6c 100644
+--- a/packages/shared/src/orchestrationV2ThreadError.ts
++++ b/packages/shared/src/orchestrationV2ThreadError.ts
+@@ -1,4 +1,5 @@
+ import type {
++  OrchestrationV2LimitRecovery,
+   OrchestrationV2ProviderFailure,
+   OrchestrationV2Run,
+   OrchestrationV2TurnItem,
+@@ -114,6 +115,95 @@ export function usageLimitBlockedRun(
+   return summary.lastErrorClass === "usage_limit" ? executed : null;
+ }
+ 
++const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
++
++/** A usage-limit failure's reset when it is after the run ended; null when not limited. */
++function laterUsageLimitReset(
++  run: OrchestrationV2Run,
++  turnItems: ReadonlyArray<FailureScanTurnItem>,
++): { readonly resetAt: string | null } | null {
++  const failure = latestRootProviderFailure(run, turnItems);
++  if (failure?.class !== "usage_limit") return null;
++  const endedMs = DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
++  return {
++    resetAt: failure.resetAt && Date.parse(failure.resetAt) > endedMs ? failure.resetAt : null,
++  };
++}
++
++/**
++ * When usage-limit recovery may resume `run`: the provider's reset when it is after the run
++ * ended. A continuation refused with no later reset retries after a backoff, giving up after
++ * the last step; any other limited run without a later reset has nothing to wait for.
++ */
++export function usageLimitRecoveryResetAt(
++  run: OrchestrationV2Run | null,
++  runs: ReadonlyArray<OrchestrationV2Run>,
++  turnItems: ReadonlyArray<FailureScanTurnItem>,
++): string | null {
++  const limit = run === null ? null : laterUsageLimitReset(run, turnItems);
++  if (run === null || limit === null) return null;
++  if (limit.resetAt !== null) return limit.resetAt;
++  let refusals = 0;
++  for (const current of usageLimitContinuationChain(run, runs)) {
++    if (current.usageLimitContinuationOfRunId === undefined) break;
++    const refused = laterUsageLimitReset(current, turnItems);
++    if (refused === null || refused.resetAt !== null) break;
++    refusals += 1;
++  }
++  return refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, refusals);
++}
++
++/** When recovery retries a continuation refused `refusals` times in a row; null once it gives up. */
++export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
++  const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];
++  return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
++}
++
++/**
++ * `run` and the runs its continuation chain retries, as far as the backoff can count, so a
++ * long or cyclic chain costs at most one more step than the backoff has.
++ */
++export function usageLimitContinuationChain(
++  run: OrchestrationV2Run,
++  runs: ReadonlyArray<OrchestrationV2Run>,
++): ReadonlyArray<OrchestrationV2Run> {
++  const chain = [run];
++  let current: OrchestrationV2Run | undefined = run;
++  while (
++    chain.length <= REFUSED_CONTINUATION_BACKOFF_MINUTES.length &&
++    current.usageLimitContinuationOfRunId !== undefined
++  ) {
++    const sourceRunId: string = current.usageLimitContinuationOfRunId;
++    current = runs.find((candidate) => candidate.id === sourceRunId);
++    if (current === undefined) break;
++    chain.push(current);
++  }
++  return chain;
++}
++
++/**
++ * The reset a usage-limit notice offers for `runId`, which stopped at `stoppedAtMs`: the
++ * provider's reset when it is later. Otherwise a recovery still armed for the run (auto-resume
++ * on, or its snooze still ahead) carries the server's retry time; else the provider's reset.
++ */
++export function usageLimitNoticeResetAt(input: {
++  readonly runId: string | null | undefined;
++  readonly resetAt: string | null | undefined;
++  readonly stoppedAtMs: number;
++  readonly recovery: OrchestrationV2LimitRecovery | null | undefined;
++  readonly snoozedUntilMs: number | null;
++  readonly nowMs: number;
++}): string | null {
++  const { runId, resetAt, stoppedAtMs, recovery, snoozedUntilMs, nowMs } = input;
++  if (resetAt != null && Date.parse(resetAt) > stoppedAtMs) return resetAt;
++  if (runId == null || recovery?.runId !== runId) return resetAt ?? null;
++  const retryMs = Date.parse(recovery.resetAt);
++  const armed =
++    recovery.autoResume ||
++    (recovery.snooze === true && snoozedUntilMs === retryMs && retryMs > nowMs);
++  return armed && retryMs > stoppedAtMs ? recovery.resetAt : (resetAt ?? null);
++}
++
+ /** Retains a limited run's outcome when higher-ordinal runs never started. */
+ export function usageLimitRunPresentedAsLatest(
+   runs: ReadonlyArray<OrchestrationV2Run>,

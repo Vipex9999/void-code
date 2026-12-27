@@ -1,0 +1,36 @@
+diff --git a/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx b/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx
+index 41e1f2c08fb76eed9490e578906d5c44d310d7bb..01139a9f85ed59c440abf4bcb06a5f70cca18541 100644
+--- a/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx
++++ b/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx
+@@ -89,6 +89,7 @@ function Chat(props: {
+   queued?: string[];
+   contextReads?: string[];
+   copied?: string[];
++  previewFocus?: boolean;
+ }) {
+   useChatShortcuts({
+     enabled: !props.disabled,
+@@ -112,6 +113,7 @@ function Chat(props: {
+         (target.tagName === "TEXTAREA" || target.classList.contains("ProseMirror"));
+       return {
+         ...shortcutContext,
++        previewFocus: props.previewFocus ?? shortcutContext.previewFocus,
+         composerFocus: composer,
+         composerEmpty: composer && ("value" in target ? !target.value : !target.textContent),
+       };
+@@ -170,6 +172,15 @@ it("still types other letters into the composer while the launcher is open", asy
+   expect(received).toEqual([]);
+ });
+ 
++it("does not hijack typing into the composer while the preview panel has focus", async () => {
++  const composerKeys: string[] = [];
++  await using _screen = await render(<Chat composerKeys={composerKeys} previewFocus />, options);
++
++  await userEvent.keyboard("a");
++
++  expect(composerKeys).toEqual([]);
++});
++
+ it("reads no context for a key bound only to commands it does not run", async () => {
+   const contextReads: string[] = [];
+   // Like the environment's real config, which is never empty and may bind project scripts.

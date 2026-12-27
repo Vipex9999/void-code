@@ -1,0 +1,37 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index b340d38cd5e38c210c1bb2a703b7a0134eaec14e..d68b6ba912aec4c994e91e94f788009b3df4c232 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -15343,6 +15343,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+       yield* harness.awaitTerminal(1);
+       yield* harness.offerAndWait(wakeTurnInit);
+       yield* harness.offerAndWait(wakeAssistant);
++      yield* harness.offerAndWait(
++        F.assistantToolUse({ id: "toolu-wake-deploy", name: "Bash", input: { command: "deploy" } }),
++      );
+       yield* harness.awaitContinuation(1);
+ 
+       // Claude folds this prompt into the wake turn it already opened, so one result ends both.
+@@ -15358,6 +15361,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+         }),
+       );
+       yield* harness.until(() => harness.offeredMessages.length === 2);
++      yield* harness.offerAndWait(
++        F.toolResult({ toolUseId: "toolu-wake-deploy", content: "deployed" }),
++      );
+       yield* Queue.offer(
+         harness.sdkMessages,
+         makeResultFrame({
+@@ -15382,6 +15388,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+       );
+       yield* harness.awaitTerminal(3);
+       assert.equal(harness.terminalEvents()[2]?.status, "completed");
++      const command = harness.events
++        .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []))
++        .findLast((item) => item.type === "command_execution");
++      assert.equal(command?.runId, RunId.make("run-attempt-claude-wake-absorbed-3"));
++      assert.equal(command?.status, "completed");
++      assert.include(encodeJsonString(command), "deployed");
+       assert.isTrue(
+         harness.events.some(
+           (event) => event.type === "message.updated" && event.message.text === WAKE_ASSISTANT_TEXT,

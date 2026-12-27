@@ -1,0 +1,94 @@
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index b70247085150ca609597e3a3175004ca80b2a6e0..f18797439f2e5d9c5cae0080c980b93f41f04b3c 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -61,6 +61,7 @@ import {
+   checkSystemPermission,
+   pasteAsText,
+   probeRemoteEditors,
++  flushLocalStorage,
+   revealWindow,
+   allowThreadPopout,
+   revealThreadPopout,
+@@ -184,6 +185,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(appleSpeechPrepare);
+   yield* ipc.handle(appleSpeechTranscribe);
+   yield* ipc.handle(pasteAsText);
++  yield* ipc.handle(flushLocalStorage);
+   yield* ipc.handle(revealWindow);
+   yield* ipc.handle(allowThreadPopout);
+   yield* ipc.handle(revealThreadPopout);
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index a6834c1861549fd8449ecb08dc17429e3b4f8805..a133b3bee4105d85a2c933e607882f9034d4b6b8 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -156,6 +156,7 @@ export const RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:receive-provider-
+ export const CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:cancel-provider-auth-callback";
+ export const TAKE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:take-legacy-local-storage";
+ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-local-storage";
++export const FLUSH_LOCAL_STORAGE_CHANNEL = "desktop:flush-local-storage";
+ 
+ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
+ 
+diff --git a/apps/desktop/src/ipc/methods/window.ts b/apps/desktop/src/ipc/methods/window.ts
+index 4e7207b6ddf5705cc6f1c0c5783ddd2398c7ff85..b6df1d699f7798911daa77ee99d85de76fdbfea4 100644
+--- a/apps/desktop/src/ipc/methods/window.ts
++++ b/apps/desktop/src/ipc/methods/window.ts
+@@ -629,6 +629,18 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
+   }),
+ });
+ 
++export const flushLocalStorage = DesktopIpc.makeIpcMethod({
++  channel: IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL,
++  payload: Schema.Undefined,
++  result: Schema.Void,
++  handler: Effect.fn("desktop.ipc.window.flushLocalStorage")(function* (_input, event) {
++    if (event === undefined) return;
++    yield* Effect.sync(() =>
++      Electron.webContents.fromId(event.sender.id)?.session.flushStorageData(),
++    );
++  }),
++});
++
+ export const allowThreadPopout = DesktopIpc.makeIpcMethod({
+   channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
+   payload: Schema.String,
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index 672644af4b2b617a043b716f15605c83975613b9..e88f25884e6d1af1440a1fa5a2d3df92d96c3ff3 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -146,6 +146,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
+     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
+   },
++  flushLocalStorage: () => ipcRenderer.invoke(IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL),
+   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
+   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
+   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
+diff --git a/apps/web/src/composerDraftStore.ts b/apps/web/src/composerDraftStore.ts
+index 34e1f473f6dd27e0c8b5bbd301eb301ae9530e1b..eaea9e5e422561b658a5238538b5f26f6dd36a2d 100644
+--- a/apps/web/src/composerDraftStore.ts
++++ b/apps/web/src/composerDraftStore.ts
+@@ -243,6 +243,9 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
+         composerDraftBaseStorage.setItem(name, text);
+         if (composerDraftPendingWrite?.text === text)
+           composerDraftLastWrite = composerDraftPendingWrite;
++        if (typeof window !== "undefined") {
++          void window.desktopBridge?.flushLocalStorage?.().catch(() => undefined);
++        }
+       } catch {
+         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
+       }
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index 8a612b69f7b85eb55bbe2c486696656c3fe42382..ce6a60d3057292b11e3ad9a33fd90477f06c370c 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1143,6 +1143,8 @@ export interface DesktopBridge {
+   onNotificationBadgeClear: (listener: () => void) => () => void;
+   onTrackpadScrollBegin: (listener: () => void) => () => void;
+   onTrackpadScrollEnd: (listener: () => void) => () => void;
++  /** Chromium can hold a `localStorage` write in memory for up to a minute; this commits it to disk. */
++  flushLocalStorage?: () => Promise<void>;
+   /**
+    * Renderer `window.focus()` cannot raise an Electron window, and on Wayland
+    * only the main process can spend a notification click's activation token.

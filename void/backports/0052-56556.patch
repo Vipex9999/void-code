@@ -1,0 +1,12 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 09510d38891e59fa9e3e3459172f2802b7d4d9b1..edb4fc3e1e594bf226657d73133ad02d4891f977 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -4593,6 +4593,7 @@ const CLAUDE_KNOWN_TOOL_CLASSIFICATIONS: Record<
+   monitor: { itemType: "dynamic_tool", requestKind: "command" },
+   multiedit: { itemType: "file_change", requestKind: "file-change" },
+   notebookedit: { itemType: "file_change", requestKind: "file-change" },
++  powershell: { itemType: "command_execution", requestKind: "command" },
+   read: { itemType: "dynamic_tool", requestKind: "file-read" },
+   sendmessage: { itemType: "dynamic_tool", requestKind: "command" },
+   task: { itemType: "dynamic_tool", requestKind: "command" },

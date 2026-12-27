@@ -1,0 +1,79 @@
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 0ef92fafef2acd63d3419a337538ee9ad37f8f0d..fa5e0845c88ceb47ebe4a03532ed36d30a4eb362 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -1080,6 +1080,7 @@ function legacyPullRequestLink(
+ }
+ 
+ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
++const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
+ 
+ function delegatedCompletionWakeDetail(
+   taskIds: ReadonlyArray<string>,
+@@ -8441,16 +8442,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     }
+     // An agent's automatic send must not overtake its own earlier message still queued
+     // (e.g. behind /compact), or the agent receives them out of send order. A message it
+-    // explicitly queued as a later turn is no such barrier.
++    // explicitly queued as a later turn is no such barrier until it has waited too long:
++    // then no agent's auto send steers, so steady steers cannot keep the active run alive.
+     if (
+       command.deliveryIntent === "auto" &&
+       command.createdBy === "agent" &&
+       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
+     ) {
+-      const queuedRuns = projection.runs.filter(
+-        (run) => run.status === "queued" && run.queueHeld !== true && run.explicitQueue !== true,
++      const pendingRuns = projection.runs.filter(
++        (run) => run.status === "queued" && run.queueHeld !== true,
+       );
+-      if (queuedRuns.length > 0) {
++      const now = DateTime.toEpochMillis(yield* DateTime.now);
++      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
++      if (
++        pendingRuns.some(
++          (run) =>
++            run.steerWhenReadyRunId === undefined &&
++            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
++        )
++      ) {
++        dispatchMode = { type: "queue_after_active" };
++      } else if (queuedRuns.length > 0) {
+         const queuedMessages = yield* projectionStore
+           .getMessagesById(
+             command.threadId,
+diff --git a/apps/server/src/orchestration-v2/story/ThreadCommands.ts b/apps/server/src/orchestration-v2/story/ThreadCommands.ts
+index 4af2e3654f71607aee6ed6fceec133cc1fe1d8f6..16874589e94cd93e75d8e4f1b2d744b8676a9d4c 100644
+--- a/apps/server/src/orchestration-v2/story/ThreadCommands.ts
++++ b/apps/server/src/orchestration-v2/story/ThreadCommands.ts
+@@ -102,6 +102,8 @@ interface SendOptions {
+   readonly freshContext?: boolean;
+   readonly scheduledTaskId?: ScheduledTaskId;
+   readonly notification?: OrchestrationV2Notification;
++  readonly deliveryIntent?: "auto" | "steer" | "restart";
++  readonly explicitQueue?: true;
+ }
+ 
+ const dispatchMessage = (
+@@ -126,6 +128,8 @@ const dispatchMessage = (
+   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
+   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
+   ...(options.notification === undefined ? {} : { notification: options.notification }),
++  ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
++  ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
+   dispatchMode,
+   createdBy: options.createdBy ?? "user",
+   creationSource: options.creationSource ?? "web",
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index fc22eb08c61de57aca536634c7985c2de2b6e613..d12f6404b910e452325e25dd797bbb8f18842afa 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -927,7 +927,7 @@ export const OrchestrationV2Run = Schema.Struct({
+   status: OrchestrationV2RunStatus,
+   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
+   queueHeld: Schema.optional(Schema.Boolean),
+-  /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
++  /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
+   explicitQueue: Schema.optional(Schema.Literal(true)),
+   steerWhenReadyRunId: Schema.optional(RunId),
+   requestedAt: Schema.DateTimeUtc,

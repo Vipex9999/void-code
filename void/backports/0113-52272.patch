@@ -1,0 +1,74 @@
+diff --git a/apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts b/apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts
+index 25187f451f830169403f60033cd5739d0b1c1f62..38187ec2ddb6890d563933c9b6f89921accc950c 100644
+--- a/apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts
++++ b/apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts
+@@ -20,6 +20,7 @@ import * as DesktopBackendPool from "./DesktopBackendPool.ts";
+ // Each /oauth/token attempt may take 10 s, so a backend busy after ready needs several attempts.
+ const BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT = Duration.seconds(60);
+ const BOOTSTRAP_TRANSIENT_RETRY_INTERVAL = Duration.millis(500);
++const BEARER_REFRESH_SKEW_MS = 60_000;
+ const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
+ 
+ const isTransientBearerBootstrapError = (error: RemoteEnvironmentRequestError): boolean => {
+@@ -70,15 +71,17 @@ export const make = Effect.gen(function* () {
+   const pool = yield* DesktopBackendPool.DesktopBackendPool;
+   const httpClient = yield* HttpClient.HttpClient;
+   const mac = yield* Mac.Mac;
+-  const tokenRef = yield* Ref.make(Option.none<string>());
++  const tokenRef = yield* Ref.make(
++    Option.none<{ readonly token: string; readonly refreshAtMs: number }>(),
++  );
+   const mutex = yield* Semaphore.make(1);
+ 
+   const getBearerToken = mutex
+     .withPermits(1)(
+       Effect.gen(function* () {
+         const cached = yield* Ref.get(tokenRef);
+-        if (Option.isSome(cached)) {
+-          return cached.value;
++        if (Option.isSome(cached) && (yield* Clock.currentTimeMillis) < cached.value.refreshAtMs) {
++          return cached.value.token;
+         }
+ 
+         const instances = yield* pool.list;
+@@ -130,7 +133,9 @@ export const make = Effect.gen(function* () {
+               : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),
+           ),
+         );
+-        yield* Ref.set(tokenRef, Option.some(session.access_token));
++        const refreshAtMs =
++          (yield* Clock.currentTimeMillis) + session.expires_in * 1_000 - BEARER_REFRESH_SKEW_MS;
++        yield* Ref.set(tokenRef, Option.some({ token: session.access_token, refreshAtMs }));
+         return session.access_token;
+       }),
+     )
+diff --git a/apps/web/src/environments/primary/desktopAuth.ts b/apps/web/src/environments/primary/desktopAuth.ts
+index 325773d910d7543c0cf4fd5c80db9e907ffb7299..08d2c4bf6b025bc97bc4e2685923b2aa77f76cf1 100644
+--- a/apps/web/src/environments/primary/desktopAuth.ts
++++ b/apps/web/src/environments/primary/desktopAuth.ts
+@@ -1,21 +1,5 @@
+-let desktopBearerTokenPromise: Promise<string> | null = null;
+-
+-export function readDesktopPrimaryBearerToken(): Promise<string | null> {
+-  if (typeof window === "undefined") {
+-    return Promise.resolve(null);
+-  }
+-  const bridge = window.desktopBridge;
+-  if (!bridge) {
+-    return Promise.resolve(null);
+-  }
+-
+-  desktopBearerTokenPromise ??= bridge.getLocalEnvironmentBearerToken().catch((error) => {
+-    desktopBearerTokenPromise = null;
+-    throw error;
+-  });
+-  return desktopBearerTokenPromise;
+-}
+-
+-export function __resetDesktopPrimaryAuthForTests(): void {
+-  desktopBearerTokenPromise = null;
++// The desktop main process caches the token and replaces it before it expires, so ask every time.
++export async function readDesktopPrimaryBearerToken(): Promise<string | null> {
++  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
++  return bridge ? bridge.getLocalEnvironmentBearerToken() : null;
+ }

@@ -1,0 +1,208 @@
+diff --git a/apps/server/src/git/GitManager.ts b/apps/server/src/git/GitManager.ts
+index 599e6b599d5c0f9506f548e2f193d080b995ba70..d69d2d5970c2bbafa8b48a2a77b59f8f7a08bc04 100644
+--- a/apps/server/src/git/GitManager.ts
++++ b/apps/server/src/git/GitManager.ts
+@@ -102,6 +102,7 @@ import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+ import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
++import type { WithLocalChanges } from "../workspace/workspaceLease.ts";
+ import type { ChangeRequest } from "@t3tools/contracts";
+ 
+ export interface GitActionProgressReporter {
+@@ -109,6 +110,7 @@ export interface GitActionProgressReporter {
+ }
+ 
+ export interface GitRunStackedActionOptions {
++  readonly withLocalChanges?: WithLocalChanges;
+   readonly actionId?: string;
+   readonly progressReporter?: GitActionProgressReporter;
+   /** Runs right before a feature branch is checked out, after its name is prepared. */
+@@ -4787,11 +4789,11 @@ export const make = Effect.gen(function* () {
+       const progress = yield* createProgressEmitter(input, options);
+       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
+       const createdBranch = yield* Ref.make<string | undefined>(undefined);
++      const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
++      // A feature branch moves the checkout on purpose; otherwise later steps keep the same branch.
++      const stepBranch = input.featureBranch ? undefined : input.expectedBranch;
+ 
+-      const runAction = Effect.fn("runStackedAction.runAction")(function* (): Effect.fn.Return<
+-        GitRunStackedActionResult,
+-        GitManagerServiceError
+-      > {
++      const prepare = Effect.fn("runStackedAction.prepare")(function* () {
+         const initialStatus = yield* gitCore.statusDetails(input.cwd);
+         const wantsCommit = isCommitAction(input.action);
+         const wantsPush =
+@@ -4800,7 +4802,6 @@ export const make = Effect.gen(function* () {
+           input.action === "commit_push_pr" ||
+           (input.action === "create_pr" &&
+             (!initialStatus.hasUpstream || (yield* createPrNeedsPush(input.cwd, initialStatus))));
+-        const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
+ 
+         if (input.featureBranch && !wantsCommit) {
+           return yield* new GitManagerError({
+@@ -4842,8 +4843,6 @@ export const make = Effect.gen(function* () {
+             detail: `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
+           });
+         }
+-        // A feature branch moves the checkout on purpose; otherwise later steps keep the same branch.
+-        const stepBranch = input.featureBranch ? undefined : input.expectedBranch;
+ 
+         let branchStep: { status: "created" | "skipped_not_requested"; name?: string };
+         let commitMessageForStep = input.commitMessage;
+@@ -4934,6 +4933,28 @@ export const make = Effect.gen(function* () {
+               ),
+             )
+           : { status: "skipped_not_requested" as const };
++        return {
++          branchStep,
++          commitStep,
++          currentBranch,
++          wantsPush,
++          changeRequestTerms,
++          textGenerationSettings,
++        };
++      });
++
++      const runAction = Effect.fn("runStackedAction.runAction")(function* (): Effect.fn.Return<
++        GitRunStackedActionResult,
++        GitManagerServiceError
++      > {
++        const {
++          branchStep,
++          commitStep,
++          currentBranch,
++          wantsPush,
++          changeRequestTerms,
++          textGenerationSettings,
++        } = yield* options?.withLocalChanges ? options.withLocalChanges(prepare()) : prepare();
+         const { indexSyncFailed, ...commit } = { indexSyncFailed: false, ...commitStep };
+ 
+         const push = wantsPush
+diff --git a/apps/server/src/git/GitWorkflowService.ts b/apps/server/src/git/GitWorkflowService.ts
+index 52b642cf467ed28ee4a79ba5c79cdfda65ab20a2..dd59bf1617b400c7dbc31533a532aa7a145fa593 100644
+--- a/apps/server/src/git/GitWorkflowService.ts
++++ b/apps/server/src/git/GitWorkflowService.ts
+@@ -34,7 +34,7 @@ import { trimAsciiWhitespace } from "@t3tools/contracts";
+ import * as GitManager from "./GitManager.ts";
+ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+-import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
++import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
+ 
+ export class GitWorkflowService extends Context.Service<
+   GitWorkflowService,
+@@ -233,11 +233,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
+   const fileSystem = yield* FileSystem.FileSystem;
+ 
+   // Nested projects and path aliases must share the checkout's branch-mutation lease.
++  const checkoutRoot = (rootPath: string) =>
++    fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
+   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
+-    fileSystem.realPath(rootPath).pipe(
+-      Effect.orElseSucceed(() => rootPath),
+-      Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)),
+-    );
++    checkoutRoot(rootPath).pipe(Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)));
+ 
+   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
+     operation: string,
+@@ -496,10 +495,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
+     ),
+     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
+       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
+-        Effect.flatMap((handle) =>
+-          withCheckoutLease(
+-            handle.repository.rootPath,
+-            gitManager.runStackedAction(input, options),
++        Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
++        Effect.flatMap((cwd) =>
++          withGitActionLease(cwd, (withLocalChanges) =>
++            gitManager.runStackedAction(input, { ...options, withLocalChanges }),
+           ),
+         ),
+       );
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index abb4aa55d6e821fbe64b41942365acbc966ccdce..d8e023915db53de397d0b8a1a4e97f21bb5c6d1c 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -45,7 +45,7 @@ import {
+   CLAUDE_PROVIDER,
+   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+ } from "./Adapters/ClaudeAdapterV2.ts";
+-import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
++import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
+ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+ import * as ProjectService from "../project/ProjectService.ts";
+ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+@@ -3351,7 +3351,7 @@ export const layer: Layer.Layer<
+                 path.resolve(cwd),
+                 thread.worktreePath === null
+                   ? startSettled
+-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
++                  : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
+               );
+           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
+             yield* providerTurn.worktreeSetup;
+diff --git a/apps/server/src/workspace/workspaceLease.ts b/apps/server/src/workspace/workspaceLease.ts
+index 90781a12820926ba906ef4f1c4e8218dced8b42f..55abf506884fd5b526f08b1993b9ba476a5090f2 100644
+--- a/apps/server/src/workspace/workspaceLease.ts
++++ b/apps/server/src/workspace/workspaceLease.ts
+@@ -34,6 +34,7 @@ const makeKeyedLease = () => {
+ const workspaceLease = makeKeyedLease();
+ const checkoutLease = makeKeyedLease();
+ const terminalLease = makeKeyedLease();
++const turnStartLease = makeKeyedLease();
+ 
+ /** Exclusive over the folder: for work that removes, recreates or rewrites it. */
+ export const withWorkspaceLease = <A, E, R>(
+@@ -47,19 +48,44 @@ const withSharedWorkspaceLease = <A, E, R>(
+   effect: Effect.Effect<A, E, R>,
+ ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
+ 
+-// Git mutations exclude each other, but hold the folder shared so a long commit
+-// or push does not keep terminals from opening there.
++// Turn startup can recreate the checkout. Keep it apart from terminal startup
++// and local Git changes, but let it overlap publishing an already prepared branch.
++export const withTurnStartLease = <A, E, R>(
++  cwd: string,
++  effect: Effect.Effect<A, E, R>,
++): Effect.Effect<A, E, R> => withSharedWorkspaceLease(cwd, turnStartLease(cwd, EXCLUSIVE, effect));
++
++export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
++
++// Keep the branch stable and the directory alive through push and PR creation.
++export const withGitActionLease = <A, E, R>(
++  cwd: string,
++  run: (local: WithLocalChanges) => Effect.Effect<A, E, R>,
++): Effect.Effect<A, E, R> =>
++  withSharedWorkspaceLease(
++    cwd,
++    checkoutLease(
++      cwd,
++      EXCLUSIVE,
++      run((effect) => turnStartLease(cwd, 1, effect)),
++    ),
++  );
++
++// A branch switch may already have passed its idle check. Reserve it before
++// waiting for a push, so a later turn cannot start on the outgoing branch.
+ export const withGitCheckoutLease = <A, E, R>(
+   cwd: string,
+   effect: Effect.Effect<A, E, R>,
+-): Effect.Effect<A, E, R> => checkoutLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, effect));
++): Effect.Effect<A, E, R> =>
++  withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, checkoutLease(cwd, EXCLUSIVE, effect)));
+ 
+ // Terminal startup can recreate a removed worktree, so opens on one path exclude
+ // each other; they hold the folder shared so they do not wait for Git work.
+ export const withTerminalLease = <A, E, R>(
+   cwd: string,
+   effect: Effect.Effect<A, E, R>,
+-): Effect.Effect<A, E, R> => terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, effect));
++): Effect.Effect<A, E, R> =>
++  terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, effect)));
+ 
+ // A restore rewrites files under its directory, so it must exclude provider
+ // startup in any overlapping workspace: symlink aliases, parents, and children.

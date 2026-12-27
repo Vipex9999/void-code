@@ -1,0 +1,13 @@
+diff --git a/apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx b/apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx
+index 4db9c6f574516f4c4396acbf82ad04efaf1312ae..187f2e9c7fc431f1d8fdf4fe4b738d8b8222e753 100644
+--- a/apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx
++++ b/apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx
+@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
+   connected: [] as Array<string>,
+ }));
+ vi.mock(import("../../state/entities"), () => ({
+-  useThreadShell: ((ref: { environmentId: string } | null) =>
++  useQuietThreadShell: ((ref: { environmentId: string } | null) =>
+     ref?.environmentId === "remote"
+       ? state.remote
+       : ref?.environmentId === "saved-vm"

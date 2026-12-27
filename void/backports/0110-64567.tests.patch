@@ -1,0 +1,93 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index bd35e26a4d786d47c7e07aa9a194320868ac0116..80b7412e9bf4fba22ce7404b021df419032d4e69 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -16983,6 +16983,88 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+       }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 
++  it.effect("shows a background agent's work after its turn fails, then releases the process", () =>
++    Effect.gen(function* () {
++      const harness = yield* makeWakeHarness;
++      const taskId = "agent-after-failure";
++      const toolUseId = "toolu-agent-after-failure";
++      const startTurn = Effect.fn(function* (ordinal: number, text: string) {
++        yield* harness.runtime.startTurn(
++          makeClaudeTestTurnInput({
++            threadId: harness.threadId,
++            providerThread: harness.providerThread,
++            now: yield* DateTime.now,
++            attemptId: RunAttemptId.make(`attempt-agent-after-failure-${ordinal}`),
++            text,
++            attachments: [],
++            providerTurnOrdinal: ordinal,
++          }),
++        );
++      });
++
++      yield* startTurn(1, "Start an agent.");
++      yield* Queue.offerAll(harness.sdkMessages, [
++        makeSubagentTaskStartedFrame({
++          taskId,
++          toolUseId,
++          uuid: "00000000-0000-4000-8000-000000000811",
++        }),
++        makeResultFrame({
++          uuid: "00000000-0000-4000-8000-000000000812",
++          result: "API Error: 500",
++          isError: true,
++          terminalReason: "api_error",
++        }),
++      ]);
++      const terminal = yield* Queue.take(harness.terminalReceipts);
++      assert.equal(terminal.status, "failed");
++      if (terminal.status === "failed") assert.isTrue(terminal.childTurnsContinue);
++
++      yield* Queue.offer(
++        harness.sdkMessages,
++        claudeSdkFrame({
++          type: "assistant",
++          parent_tool_use_id: toolUseId,
++          message: {
++            model: "claude-sonnet-4-6",
++            id: "msg_agent_after_failure",
++            type: "message",
++            role: "assistant",
++            content: [{ type: "text", text: "Still working." }],
++          },
++          uuid: "00000000-0000-4000-8000-000000000813",
++          session_id: WAKE_NATIVE_SESSION,
++        }),
++      );
++      yield* harness.until(() =>
++        harness.events.some(
++          (event) => event.type === "message.updated" && event.message.text === "Still working.",
++        ),
++      );
++
++      // The agent finishes inside a user turn, which never drains the wake buffer.
++      yield* startTurn(2, "Continue.");
++      yield* harness.offerAndWait(
++        makeSubagentNotificationFrame({
++          taskId,
++          toolUseId,
++          summary: "Audit done.",
++          uuid: "00000000-0000-4000-8000-000000000814",
++        }),
++      );
++      yield* Queue.offer(
++        harness.sdkMessages,
++        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000815", result: "Done." }),
++      );
++      yield* Queue.take(harness.terminalReceipts);
++      assert.equal(
++        harness.events.filter((event) => event.type === "subagent.updated").at(-1)?.subagent.status,
++        "completed",
++      );
++      assert.isFalse(yield* harness.hasPendingBackgroundWork);
++    }).pipe(Effect.provide(layerAdapterTest)),
++  );
++
+   it.effect.each([
+     "requested",
+     "observed-before",

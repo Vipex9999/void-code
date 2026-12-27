@@ -1,0 +1,161 @@
+diff --git a/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts b/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts
+index 8862ad6a052cd506c1825deee15b8924c759e627..ad953336385e529ce977ea2d41ac08addc6fcd80 100644
+--- a/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts
++++ b/apps/server/src/orchestration-v2/ProjectionSettlement.test.ts
+@@ -11,6 +11,7 @@ import {
+   ProviderThreadId,
+   RunId,
+   RuntimeRequestId,
++  ScheduledTaskId,
+   ThreadId,
+   TurnItemId,
+ } from "@t3tools/contracts";
+@@ -248,6 +249,42 @@ it.effect(
+           pendingBackgroundTasks: [{ taskId: "running-task", kind: "subagent" }],
+         },
+       });
++      // A scheduled check's blank reply is quiet; a report is not.
++      const checks = new Map<string, ThreadId>();
++      for (const [name, reply] of [
++        ["quiet-check", " \n\t "],
++        ["reported-check", "Host is offline."],
++      ] as const) {
++        const threadId = yield* createThread(name);
++        const runId = yield* createRun(threadId);
++        checks.set(name, threadId);
++        for (const [id, role, text] of [
++          [`message:${runId}`, "user", "Report outages only."],
++          [`message:${runId}:reply`, "assistant", reply],
++        ] as const) {
++          yield* store.apply({
++            id: EventId.make(`event:${id}`),
++            type: "message.updated",
++            threadId,
++            occurredAt: old,
++            payload: {
++              createdBy: "agent",
++              creationSource: "server",
++              id: MessageId.make(id),
++              threadId,
++              runId,
++              nodeId: null,
++              role,
++              text,
++              attachments: [],
++              streaming: false,
++              ...(role === "user" ? { scheduledTaskId: ScheduledTaskId.make("task:check") } : {}),
++              createdAt: old,
++              updatedAt: old,
++            },
++          });
++        }
++      }
+       const candidates = yield* store.getSettlementCandidates();
+       const shell = yield* store.getShellSnapshot({ location: "active" });
+       const eligible = candidates.filter((thread) =>
+@@ -255,7 +292,21 @@ it.effect(
+       );
+       assert.deepEqual(
+         new Set(eligible.map((thread) => thread.id)),
+-        new Set([idle, completed, queued, snoozed, woke, background, persistent, rolledBack]),
++        new Set([
++          idle,
++          completed,
++          queued,
++          snoozed,
++          woke,
++          background,
++          persistent,
++          rolledBack,
++          ...checks.values(),
++        ]),
++      );
++      assert.deepEqual(
++        candidates.filter((thread) => thread.latestRunQuiet).map((thread) => thread.id),
++        [checks.get("quiet-check")],
+       );
+       assert.deepEqual(
+         new Set(eligible.map((thread) => thread.id)),
+diff --git a/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts b/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
+index 1ddc5b823c7500d0394dc1f81dfac89169600f02..34e970cabad26d4e753cadb684c58293157022e4 100644
+--- a/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
+@@ -62,7 +62,7 @@ function at(offsetMs: number): DateTime.Utc {
+ }
+ 
+ type SettlementShell = OrchestrationV2ThreadShell &
+-  Pick<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">;
++  Pick<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt" | "latestRunQuiet">;
+ 
+ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
+   return {
+@@ -926,6 +926,69 @@ describe("ThreadSettlementServiceV2 worker", () => {
+     }),
+   );
+ 
++  it.effect("settles a scheduled check that said nothing once its run completes", () =>
++    Effect.gen(function* () {
++      yield* TestClock.setTime(Date.parse(NOW));
++      const check = (id: string, latestRunQuiet: boolean) =>
++        makeThread(id, {
++          latestRunId: RunId.make(`run:${id}`),
++          latestRunCompletedAt: DateTime.makeUnsafe(NOW),
++          latestRunQuiet,
++        });
++      const quiet = check("quiet-check", true);
++      const reported = check("reported-check", false);
++      const marker = appThread("marker", "settled");
++      const fixture = yield* makeHarness({
++        currentThreads: [marker],
++        snapshot: makeSnapshot([quiet, reported]),
++        settings: {
++          ...DEFAULT_SERVER_SETTINGS,
++          sidebarAutoSettleAfterDays: null,
++          sidebarAutoSettleOnMerge: false,
++        },
++      });
++      const settled = () =>
++        Ref.get(fixture.commands).pipe(
++          Effect.map((commands) => commands.map((command) => command.threadId)),
++        );
++      yield* Effect.gen(function* () {
++        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
++        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
++        // A check that ended before this start stays: the user may have opened it again since.
++        expect(yield* settled()).toEqual([]);
++        for (const thread of [reported, quiet]) {
++          yield* fixture.publishEvent({
++            type: "run.updated",
++            id: EventId.make(`completed:${thread.id}`),
++            threadId: thread.id,
++            occurredAt: DateTime.makeUnsafe(NOW),
++            payload: {
++              id: thread.latestRunId!,
++              threadId: thread.id,
++              ordinal: 1,
++              providerInstanceId: thread.providerInstanceId,
++              modelSelection: thread.modelSelection,
++              providerThreadId: null,
++              userMessageId: MessageId.make(`message:${thread.id}`),
++              rootNodeId: null,
++              activeAttemptId: null,
++              status: "completed",
++              requestedAt: DateTime.makeUnsafe(NOW),
++              startedAt: DateTime.makeUnsafe(NOW),
++              completedAt: DateTime.makeUnsafe(NOW),
++              checkpointId: null,
++              contextHandoffId: null,
++            },
++          });
++        }
++        yield* fixture.publishEvent(settledEvent(marker));
++        expect(yield* Queue.take(fixture.closedIdle)).toEqual({ threadId: marker.id });
++        yield* service.drain;
++        expect(yield* settled()).toEqual([quiet.id]);
++      }).pipe(Effect.provide(fixture.layer));
++    }),
++  );
++
+   it.effect("settles only the project opted in while environment settlement is disabled", () =>
+     Effect.gen(function* () {
+       yield* TestClock.setTime(Date.parse(NOW));

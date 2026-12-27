@@ -143,11 +143,11 @@ edit(notifier,
 
 // On Windows a Claude CLI that cannot be started (the auto-updater just swapped claude.exe, say) reports only "error",
 // never "exit". T3 Code waited for "exit" before it cleaned up, sat out a 10-second timeout and turned the failure
-// into a defect. Such an "error" now counts as the end. (The adapter listens for "error" already, so this changes
-// nothing for errors of a running child.)
+// into a defect. Backport 0189 ends that wait; here the CLI also counts as exited, so nothing is cleaned up after a
+// process that never was. (The adapter listens for "error" already, so this changes nothing for a running child.)
 edit(adapter,
-  ['        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n        });',
-    '        processExit = new Promise<void>((resolve) => {\n          if (processExited) resolve();\n          else {\n            child.once("exit", () => {\n              processExited = true;\n              resolve();\n            });\n            // A child that never started has no pid and emits only "error".\n            child.once("error", () => {\n              if ("pid" in child && child.pid !== undefined) return;\n              processExited = true;\n              resolve();\n            });\n          }\n        });'])
+  ['          child.once("error", () => cliPid() === undefined && resolve());\n',
+    '          child.once("error", () => {\n            if (cliPid() !== undefined) return;\n            processExited = true;\n            resolve();\n          });\n'])
 
 // The task list ("Tasks 1/6" above the composer). T3 Code draws Claude's TaskCreate/TaskUpdate and TodoWrite as one,
 // but since Claude Code 2.1.268 the SDK gives those tools only to older models (Opus 4.7, Sonnet 4.6, Haiku 4.5 and

@@ -1,0 +1,157 @@
+diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+index 16161d5b8ef79c22141290406aa39e91df57ed10..191ca35dbdd2207e6f6e5f393f2b4254b190404b 100644
+--- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
++++ b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+@@ -1,10 +1,8 @@
+ import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+ import { WorkLogDetails, WorkLogRow } from "./WorkLog";
+ import {
+-  getQuestionAnswerPreview,
+-  getQuestionAnswerText,
++  getQuestionAnswerHistory,
+   getQuestionTextPreview,
+-  hasQuestionAnswer,
+   userInputRequestQuestions,
+ } from "@t3tools/client-runtime/work-log/user-input";
+ import {
+@@ -575,13 +573,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+     showWarningIndicator || showDestructiveRowStyle
+       ? undefined
+       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
+-  const answerPreview =
+-    workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
+-      ? getQuestionAnswerPreview(
+-          workEntry.questionAnswer,
+-          userInputRequestQuestions(workEntry.structuredPayload),
+-        )
+-      : null;
++  const answerPreview = workEntry.questionAnswer
++    ? getQuestionAnswerHistory(
++        workEntry.questionAnswer,
++        userInputRequestQuestions(workEntry.structuredPayload),
++        m,
++      ).preview
++    : null;
+   const viewedImagePath = workEntryViewedImagePath(workEntry);
+   const payload = workEntry.structuredPayload;
+   const mcpSignIn =
+@@ -776,11 +774,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+               <span
+                 className={cn(
+                   "min-w-0 truncate",
+-                  !expanded &&
+-                    workEntry.questionAnswer &&
+-                    hasQuestionAnswer(workEntry.questionAnswer)
+-                    ? "text-foreground"
+-                    : "text-muted-foreground",
++                  expanded ? "text-muted-foreground" : "text-foreground",
+                 )}
+               >
+                 {answerPreview}
+@@ -919,6 +913,7 @@ function QuestionAnswerHistory({
+   questions: ReturnType<typeof userInputRequestQuestions>;
+ }) {
+   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
++  const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
+   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
+   const resources = attachments.map((attachment) => ({
+     _tag: "attachment" as const,
+@@ -927,29 +922,19 @@ function QuestionAnswerHistory({
+   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
+   return (
+     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
+-      {[
+-        ...new Set([
+-          ...Object.keys(answer.questionTextById ?? {}),
+-          ...Object.keys(answer.answers),
+-          ...Object.keys(answer.attachmentsByQuestionId),
+-        ]),
+-      ].map((questionId) => {
+-        const answerText = getQuestionAnswerText(
+-          answer.answers[questionId],
+-          questions?.find((question) => question.id === questionId),
+-        );
++      {entries.map((entry) => {
+         return (
+-          <div key={questionId} className="space-y-1">
+-            {answer.questionTextById?.[questionId] ? (
++          <div key={entry.id} className="space-y-1">
++            {answer.questionTextById?.[entry.id] ? (
+               <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+-                {answer.questionTextById[questionId]}
++                {answer.questionTextById[entry.id]}
+               </p>
+             ) : null}
+-            {answerText ? (
+-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
++            {entry.text ? (
++              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+             ) : null}
+             <div className="flex flex-wrap gap-2">
+-              {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
++              {entry.attachments.map((attachment) => {
+                 const url = urls[attachments.indexOf(attachment)];
+                 return (
+                   <a
+diff --git a/packages/client-runtime/src/work-log/userInput.ts b/packages/client-runtime/src/work-log/userInput.ts
+index 561cccd4f937a3755c44b38c6e914e5d53d41f2d..08ed7e6b288a5eb72c90df5cadc067118dd85dbc 100644
+--- a/packages/client-runtime/src/work-log/userInput.ts
++++ b/packages/client-runtime/src/work-log/userInput.ts
+@@ -4,6 +4,7 @@ import {
+   type UserInputAttachmentAnswerPayload,
+ } from "@t3tools/contracts";
+ import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
++import { mFallback, msg, type M } from "gt-i18n";
+ 
+ function record(value: unknown): Record<string, unknown> | undefined {
+   return value !== null && typeof value === "object" && !Array.isArray(value)
+@@ -13,9 +14,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
+ 
+ type AnsweredQuestion = Pick<OrchestrationV2UserInputQuestion, "id" | "options">;
+ 
+-export function userInputRequestQuestions(
+-  item: OrchestrationV2TurnItem | undefined,
+-): ReadonlyArray<AnsweredQuestion> | undefined {
++export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
+   return item?.type === "user_input_request" ? item.questions : undefined;
+ }
+ 
+@@ -39,6 +38,38 @@ export function getQuestionAnswerText(
+   return nested ? getQuestionAnswerText(nested.answers, question) : "";
+ }
+ 
++export function getQuestionAnswerHistory(
++  answer: UserInputAttachmentAnswerPayload,
++  questions: ReturnType<typeof userInputRequestQuestions>,
++  resolve: M = mFallback,
++) {
++  const ids = new Set([
++    ...Object.keys(answer.questionTextById ?? {}),
++    ...Object.keys(answer.answers),
++    ...Object.keys(answer.attachmentsByQuestionId),
++  ]);
++  const entries = Array.from(ids, (id) => {
++    const question = questions?.find((candidate) => candidate.id === id);
++    const value = answer.answers[id];
++    return {
++      id,
++      question: answer.questionTextById?.[id] || question?.question,
++      text:
++        question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0
++          ? resolve(msg("None selected"))
++          : getQuestionAnswerText(value, question),
++      attachments: answer.attachmentsByQuestionId[id] ?? [],
++    };
++  });
++  const preview =
++    entries
++      .map((entry) => entry.text)
++      .filter(Boolean)
++      .join(" · ") ||
++    entries.flatMap((entry) => entry.attachments.map((file) => file.name)).join(", ");
++  return { entries, preview: preview.replace(/\s+/g, " ").trim() };
++}
++
+ export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {
+   return Object.values(answer.questionTextById ?? {})
+     .map((text) => text.replace(/\s+/g, " ").trim())

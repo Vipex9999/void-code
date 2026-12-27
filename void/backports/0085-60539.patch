@@ -1,0 +1,251 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 70bd2f394c73a32b91b8d9c4423b2c5ac75a4aa9..476b0c15755b0f83133df0561f14afa5899d04a3 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -5921,7 +5921,7 @@ function buildAssistantArtifacts(input: {
+   readonly nativeItemId: string;
+   readonly text: string;
+   readonly ordinal: number;
+-  readonly status?: "running" | "completed" | "interrupted";
++  readonly status?: "running" | "completed" | "interrupted" | "cancelled";
+   readonly startedAt: DateTime.Utc;
+   readonly completedAt: DateTime.Utc;
+   // A streamed message keeps its first timestamp across updates.
+@@ -6095,6 +6095,9 @@ interface ActiveClaudeTurnContext {
+     } | null;
+     // The CLI repeats a notice that ends a prompt as the turn's result text.
+     noticeTexts: Set<string>;
++    // Stopped messages; text from a later message before any result withdraws their
++    // unsnapshotted text blocks.
++    readonly abandonedMessageIds: Set<string>;
+   };
+   readonly reasoning: {
+     messageId: string | null;
+@@ -10942,7 +10945,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+           readonly context: ActiveClaudeTurnContext;
+           readonly nativeItemId: string;
+           readonly text: string;
+-          readonly status: "running" | "completed" | "interrupted";
++          readonly status: "running" | "completed" | "interrupted" | "cancelled";
+           readonly startedAt: DateTime.Utc;
+           readonly completedAt: DateTime.Utc;
+           readonly createdAt?: DateTime.Utc;
+@@ -11006,6 +11009,43 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             }),
+         });
+ 
++        // Text blocks of an abandoned attempt never get a snapshot; clients hide an empty cancelled reply.
++        const withdrawAbandonedText = Effect.fnUntraced(function* (
++          context: ActiveClaudeTurnContext,
++          nextMessageId: string,
++        ) {
++          const assistant = context.assistant;
++          const abandoned = [...assistant.abandonedMessageIds].filter((id) => id !== nextMessageId);
++          if (abandoned.length === 0) return;
++          assistant.abandonedMessageIds.clear();
++          for (const messageId of abandoned) {
++            const prefix = `${messageId}:text:`;
++            const snapshotted = assistant.snapshotBlockIndex.get(messageId) ?? 0;
++            for (const [itemId, item] of assistant.streamItems) {
++              if (!itemId.startsWith(prefix) || Number(itemId.slice(prefix.length)) < snapshotted) {
++                continue;
++              }
++              assistant.streamItems.delete(itemId);
++              // Waits out an in-flight flush and drops the buffer; the deleted item emits nothing.
++              yield* assistantDeltas.complete({
++                turnId: context.nativeTurnId,
++                itemId,
++                emitEmpty: false,
++              });
++              if (!assistant.emittedNativeItemIds.delete(itemId)) continue;
++              yield* publishAssistantArtifacts({
++                context,
++                nativeItemId: itemId,
++                text: "",
++                status: "cancelled",
++                startedAt: item.startedAt,
++                createdAt: item.startedAt,
++                completedAt: yield* DateTime.now,
++              });
++            }
++          }
++        });
++
+         // Streamed text no snapshot will complete ends where the stream stopped.
+         const cutOffStreamedText = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
+           context.reasoning.cutOff = true;
+@@ -12916,6 +12956,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+               const usage: ClaudeMessageUsage = event.message.usage ?? {};
+               context.streamUsage = { messageId: event.message.id, usage };
+               yield* emitContextUsage(context, usage, true);
++            } else if (event.type === "message_stop") {
++              if (reasoning.messageId !== null) {
++                context.assistant.abandonedMessageIds.add(reasoning.messageId);
++              }
+             } else if (event.type === "message_delta") {
+               const usage: typeof event.usage | null | undefined = event.usage;
+               const stream = context.streamUsage;
+@@ -12974,6 +13018,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+               });
+             } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+               const itemId = context.assistant.streamBlocks.get(event.index);
++              // The retry replaces the abandoned text only once it shows its own.
++              if (
++                context.assistant.abandonedMessageIds.size > 0 &&
++                reasoning.messageId !== null &&
++                event.delta.text.trim().length > 0
++              ) {
++                yield* withdrawAbandonedText(context, reasoning.messageId);
++              }
+               if (itemId !== undefined) {
+                 yield* assistantDeltas.append({
+                   turnId: context.nativeTurnId,
+@@ -13007,6 +13059,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             }
+             return;
+           }
++          // A steer's aborted_streaming result keeps its cut-off text; only a retry inside one request is abandoned.
++          if (message.type === "result") context.assistant.abandonedMessageIds.clear();
+           // Snapshot text the stream did not deliver, once any of it streamed.
+           const unstreamedSnapshotText: Array<string> = [];
+           let streamedSnapshotReply: NonNullable<
+@@ -13018,6 +13072,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             !context.reasoning.snapshots.has(message.uuid)
+           ) {
+             context.reasoning.snapshots.add(message.uuid);
++            // Claude's non-streaming fallback answers with no stream events after the last attempt;
++            // only a snapshot with text replaces the abandoned text, not a thinking or tool block.
++            if (
++              message.message.model !== "<synthetic>" &&
++              message.message.content.some(
++                (block) => block.type === "text" && block.text.trim() !== "",
++              )
++            ) {
++              yield* withdrawAbandonedText(context, message.message.id);
++            }
+             // The SDK snapshots each completed block; count thinking blocks separately to preserve streamed ids.
+             for (const block of message.message.content) {
+               if (block.type === "text") {
+@@ -16050,6 +16114,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+                 streamItems: new Map(),
+                 lastReply: null,
+                 noticeTexts: new Set(),
++                abandonedMessageIds: new Set(),
+               },
+               reasoning: {
+                 messageId: null,
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index 01f83566ab5cfc7a6702e1330a57013930b2e175..9c9e3579419e01d226d3905f2aeb50f338385c72 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -1570,7 +1570,8 @@ interface ActiveCodexTurnContext extends CodexSteerState {
+   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
+   autoReviewDenials?: Map<string, string>;
+   recoveredProviderRetries?: number;
+-  retriedFinalAnswers?: Map<string, "awaiting-replacement" | "superseded">;
++  /** The latest non-async reply to show text or complete; earlier unfinished ones are dropped. */
++  latestAgentMessageId?: string;
+   latestProviderFailure?: {
+     readonly nativeMessage: string;
+     readonly nativeCode: string | null;
+@@ -5810,6 +5811,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
+             if (context !== undefined) {
+               yield* completeProviderRetry(context, yield* DateTime.now);
++              // Whitespace alone shows nothing, so it must not supersede a reply that showed text.
++              if (!context.asyncMessageIds.has(payload.itemId) && payload.delta.trim().length > 0) {
++                context.latestAgentMessageId = payload.itemId;
++              }
+             }
+             yield* agentMessageDeltas.append({
+               turnId: payload.turnId,
+@@ -6259,15 +6264,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+               };
+               return;
+             }
+-            const streamingFinalAnswers = (yield* Ref.get(finalAnswerItemIdsByTurn)).get(
+-              payload.turnId,
+-            );
+-            if (streamingFinalAnswers?.size) {
+-              const retried = (context.retriedFinalAnswers ??= new Map());
+-              for (const id of streamingFinalAnswers) {
+-                if (!retried.has(id)) retried.set(id, "awaiting-replacement");
+-              }
+-            }
+             const updatedAt = yield* DateTime.now;
+             const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
+             const progress = parseCodexRetryProgress(payload.error.message);
+@@ -6487,7 +6483,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+                 context.messagePhases.set(payload.item.id, payload.item.phase);
+               if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
+               if (payload.item.phase == null || payload.item.phase === "final_answer") {
+-                context.retriedFinalAnswers?.delete(payload.item.id);
+                 yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
+                   const updated = new Map(current);
+                   const itemIds = new Set(updated.get(payload.turnId) ?? []);
+@@ -6917,6 +6912,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+             if (payload.item.phase != null)
+               context.messagePhases.set(payload.item.id, payload.item.phase);
+             if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
++            // An empty completion replaces nothing, so it must not supersede a reply that showed text.
++            else if (payload.item.text.trim().length > 0)
++              context.latestAgentMessageId = payload.item.id;
+             const finalAnswer = payload.item.phase == null || payload.item.phase === "final_answer";
+             if (finalAnswer) {
+               yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
+@@ -6955,13 +6953,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+               completedTextsBefore.size === 0 ||
+               (text.length > 0 &&
+                 (payload.item.phase !== "final_answer" || !completedTextsBefore.has(text)));
+-            const retried = context.retriedFinalAnswers;
+-            if (retried) {
+-              retried.delete(payload.item.id);
+-              if (finalAnswer && text.trim().length > 0) {
+-                for (const id of retried.keys()) retried.set(id, "superseded");
+-              }
+-            }
+             if (emitted && context.subagent !== null && finalAnswer) {
+               yield* emitSubagentTaskUpdate({
+                 subagent: context.subagent,
+@@ -8016,13 +8007,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+                   return updated;
+                 });
+               }
+-              const retried = input.context.retriedFinalAnswers;
+-              const discardRetriedAnswer =
+-                input.status === "completed" && retried?.size
+-                  ? (id: string) =>
+-                      retried.get(id) === "superseded" && !input.reportedAgentItemIds?.has(id)
+-                  : undefined;
+-              yield* agentMessageDeltas.flushTurn(input.nativeTurnId, discardRetriedAnswer);
++              // Replies still buffered at turn end never completed; one a later reply superseded
++              // (as after a silent stream retry) is dropped, while the latest and async ones stay.
++              const latestReply = input.context.latestAgentMessageId;
++              const discardAbandonedReply = (id: string) =>
++                !input.reportedAgentItemIds?.has(id) &&
++                latestReply !== undefined &&
++                id !== latestReply &&
++                !input.context.asyncMessageIds.has(id);
++              yield* agentMessageDeltas.flushTurn(input.nativeTurnId, discardAbandonedReply);
+               yield* reasoningDeltas.flushTurn(input.nativeTurnId);
+               yield* planDeltas.flushTurn(input.nativeTurnId);
+               for (const [key, part] of reasoningParts) {
+@@ -8540,13 +8533,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+               nativeTurnId: payload.turn.id,
+               status,
+               completedAt: codexTimestamp(payload.turn.completedAt),
+-              ...(context.retriedFinalAnswers?.size && {
+-                reportedAgentItemIds: new Set(
+-                  payload.turn.items
+-                    .filter((item) => item.type === "agentMessage")
+-                    .map(({ id }) => id),
+-                ),
+-              }),
++              reportedAgentItemIds: new Set(
++                payload.turn.items
++                  .filter((item) => item.type === "agentMessage")
++                  .map(({ id }) => id),
++              ),
+               ...(promptDropped ? { promptDropped: true as const } : {}),
+               ...(payload.turn.error?.message === undefined
+                 ? {}

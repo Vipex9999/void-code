@@ -1,0 +1,59 @@
+{
+  "apps/web": {
+    "de": {
+      "652e3e4292197762": "Nur wenn ein Thread dich braucht",
+      "80a5a5cada75eaa6": "Genehmigungen, Fragen und Fehler. Fertige Antworten bleiben still.",
+      "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler"
+    },
+    "en": {
+      "652e3e4292197762": "Only when a thread needs you",
+      "80a5a5cada75eaa6": "Approvals, questions and failures. Finished turns stay quiet.",
+      "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure"
+    },
+    "es": {
+      "652e3e4292197762": "Solo cuando un hilo te necesita",
+      "80a5a5cada75eaa6": "Aprobaciones, preguntas y fallos. Los turnos terminados no avisan.",
+      "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo"
+    },
+    "fr": {
+      "652e3e4292197762": "Seulement quand un fil a besoin de vous",
+      "80a5a5cada75eaa6": "Approbations, questions et échecs. Les tours terminés restent silencieux.",
+      "0aa70bdc67e51816": "notification son silencieux fin terminé approbation saisie échec"
+    },
+    "ja": {
+      "652e3e4292197762": "スレッドが対応を求めるときだけ",
+      "80a5a5cada75eaa6": "承認、質問、失敗のみ。完了したターンは通知しません。",
+      "0aa70bdc67e51816": "通知 サウンド 静か 完了 承認 入力 失敗 notification sound"
+    },
+    "ko": {
+      "652e3e4292197762": "스레드에 내 확인이 필요할 때만",
+      "80a5a5cada75eaa6": "승인, 질문, 실패만 알립니다. 완료된 턴은 알리지 않습니다.",
+      "0aa70bdc67e51816": "알림 소리 조용히 완료 승인 입력 실패"
+    },
+    "pl": {
+      "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
+      "80a5a5cada75eaa6": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
+      "0aa70bdc67e51816": "powiadomienie dźwięk cisza zakończenie zakończone zatwierdzenie wejście niepowodzenie"
+    },
+    "pt-BR": {
+      "652e3e4292197762": "Só quando uma thread precisar de você",
+      "80a5a5cada75eaa6": "Aprovações, perguntas e falhas. Turnos concluídos ficam em silêncio.",
+      "0aa70bdc67e51816": "notificação som silêncio conclusão concluído aprovação resposta falha"
+    },
+    "ru": {
+      "652e3e4292197762": "Только когда тред ждёт вас",
+      "80a5a5cada75eaa6": "Подтверждения, вопросы и ошибки. О завершённых ходах уведомлений нет.",
+      "0aa70bdc67e51816": "уведомление звук тихо завершение завершён подтверждение ввод ошибка"
+    },
+    "sv": {
+      "652e3e4292197762": "Bara när en tråd behöver dig",
+      "80a5a5cada75eaa6": "Godkännanden, frågor och fel. Avslutade turer förblir tysta.",
+      "0aa70bdc67e51816": "avisering ljud tyst slutförd klar godkännande indata fel"
+    },
+    "zh": {
+      "652e3e4292197762": "仅在会话需要你时",
+      "80a5a5cada75eaa6": "仅审批、提问和失败。已完成的轮次不再提醒。",
+      "0aa70bdc67e51816": "通知 声音 静音 完成 已完成 批准 输入 失败"
+    }
+  }
+}

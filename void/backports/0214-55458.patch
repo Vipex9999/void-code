@@ -1,0 +1,93 @@
+diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
+index c8aeeeb9026636c5e5aa114cd14340b4f4251cc6..f31d715dd554bd0d84a53715d2a01675eb2c3696 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.tsx
+@@ -68,6 +68,7 @@ import {
+   useEffectEvent,
+   useRef,
+   useState,
++  type ComponentRef,
+   type ReactNode,
+   type SyntheticEvent,
+ } from "react";
+@@ -923,8 +924,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
+         };
+   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
+-  const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
+-  const [minimapAtEnd, setMinimapAtEnd] = useState(false);
++  const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
+   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
+     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
+       onAnchorReady(anchorMessageId, info.anchorIndex);
+@@ -1007,11 +1007,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
+       visibleEnd: currentRange.end,
+       rowIndices: minimapRowIndices,
+     });
+-    setMinimapCurrentIndex((current) =>
+-      current === nextCurrentIndex ? current : nextCurrentIndex,
+-    );
++    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
+     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
+-    setMinimapAtEnd(
++    minimapRef.current?.setAtEnd(
+       viewport !== undefined &&
+         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
+     );
+@@ -1861,11 +1859,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
+               ListFooterComponent={timelineListFooter}
+             />
+             <TimelineMinimap
++              ref={minimapRef}
+               items={minimapItems}
+               hasPersistentGutter={minimapHasPersistentGutter}
+               hitStrip={minimapHitStrip}
+-              currentIndex={minimapCurrentIndex}
+-              atEnd={minimapAtEnd}
+               stripMap={minimapStripMap}
+               onWheel={forwardMinimapWheel}
+               onSelect={(item) => {
+diff --git a/apps/web/src/components/chat/TimelineMinimap.tsx b/apps/web/src/components/chat/TimelineMinimap.tsx
+index 8f57c8380346bb1da80969e9ed3329155260a40c..a3b0211ae335568cd8668206abaea5cc2088875f 100644
+--- a/apps/web/src/components/chat/TimelineMinimap.tsx
++++ b/apps/web/src/components/chat/TimelineMinimap.tsx
+@@ -1,5 +1,5 @@
+ import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
+-import { useRef, useState, type MouseEvent } from "react";
++import { useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from "react";
+ import { T, useGT } from "gt-react";
+ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+ import { Button } from "../ui/button";
+@@ -34,10 +34,9 @@ function onMouseButtonsReleased(onRelease: () => void): () => void {
+ }
+ 
+ export function TimelineMinimap({
++  ref,
+   hasPersistentGutter,
+   hitStrip: { left: hitStripLeft, width: hitStripWidth },
+-  currentIndex,
+-  atEnd,
+   items,
+   stripMap,
+   onWheel,
+@@ -45,8 +44,7 @@ export function TimelineMinimap({
+ }: {
+   hasPersistentGutter: boolean;
+   hitStrip: { left: number; width: number };
+-  currentIndex: number | null;
+-  atEnd: boolean;
++  ref: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
+   items: ReadonlyArray<TimelineMinimapItem>;
+   stripMap: Map<string, HTMLSpanElement>;
+   onWheel: (event: WheelEvent) => void;
+@@ -54,6 +52,10 @@ export function TimelineMinimap({
+ }) {
+   const gt = useGT();
+   const [activeIndex, setActiveIndex] = useState<number | null>(null);
++  // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
++  const [currentIndex, setCurrentIndex] = useState<number | null>(null);
++  const [atEnd, setAtEnd] = useState(false);
++  useImperativeHandle(ref, () => ({ setCurrentIndex, setAtEnd }));
+   const wheelTargetRef = (node: HTMLDivElement | null) => {
+     if (!node) return;
+     node.addEventListener("wheel", onWheel, { passive: false });

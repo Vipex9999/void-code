@@ -1,0 +1,12 @@
+diff --git a/apps/web/src/components/chat/useChatShortcuts.ts b/apps/web/src/components/chat/useChatShortcuts.ts
+index 25f0aa4512c864718b8bf4bf396599ca605d4b4c..afd3fe63d43225781e55297f364b0cce1ebb3f02 100644
+--- a/apps/web/src/components/chat/useChatShortcuts.ts
++++ b/apps/web/src/components/chat/useChatShortcuts.ts
+@@ -195,6 +195,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
+       if (
+         !claimsCiteSelection &&
+         !shortcutContext.terminalFocus &&
++        !shortcutContext.previewFocus &&
+         !shortcutContext.modelPickerOpen &&
+         input.composerRef.current?.insertTextAtEnd(event.key) === true
+       ) {
