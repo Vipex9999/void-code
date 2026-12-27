@@ -3,6 +3,66 @@
 // them into T3 Code's files is here.
 import { VOID_PAGES, VOID_SEARCH } from './settings-pages.mjs'
 
+// What T3 Code has in SettingsSidebarNav.tsx where our areas come: its list of pages, and which of them is active on a page
+// opened from another one.
+const T3_NAV_LIST = `                <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+                  {navGroups.map((group, index) => (
+                    <div
+                      key={group.heading}
+                      className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
+                    >
+                      <h3
+                        id={\`settings-nav-group-\${index}\`}
+                        className={cn(
+                          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
+                          group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
+                        )}
+                      >
+                        {m(group.heading)}
+                      </h3>
+                      {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
+                      <div role="group" aria-labelledby={\`settings-nav-group-\${index}\`}>
+                        <SidebarMenu>
+                          {group.paths.map((to) => {
+                            const Icon = SETTINGS_SECTION_ICONS[to];
+                            const isActive = activePath === to || activePath.startsWith(\`\${to}/\`);
+                            return (
+                              <SidebarMenuItem key={to}>
+                                <SidebarMenuButton
+                                  data-settings-section={to}
+                                  aria-current={isActive ? "page" : undefined}
+                                  isActive={isActive}
+                                  onPointerEnter={() => preloadSection(to)}
+                                  onFocus={() => preloadSection(to)}
+                                  onClick={() => handleSectionClick(to)}
+                                >
+                                  <Icon />
+                                  <span
+                                    className={cn(
+                                      "truncate",
+                                      !compactSearchOpen && "max-md:sr-only",
+                                    )}
+                                  >
+                                    {m(SETTINGS_NAV_LABELS[to])}
+                                  </span>
+                                </SidebarMenuButton>
+                              </SidebarMenuItem>
+                            );
+                          })}
+                        </SidebarMenu>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+`
+const T3_DETAIL_PAGES = `// Detail pages without a nav entry highlight the page that links to them.
+const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
+  "/settings/diagnostics": "/settings/maintenance",
+  "/settings/open-source-licenses": "/settings/about",
+};
+
+`
+
 export function applySettings(edit) {
   // Our own pages (void/web): three made of parts of T3 Code's pages, one per feature, Skills & Plugins, and About Void
   // Code. They stand in no group of T3 Code's menu: void/web/…/voidSettingsPlaces.ts says where every page belongs.
@@ -38,8 +98,36 @@ const SETTINGS_SEARCH_ITEMS = voidPlacedItems(T3_SETTINGS_SEARCH_ITEMS, SETTINGS
   edit('apps/web/src/components/settings/SettingsSidebarNav.tsx',
     ['  FlaskConicalIcon,\n', `  FlaskConicalIcon,\n${VOID_PAGES.map(page => page.icon).filter(icon => icon !== 'InfoIcon').toSorted().map(icon => `  ${icon},\n`).join('')}`],
     ['  "/settings/labs": FlaskConicalIcon,', `${VOID_PAGES.map(({ path: p, icon }) => `  "/settings/${p}": ${icon},\n`).join('')}  "/settings/labs": FlaskConicalIcon,`],
-    // The licence list opens from About Void Code.
-    ['  "/settings/open-source-licenses": "/settings/about",\n', '  "/settings/open-source-licenses": "/settings/void-about",\n'])
+    // Seven areas instead of one entry per page (VoidSettingsAreas.tsx), with the tabs above the page.
+    [T3_NAV_LIST, `                <VoidSettingsAreas
+                  pathname={pathname}
+                  expanded={compactSearchOpen}
+                  onOpen={handleSectionClick}
+                  onPreload={preloadSection}
+                />
+`],
+    [T3_DETAIL_PAGES, ''],
+    ['  const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;\n', ''],
+    ['  const navGroups = settingsNavGroups(\n    useHasSecretProvidersEnvironment(),\n    useHasMcpGatewayEnvironment(),\n  );\n', ''],
+    ['  settingsNavGroups,\n  SETTINGS_NAV_LABELS,\n  SETTINGS_SECTION_LABELS,\n', ''],
+    ['import {\n  useAvailableSettingsSearchItems,\n  useHasMcpGatewayEnvironment,\n  useHasSecretProvidersEnvironment,\n} from "./useAvailableSettingsSearchItems";\nimport { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";\n',
+      'import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\nimport { VoidResultPlace } from "./void/VoidResultPlace";\nimport { VoidSettingsAreas } from "./void/VoidSettingsAreas";\n'],
+    // A search result says where it stands now, and of a feature whether it is on.
+    ['{m(SETTINGS_SECTION_LABELS[item.to])}', '<VoidResultPlace item={item} />'])
+  // T3 Code's own test of the menu closes the open narrow menu with a click on a heading; there is none any more.
+  edit('apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx',
+    ['  await page.getByRole("heading", { name: "Agents" }).click();\n', '  await page.getByRole("navigation").click({ position: { x: 2, y: 80 } });\n'])
+  edit('apps/web/src/routes/_chat.settings.tsx',
+    ['import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";\n',
+      'import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";\nimport { VoidSettingsTabs } from "../components/settings/void/VoidSettingsTabs";\n'],
+    // They follow a click at once, like the menu on the left.
+    ['          <div key={`${contentScopeKey}:${restoreSignal}`}', '          <VoidSettingsTabs pathname={navPathname} />\n          <div key={`${contentScopeKey}:${restoreSignal}`}'])
+  edit('apps/web/src/components/settings/SettingsBreadcrumb.tsx',
+    ['import { SETTINGS_SECTION_LABELS } from "./settingsSearch";\n', 'import { SETTINGS_SECTION_LABELS } from "./settingsSearch";\nimport { voidBreadcrumbLabel } from "./void/useVoidSettingsMenu";\n'],
+    ['  const sectionLabel = settingsBreadcrumbLabel(pathname);\n', '  const sectionLabel = voidBreadcrumbLabel(pathname) ?? settingsBreadcrumbLabel(pathname);\n'])
+  edit('apps/web/src/components/CommandPaletteSettingsItems.tsx',
+    ['import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";\n', 'import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";\nimport { voidPlaceName } from "./settings/void/useVoidSettingsMenu";\n'],
+    ['the row names only its section.\n    description: messages(SETTINGS_SECTION_LABELS[item.to]),\n', 'the row names its area and tab.\n    description: voidPlaceName(item.to, messages),\n'])
   edit('apps/web/src/components/settings/SettingsScopeSentence.tsx',
     ['  "/settings/open-source-licenses",\n]);', `  "/settings/open-source-licenses",\n  // Void Code's pages act on this computer only.\n${VOID_PAGES.filter(page => !page.scoped).map(({ path: p }) => `  "/settings/${p}",\n`).join('')}]);`])
 

@@ -1,26 +1,14 @@
 // The pages made of parts, in the whole app with an invented environment: T3 Code's panels, rows and folds are the real
 // ones, and what the search promises has to be there.
-import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { AppRoot } from "~/AppRoot";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "~/appearanceFonts";
-import * as primaryAuth from "~/environments/primary/auth";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { getRouter } from "~/router";
-import {
-  answerRpc,
-  installFakeEnvironment,
-  type FakeDriver,
-} from "../../../../test/fakeEnvironment";
-import { render, stubGlobal } from "../../../../test/render";
+import type { FakeDriver } from "../../../../test/fakeEnvironment";
+import { openSettings } from "../../../../test/voidSettingsApp";
 import { SETTINGS_SECTION_LABELS, T3_SETTINGS_SEARCH_ITEMS } from "../settingsSearch";
 import {
   VOID_VIEWS,
@@ -42,46 +30,6 @@ vi.mock("../../../../../../packages/client-runtime/src/connection/driver.ts", as
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-
-async function openSettings(path: string) {
-  await using stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment([]));
-  stack.use(
-    answerRpc(WS_METHODS.voidPlanFolders, () =>
-      Effect.succeed({
-        projectsRoot: "/home/render/Projects",
-        scratchRoot: "/home/render/Scratch",
-        customProjects: false,
-        customScratch: false,
-        items: [],
-      }),
-    ),
-  );
-  // Only the invented environment answers: Void Code's own services belong to a real app on this computer.
-  const answer = globalThis.fetch;
-  stack.use(
-    stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-      if (url.origin !== location.origin) throw new TypeError("Failed to fetch");
-      return answer(input, init);
-    }),
-  );
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  stack.use(
-    vi
-      .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
-      .mockResolvedValue({ status: "authenticated" }),
-  );
-  await page.viewport(1280, 900);
-  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
-  await router.load();
-  // AppRoot owns the application router.
-  const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  return { app: stack.move(), router, screen };
-}
 
 const PLACED = voidPlacedItems(T3_SETTINGS_SEARCH_ITEMS, SETTINGS_SECTION_LABELS);
 

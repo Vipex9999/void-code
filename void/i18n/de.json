@@ -715,5 +715,13 @@
   "Phone": "Handy",
   "Notifications on your phone:": "Meldungen aufs Handy:",
   "What threads do when a limit is reached:": "Was Threads bei erreichtem Limit tun:",
-  "How much of a limit is used:": "Wie viel schon weg ist:"
+  "How much of a limit is used:": "Wie viel schon weg ist:",
+  "Pages in {area}": "Seiten in {area}",
+  "{name} is on": "{name} ist eingeschaltet",
+  "{name} needs your help": "{name} braucht deine Hilfe",
+  "SnapShots are on": "SnapShots sind eingeschaltet",
+  "Test devices are on": "Testgeräte sind eingeschaltet",
+  "on": "an",
+  "off": "aus",
+  "needs help": "braucht Hilfe"
 }

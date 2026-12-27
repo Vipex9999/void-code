@@ -23,6 +23,7 @@ import {
   VOID_MOVED_SECTIONS,
   VOID_SUBPAGES,
   VOID_VIEWS,
+  voidAreas,
   voidPlacedItems,
   voidPlaceOf,
   type VoidPanelRule,
@@ -65,6 +66,23 @@ describe("the menu", () => {
       (path) => path !== "/settings/about" && !(path in VOID_SUBPAGES),
     );
     expect(PATHS.toSorted()).toEqual(pages.toSorted());
+  });
+
+  it("leaves out a tab nobody has anything for, and nothing else", () => {
+    const shown = (offered: Parameters<typeof voidAreas>[0]) =>
+      voidAreas(offered).flatMap((area) => area.tabs.map((tab) => tab.path));
+    const all: readonly string[] = PATHS;
+    expect(shown({ tools: true, secrets: true })).toEqual(all);
+    expect(shown({ tools: false, secrets: true })).toEqual(
+      all.filter((path) => path !== "/settings/tools"),
+    );
+    expect(shown({ tools: true, secrets: false })).toEqual(
+      all.filter((path) => path !== "/settings/secrets"),
+    );
+    // No area is ever empty: its button opens the first tab.
+    for (const area of voidAreas({ tools: false, secrets: false })) {
+      expect(area.tabs[0]?.needs, area.id).toBeUndefined();
+    }
   });
 
   it("names every area and tab, and no two in one area alike", () => {

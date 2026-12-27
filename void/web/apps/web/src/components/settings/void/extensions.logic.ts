@@ -154,10 +154,21 @@ export function extensionPagePath(id: string): ExtensionPagePath | null {
   return Object.hasOwn(EXTENSION_PAGES, id) ? EXTENSION_PAGES[id as ExtensionPageId] : null;
 }
 
-/** What an overview row says under the name (I3): nothing while everything is in place, else what is missing. */
-export function overviewNeed(
-  extension: ExtensionView,
-): Exclude<ExtensionStatus, { kind: "ready" }> | null {
-  const status = extensionStatus(extension);
-  return status.kind === "ready" ? null : status;
+/** What the settings menu says about something one switches on: "needs-you" is on, but does not work. */
+export type SwitchState = "off" | "on" | "needs-you";
+
+/** The state of an extension's switch. While its setup runs, the state from before stands. */
+export function switchState(extension: ExtensionView, before?: SwitchState): SwitchState {
+  if (!extension.enabled) return "off";
+  switch (extensionStatus(extension).kind) {
+    case "working":
+      return before === "needs-you" ? "needs-you" : "on";
+    case "unavailable":
+    case "failed":
+    case "setup":
+      return "needs-you";
+    case "warning":
+    case "ready":
+      return "on";
+  }
 }

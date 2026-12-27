@@ -23,14 +23,30 @@ export interface VoidTab {
   readonly path: VoidTabPath;
   /** Shows only where some environment has the MCP gateway on, or its server offers secret providers. */
   readonly needs?: "tools" | "secrets";
-  /** What the user switches on there: a feature's folder in void/features, or a switch of T3 Code's. */
-  readonly switch?: "computer-use" | "telegram" | "token-optimizer" | "snap-shot" | "devices";
+  readonly switch?: VoidSwitchId;
 }
+
+/** What the user switches on: a feature by its folder in void/features, or a switch of T3 Code's. */
+export type VoidSwitchId =
+  | "computer-use"
+  | "telegram"
+  | "token-optimizer"
+  | "snap-shot"
+  | "devices";
+
+/** The names of Lucide symbols. */
+export type VoidAreaIcon =
+  | "Settings2Icon"
+  | "PaletteIcon"
+  | "MessageSquareTextIcon"
+  | "BotIcon"
+  | "FolderGit2Icon"
+  | "NetworkIcon"
+  | "WrenchIcon";
 
 export interface VoidArea {
   readonly id: VoidAreaId;
-  /** The name of a Lucide symbol. */
-  readonly icon: string;
+  readonly icon: VoidAreaIcon;
   readonly tabs: readonly VoidTab[];
 }
 
@@ -116,6 +132,17 @@ export const VOID_SUBPAGES: Readonly<Record<string, VoidTabPath>> = {
   "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/void-about",
 };
+
+/** The menu where some tabs have nothing to show, as no server offers what they are for. */
+export function voidAreas(offered: {
+  readonly tools: boolean;
+  readonly secrets: boolean;
+}): readonly VoidArea[] {
+  return VOID_AREAS.map((area) => ({
+    ...area,
+    tabs: area.tabs.filter((tab) => tab.needs === undefined || offered[tab.needs]),
+  }));
+}
 
 /** A choice from a list of ids: these ones, or all but these ones. */
 export type VoidSettingsPick =
