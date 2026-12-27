@@ -158,6 +158,13 @@ export function testRuns(files) {
   return [...groups].map(([app, list]) => [app, ['test', 'run', ...(app === 'apps/web' ? ['--project', 'unit'] : []), ...list]])
 }
 
+/**
+ * Some of T3 Code's tests drive a real page in Playwright's headless browser. It is no package: `vp install` leaves it
+ * out, so it is fetched before them, in the version this checkout's Playwright asks for.
+ */
+export const BROWSER = ['exec', 'playwright-core', 'install', 'chromium-headless-shell']
+export const drivesBrowser = (folder, files) => files.some(file => fs.existsSync(path.join(folder, file)) && /\bchromium\s*\.launch\(/.test(fs.readFileSync(path.join(folder, file), 'utf8')))
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2)
   const value = name => {
@@ -176,11 +183,23 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       const runs = testRuns(loadBackports().patches.flatMap(p => p.testFiles))
       if (!runs.length) console.log('Void Code: no tests of T3 Code to run for the patches.')
       let failed = 0
-      for (const [app, vp] of runs) {
-        console.log(`== ${app}: vp ${vp.join(' ')}`)
-        const r = spawnSync('vp', vp, { cwd: path.join(root, app), stdio: 'inherit' })
-        if (r.error) throw r.error
-        if (r.status !== 0) failed++
+      // T3 Code's tests open hundreds of databases that wait for the disk with every write: many minutes there, seconds
+      // in memory.
+      const ram = runs.length && process.platform === 'linux' && fs.existsSync('/dev/shm') ? fs.mkdtempSync('/dev/shm/void-tests-') : undefined
+      try {
+        for (const [app, vp] of runs) {
+          const cwd = path.join(root, app)
+          const start = args => {
+            console.log(`== ${app}: vp ${args.join(' ')}`)
+            const r = spawnSync('vp', args, { cwd, stdio: 'inherit', env: { ...process.env, ...(ram && { TMPDIR: ram }) } })
+            if (r.error) throw r.error
+            return r.status === 0
+          }
+          if (drivesBrowser(cwd, vp) && !start(BROWSER)) throw new Error("The browser for T3 Code's tests could not be fetched.")
+          if (!start(vp)) failed++
+        }
+      } finally {
+        if (ram) fs.rmSync(ram, { recursive: true, force: true })
       }
       if (failed) throw new Error("T3 Code's own tests fail with the patches.")
     } else applyBackports(root, { only, upto, say: console.log })

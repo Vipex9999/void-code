@@ -69,7 +69,7 @@ const leftovers = () => fs.readdirSync(path.dirname(root)).filter(name => name.s
 test('what is code, what is a test, what stays with T3 Code', () => {
   for (const [file, kind] of Object.entries({
     'apps/server/src/a.ts': 'code', 'apps/web/src/i18n/useGt.ts': 'code', 'pnpm-lock.yaml': 'code', 'patches/x.patch': 'code',
-    'apps/server/src/a.test.ts': 'test', 'apps/web/src/b.browser.test.tsx': 'test',
+    'apps/server/src/a.test.ts': 'test', 'apps/server/src/story/a.story.ts': 'test', 'apps/web/src/b.browser.test.tsx': 'test',
     'apps/web/src/i18n/translations/de.json': 'text', 'apps/desktop/src/i18n/translations/pt-BR.json': 'text',
     'apps/mobile/src/i18n/translations/de.json': 'never', 'apps/mobile-nitro/a.ts': 'never', 'packages/mobile-ui/a.ts': 'never', 'apps/marketing/a.astro': 'never',
     'infra/relay/a.ts': 'never', 'docs/a.ts': 'never', '.github/workflows/ci.yml': 'never', 'apps/server/README.md': 'never', 'apps/web/_gt/x.json': 'never',
