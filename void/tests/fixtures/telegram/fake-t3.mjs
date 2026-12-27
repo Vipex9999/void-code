@@ -1,7 +1,7 @@
 // A fake of the parts of T3's server the Telegram service talks to, for tests only. Two roles in one file:
 //
 // 1. Imported: `createFakeT3({ home })` starts an in-process HTTP server on 127.0.0.1 with an ephemeral port
-//    (never 24860-24863), writes `<home>/userdata/server-runtime.json` pointing at it, answers
+//    (never 24860-24864), writes `<home>/userdata/server-runtime.json` pointing at it, answers
 //    `POST /api/auth/websocket-ticket/rpc`, and speaks T3's WebSocket RPC on `GET /ws?orchestrationProtocol=2`:
 //    Effect-RPC JSON framing, count-windowed shell stream that stalls without Acks, scripted snapshot /
 //    thread.updated, dispatch receipts (deduped by commandId), scripted failures, Ping → Pong, heartbeats.

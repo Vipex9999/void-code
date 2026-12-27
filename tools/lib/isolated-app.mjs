@@ -5,9 +5,9 @@
 //     CLAUDE*, ANTHROPIC*, CODEX_*, GEMINI_*, OPENCODE_*, ELECTRON_* and NODE_OPTIONS of this shell are dropped. Off GitHub its
 //     window profile has another name too: Windows names the real AppData to a program that does not ask the
 //     environment.
-//   - Services: Void Code's local services listen on fixed ports (24860-24863, void/extensions/ports.mjs). Off GitHub
+//   - Services: Void Code's local services listen on fixed ports (24860-24864, void/extensions/ports.mjs). Off GitHub
 //     the copy always gets its own free block (VOID_PORT_BASE), its window gets that block from its desktop app and
-//     cannot reach 24860-24863 at all (void/desktop/ports.cjs). On GitHub nothing else runs, and the copy keeps the
+//     cannot reach 24860-24864 at all (void/desktop/ports.cjs). On GitHub nothing else runs, and the copy keeps the
 //     standard block, so the release is tested exactly as users get it.
 //   - Links: a copy with its own ports claims neither voidcode:// nor t3code:// (void/desktop/links.cjs, ports.cjs).
 //   - Windows: its own taskbar identity (notifications and taskbar button stay apart), no updates of the app or of
@@ -45,18 +45,18 @@ async function portInUse(port) {
   })
 }
 
-/** A block of four free ports for the copy's services, never the standard one. */
+/** A block of five free ports for the copy's services, never the standard one. */
 export async function freePortBlock(start = 34860) {
   for (let base = start; base < 60000; base += 10) {
     if (base === STANDARD_BASE) continue
-    const taken = await Promise.all([0, 1, 2, 3].map(i => portInUse(base + i)))
+    const taken = await Promise.all([0, 1, 2, 3, 4].map(i => portInUse(base + i)))
     if (!taken.some(Boolean)) return base
   }
   throw new Error('no free port block for the test copy of Void Code')
 }
 
 /** The ports the copy's services use. */
-export const servicePorts = base => ({ base, extensions: base, bar: base + 1, computerUse: base + 2, telegram: base + 3 })
+export const servicePorts = base => ({ base, extensions: base, bar: base + 1, computerUse: base + 2, telegram: base + 3, cloudSync: base + 4 })
 
 /**
  * Throwaway folders under `root` and the environment for the copy. Off GitHub with its own port block; `extra` is
@@ -99,8 +99,8 @@ export async function isolatedEnv(root, extra = {}) {
 /** A free block is checked once more right before the start: another program may have taken it meanwhile. */
 export async function assertPortsFree(ports) {
   if (onGitHub && ports.base === STANDARD_BASE) return
-  const taken = await Promise.all([ports.extensions, ports.bar, ports.computerUse, ports.telegram].map(portInUse))
-  if (taken.some(Boolean)) throw new Error(`the test copy's ports ${ports.base}-${ports.base + 3} are no longer free`)
+  const taken = await Promise.all([ports.extensions, ports.bar, ports.computerUse, ports.telegram, ports.cloudSync].map(portInUse))
+  if (taken.some(Boolean)) throw new Error(`the test copy's ports ${ports.base}-${ports.base + 4} are no longer free`)
 }
 
 // ---- tripwire ----

@@ -30,7 +30,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-smoke-'))
 const realBefore = realAppState()
 const { env, voidHome, userdata, ports, isolatedPorts } = await isolatedEnv(root)
 const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`
-console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 3}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
+console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 4}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 // The copy's thread gets an agent's task list, so the pictures show where it goes (V1, V2).
 let taskListAdded = false

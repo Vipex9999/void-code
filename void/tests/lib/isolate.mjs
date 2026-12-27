@@ -135,7 +135,7 @@ for (const [target, name] of [[net.Server.prototype, 'listen'], [net.Socket.prot
   target[name] = function (...args) {
     const first = Array.isArray(args[0]) ? args[0][0] : args[0]
     const port = Number(first !== null && typeof first === 'object' ? first.port : first)
-    if (port >= 24860 && port <= 24863) throw new Error(`a test tried to reach the user's own app: port ${port}`)
+    if (port >= 24860 && port <= 24864) throw new Error(`a test tried to reach the user's own app: port ${port}`)
     return original.apply(this, args)
   }
 }
