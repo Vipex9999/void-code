@@ -1642,14 +1642,16 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
       "a copy is also made of a thread with a side chat T3 Code has cleared away",
       () =>
         Effect.gen(function* () {
-          const { pc } = yield* makeOwner("cleared-copy");
+          const { pc, base } = yield* makeOwner("cleared-copy");
           const sideChat = ThreadId.make("thread:cloud-sync-cleared");
           yield* onPc(
             pc,
             Effect.gen(function* () {
               const { runs } = yield* projectionOf(mainThreadId);
               yield* forkFrom(sideChat, runs[0]!.id, true);
-              yield* effectsDone;
+              // The other PC does not know it, and has to be told.
+              const kept = yield* bringIn(pc, base, { base: yield* takeOut(pc) });
+              assert.deepEqual([kept.onlyHere, kept.same], [[sideChat], false]);
               yield* deleteThread(sideChat);
               const own = yield* takeOut(pc);
               const attempts = `${PROJECTION}run_attempts`;

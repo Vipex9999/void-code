@@ -39,7 +39,8 @@ import {
   SUBAGENT_PROMPT,
 } from "./VoidSyncTestkit.ts";
 
-const SEEDS = (process.env.VOID_SYNC_SEED ?? "7").split(",").map(Number);
+/** With an even one side chats are deleted as well. */
+const SEEDS = (process.env.VOID_SYNC_SEED ?? "7,8").split(",").map(Number);
 const STEPS = Number(process.env.VOID_SYNC_STEPS ?? 45);
 
 /** Always the same numbers for the same seed. */
