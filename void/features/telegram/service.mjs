@@ -803,7 +803,8 @@ export function createTelegramService(deps) {
       pairing: { handleMessage: m => ensurePairing().handleMessage(m) },
       live,
       status: statusForCommands,
-      progress: threadId => engine.notifier?.progress(threadId) ?? null,
+      runOf: threadId => engine.watcher?.thread(threadId) ?? null,
+      detail: detailOf,
       cards: { fullAnswer: sendFullAnswer },
       timeZone,
       onFocus: () => engine.pinbar?.poke(),
@@ -860,6 +861,9 @@ export function createTelegramService(deps) {
     async getThreadProjection() {
       throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
     },
+    async getUsageLimits() {
+      throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
+    },
     async http() {
       throw Object.assign(new Error('T3 is not connected'), { code: 'offline' })
     },
@@ -884,6 +888,7 @@ export function createTelegramService(deps) {
     },
     dispatch: (...a) => (engine.t3 ?? offlineT3).dispatch(...a),
     getThreadProjection: (...a) => (engine.t3 ?? offlineT3).getThreadProjection(...a),
+    getUsageLimits: (...a) => (engine.t3 ?? offlineT3).getUsageLimits(...a),
   }
 
   function statusForCommands() {
@@ -891,14 +896,12 @@ export function createTelegramService(deps) {
     const p = safe(() => engine.notifier?.presence() ?? null)
     const quietUntil = safe(() => quietEnd(now(), s.quiet, s.timeZone)) ?? null
     return {
-      pcName,
       presence: p?.state ?? 'unknown',
       mode: s.mode,
       // From and to the same means never.
       quiet: s.quiet.enabled && s.quiet.from !== s.quiet.to ? { from: s.quiet.from, to: s.quiet.to, active: quietUntil !== null } : null,
       quietUntil,
       doneToday: safe(() => doneToday(engine.watcher?.threads(), now(), s.timeZone)) ?? 0,
-      lastContact: safe(() => store.getPollState().last_roundtrip_at ?? null),
     }
   }
 

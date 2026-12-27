@@ -1,13 +1,13 @@
-// Image cards (C1, C2): the SVG for a finished run and for the overview, in Void Code's look (dark, gold only as the
-// accent). Pure functions: lib/imagecards.mjs draws the SVG to PNG with resvg and hands in the font's real widths;
+// Image cards (C1, C2): the SVG for a finished run, for /threads and for /status, in Void Code's look (dark, gold only
+// as the accent). Pure functions: lib/imagecards.mjs draws the SVG to PNG with resvg and hands in the font's real widths;
 // without them an estimate is used (tests, fonts missing).
 //
 // A text that the font cannot draw (a title in Chinese, say) makes the builder return null: the card then goes out
 // as the text card it always was. Emoji are dropped, the text card keeps them.
 
 import {
-  agentInfo, countText, formatDuration, formatTime, limitName, linesText, meterLevel, percentText, projectName, rangeText, resetText, titleText,
-  validHandle,
+  agentInfo, countText, formatDuration, formatWhen, limitBlocks, limitName, linesText, meterLevel, percentText, rangeText, resetText, sameTitles, titleText,
+  validHandle, windowName,
 } from './render.mjs'
 import { resolveLang, t, tn } from './texts.mjs'
 import { textEm } from './width.mjs'
@@ -26,10 +26,9 @@ const C = {
   red: '#f08a8a',
 }
 const AGENT_COLORS = { '🟠': '#fb6f5f', '🔵': '#6fb9f0', '🟣': '#cb86db', '🟢': '#5fcf8a', '⚪': '#a3a5ac' }
+const LEVEL_COLORS = { high: C.gold, full: C.red }
 const LEFT = 32
 const RIGHT = IMAGE_WIDTH - 32
-const WAIT_ROWS = 5
-const WORK_ROWS = 4
 
 /**
  * @typedef {object} FontSet
@@ -212,10 +211,6 @@ function agentColor(thread) {
   return AGENT_COLORS[agentInfo(thread?.provider, thread?.agent).dot] ?? C.mut
 }
 
-function logo(x, y, size) {
-  return `<text x="${x}" y="${y}" font-size="${size}" font-weight="700" letter-spacing="-.5"><tspan fill="${C.gold}">V</tspan><tspan fill="${C.soft}">oid</tspan></text>`
-}
-
 function svgDoc(height, family, parts) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${IMAGE_WIDTH}" height="${height}" viewBox="0 0 ${IMAGE_WIDTH} ${height}" font-family="${escapeXml(family)}">`
     + `<rect width="${IMAGE_WIDTH}" height="${height}" fill="${C.bg}"/><rect width="5" height="${height}" fill="${C.gold}"/>${parts.join('')}</svg>`
@@ -241,7 +236,7 @@ function meterRows(parts, top, meters, o, lang, fonts) {
   const rows = meters.map(m => ({
     ...m,
     name: limitName(lang, m),
-    color: { high: C.gold, full: C.red }[meterLevel(m)] ?? null,
+    color: LEVEL_COLORS[meterLevel(m)] ?? null,
     reset: meterLevel(m) && m.resetsAt ? resetText(m.resetsAt, o.now, { lang, timeZone: o.timeZone }) : '',
   }))
   // The bars start behind the longest name; other fonts than Segoe UI are wider.
@@ -399,109 +394,186 @@ export function doneImage(o, fonts = approxFonts) {
   return { svg: svgDoc(height, fonts.family, picture.parts), width: IMAGE_WIDTH, height }
 }
 
+/** How long a thread waits or works, for the end of its line: from a day on in days. */
+function sinceText(from, now, lang) {
+  if (!Number.isFinite(from)) return ''
+  const ms = Math.max(0, now - from)
+  return ms < 86_400_000 ? workedFor(ms, lang) : tn(lang, 'img.days', Math.floor(ms / 86_400_000))
+}
+
+/** A task list as boxes, the finished ones filled; a long list as one bar. */
+function taskBoxes(x, y, width, { done, total }, color) {
+  const height = 10
+  if (total > 12) return [rectEl(x, y, width, height, 5, '#fff', '.12'), ...(done > 0 ? [rectEl(x, y, Math.max(height, (width * done) / total), height, 5, color)] : [])]
+  const gap = 4
+  const w = (width - gap * (total - 1)) / total
+  return Array.from({ length: total }, (_, i) => rectEl(x + i * (w + gap), y, w, height, 4, i < done ? color : '#fff', i < done ? '' : '.14'))
+}
+
+const BOXES_WIDTH = 132
+
 /**
- * C2: the overview. What waits for the user, what runs, what finished today, and the quiet hours.
- * @param {{ lang?: string, pcName?: string, now: number, timeZone?: string, presence?: string,
- *   waiting?: { thread: object, kind?: string, since?: number }[], workingThreads?: object[],
- *   doneToday?: number, quietUntil?: number|null }} o
+ * C2: /threads. Who waits for the user and since when, then who works, for how long, how far its task list is and
+ * at what. The buttons below name the same threads in the same order. Null when there is nothing to list or the font
+ * cannot draw a title.
+ * @param {{ lang?: string, now: number,
+ *   waiting?: { thread: object, kind?: string, since?: number|null }[], moreWaiting?: number,
+ *   working?: { thread: object, startedAt?: number|null, steps?: { done: number, total: number, current?: string|null }|null }[],
+ *   moreWorking?: number }} o  moreWaiting, moreWorking: threads that have no line here
  * @param {FontSet} [fonts]
  * @returns {{ svg: string, width: number, height: number }|null}
  */
-export function overviewImage(o, fonts = approxFonts) {
+export function boardImage(o, fonts = approxFonts) {
   const lang = resolveLang(o?.lang)
-  const tz = { timeZone: o?.timeZone }
-  const pc = imageText(o?.pcName, fonts)
-  if (pc === null) return null
-  const name = thread => {
-    const title = imageText(titleText(thread), fonts)
-    if (title === null) return null
-    const h = validHandle(thread?.handle)
-    return title || (h ? `#${h}` : agentInfo(thread?.provider, thread?.agent).name)
-  }
-  const waiting = (o?.waiting ?? []).filter(w => w?.thread).map(w => ({ ...w, name: name(w.thread) }))
-  const working = (o?.workingThreads ?? []).filter(Boolean).map(th => ({ thread: th, name: name(th), project: imageText(projectName(th.project), fonts) }))
-  if ([...waiting, ...working].some(x => x.name === null || x.project === null)) return null
-
+  const waiting = (o?.waiting ?? []).filter(w => w?.thread)
+  const working = (o?.working ?? []).filter(w => w?.thread)
+  if (!waiting.length && !working.length) return null
+  const twice = sameTitles([...waiting, ...working].map(w => w.thread))
   const parts = []
-  parts.push(logo(LEFT, 52, 26))
-  const logoW = fonts.measure('Void', 26, 700, -0.5)
-  const pillText = [formatTime(o?.now, tz), o?.presence === 'here' ? t(lang, 'img.pcHere') : o?.presence === 'away' ? t(lang, 'img.pcAway') : '']
-    .filter(Boolean).join(' · ')
-  const pillW = fonts.measure(pillText, 19, 400) + 36
-  const pillX = RIGHT - pillW
-  parts.push(`<rect x="${round(pillX)}" y="24" width="${round(pillW)}" height="36" rx="18" fill="#fff" fill-opacity=".06"/>`)
-  parts.push(textEl(round(pillX + pillW / 2), 48.5, 19, C.mut, pillText, { anchor: 'middle' }))
-  const pcX = LEFT + logoW + 14
-  if (pc) parts.push(textEl(round(pcX), 51, 21, C.dim, fitText(pc, pillX - 16 - pcX, 21, 400, fonts)))
-
-  let y = 98 // centre of the section label
+  let y = 40
   const section = (label, dot) => {
-    parts.push(`<circle cx="38" cy="${y}" r="5" fill="${dot}"/>`)
-    parts.push(textEl(52, y + 7, 21, C.mut, label))
+    parts.push(`<circle cx="39" cy="${y}" r="6" fill="${dot}"/>`, textEl(56, y + 8, 23, C.mut, label))
+    y += 22
   }
-  const row = (thread, title, right, extra = '') => {
-    y += 41
-    parts.push(`<circle cx="39" cy="${y}" r="7" fill="${agentColor(thread)}"/>`)
-    const rightW = right ? fonts.measure(right, 22, 400) + 16 : 0
-    const room = (extra ? 462 - 16 : RIGHT - rightW) - 56
-    parts.push(textEl(56, y + 9, 26, C.ink, fitText(title, room, 26, 600, fonts), { weight: 600 }))
-    if (right) parts.push(textEl(RIGHT, y + 8, 22, C.mut, right, { anchor: 'end' }))
-    if (extra) parts.push(extra)
+  /** The thread's line; false when its title cannot be drawn. */
+  const row = (thread, right, rightColor) => {
+    const title = imageText(titleText(thread), fonts)
+    if (title === null) return false
+    const handle = validHandle(thread.handle)
+    const name = title || (handle ? `#${handle}` : agentInfo(thread.provider, thread.agent).name)
+    // Two of the same name carry their tag, as their buttons do.
+    const tag = title && handle && twice(thread) ? `#${handle}` : ''
+    const tagWidth = tag ? fonts.measure(tag, 22) + 12 : 0
+    y += 28
+    const fitted = fitText(name, RIGHT - 56 - tagWidth - (right ? fonts.measure(right, 23) + 16 : 0), 27, 600, fonts)
+    parts.push(`<circle cx="39" cy="${y}" r="7" fill="${agentColor(thread)}"/>`, textEl(56, y + 9, 27, C.ink, fitted, { weight: 600 }))
+    if (tag) parts.push(textEl(round(56 + fonts.measure(fitted, 27, 600) + 12), y + 8, 22, C.dim, tag))
+    if (right) parts.push(textEl(RIGHT, y + 8, 23, rightColor, right, { anchor: 'end' }))
+    y += 18
+    return true
   }
   const more = n => {
-    y += 36
-    parts.push(textEl(56, y + 7, 20, C.dim, tn(lang, 'o.more', n)))
+    if (!(n > 0)) return
+    y += 26
+    parts.push(textEl(56, y + 8, 22, C.dim, tn(lang, 'o.more', n)))
+    y += 14
   }
 
   if (waiting.length) {
     section(t(lang, 'img.waiting'), C.gold)
-    for (const w of waiting.slice(0, WAIT_ROWS)) {
+    for (const w of waiting) {
       const what = t(lang, `what.${['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question'}`)
-      const since = Number.isFinite(Number(w.since)) && w.since != null ? formatDuration(Number(o.now) - Number(w.since), lang) : ''
-      row(w.thread, w.name, [what, since].filter(Boolean).join(' · '))
+      const right = [what[0].toUpperCase() + what.slice(1), sinceText(w.since ?? NaN, o.now, lang)].filter(Boolean).join(' · ')
+      if (!row(w.thread, right, C.gold)) return null
     }
-    if (waiting.length > WAIT_ROWS) more(waiting.length - WAIT_ROWS)
+    more(o.moreWaiting)
   }
   if (working.length) {
-    if (waiting.length) y += 54
-    section(t(lang, 'img.working'), C.dim)
-    for (const w of working.slice(0, WORK_ROWS)) {
-      const steps = w.thread.steps
-      if (steps && steps.total > 0 && steps.total <= 12) {
-        const n = Math.min(steps.total, 5)
-        const done = Math.round((Math.max(0, Math.min(steps.done, steps.total)) / steps.total) * n)
-        const color = agentColor(w.thread)
-        const bars = Array.from({ length: n }, (_, i) => `<rect x="${RIGHT - (n - i) * 22 + 4}" y="${y + 41 - 4}" width="18" height="8" rx="4" fill="${i < done ? color : '#fff'}"${i < done ? '' : ' fill-opacity=".12"'}/>`).join('')
-        row(w.thread, w.name, '', bars)
-      } else row(w.thread, w.name, w.project ? fitText(w.project, 180, 22, 400, fonts) : '')
+    if (waiting.length) {
+      parts.push(ruleEl(y + 16))
+      y += 46
     }
-    if (working.length > WORK_ROWS) more(working.length - WORK_ROWS)
+    section(t(lang, 'img.working'), C.dim)
+    for (const w of working) {
+      if (!row(w.thread, sinceText(w.startedAt ?? NaN, o.now, lang), C.mut)) return null
+      if (!(w.steps?.total > 0)) continue
+      const x = RIGHT - BOXES_WIDTH
+      parts.push(...taskBoxes(x, y + 9, BOXES_WIDTH, w.steps, agentColor(w.thread)))
+      // The task is an extra: one that the font cannot draw is left out.
+      const task = imageText(w.steps.current, fonts)
+      if (task) parts.push(textEl(56, y + 21, 22, C.soft, fitText(task, x - 20 - 56, 22, 400, fonts)))
+      y += 34
+    }
+    more(o.moreWorking)
   }
-  if (!waiting.length && !working.length) section(t(lang, 'img.nothing'), C.gold)
+  const height = Math.round(y + 26)
+  return { svg: svgDoc(height, fonts.family, parts), width: IMAGE_WIDTH, height }
+}
 
-  const done = Math.trunc(Number(o?.doneToday) || 0)
-  const footLeft = done > 0 ? tn(lang, 'img.doneToday', done) : ''
-  const footRight = o?.quietUntil ? t(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) }) : ''
-  if (footLeft || footRight) {
-    y += 39
-    parts.push(`<line x1="${LEFT}" y1="${y}" x2="${RIGHT}" y2="${y}" stroke="#fff" stroke-opacity=".08" stroke-width="2"/>`)
-    y += 37
-    if (footLeft) parts.push(textEl(LEFT, y, 21, C.dim, footLeft))
-    if (footRight) parts.push(textEl(RIGHT, y, 21, C.dim, footRight, { anchor: 'end' }))
-    y += 29
-  } else y += 36
-  const height = Math.ceil(y)
+/** More blocks than this make a picture nobody reads on a phone; the text names them all. */
+const STATUS_BLOCKS = 8
+const WINDOW_NAME_MAX = 180
+
+/**
+ * C2: /status. What is used of every account's limits, how long until each starts anew, and with a line on the bar how
+ * much of its time is over: a bar beyond the line runs out early. An old reading has neither that line nor a colour.
+ * Null without a limit to show.
+ * @param {{ lang?: string, timeZone?: string, now?: number, limits?: import('./limits.mjs').Account[] }} o
+ *   now: when it is drawn; a limit that has started anew since the reading is left out
+ * @param {FontSet} [fonts]
+ * @returns {{ svg: string, width: number, height: number }|null}
+ */
+export function statusImage(o, fonts = approxFonts) {
+  const lang = resolveLang(o?.lang)
+  const now = o?.now ?? Date.now()
+  const tz = { timeZone: o?.timeZone ?? undefined }
+  const blocks = limitBlocks(o?.limits, now).map(b => ({
+    ...b,
+    title: imageText(b.title, fonts),
+    rows: b.windows.map(w => ({
+      name: imageText(windowName(lang, w), fonts),
+      percent: w.percent,
+      color: b.old ? null : LEVEL_COLORS[meterLevel(w)] ?? null,
+      reset: w.resetsAt ? resetText(w.resetsAt, now, { lang, ...tz }) : '',
+      elapsed: b.old ? null : w.elapsed ?? null,
+    })),
+  }))
+  if (!blocks.length || blocks.length > STATUS_BLOCKS) return null
+  const rows = blocks.flatMap(b => b.rows)
+  if (blocks.some(b => !b.title) || rows.some(r => !r.name)) return null
+
+  // One set of columns for all blocks, so the bars compare.
+  const widest = (texts, size) => Math.max(0, ...texts.map(s => fonts.measure(s, size)))
+  const barX = Math.max(160, LEFT + 16 + Math.min(WINDOW_NAME_MAX, widest(rows.map(r => r.name), 24)))
+  const resetWidth = widest(rows.map(r => r.reset), 22)
+  const percentX = resetWidth ? Math.min(416, RIGHT - 20 - resetWidth) : RIGHT
+  const barWidth = percentX - 76 - barX
+  const parts = []
+  let y = 24
+  blocks.forEach((b, i) => {
+    if (i) {
+      parts.push(ruleEl(y))
+      y += 18
+    }
+    const asOf = b.checkedAt ? t(lang, 'limit.asOf', { time: formatWhen(b.checkedAt, now, { lang, ...tz }) }) : ''
+    parts.push(`<circle cx="39" cy="${y + 15}" r="7" fill="${agentColor({ provider: b.driver })}"/>`)
+    parts.push(textEl(56, y + 24, 26, C.ink, fitText(b.title, RIGHT - 56 - fonts.measure(asOf, 22) - 16, 26, 600, fonts), { weight: 600 }))
+    if (asOf) parts.push(textEl(RIGHT, y + 23, 22, C.dim, asOf, { anchor: 'end' }))
+    y += 46
+    for (const r of b.rows) {
+      parts.push(textEl(LEFT, y + 20, 24, C.soft, fitText(r.name, WINDOW_NAME_MAX, 24, 400, fonts)))
+      parts.push(rectEl(barX, y + 5, barWidth, 16, 8, '#fff', '.12'))
+      if (r.percent > 0) parts.push(rectEl(barX, y + 5, Math.max(16, (barWidth * r.percent) / 100), 16, 8, r.color ?? C.soft))
+      if (r.elapsed !== null) {
+        const x = barX + Math.min(barWidth - 1.5, Math.max(1.5, barWidth * r.elapsed))
+        parts.push(rectEl(x - 3.5, y - 2, 7, 30, 3, C.bg), rectEl(x - 1.5, y - 1, 3, 28, 1.5, C.ink))
+      }
+      parts.push(textEl(round(percentX), y + 20, 24, r.color ?? C.ink, percentText(lang, r.percent), { weight: 600, anchor: 'end' }))
+      if (r.reset) parts.push(textEl(RIGHT, y + 20, 22, C.dim, r.reset, { anchor: 'end' }))
+      y += 42
+    }
+    y += 14
+  })
+  if (rows.some(r => r.elapsed !== null)) {
+    parts.push(ruleEl(y))
+    y += 14
+    parts.push(rectEl(LEFT + 4, y + 1, 3, 24, 1.5, C.ink), textEl(LEFT + 22, y + 21, 22, C.mut, t(lang, 'img.elapsed')))
+    y += 32
+  }
+  const height = Math.round(y + 10)
   return { svg: svgDoc(height, fonts.family, parts), width: IMAGE_WIDTH, height }
 }
 
 /**
- * The SVG for an outbox image spec ({ kind: 'done'|'overview', ... }), or null.
- * @param {{ kind?: string }} spec
+ * The SVG for an outbox image spec, or null: a kind this version does not know (one that an older version left in the
+ * queue) goes out as its text.
+ * @param {{ kind?: string }} spec  kind: 'done', 'board' or 'status'
  * @param {FontSet} [fonts]
  */
 export function cardSvg(spec, fonts = approxFonts) {
   if (spec?.kind === 'done') return doneImage(spec, fonts)
-  if (spec?.kind === 'overview') return overviewImage(spec, fonts)
+  if (spec?.kind === 'board') return boardImage(spec, fonts)
+  if (spec?.kind === 'status') return statusImage(spec, fonts)
   return null
 }
 

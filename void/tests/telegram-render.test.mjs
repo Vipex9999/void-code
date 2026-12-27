@@ -801,24 +801,25 @@ test('overview: the counts as text, every thread once as a button of its own, th
   const o = {
     timeZone: TZ, doneToday: 4, quietUntil: Date.UTC(2026, 11, 9, 6, 0),
     waiting: [{ thread: K7, kind: 'question' }, { thread: Q4, kind: 'approval' }],
-    workingThreads: [{ ...K7, title: 'Texte aufräumen', handle: 'ZZ', project: 'No project' }, { ...K7, title: 'Ferienplan sortieren', handle: 'F2', project: '' }, M3],
+    working: [{ thread: { ...K7, title: 'Texte aufräumen', handle: 'ZZ', project: 'No project' } }, { thread: { ...K7, title: 'Ferienplan sortieren', handle: 'F2' }, steps: { done: 5, total: 8 } }, { thread: M3, steps: null }],
   }
   const msg = r.overviewCard(o)
   assertMessage(msg, 'overview')
   assert.equal(msg.text, '<b>2 warten auf dich</b> · 3 arbeiten\nHeute fertig: 4 · Ruhezeit bis 07:00')
-  assert.deepEqual(rowsOf(msg), [['🟠 Login-Refactor · Frage'], ['🔵 Migration v3 · Freigabe'], ['🟠 Texte aufräumen'], ['🟠 Ferienplan sortieren'], ['🟣 Suche reparieren · Doku']])
+  assert.deepEqual(rowsOf(msg), [['🟠 Login-Refactor · Frage'], ['🔵 Migration v3 · Freigabe'], ['🟠 Texte aufräumen'], ['🟠 Ferienplan sort… · 5 von 8 fertig'], ['🟣 Suche reparieren · Doku']])
   assert.deepEqual(choicesOf(msg), ['hK7', 'hQ4', 'hZZ', 'hF2', 'hM3'])
   assert.deepEqual(buttonsOf(msg).map(b => b.style), ['primary', 'primary', undefined, undefined, undefined])
   assert.equal(msg.disable_notification, true, 'the overview never rings')
-  const under = r.overviewCard({ ...o, caption: true })
-  assert.equal(under.text, '<b>2 warten auf dich</b> · 3 arbeiten', 'the picture shows the day itself')
-  assert.deepEqual(under.reply_markup, msg.reply_markup)
+  const under = r.overviewCard({ ...o, pictured: true })
+  assert.equal(under.text, '<b>2 warten auf dich</b>\nHeute fertig: 4 · Ruhezeit bis 07:00', 'who works is in the picture')
+  assert.deepEqual(rowsOf(under).flat(), ['🟠 Login-Refactor', '🔵 Migration v3', '🟠 Texte aufräumen', '🟠 Ferienplan sortieren', '🟣 Suche reparieren'], 'and so is what for and how far')
+  assert.deepEqual([choicesOf(under), buttonsOf(under).map(b => b.style)], [choicesOf(msg), buttonsOf(msg).map(b => b.style)])
   assert.equal(r.overviewCard({ ...o, lang: 'en' }).text, '<b>2 waiting for you</b> · 3 working\nDone today: 4 · Quiet hours until 07:00')
 })
 
 test('overview: one, none, and offline', () => {
-  assert.equal(r.overviewCard({ waiting: [{ thread: K7, kind: 'plan' }], workingThreads: [M3] }).text, '<b>1 wartet auf dich</b> · 1 arbeitet')
-  assert.equal(r.overviewCard({ workingThreads: [K7, Q4, M3] }).text, '<b>3 arbeiten</b>')
+  assert.equal(r.overviewCard({ waiting: [{ thread: K7, kind: 'plan' }], working: [{ thread: M3 }] }).text, '<b>1 wartet auf dich</b> · 1 arbeitet')
+  assert.equal(r.overviewCard({ working: [K7, Q4, M3].map(thread => ({ thread })) }).text, '<b>3 arbeiten</b>')
   const idle = r.overviewCard({ doneToday: 4 })
   assert.equal(idle.text, 'Gerade läuft nichts.\nHeute fertig: 4')
   assert.equal(idle.reply_markup, undefined)
@@ -829,21 +830,23 @@ test('overview: one, none, and offline', () => {
   assert.equal(r.overviewCard({ lang: 'en', timeZone: TZ, offlineSince: AT_1433 }).text, '<b>Offline since 14:33</b>')
 })
 
-test('overview: at most ten buttons, the rest counted; a thread without a tag is counted too', () => {
-  const many = Array.from({ length: 13 }, (_, k) => ({ provider: 'codex', title: `Aufgabe ${k}`, handle: `A${k + 10}` }))
-  const msg = r.overviewCard({ waiting: many.slice(0, 2).map(thread => ({ thread, kind: 'question' })), workingThreads: many.slice(2) })
-  assert.equal(msg.text, '<b>2 warten auf dich</b> · 11 arbeiten\n+ 3 weitere')
-  assert.equal(rowsOf(msg).length, 10)
-  assert.equal(r.overviewCard({ workingThreads: many.slice(0, 11) }).text, '<b>11 arbeiten</b>\n+ 1 weitere')
-  assert.equal(r.overviewCard({ workingThreads: many.slice(0, 10) }).text, '<b>10 arbeiten</b>')
-  assert.equal(r.overviewCard({ workingThreads: [{ ...K7, handle: '' }] }).text, '<b>1 arbeitet</b>\n+ 1 weitere')
+test('overview: five of each kind, the rest counted; a thread without a tag is counted too', () => {
+  const many = Array.from({ length: 13 }, (_, k) => ({ thread: { provider: 'codex', title: `Aufgabe ${k}`, handle: `A${k + 10}` } }))
+  const o = { waiting: many.slice(0, 6).map(x => ({ ...x, kind: 'question' })), working: many.slice(6) }
+  const msg = r.overviewCard(o)
+  assert.equal(msg.text, '<b>6 warten auf dich</b> · 7 arbeiten\n+ 3 weitere')
+  assert.deepEqual(choicesOf(msg), [10, 11, 12, 13, 14, 16, 17, 18, 19, 20].map(n => `hA${n}`))
+  assert.equal(r.overviewCard({ ...o, pictured: true }).text, '<b>6 warten auf dich</b>', 'the picture counts them')
+  assert.equal(r.overviewCard({ working: many.slice(0, 6) }).text, '<b>6 arbeiten</b>\n+ 1 weitere')
+  assert.equal(r.overviewCard({ working: many.slice(0, 5) }).text, '<b>5 arbeiten</b>')
+  assert.equal(r.overviewCard({ working: [{ thread: { ...K7, handle: '' } }] }).text, '<b>1 arbeitet</b>\n+ 1 weitere')
 })
 
 test('overview buttons fit a phone line, and two that read alike carry their tag', () => {
   const long = 'Alle alten Session-Tokens beim Anmelden ungültig machen und aufräumen'
   const msg = r.overviewCard({
     waiting: [{ thread: { ...K7, title: 'Sitzungen beim Anmelden im ganzen Laden prüfen' }, kind: 'approval' }],
-    workingThreads: [{ ...Q4, title: 'Anmeldung im Laden testen', project: 'Ein langer Projektname' }, { ...K7, title: `${long} 2`, handle: 'L2' }, { ...K7, title: `${long} 3`, handle: 'L3' }],
+    working: [{ ...Q4, title: 'Anmeldung im Laden testen', project: 'Ein langer Projektname' }, { ...K7, title: `${long} 2`, handle: 'L2' }, { ...K7, title: `${long} 3`, handle: 'L3' }].map(thread => ({ thread })),
   })
   const labels = buttonsOf(msg).map(b => b.text)
   for (const l of labels) assert.ok(textEm(l) <= LINE_EM + 0.01, l)
@@ -851,30 +854,44 @@ test('overview buttons fit a phone line, and two that read alike carry their tag
   assert.equal(labels[1], '🔵 Anmeldung im Laden testen', 'the project goes before the title is cut')
   assert.match(labels[2], /… · #L2$/)
   assert.match(labels[3], /… · #L3$/)
-  const same = r.overviewCard({ waiting: [{ thread: K7, kind: 'question' }], workingThreads: [{ ...K7, title: 'login-refactor', project: 'Doku', handle: 'B8' }, M3, { provider: 'codex', handle: 'X9' }] })
-  assert.deepEqual(rowsOf(same).flat(), ['🟠 Login-Refactor · Frage · #K7', '🟠 login-refactor · Doku · #B8', '🟣 Suche reparieren · Doku', '🔵 #X9'])
+  const same = { waiting: [{ thread: K7, kind: 'question' }], working: [{ ...K7, title: 'login-refactor', project: 'Doku', handle: 'B8' }, M3, { provider: 'codex', handle: 'X9' }].map(thread => ({ thread })) }
+  assert.deepEqual(rowsOf(r.overviewCard(same)).flat(), ['🟠 Login-Refactor · Frage · #K7', '🟠 login-refactor · Doku · #B8', '🟣 Suche reparieren · Doku', '🔵 #X9'])
+  assert.deepEqual(rowsOf(r.overviewCard({ ...same, pictured: true })).flat(), ['🟠 Login-Refactor · #K7', '🟠 login-refactor · #B8', '🟣 Suche reparieren', '🔵 #X9'])
 })
 
-test('status answers from local data', () => {
-  const full = { t3State: 'ready', presence: 'away', mode: 'away', quiet: { from: '22:00', to: '07:00', active: true }, openRequests: 2, working: 3, mutedUntil: AT_1433, lastContact: AT_1433, locked: true, timeZone: TZ }
+test('status: the connection, the day in numbers, and what is out of the ordinary', () => {
+  const full = { t3State: 'ready', presence: 'away', mode: 'away', quiet: { from: '22:00', to: '07:00', active: true }, waiting: 2, working: 3, doneToday: 4, timeZone: TZ }
   const msg = r.statusCard(full)
   assertMessage(msg, 'status')
-  assert.equal(msg.text, [
-    '<b>Verbunden</b> · du bist weg',
-    '2 offene Anfragen · 3 arbeiten',
-    'Meldet sich, wenn du weg bist',
-    'Ruhezeit bis 07:00',
-    'Stumm bis 14:33',
-    'Letzter Kontakt 14:33',
-    '🔒 Gesperrt – entsperren geht nur am PC.',
-  ].join('\n'))
+  assert.equal(msg.text, '<b>Verbunden</b> · du bist weg\n2 warten · 3 arbeiten · 4 heute fertig\nRuhezeit bis 07:00')
   assert.equal(msg.reply_markup, undefined)
-  // Under the picture: without what the picture shows (here or away, the counts, quiet hours that are on).
-  assert.equal(r.statusCard({ ...full, caption: true, locked: false, mutedUntil: null }).text, '<b>Verbunden</b>\nMeldet sich, wenn du weg bist\nLetzter Kontakt 14:33')
-  assert.equal(r.statusCard({ t3State: 'connecting', presence: 'here', openRequests: 1, working: 1, quiet: { from: '22:00', to: '07:00' } }).text, '<b>Verbinde …</b> · du bist am PC\n1 offene Anfrage · 1 arbeitet\nRuhezeit 22:00–07:00')
-  assert.equal(r.statusCard({ t3State: 'ready', working: 1 }).text, '<b>Verbunden</b>\n1 arbeitet')
+  assert.equal(r.statusCard({ ...full, mode: 'always', mutedUntil: AT_1433, locked: true }).text, [
+    '<b>Verbunden</b> · du bist weg', '2 warten · 3 arbeiten · 4 heute fertig', 'Meldet sich immer', 'Ruhezeit bis 07:00', 'Stumm bis 14:33', '🔒 Gesperrt – entsperren geht nur am PC.',
+  ].join('\n'))
+  assert.equal(r.statusCard({ t3State: 'connecting', presence: 'here', waiting: 1, working: 1, quiet: { from: '22:00', to: '07:00' } }).text, '<b>Verbinde …</b> · du bist am PC\n1 wartet · 1 arbeitet\nRuhezeit 22:00–07:00')
+  assert.equal(r.statusCard({ t3State: 'ready', doneToday: 1 }).text, '<b>Verbunden</b>\nNichts offen · 1 heute fertig')
   assert.equal(r.statusCard({ t3State: 'no-access', presence: 'here' }).text, '<b>Kein Zugriff, bitte am PC prüfen</b>\nNichts offen')
-  assert.equal(r.statusCard({ lang: 'en' }).text, '<b>Not reachable</b>\nNothing open')
+  assert.equal(r.statusCard({ lang: 'en', waiting: 1, doneToday: 2 }).text, '<b>Not reachable</b>\n1 waiting · 2 done today')
+})
+
+test('status without a picture lists the limits, a line per account and group; an old reading says from when it is', () => {
+  const now = Date.UTC(2026, 11, 28, 21, 5)
+  const hours = { kind: 'hours', hours: 5, group: null, percent: 38, resetsAt: Date.UTC(2026, 11, 28, 22, 40) }
+  const week = { kind: 'week', group: null, percent: 84, resetsAt: Date.UTC(2026, 11, 30, 8) }
+  const limits = [
+    { driver: 'claudeAgent', provider: 'Claude', account: null, checkedAt: now - 60_000, windows: [hours, week] },
+    { driver: 'claudeAgent', provider: 'Claude', account: 'A&B', checkedAt: now - 61 * 60_000, windows: [{ ...hours, percent: 0, resetsAt: null }] },
+    { driver: 'antigravity', provider: 'Antigravity', account: null, checkedAt: null, windows: [{ ...hours, group: 'Gemini' }, { ...hours, group: 'Claude and GPT' }, { ...week, group: 'Gemini' }] },
+    { driver: 'codex', provider: 'Codex', account: null, checkedAt: now, windows: [{ ...hours, resetsAt: now - 1 }] },
+  ]
+  const lines = lang => r.statusCard({ lang, timeZone: TZ, now, limits }).text.split('\n').slice(2)
+  assert.deepEqual(lines('de'), [
+    'Claude: 5 Std. 38 % (neu 23:40), Woche 84 % (neu Mi 09:00)',
+    'Claude · A&amp;B: 5 Std. 0 % · Stand 21:04',
+    'Antigravity · Gemini: 5 Std. 38 % (neu 23:40), Woche 84 % (neu Mi 09:00)',
+    'Antigravity · Claude and GPT: 5 Std. 38 % (neu 23:40)',
+  ])
+  assert.equal(lines('en')[0], 'Claude: 5 h 38% (resets 23:40), Week 84% (resets Wed 09:00)')
 })
 
 test('the chat is called Void Code already: its name stays out of the texts, except where it is the instruction', () => {
@@ -959,7 +976,7 @@ test('no card names "No project" or "Void Code" as a project; a real one stays',
       r.reminderCard({ thread: th }),
       r.receiptPending({ thread: th, cardId: 'c' }),
       r.picker({ cardId: 'c', candidates: [{ thread: th }] }),
-      r.overviewCard({ timeZone: TZ, waiting: [{ thread: th, kind: 'question' }], workingThreads: [th] }),
+      r.overviewCard({ timeZone: TZ, waiting: [{ thread: th, kind: 'question' }], working: [{ thread: th }] }),
       r.doneBatch({ items: [{ thread: th }] }),
       r.awayLine({ running: [th] }),
       r.morningSummary({ open: [{ thread: th, kind: 'plan' }], done: [{ thread: th }] }),
@@ -1149,8 +1166,8 @@ test('every card stays valid and within limits with hostile, huge input in both 
       picker: r.picker({ lang, cardId: 'c', excerpt: evil, candidates: [{ thread, badge: 'running' }] }),
       ask: r.closedElsewhereAsk({ lang, cardId: 'c', thread, reason: 'answeredPc', answer: evil, at: now }),
       force: r.forceReplyPrompt({ lang, thread, purpose: 'reply' }),
-      overview: r.overviewCard({ lang, waiting: Array.from({ length: 12 }, () => ({ thread, kind: 'plan' })), workingThreads: [thread, thread] }),
-      status: r.statusCard({ lang, t3State: 'no-access', presence: 'here', mode: 'followed' }),
+      overview: r.overviewCard({ lang, waiting: Array.from({ length: 12 }, () => ({ thread, kind: 'plan' })), working: [{ thread }, { thread, steps: { done: 1, total: 99 } }] }),
+      status: r.statusCard({ lang, t3State: 'no-access', presence: 'here', mode: 'followed', now, limits: [{ provider: evil, account: evil, checkedAt: 1, windows: [{ kind: 'other', label: evil, group: evil, percent: 1 }] }] }),
       stranger: r.strangerNotice({ lang, firstName: evil, lastName: evil, username: evil }),
       welcome: r.welcomeCard({ lang, pcName: evil }),
       batch: r.doneBatch({ lang, items: Array.from({ length: 14 }, () => ({ thread, durationMs: 1 })) }),

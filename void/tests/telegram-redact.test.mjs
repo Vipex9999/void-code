@@ -330,11 +330,11 @@ describe('every card, button, picture and tab', () => {
           prompt: render.forceReplyPrompt(o),
           pin: render.pinBar(o),
           switch: render.switchList({ lang, threads: [thread] }),
-          overview: render.overviewCard({ lang, waiting: list, workingThreads: [thread] }),
+          overview: render.overviewCard({ lang, waiting: list, working: [{ thread, steps: { done: 1, total: 2 } }] }),
           away: render.awayLine({ lang, running: [thread] }),
           morning: render.morningSummary({ lang, open: list, done: [{ thread }] }),
           tab: topicName(thread),
-          overviewPicture: cardSvg({ kind: 'overview', lang, now: T0, waiting: list, workingThreads: [thread] }).svg,
+          overviewPicture: cardSvg({ kind: 'board', lang, now: T0, waiting: list, working: [{ thread }] }).svg,
         }
         for (const [name, card] of Object.entries(cards)) clean(card, `${name} ${lang} ${view}`)
       }
@@ -438,8 +438,9 @@ test('the responder and the commands: a question shown again, its next step, its
     await commands.handle({ kind: 'command', command: { name: 'callback', cardKind: 'o', value: 'switch' } }, ctx)
     responder.askStop(ctx, ['t-1'])
     assert.ok(items.length > 7)
-    // image is what the outbox draws the picture from; it never leaves the PC itself (drawn above).
-    for (const { image, ...item } of items) clean(item, item.method)
+    assert.ok(items.some(i => i.image?.kind === 'board'))
+    // image is what the outbox draws the picture from.
+    for (const item of items) clean(item, item.method)
   } finally {
     store.close()
   }

@@ -93,7 +93,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   timeZone: undefined,
   view: 'flat',
   mutedUntil: null,
-  // Finished runs and /status as a small picture (falls back to text when it cannot be drawn).
+  // Finished runs, /threads and /status as a small picture (falls back to text when it cannot be drawn).
   imageCards: true,
   // A silent card per running thread while the user is away, edited as it goes.
   liveCards: true,
@@ -1270,8 +1270,6 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     },
     /** Live cards right now (tests, diagnostics). */
     liveCards: () => live.cards(),
-    /** How far a running thread's task list is ({ done, total }), as its live card shows it; null without one. */
-    progress: threadId => live.progress(threadId),
 
     /** Time-driven work: presence changes, batches, nudges, quiet-hours end, expiry. Called by the timer. */
     tick() {

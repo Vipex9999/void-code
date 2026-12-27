@@ -58,7 +58,8 @@ const OPEN_TASK_MAX = 80
 const CAPTION_REST_MAX = 560 // the folded rest under an image card; status, lead and meta line take the remainder
 const SUMMARY_SOURCE_MAX = 20_000 // summaries look at the start of a text only
 const PICKER_MAX = 6
-const OVERVIEW_BUTTONS = 10 // threads with a button in the overview
+/** Threads the overview lists per group (waiting, working), in its picture and as buttons; the rest is counted. */
+export const OVERVIEW_ROWS = 5
 const BUTTON_LABEL_MAX = 48
 const BUTTON_FITS = 36 // what a phone shows of a full-width button text; longer answers are listed under the question too
 
@@ -562,14 +563,45 @@ export function agentInfo(provider, name) {
 
 /**
  * What a meter is called, by what it covers: "Kontextfenster", "5-Stunden-Limit", "Wochenlimit", "Monatslimit"
- * (Codex' free plan). short: "Kontext", "5 Std.", for a line that holds several.
+ * (Codex' free plan). short: "Kontext", "5 Std.", "Woche", for a line that holds several.
  * @param {string} lang
  * @param {Meter} meter
  * @param {{ short?: boolean }} [o]
  */
 export function limitName(lang, meter, { short = false } = {}) {
-  const key = short && ['context', 'hours', 'day'].includes(meter.kind) ? 'limit.short' : 'limit'
-  return t(resolveLang(lang), `${key}.${meter.kind}`, { n: meter.hours, name: meter.label })
+  return t(resolveLang(lang), `limit.${short ? 'short.' : ''}${meter.kind}`, { n: meter.hours, name: meter.label })
+}
+
+/** A limit's name where its account stands above it: "5 Stunden", "Woche". */
+export function windowName(lang, meter) {
+  return meter.kind === 'hours' ? tn(resolveLang(lang), 'limit.window', meter.hours) : limitName(lang, meter, { short: true })
+}
+
+/** From this age on a reading of the limits is no longer judged, only shown with its time. */
+export const LIMITS_OLD_MS = 60 * 60_000
+
+/**
+ * The limits as /status lists them, in the picture and in the text: a block per account, and one per group where the
+ * provider meters groups apart ("Antigravity · Gemini"). Limits that have started anew since the reading are left out.
+ * @param {import('./limits.mjs').Account[]} [accounts]
+ * @param {number} now
+ * @returns {{ driver: string, title: string, checkedAt: number|null, old: boolean, windows: import('./limits.mjs').Window[] }[]}
+ */
+export function limitBlocks(accounts, now) {
+  const blocks = []
+  for (const a of accounts ?? []) {
+    const windows = a.windows.filter(w => !w.resetsAt || w.resetsAt > now)
+    for (const group of new Set(windows.map(w => w.group ?? null))) {
+      blocks.push({
+        driver: a.driver,
+        title: [a.provider, a.account, group].filter(Boolean).join(' · '),
+        checkedAt: a.checkedAt,
+        old: !a.checkedAt || now - a.checkedAt > LIMITS_OLD_MS,
+        windows: windows.filter(w => (w.group ?? null) === group),
+      })
+    }
+  }
+  return blocks
 }
 
 /** How close a meter is to its end: null, 'high' from 80 %, 'full' from 95 %. */
@@ -1766,28 +1798,41 @@ export function forceReplyPrompt(o) {
 
 // ---- overview, status and notices ---------------------------------------------------------------------------------
 
+/** Whether a thread shares its title with another one of the list, whatever the case; both then show their tag. */
+export function sameTitles(threads) {
+  const key = thread => threadName(thread).toLowerCase()
+  const keys = threads.map(key)
+  const twice = new Set(keys.filter((k, i) => keys.indexOf(k) !== i))
+  return thread => twice.has(key(thread))
+}
+
 /**
- * One button per thread of the overview: `🟠 Login-Refactor · Frage` for one that waits, `🟣 Suche reparieren · Doku`
- * for one that runs. Too long: the project goes first, then the title is cut. Two buttons that would read the same,
- * or name threads with the same title, get their tag.
- * @param {{ thread: ThreadRef, kind?: string }[]} list only threads with a handle; `kind` when it waits
+ * One button per thread of the overview. Under the picture only the dot and the title, the picture says the rest;
+ * without it also what a thread waits for (`🟠 Login-Refactor · Frage`), how far a running one is (`· 5 von 8 fertig`)
+ * or its project. Too long: the project goes first, then the title is cut. Two buttons that would read the same, or
+ * name threads with the same title, get their tag.
+ * @param {{ thread: ThreadRef, kind?: string, steps?: { done: number, total: number }|null }[]} list only threads with
+ *   a handle; `kind` when it waits
  */
-function overviewButtons(list, lang) {
+function overviewButtons(list, lang, pictured) {
+  const extraOf = x => {
+    if (pictured) return []
+    if (x.kind) return [{ text: t(lang, `what.${x.kind}`) }]
+    if (x.steps?.total > 0) return [{ text: t(lang, 'o.progress', x.steps) }]
+    return [{ text: truncate(projectName(x.thread.project), 28), drop: 1 }]
+  }
   const label = (x, tagged) => {
     const { dot } = agentInfo(x.thread.provider, x.thread.agent)
     const tag = `#${validHandle(x.thread.handle)}`
     const title = threadName(x.thread)
-    const extra = x.kind ? { text: t(lang, `what.${x.kind}`) } : { text: truncate(projectName(x.thread.project), 28), drop: 1 }
-    const fitted = fitLine({ icon: dot, title, extras: [extra], tail: tagged && title !== tag ? tag : '' })
-    return [`${dot} ${fitted.title}`, ...fitted.extras, tagged && title !== tag ? tag : ''].filter(Boolean).join(' · ')
+    const tail = tagged && title !== tag ? tag : ''
+    const fitted = fitLine({ icon: dot, title, extras: extraOf(x), tail })
+    return [`${dot} ${fitted.title}`, ...fitted.extras, tail].filter(Boolean).join(' · ')
   }
-  const twice = keys => new Set(keys.filter((k, i) => keys.indexOf(k) !== i))
-  const titles = list.map(x => threadName(x.thread).toLowerCase())
   const labels = list.map(x => label(x, false))
-  const sameTitle = twice(titles)
-  const sameLabel = twice(labels)
+  const twice = sameTitles(list.map(x => x.thread))
   return list.map((x, i) => button(
-    sameTitle.has(titles[i]) || sameLabel.has(labels[i]) ? label(x, true) : labels[i],
+    twice(x.thread) || labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]) ? label(x, true) : labels[i],
     encodeCallback(CB.overview, 'ov', `h${validHandle(x.thread.handle)}`),
     x.kind ? 'primary' : undefined,
   ))
@@ -1795,7 +1840,7 @@ function overviewButtons(list, lang) {
 
 /**
  * The overview (/threads, never rings): the counts as text and one button per thread, the ones that wait for the user
- * first. A tap (choice h<handle>) shows the open card, or asks for a message to a thread that just works.
+ * first, five of each. A tap (choice h<handle>) shows the open card, or asks for a message to a thread that just works.
  *   <b>2 warten auf dich</b> · 3 arbeiten
  *   Heute fertig: 4 · Ruhezeit bis 07:00
  * With offlineSince only "<b>Offline seit 22:41</b>", no buttons.
@@ -1804,69 +1849,76 @@ function overviewButtons(list, lang) {
  * @param {string} [o.timeZone]
  * @param {number|string|Date|null} [o.offlineSince]
  * @param {{ thread: ThreadRef, kind?: 'question'|'approval'|'plan' }[]} [o.waiting]
- * @param {ThreadRef[]} [o.workingThreads] the running threads that do not wait
+ * @param {{ thread: ThreadRef, steps?: { done: number, total: number }|null }[]} [o.working] the running threads that do not wait
  * @param {number} [o.doneToday]
  * @param {number|string|Date|null} [o.quietUntil] set while quiet hours are on
- * @param {boolean} [o.caption] the text under the overview picture (C2), which shows the second line itself
+ * @param {boolean} [o.pictured] the text goes under the picture (cardimage.mjs boardImage), which lists the threads:
+ *   without what they wait for, how far they are and how many more there are
  */
 export function overviewCard(o) {
   const lang = resolveLang(o.lang)
   const tz = { timeZone: o.timeZone }
   if (o.offlineSince) return assemble({ head: [`<b>${ht(lang, 'o.offline', { time: formatTime(o.offlineSince, tz) })}</b>`] })
   const waiting = (o.waiting ?? []).filter(w => w?.thread).map(w => ({ thread: w.thread, kind: ['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question' }))
-  const working = (o.workingThreads ?? []).filter(Boolean).map(thread => ({ thread }))
+  const working = (o.working ?? []).filter(w => w?.thread)
   const counts = []
   if (waiting.length) counts.push(htn(lang, 'o.waiting', waiting.length))
   if (working.length) counts.push(htn(lang, 'o.working', working.length))
-  const day = []
-  if (!o.caption) {
-    const done = Math.trunc(Number(o.doneToday) || 0)
-    if (done > 0) day.push(ht(lang, 'o.doneToday', { n: done }))
-    if (o.quietUntil) day.push(ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) }))
-  }
-  const all = [...waiting, ...working]
-  const buttons = overviewButtons(all.filter(x => validHandle(x.thread.handle)).slice(0, OVERVIEW_BUTTONS), lang)
-  const more = all.length - buttons.length
+  const done = Math.trunc(Number(o.doneToday) || 0)
+  const day = [done > 0 ? ht(lang, 'o.doneToday', { n: done }) : '', o.quietUntil ? ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) }) : ''].filter(Boolean)
+  const listed = [...waiting.slice(0, OVERVIEW_ROWS), ...working.slice(0, OVERVIEW_ROWS)].filter(x => validHandle(x.thread.handle))
+  const more = waiting.length + working.length - listed.length
   return assemble({
     head: [
-      counts.length ? [`<b>${counts[0]}</b>`, ...counts.slice(1)].join(' · ') : ht(lang, 'o.nothing'),
+      counts.length ? [`<b>${counts[0]}</b>`, ...(o.pictured ? [] : counts.slice(1))].join(' · ') : ht(lang, 'o.nothing'),
       day.join(' · ') || null,
-      more > 0 ? htn(lang, 'o.more', more) : null,
+      more > 0 && !o.pictured ? htn(lang, 'o.more', more) : null,
     ],
-    rows: buttons.map(b => [b]),
+    rows: overviewButtons(listed, lang, o.pictured === true).map(b => [b]),
+  })
+}
+
+/** One line per block of limits: `Claude: 5 Std. 38 % (neu 23:40), Woche 84 % (neu Mi 09:00)`. Plain texts. */
+function limitTexts(lang, accounts, now, { timeZone } = {}) {
+  return limitBlocks(accounts, now).map(b => {
+    const windows = b.windows.map(w => {
+      const reset = w.resetsAt ? ` (${resetText(w.resetsAt, now, { lang, timeZone })})` : ''
+      return `${limitName(lang, w, { short: true })} ${percentText(lang, w.percent)}${reset}`
+    })
+    const asOf = b.old && b.checkedAt ? ` · ${t(lang, 'limit.asOf', { time: formatWhen(b.checkedAt, now, { lang, timeZone }) })}` : ''
+    return `${b.title}: ${windows.join(', ')}${asOf}`
   })
 }
 
 /**
- * /status, answered from local data only (zero tokens).
+ * /status, answered without an agent (zero tokens):
+ *   <b>Verbunden</b> · du bist weg
+ *   2 warten · 3 arbeiten · 4 heute fertig
+ *   Ruhezeit bis 07:00
+ * and the limits, unless they stand in the picture above it. When the bot writes is named only where it is not the
+ * usual "when you are away".
  * @param {{ lang?: string, t3State?: 'ready'|'connecting'|'offline'|'no-access',
  *   presence?: 'here'|'away'|'unknown', mode?: 'away'|'always'|'followed', quiet?: { from: string, to: string, active?: boolean }|null,
- *   openRequests?: number, working?: number, mutedUntil?: number|string|Date|null, locked?: boolean,
- *   lastContact?: number|string|Date|null, timeZone?: string, caption?: boolean }} o
- *   caption: the text under the overview picture (C2), which leaves out what the picture shows
+ *   waiting?: number, working?: number, doneToday?: number, mutedUntil?: number|string|Date|null, locked?: boolean,
+ *   limits?: import('./limits.mjs').Account[], now?: number, timeZone?: string }} o
  */
 export function statusCard(o) {
   const lang = resolveLang(o.lang)
   const tz = { timeZone: o.timeZone }
   const t3 = ['ready', 'connecting', 'offline', 'no-access'].includes(o.t3State) ? o.t3State : 'offline'
   const first = [`<b>${ht(lang, `st.t3.${t3}`)}</b>`]
-  const lines = []
-  if (!o.caption) {
-    // "No access" already says to look at the PC.
-    if (t3 !== 'no-access' && (o.presence === 'here' || o.presence === 'away')) first.push(ht(lang, o.presence === 'here' ? 'st.pcHere' : 'st.pcAway'))
-    const open = Math.max(0, Math.trunc(Number(o.openRequests) || 0))
-    const working = Math.max(0, Math.trunc(Number(o.working) || 0))
-    const counts = [open ? htn(lang, 'st.open', open) : '', working ? htn(lang, 'o.working', working) : ''].filter(Boolean)
-    lines.push(counts.join(' · ') || ht(lang, 'st.openNone'))
-  }
-  if (['away', 'always', 'followed'].includes(o.mode)) lines.push(ht(lang, `st.mode.${o.mode}`))
-  if (o.quiet?.from && o.quiet.to) {
-    if (!o.quiet.active) lines.push(ht(lang, 'st.quiet', { from: o.quiet.from, to: o.quiet.to }))
-    else if (!o.caption) lines.push(ht(lang, 'o.quietUntil', { time: o.quiet.to }))
-  }
+  // "No access" already says to look at the PC.
+  if (t3 !== 'no-access' && (o.presence === 'here' || o.presence === 'away')) first.push(ht(lang, o.presence === 'here' ? 'st.pcHere' : 'st.pcAway'))
+  const [waiting, working, done] = [o.waiting, o.working, o.doneToday].map(n => Math.max(0, Math.trunc(Number(n) || 0)))
+  const counts = [waiting ? htn(lang, 'st.waiting', waiting) : '', working ? htn(lang, 'o.working', working) : ''].filter(Boolean)
+  if (!counts.length) counts.push(ht(lang, 'st.openNone'))
+  if (done) counts.push(ht(lang, 'st.doneToday', { n: done }))
+  const lines = [counts.join(' · ')]
+  if (['always', 'followed'].includes(o.mode)) lines.push(ht(lang, `st.mode.${o.mode}`))
+  if (o.quiet?.from && o.quiet.to) lines.push(o.quiet.active ? ht(lang, 'o.quietUntil', { time: o.quiet.to }) : ht(lang, 'st.quiet', { from: o.quiet.from, to: o.quiet.to }))
   if (o.mutedUntil) lines.push(ht(lang, 'st.mutedUntil', { time: formatTime(o.mutedUntil, tz) }))
-  if (o.lastContact) lines.push(ht(lang, 'st.lastSeen', { time: formatTime(o.lastContact, tz) }))
   if (o.locked) lines.push(`🔒 ${ht(lang, 'st.locked')}`)
+  lines.push(...limitTexts(lang, o.limits, o.now ?? Date.now(), tz).map(escapeHtml))
   return assemble({ head: [first.join(' · '), ...lines] })
 }
 

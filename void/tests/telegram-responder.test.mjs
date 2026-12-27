@@ -1144,7 +1144,7 @@ describe('commands', () => {
     h.store.kvSet(KV.muted, NOW + 30 * MIN)
     await h.send(h.say('/status'))
     const text = h.outbox.texts().at(-1)
-    assert.match(text, /^<b>Verbunden<\/b> · du bist weg\n1 offene Anfrage · 1 arbeitet\nMeldet sich, wenn du weg bist\nRuhezeit 22:00–07:00\nStumm bis /)
+    assert.match(text, /^<b>Verbunden<\/b> · du bist weg\n1 wartet · 1 arbeitet\nRuhezeit 22:00–07:00\nStumm bis /)
     await h.send(h.say('/threads'))
     assert.equal(h.outbox.texts().at(-1), '<b>1 wartet auf dich</b> · 1 arbeitet')
     assert.equal(h.t3.dispatched.length, 0)

@@ -599,8 +599,11 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
       sampleThread({ id: 'thread-3', title: 'Fehler', status: 'failed', latestRunCompletedAt: at }),
       sampleThread({ id: 'thread-4', title: 'Alt', status: 'completed', latestRunCompletedAt: iso(Date.now() - 3 * 86_400_000) }),
     ]
+    const drawn = createImageRenderer().available()
     for (const imageCards of [true, false]) {
       const h = await harness(t, { paired: true, threads })
+      h.fake.setProjection('thread-1', { runs: [{ id: 'run-1', ordinal: 1 }], plans: [{ kind: 'todo_list', runId: 'run-1', steps: [{ id: 'a', text: 'Eins', status: 'completed' }, { id: 'b', text: 'Zwei', status: 'running' }] }] })
+      h.fake.setConfig({ providers: [{ instanceId: 'codex', driver: 'codex', enabled: true, installed: true, models: [], usageLimits: { checkedAt: at, windows: [{ id: 'primary', kind: 'session', label: 'Session', usedPercent: 12, windowDurationMins: 300, resetsAt: iso(Date.now() + 3_600_000) }] } }] })
       await h.api('POST', '/v1/telegram/settings', { body: { imageCards, quiet: { enabled: true, from: '00:00', to: '23:59' } } })
       await h.turnOn()
       await until(() => h.svc._engine.watcher?.threads().length === threads.length, { what: 'the threads from T3' })
@@ -610,11 +613,14 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
         return until(() => bot.sent(OWNER).slice(n).find(m => /^<b>(1 arbeitet|Verbunden)/.test(m.text ?? '')), { what: text })
       }
       const list = await ask('/threads')
-      assert.match(list.text, imageCards && list.method === 'sendPhoto' ? /^<b>1 arbeitet<\/b>$/ : /^<b>1 arbeitet<\/b>\nHeute fertig: 1 · Ruhezeit bis 23:59$/)
-      assert.match(list.reply_markup.inline_keyboard[0][0].text, /^\S+ Läuft gerade/)
-      if (!imageCards) assert.equal(list.method, 'sendMessage')
+      const pictured = imageCards && drawn
+      assert.equal(list.method, pictured ? 'sendPhoto' : 'sendMessage')
+      // A form field has its line breaks as CRLF; Telegram drops the CR.
+      assert.equal(list.text.replaceAll('\r', ''), '<b>1 arbeitet</b>\nHeute fertig: 1 · Ruhezeit bis 23:59')
+      assert.match(list.reply_markup.inline_keyboard[0][0].text, pictured ? /^\S+ Läuft gerade$/ : /^\S+ Läuft gerade · 1 von 2 fertig$/)
       const status = await ask('/status')
-      assert.match(status.text, /^<b>Verbunden<\/b>/)
+      assert.equal(status.method, pictured ? 'sendPhoto' : 'sendMessage')
+      assert.match(status.text.replaceAll('\r', ''), pictured ? /^<b>Verbunden<\/b>.*\n1 arbeitet · 1 heute fertig\nRuhezeit bis 23:59$/ : /\nRuhezeit bis 23:59\nCodex: 5 Std\. 12 % \(neu .+\)$/)
       await h.presence({ event: 'quit' })
       const off = await until(() => bot.sent(OWNER).find(m => m.message_id === list.message_id && /Offline seit \d\d:\d\d/.test(m.text)), { what: 'the offline overview' })
       assert.equal(off.reply_markup, null)

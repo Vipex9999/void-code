@@ -7,7 +7,6 @@
 // short runs. Live cards never count as the conversation partner (the router reads only 'card' messages).
 
 import { liveCard } from './render.mjs'
-import { stepsOfRun } from './runfacts.mjs'
 import { PRIORITY } from './store.mjs'
 
 export const LIVE_TIMING = Object.freeze({
@@ -77,7 +76,7 @@ export function createLiveCards(deps) {
   const cards = new Map()
   /** sendKey → { chatId } of cards retired before their send reported back: deleted as soon as it does */
   const retiring = new Map()
-  /** threadId → { runId, steps, own, at, busy }: steps as the card shows them, own the ones of this run alone */
+  /** threadId → { runId, steps, at, busy } */
   const plansCache = new Map()
   /** threadId → time of the last failed send */
   const failedAt = new Map()
@@ -124,13 +123,12 @@ export function createLiveCards(deps) {
     if (typeof deps.plans !== 'function') return
     const cached = plansCache.get(view.id)
     if (cached?.busy || (cached && cached.runId === view.runId && at - cached.at < T.plansEveryMs)) return
-    const entry = { runId: view.runId, steps: cached?.runId === view.runId ? cached.steps : null, own: cached?.runId === view.runId ? cached.own : null, at, busy: true }
+    const entry = { runId: view.runId, steps: cached?.runId === view.runId ? cached.steps : null, at, busy: true }
     plansCache.set(view.id, entry)
     Promise.resolve()
       .then(() => deps.plans(view.id))
       .then(p => {
         entry.steps = currentSteps(p, view.runId)
-        entry.own = stepsOfRun(p, view.runId)
       })
       .catch(() => {})
       .finally(() => {
@@ -272,11 +270,5 @@ export function createLiveCards(deps) {
     } catch {}
   }
 
-  /** How far this run is with its own tasks, or null when it has none; an earlier run's list says nothing about it. */
-  function progress(threadId) {
-    const steps = plansCache.get(String(threadId))?.own
-    return steps?.length ? { done: steps.filter(s => s.status === 'completed').length, total: steps.length } : null
-  }
-
-  return { update, retire, retireAll, onSent, onFailed, start, progress, has: id => cards.has(String(id)), cards: () => [...cards.values()] }
+  return { update, retire, retireAll, onSent, onFailed, start, has: id => cards.has(String(id)), cards: () => [...cards.values()] }
 }
