@@ -1,4 +1,4 @@
-// Void Code: what Settings → Extensions shows, from what the extension host (void/extensions/host.mjs) reports.
+// Void Code: what the settings page of an extension shows, from what the extension host (void/extensions/host.mjs) reports.
 // Pure functions; the page and the setup dialog only render their results.
 
 /** Texts from the extension host come in English and German; other languages read the English. */
@@ -138,8 +138,8 @@ export function canRunSetup(extension: ExtensionView): boolean {
 }
 
 /**
- * V7: the extensions with a page of their own in the settings group "Void Code", by id. The pages are always there;
- * the overview opens them. Another extension keeps its row on the overview only.
+ * The settings page of each extension, by id. The pages are always there (void/tests/settings-pages.test.mjs: every
+ * extension has one).
  */
 export const EXTENSION_PAGES = {
   "computer-use": "/settings/computer-use",

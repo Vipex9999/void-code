@@ -1,15 +1,241 @@
+import { mFallback } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  getSettingsSearchTargetScope,
+  isSettingsSearchScopeAvailable,
+  movedSettingsPath,
+  searchSettings,
+  SETTINGS_SECTION_LABELS,
+  settingsNavGroups,
+  T3_SETTINGS_SEARCH_ITEMS,
+  type SettingsPath,
+  type SettingsSearchItem,
+} from "../settingsSearch";
+import { SETTINGS_DEVICE_ONLY_PATHS } from "../SettingsScopeSentence";
+import { VOID_AREA_LABELS, VOID_SECTION_TITLES, VOID_TAB_LABELS } from "./voidSettingsLabels";
+import {
   foldShown,
-  orderRows,
   rowShown,
   sectionRule,
+  VOID_AREAS,
+  VOID_MOVED_ROWS,
+  VOID_MOVED_SECTIONS,
+  VOID_SUBPAGES,
+  VOID_VIEWS,
+  voidPlacedItems,
+  voidPlaceOf,
   type VoidPanelRule,
   type VoidSectionRule,
+  type VoidViewPart,
 } from "./voidSettingsPlaces";
 
-const idOf = (row: { readonly id?: string }) => row.id;
+const BEFORE: readonly SettingsSearchItem[] = T3_SETTINGS_SEARCH_ITEMS;
+const AFTER = voidPlacedItems(BEFORE, SETTINGS_SECTION_LABELS);
+const TABS = VOID_AREAS.flatMap((area) => area.tabs);
+const PATHS: readonly string[] = TABS.map((tab) => tab.path);
+/** Every setting with the page it had in T3 Code and the one it has now. */
+const PLACED = BEFORE.map((item, index) => ({ id: item.id, from: item.to, to: AFTER[index]!.to }));
+const MOVED = PLACED.filter(({ from, to }) => from !== to);
+
+describe("the menu", () => {
+  it("has seven areas with 28 tabs, two of them more where a server offers what they are for", () => {
+    expect(VOID_AREAS).toHaveLength(7);
+    expect(TABS.filter((tab) => tab.needs === undefined)).toHaveLength(28);
+    expect(TABS.flatMap((tab) => (tab.needs ? [tab.path] : []))).toEqual([
+      "/settings/tools",
+      "/settings/secrets",
+    ]);
+    expect(new Set(PATHS).size).toBe(PATHS.length);
+  });
+
+  it("has every page of T3 Code and of ours exactly once", () => {
+    const t3 = settingsNavGroups(true, true).flatMap((group) => group.paths);
+    for (const path of t3) {
+      // About Void Code took its settings over.
+      if (path !== "/settings/about") expect(PATHS, path).toContain(path);
+    }
+    const pages = Object.keys(SETTINGS_SECTION_LABELS).filter(
+      (path) => path !== "/settings/about" && !(path in VOID_SUBPAGES),
+    );
+    expect(PATHS.toSorted()).toEqual(pages.toSorted());
+  });
+
+  it("names every area and tab, and no two in one area alike", () => {
+    for (const area of VOID_AREAS) {
+      expect(mFallback(VOID_AREA_LABELS[area.id])).not.toBe("");
+      const names = area.tabs.map((tab) => mFallback(VOID_TAB_LABELS[tab.path]));
+      expect(new Set(names).size, area.id).toBe(area.tabs.length);
+    }
+  });
+
+  it("knows the place of a page, also of one opened from another page", () => {
+    const place = (path: string) => {
+      const found = voidPlaceOf(path);
+      return found && [found.area.id, found.tab.path];
+    };
+    expect(place("/settings/computer-use")).toEqual(["agents", "/settings/computer-use"]);
+    expect(place("/settings/general/")).toEqual(["general", "/settings/general"]);
+    expect(place("/settings/diagnostics")).toEqual(["system", "/settings/maintenance"]);
+    expect(place("/settings/open-source-licenses")).toEqual(["system", "/settings/void-about"]);
+    expect(place("/settings/extensions")).toBeNull();
+  });
+});
+
+describe("the pages made of parts", () => {
+  const parts = Object.entries(VOID_VIEWS).flatMap(([path, view]) =>
+    (view as readonly VoidViewPart[]).flatMap((part) =>
+      "panel" in part ? [{ path, ...part }] : [],
+    ),
+  );
+  const named = (pick: VoidPanelRule["sections"]) =>
+    pick === undefined ? [] : "only" in pick ? pick.only : pick.except;
+  /** The pages that show this row of this section of this panel. */
+  const pagesOf = (panel: string, section: string | undefined, row: string | undefined) =>
+    parts.flatMap((part) => {
+      if (part.panel !== panel) return [];
+      const rule = sectionRule(part.rule ?? {}, section);
+      return rule !== null && rowShown(rule, row) ? [part.path] : [];
+    });
+
+  it("show every row of every section on exactly one page, known or not", () => {
+    for (const panel of new Set(parts.map((part) => part.panel))) {
+      const rules = parts.flatMap((part) =>
+        part.panel === panel && part.rule !== undefined ? [part.rule] : [],
+      );
+      const divided = rules.flatMap((rule) => Object.values(rule.parts ?? {}));
+      const sections = [
+        ...rules.flatMap((rule) => [...named(rule.sections), ...Object.keys(rule.parts ?? {})]),
+        "section-of-a-later-fix",
+        undefined,
+      ];
+      const rows = [
+        ...divided.flatMap((rule) => named(rule.rows)),
+        "row-of-a-later-fix",
+        undefined,
+      ];
+      for (const section of sections) {
+        for (const row of rows) {
+          expect(pagesOf(panel, section, row), `${panel}#${section} > ${row}`).toHaveLength(1);
+        }
+      }
+    }
+  });
+
+  it("have one page for whatever a later fix adds", () => {
+    const later = "of-a-later-fix";
+    expect(pagesOf("general", later, later)).toEqual(["/settings/general"]);
+    expect(pagesOf("general", "display", later)).toEqual(["/settings/general"]);
+    expect(pagesOf("appearance", later, later)).toEqual(["/settings/appearance"]);
+    expect(pagesOf("appearance", "appearance-interface", later)).toEqual(["/settings/chat"]);
+    expect(pagesOf("threads", later, later)).toEqual(["/settings/threads"]);
+    expect(pagesOf("about", later, later)).toEqual(["/settings/void-about"]);
+    // "Organization" has no id.
+    expect(pagesOf("about", "about", undefined)).toEqual(["/settings/void-about"]);
+  });
+});
+
+describe("the search and old links", () => {
+  it("lead every setting to a tab or a page opened from one", () => {
+    for (const { id, to } of PLACED) expect(voidPlaceOf(to), `${id} on ${to}`).not.toBeNull();
+  });
+
+  it("know every moved row, and move no other", () => {
+    const ids = Object.values(VOID_MOVED_ROWS).flat();
+    expect(new Set(ids).size).toBe(ids.length);
+    // One that T3 Code has dropped would only be left over here.
+    for (const id of ids) {
+      expect(
+        PLACED.some((item) => item.id === id),
+        id,
+      ).toBe(true);
+    }
+    expect(MOVED.filter(({ from }) => from !== "/settings/about").map(({ id }) => id)).toEqual(
+      expect.arrayContaining(ids.filter((id) => id !== "mobile-app")),
+    );
+    expect(MOVED).toHaveLength(37);
+  });
+
+  it("bring an old link to the row's new page, and leave one that is still right", () => {
+    for (const { id, from, to } of PLACED) {
+      expect(movedSettingsPath(from, id), `${from}#${id}`).toBe(from === to ? null : to);
+    }
+  });
+
+  it("bring an old link to a section to its new page", () => {
+    const from: Readonly<Record<string, SettingsPath>> = {
+      sidebar: "/settings/general",
+      typography: "/settings/appearance",
+      "new-projects": "/settings/threads",
+      "text-generation": "/settings/threads",
+      about: "/settings/about",
+      legal: "/settings/about",
+    };
+    expect(VOID_MOVED_SECTIONS.map(([id]) => id).toSorted()).toEqual(Object.keys(from).toSorted());
+    for (const [id, to] of VOID_MOVED_SECTIONS) expect(movedSettingsPath(from[id]!, id)).toBe(to);
+    // Sections that stayed, although their page was divided.
+    expect(movedSettingsPath("/settings/general", "confirmations")).toBeNull();
+    expect(movedSettingsPath("/settings/threads", "usage-limits")).toBeNull();
+    expect(movedSettingsPath("/settings/appearance", "appearance-interface")).toBeNull();
+    // Links that were old before.
+    expect(movedSettingsPath("/settings/general", "about")).toBe("/settings/void-about");
+    expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+  });
+
+  it("bring pages that are gone to the one that took over", () => {
+    expect(movedSettingsPath("/settings/about", "")).toBe("/settings/void-about");
+    expect(movedSettingsPath("/settings/about", "mobile-app")).toBe("/settings/access");
+    expect(movedSettingsPath("/settings/extensions", "")).toBe("/settings/computer-use");
+    for (const id of ["telegram", "token-optimizer", "computer-use"]) {
+      expect(movedSettingsPath("/settings/extensions", id)).toBe(`/settings/${id}`);
+    }
+  });
+
+  it("allow the same choice of projects and computers for a setting as before", () => {
+    // Before, a setting without a scope of its own had the one of its page; so does the new page's.
+    const before = new Map(BEFORE.map((item) => [item.id, item.scope]));
+    for (const { id, from, to } of MOVED) {
+      expect(SETTINGS_DEVICE_ONLY_PATHS.has(to), id).toBe(SETTINGS_DEVICE_ONLY_PATHS.has(from));
+      const scope = getSettingsSearchTargetScope(id)!.scope;
+      for (const kind of ["all", "environment", "project", "checkout"] as const) {
+        // General, Appearance, Threads and About, the pages that were divided, had none.
+        expect(isSettingsSearchScopeAvailable(scope, kind), `${id} for ${kind}`).toBe(
+          isSettingsSearchScopeAvailable(before.get(id) ?? null, kind),
+        );
+      }
+    }
+    expect(new Set(MOVED.map(({ from }) => from))).toEqual(
+      new Set([
+        "/settings/general",
+        "/settings/appearance",
+        "/settings/threads",
+        "/settings/about",
+      ]),
+    );
+  });
+
+  it("find a setting by the names of its new place and by the one its page had", () => {
+    const ids = (query: string) => searchSettings(query).map((item) => item.id);
+    expect(ids("appearance")).toEqual(expect.arrayContaining(["chat-width", "word-wrap", "theme"]));
+    expect(ids("fonts")).toEqual(expect.arrayContaining(["code-font", "word-wrap"]));
+    expect(ids("labs")).toContain("thread-groups");
+    expect(ids("experiments")).toContain("thread-groups");
+    expect(ids("about")).toEqual(expect.arrayContaining(["app-version", "mobile-app"]));
+    expect(ids("model & permissions")).toContain("default-model");
+    // The area's name does not list every key binding.
+    expect(ids("general").filter((id) => id.startsWith("keybinding-"))).toEqual([]);
+  });
+
+  it("find Void Code's own features by the word for the former overview", () => {
+    const features = ["skills", "computer-use", "telegram", "token-optimizer"];
+    for (const query of ["extensions", "add-ons"]) {
+      expect(searchSettings(query).map((item) => item.id)).toEqual(
+        expect.arrayContaining(features),
+      );
+    }
+    expect(searchSettings("extensions").map((item) => item.id)).not.toContain("extensions");
+  });
+});
 
 describe("sectionRule", () => {
   it("shows every section of a panel without rules, whole", () => {
@@ -32,7 +258,10 @@ describe("sectionRule", () => {
   });
 
   it("hands a divided section its own rule", () => {
-    const rule: VoidSectionRule = { rows: { only: ["sidebar-row-layout"] }, title: "Thread rows" };
+    const rule: VoidSectionRule = {
+      rows: { only: ["sidebar-row-layout"] },
+      title: VOID_SECTION_TITLES.threadRows,
+    };
     const panel: VoidPanelRule = {
       sections: { only: ["appearance-interface"] },
       parts: { "appearance-interface": rule, typography: rule },
@@ -80,7 +309,6 @@ describe("foldShown", () => {
   it("stays outside a view and in a whole section", () => {
     expect(foldShown(null, targets)).toBe(true);
     expect(foldShown({}, targets)).toBe(true);
-    expect(foldShown({ first: ["panel-animations"] }, targets)).toBe(true);
   });
 
   it("stays while one of its rows is here", () => {
@@ -95,36 +323,5 @@ describe("foldShown", () => {
 
   it("stays when it names no rows", () => {
     expect(foldShown({ rows: { only: ["contrast"] } }, [])).toBe(true);
-  });
-});
-
-describe("orderRows", () => {
-  const rows = [{ id: "usage" }, {}, { id: "language" }, { id: "new" }, { id: "time-format" }];
-
-  it("brings the named rows to the top in the order named and keeps the others in theirs", () => {
-    expect(orderRows(rows, ["time-format", "language"], idOf)).toEqual([
-      { id: "time-format" },
-      { id: "language" },
-      { id: "usage" },
-      {},
-      { id: "new" },
-    ]);
-  });
-
-  it("changes nothing without names, and ignores a name no row has", () => {
-    expect(orderRows(rows, [], idOf)).toEqual(rows);
-    expect(orderRows(rows, ["gone", "language"], idOf).map(idOf)).toEqual([
-      "language",
-      "usage",
-      undefined,
-      "new",
-      "time-format",
-    ]);
-  });
-
-  it("leaves the list it got alone", () => {
-    const before = [...rows];
-    orderRows(rows, ["time-format"], idOf);
-    expect(rows).toEqual(before);
   });
 });

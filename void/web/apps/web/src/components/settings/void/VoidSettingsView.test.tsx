@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { initializeI18n } from "../../../i18n/initializeI18n";
 import { AdvancedSettings } from "../AdvancedSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../settingsLayout";
+import { VOID_SECTION_TITLES } from "./voidSettingsLabels";
 import type { VoidPanelRule } from "./voidSettingsPlaces";
 import { VoidSettingsView } from "./VoidSettingsView";
 
@@ -120,35 +121,17 @@ describe("settings parts and the view around them", () => {
   });
 
   it("drop a fold with nothing left in it, and can have another heading", () => {
-    const rule = { rows: { only: ["chat-width"] }, title: "In the chat" };
+    const rule = { rows: { only: ["chat-width"] }, title: VOID_SECTION_TITLES.chatDisplay };
     const markup = view({
       sections: { only: ["interface"] },
       parts: { interface: rule },
     });
     expect(outline(markup)).toEqual([
-      "In the chat",
+      "Display in the chat",
       "Chat width",
       "Inside chat width",
       "Section inside",
       "Inside the section",
-    ]);
-  });
-
-  it("bring rows to the top and leave the others in place", () => {
-    const rule = { first: ["chat-width"] };
-    const markup = view({
-      sections: { only: ["interface"] },
-      parts: { interface: rule },
-    });
-    expect(outline(markup)).toEqual([
-      "Interface",
-      "Chat width",
-      "Inside chat width",
-      "Section inside",
-      "Inside the section",
-      "Contrast",
-      "Without an id",
-      "Advanced",
     ]);
   });
 

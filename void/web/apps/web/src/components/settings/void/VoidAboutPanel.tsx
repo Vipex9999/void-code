@@ -1,4 +1,4 @@
-// Void Code: Settings → Void Code → About Void Code (Z6). Which version this is, "New in Void Code" again, the source
+// Void Code: Settings → System → About Void Code (Z6). Which version this is, "New in Void Code" again, the source
 // and the licences; the licence row names the T3 Code it builds on. Void Code sends no usage data (Z5), so there is no
 // switch for it.
 import { Link } from "@tanstack/react-router";

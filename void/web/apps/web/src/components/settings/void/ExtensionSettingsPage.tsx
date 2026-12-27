@@ -1,5 +1,4 @@
-// Void Code: one extension's own page in the settings group "Void Code" (V7): Computer Use, Telegram Remote, Token
-// Optimizer. Always there. While the extension is off it shows what it is for, the switch and the setup; once on,
+// Void Code: the settings page of one feature: Computer Use, Telegram Remote, Token Optimizer. Always there. While the extension is off it shows what it is for, the switch and the setup; once on,
 // its settings follow (Telegram Remote brings its own panel).
 import { useGT, useLocale } from "gt-react";
 
@@ -49,7 +48,8 @@ export function ExtensionSettingsPage({ id }: { readonly id: ExtensionPageId }) 
   return (
     <SettingsPageContainer>
       <VoidSection
-        id={`extension-${id}`}
+        // The search finds the page under the same id.
+        id={id}
         title={name}
         icon={
           extension ? (

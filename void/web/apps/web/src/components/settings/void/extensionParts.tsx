@@ -1,5 +1,5 @@
-// Void Code: the parts the extensions overview (ExtensionsSettingsPanel) and each extension's own page
-// (ExtensionSettingsPage) share: the symbol, the switch, the status line, the setup dialog and the rows of settings.
+// Void Code: the parts of an extension's settings page (ExtensionSettingsPage): the symbol, the switch, the status line,
+// the setup dialog and the rows of settings.
 import { useGT, useLocale } from "gt-react";
 import {
   ExternalLinkIcon,
