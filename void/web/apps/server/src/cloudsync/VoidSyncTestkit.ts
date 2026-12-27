@@ -412,10 +412,14 @@ const layerProjects = RuntimeLayer.layerProjectService.pipe(
   ),
 );
 /** Puts the bridge of this PC's server into its place, for as long as the scope lasts. */
-export const startBridge = (pc: Pc) =>
+export const startBridge = (
+  pc: Pc,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   Layer.build(
     Layer.fresh(VoidSyncBridge.layer).pipe(
       Layer.provide(layerProjects),
+      Layer.provide(ServerSettings.layerTest(settings)),
       Layer.provide(Layer.succeed(ServerConfig.ServerConfig, pc.config)),
     ),
   );

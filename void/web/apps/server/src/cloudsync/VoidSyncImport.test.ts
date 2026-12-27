@@ -310,7 +310,8 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
               assert.include(JSON.stringify(after.messages), "Go on with PC B.");
               assert.equal(after.thread.worktreePath, a.workspace);
               assert.equal(after.thread.branch, "feature");
-              assert.deepEqual(after.thread.lastVisitedAt, before.thread.lastVisitedAt);
+              // The turn from PC B was seen there. What ended here before stays as it was.
+              assert.deepEqual(after.thread.lastVisitedAt, after.runs[2]!.completedAt);
               assert.deepEqual(after.thread.pullRequests![0]!.watch, WATCH);
               const status = (projection: typeof before) =>
                 Object.fromEntries(projection.checkpoints.map((entry) => [entry.id, entry.status]));

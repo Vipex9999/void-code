@@ -1,6 +1,6 @@
-// Void Code: Cloud Sync in the server. Read by apply-source.mjs, which calls it with its edit(). The logic is ours
-// (void/web/apps/server/src/cloudsync); T3 Code's files only call it, in three places. None of them reads or writes
-// anything: as long as nobody uses Cloud Sync, the server does exactly what it did.
+// Void Code: Cloud Sync in the server and what the window knows of it. Read by apply-source.mjs, which calls it with its edit(). The logic is ours
+// (void/web/apps/server/src/cloudsync); T3 Code's files only call it. None of them reads or writes anything: as long as
+// nobody uses Cloud Sync, the server does exactly what it did.
 //
 // The anchors stand apart from the lines the backports of void/backports change (54543, 54670 and 55735).
 export function applySync(edit) {
@@ -24,6 +24,11 @@ const layerVoidSyncBridgeProvided = VoidSyncBridge.layer.pipe(
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 `],
     ['  layerThreadLaunchProvided,\n  layerThreadImportProvided,\n', '  layerThreadLaunchProvided,\n  layerThreadImportProvided,\n  layerVoidSyncBridgeProvided,\n'])
+
+  // Cloud Sync brings nothing in before the server takes commands.
+  edit('apps/server/src/serverRuntimeStartup.ts',
+    ['import * as ServerConfig from "./config.ts";\n', 'import { voidSyncServerReady } from "./cloudsync/VoidSyncReady.ts";\nimport * as ServerConfig from "./config.ts";\n'],
+    ['    yield* commandGate.signalCommandReady;\n', '    yield* commandGate.signalCommandReady;\n    yield* voidSyncServerReady;\n'])
 
   // A thread from another PC may have come without its session. Told so, Claude's adapter looks for it before it
   // starts, and the first message goes on from the thread's history. Otherwise that message fails.
@@ -49,4 +54,30 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
     }
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
 `])
+
+  // In the window: a turn that ended on another PC was seen there (voidSeenElsewhere.ts), so nothing rings for it.
+  edit('apps/web/src/components/ThreadNotificationCoordinator.logic.ts',
+    ['      options: { readonly archived: boolean; readonly quiet: boolean; readonly snoozed: boolean },\n',
+      `      options: {
+        readonly archived: boolean;
+        readonly quiet: boolean;
+        readonly snoozed: boolean;
+        /** Void Code: the turn ended on another PC and was seen there. */
+        readonly seen?: boolean;
+      },
+`],
+    ['      const silenced = options.archived || options.quiet || options.snoozed;\n',
+      '      const silenced =\n        options.archived || options.quiet || options.snoozed || options.seen === true;\n'],
+    ['      if (fresh) {\n        notify(key, "input");\n',
+      '      if (fresh && !(options.seen === true && next.requestId === null)) {\n        notify(key, "input");\n'])
+  edit('apps/web/src/components/ThreadNotificationCoordinator.tsx',
+    ['import type { ClientSettings } from "@t3tools/contracts/settings";\n',
+      'import { seenElsewhere } from "./void/voidSeenElsewhere";\nimport type { ClientSettings } from "@t3tools/contracts/settings";\n'],
+    ['        archived: state.thread.archivedAt !== null,\n',
+      '        archived: state.thread.archivedAt !== null,\n        seen: seenElsewhere(state.thread, prior?.thread),\n'])
+  edit('apps/web/src/components/BackgroundThreadAnnouncer.tsx',
+    ['        snoozed: effectiveSnoozed(thread, { now }),\n',
+      '        snoozed: effectiveSnoozed(thread, { now }) || seenElsewhere(thread),\n'],
+    ['} from "./backgroundThreadAnnouncement";\n',
+      '} from "./backgroundThreadAnnouncement";\nimport { seenElsewhere } from "./void/voidSeenElsewhere";\n'])
 }

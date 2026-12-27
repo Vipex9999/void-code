@@ -11,16 +11,19 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeWorkerThreads from "node:worker_threads";
 
+import type * as ServerConfig from "../config.ts";
 import type * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import type * as ServerSettings from "../serverSettings.ts";
 import {
   inSnapshot,
   listOf,
@@ -36,6 +39,7 @@ import {
   voidSyncRevision,
   type VoidSyncSection,
 } from "./VoidSyncExport.ts";
+import { type VoidSyncHost, voidSyncHost } from "./VoidSyncHost.ts";
 import {
   endSessions,
   voidSyncImport,
@@ -46,6 +50,7 @@ import {
   type VoidSyncPlaced,
 } from "./VoidSyncImport.ts";
 import { voidSyncIsMuted } from "./VoidSyncMuted.ts";
+import { voidSyncReadiness } from "./VoidSyncReady.ts";
 
 export const VOID_SYNC_BRIDGE = Symbol.for("void.cloud-sync.v1");
 
@@ -94,6 +99,12 @@ const refusedAs = ({
   new VoidSyncBridgeRefused({ threadId, reason, detail, message });
 
 export interface VoidSyncBridge {
+  /** Done as soon as the server takes commands. Nothing may be brought in before. */
+  readonly ready: Promise<void>;
+  /** Over with the first step of the server's end. Nobody waits for whoever listens. */
+  readonly closing: AbortSignal;
+  /** Folders and agent accounts of this PC, as they are now. */
+  readonly host: () => Promise<VoidSyncHost>;
   /** The migration this PC's database is at. Packages of a newer one are refused. */
   readonly schema: () => Promise<number>;
   /** Every thread that makes a package of its own, deleted ones included. */
@@ -144,8 +155,11 @@ type Services =
   | Digest.Digest
   | EventSink.EventSinkV2
   | Orchestrator.OrchestratorV2
+  | Path.Path
   | ProjectService.ProjectService
   | ProviderSessionManager.ProviderSessionManagerV2
+  | ServerConfig.ServerConfig
+  | ServerSettings.ServerSettingsService
   | SqlClient.SqlClient
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ThreadViewers.ThreadViewers;
@@ -194,149 +208,155 @@ const databaseFile = Effect.gen(function* () {
   return files.find(({ name }) => name === "main")!.file;
 });
 
-const make = Effect.gen(function* () {
-  const runExit = Effect.runPromiseExitWith(yield* Effect.context<Services>());
-  const ask = async <A, E>(effect: Effect.Effect<A, E, Services>, signal?: AbortSignal) => {
-    const exit = await runExit(effect, signal === undefined ? undefined : { signal });
-    if (Exit.isSuccess(exit)) return exit.value;
-    signal?.throwIfAborted();
-    const cause = Cause.squash(exit.cause);
-    if (isRefused(cause)) throw refusedAs(cause);
-    throw isExtensionFailed(cause) ? cause.cause : cause;
-  };
+const make = (closing: AbortSignal) =>
+  Effect.gen(function* () {
+    const runExit = Effect.runPromiseExitWith(yield* Effect.context<Services>());
+    const ask = async <A, E>(effect: Effect.Effect<A, E, Services>, signal?: AbortSignal) => {
+      const exit = await runExit(effect, signal === undefined ? undefined : { signal });
+      if (Exit.isSuccess(exit)) return exit.value;
+      signal?.throwIfAborted();
+      const cause = Cause.squash(exit.cause);
+      if (isRefused(cause)) throw refusedAs(cause);
+      throw isExtensionFailed(cause) ? cause.cause : cause;
+    };
 
-  const exportOptions = ({ threadId, place, onSection, includeDeleted }: VoidSyncBridgeExport) =>
-    ({
-      threadId: ThreadId.make(threadId),
-      place: (where) => later(() => place(where)),
-      ...(onSection === undefined
-        ? {}
-        : { onSection: (section) => later(() => onSection(section)) }),
-      ...(includeDeleted === undefined ? {} : { includeDeleted }),
-    }) satisfies VoidSyncExportOptions<ExtensionFailed, never>;
+    const exportOptions = ({ threadId, place, onSection, includeDeleted }: VoidSyncBridgeExport) =>
+      ({
+        threadId: ThreadId.make(threadId),
+        place: (where) => later(() => place(where)),
+        ...(onSection === undefined
+          ? {}
+          : { onSection: (section) => later(() => onSection(section)) }),
+        ...(includeDeleted === undefined ? {} : { includeDeleted }),
+      }) satisfies VoidSyncExportOptions<ExtensionFailed, never>;
 
-  return {
-    schema: () =>
-      ask(
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ readonly id: number }>`
+    return {
+      ready: voidSyncReadiness(),
+      closing,
+      host: () => ask(voidSyncHost),
+      schema: () =>
+        ask(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ readonly id: number }>`
             SELECT MAX(migration_id) AS id FROM effect_sql_migrations
           `,
-        ).pipe(Effect.map(([row]) => row!.id)),
-      ),
-    listThreads: () => ask(inSnapshot(listOf())),
-    revision: (threadId) => ask(voidSyncRevision(ThreadId.make(threadId))),
-    quietState: (threadId) =>
-      ask(
-        inSnapshot(membersAtRest(threadId, false)).pipe(
-          Effect.as(null),
-          Effect.catchTags({
-            VoidSyncExportRefused: ({ reason, detail }) => Effect.succeed({ reason, detail }),
+          ).pipe(Effect.map(([row]) => row!.id)),
+        ),
+      listThreads: () => ask(inSnapshot(listOf())),
+      revision: (threadId) => ask(voidSyncRevision(ThreadId.make(threadId))),
+      quietState: (threadId) =>
+        ask(
+          inSnapshot(membersAtRest(threadId, false)).pipe(
+            Effect.as(null),
+            Effect.catchTags({
+              VoidSyncExportRefused: ({ reason, detail }) => Effect.succeed({ reason, detail }),
+            }),
+          ),
+        ),
+      exportThread: (options) => ask(voidSyncExport(exportOptions(options)), options.signal),
+      applyPackage: ({ signal, place, placeFiles, placeSessions, onStep, ...options }) =>
+        ask(
+          voidSyncImport<ExtensionFailed, never>({
+            ...options,
+            place: (where) => later(() => place(where)),
+            ...(placeFiles === undefined
+              ? {}
+              : { placeFiles: (placed) => later(() => placeFiles(placed)) }),
+            ...(placeSessions === undefined
+              ? {}
+              : { placeSessions: (placed) => later(() => placeSessions(placed)) }),
+            ...(onStep === undefined
+              ? {}
+              : { onStep: (step, result) => later(() => onStep(step, result)) }),
+          }),
+          signal,
+        ),
+      detach: (threadId) =>
+        ask(
+          Effect.gen(function* () {
+            const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+            yield* executor.withLock(
+              ThreadId.make(threadId),
+              Effect.gen(function* () {
+                const { ids } = yield* membersAtRest(threadId, false);
+                if (yield* endSessions(JSON.stringify(ids))) return;
+                return yield* new VoidSyncExportRefused({
+                  threadId,
+                  reason: "busy",
+                  detail: "agent",
+                });
+              }),
+            );
           }),
         ),
-      ),
-    exportThread: (options) => ask(voidSyncExport(exportOptions(options)), options.signal),
-    applyPackage: ({ signal, place, placeFiles, placeSessions, onStep, ...options }) =>
-      ask(
-        voidSyncImport<ExtensionFailed, never>({
-          ...options,
-          place: (where) => later(() => place(where)),
-          ...(placeFiles === undefined
-            ? {}
-            : { placeFiles: (placed) => later(() => placeFiles(placed)) }),
-          ...(placeSessions === undefined
-            ? {}
-            : { placeSessions: (placed) => later(() => placeSessions(placed)) }),
-          ...(onStep === undefined
-            ? {}
-            : { onStep: (step, result) => later(() => onStep(step, result)) }),
-        }),
-        signal,
-      ),
-    detach: (threadId) =>
-      ask(
-        Effect.gen(function* () {
-          const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-          yield* executor.withLock(
-            ThreadId.make(threadId),
-            Effect.gen(function* () {
-              const { ids } = yield* membersAtRest(threadId, false);
-              if (yield* endSessions(JSON.stringify(ids))) return;
-              return yield* new VoidSyncExportRefused({
-                threadId,
-                reason: "busy",
-                detail: "agent",
-              });
-            }),
-          );
-        }),
-      ),
-    isViewed: (threadId) =>
-      ask(
-        Effect.gen(function* () {
-          const viewers = yield* ThreadViewers.ThreadViewers;
-          const { ids } = yield* inSnapshot(membersOf(threadId));
-          return ids.some((id) => viewers.isViewed(id));
-        }),
-      ),
-    ensureProject: ({ folder, title }) =>
-      ask(
-        ProjectService.ProjectService.use((projects) =>
-          projects.bootstrap({
-            commandId: CommandId.make(`void-cloud-sync:${crypto.randomUUID()}`),
-            projectId: ProjectId.make(crypto.randomUUID()),
-            title,
-            workspaceRoot: folder,
+      isViewed: (threadId) =>
+        ask(
+          Effect.gen(function* () {
+            const viewers = yield* ThreadViewers.ThreadViewers;
+            const { ids } = yield* inSnapshot(membersOf(threadId));
+            return ids.some((id) => viewers.isViewed(id));
           }),
-        ).pipe(Effect.map(({ project, created }) => ({ projectId: project.id, created }))),
-      ),
-    listProjects: () =>
-      ask(
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{
-            readonly projectId: string;
-            readonly title: string;
-            readonly folder: string;
-          }>`
+        ),
+      ensureProject: ({ folder, title }) =>
+        ask(
+          ProjectService.ProjectService.use((projects) =>
+            projects.bootstrap({
+              commandId: CommandId.make(`void-cloud-sync:${crypto.randomUUID()}`),
+              projectId: ProjectId.make(crypto.randomUUID()),
+              title,
+              workspaceRoot: folder,
+            }),
+          ).pipe(Effect.map(({ project, created }) => ({ projectId: project.id, created }))),
+        ),
+      listProjects: () =>
+        ask(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{
+              readonly projectId: string;
+              readonly title: string;
+              readonly folder: string;
+            }>`
             SELECT project_id AS "projectId", title, workspace_root AS folder
             FROM projection_projects WHERE deleted_at IS NULL ORDER BY rowid
           `,
+          ),
         ),
-      ),
-    deleteThread: (threadId) =>
-      ask(
-        Orchestrator.OrchestratorV2.use((orchestrator) =>
-          orchestrator.dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make(`void-cloud-sync:${crypto.randomUUID()}`),
-            threadId: ThreadId.make(threadId),
-          }),
-        ).pipe(Effect.asVoid),
-      ),
-    databaseSize: () =>
-      ask(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const [found] = yield* sql<{ readonly bytes: number }>`
+      deleteThread: (threadId) =>
+        ask(
+          Orchestrator.OrchestratorV2.use((orchestrator) =>
+            orchestrator.dispatch({
+              type: "thread.delete",
+              commandId: CommandId.make(`void-cloud-sync:${crypto.randomUUID()}`),
+              threadId: ThreadId.make(threadId),
+            }),
+          ).pipe(Effect.asVoid),
+        ),
+      databaseSize: () =>
+        ask(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const [found] = yield* sql<{ readonly bytes: number }>`
             SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size
           `;
-          return found!.bytes;
-        }),
-      ),
-    backup: async ({ file, signal }) => copyDatabase(await ask(databaseFile), file, signal),
-    isMuted: voidSyncIsMuted,
-  } satisfies VoidSyncBridge;
-});
+            return found!.bytes;
+          }),
+        ),
+      backup: async ({ file, signal }) => copyDatabase(await ask(databaseFile), file, signal),
+      isMuted: voidSyncIsMuted,
+    } satisfies VoidSyncBridge;
+  });
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const bridge = yield* make;
+    const closing = new AbortController();
+    const bridge = yield* make(closing.signal);
     yield* Effect.acquireRelease(
       Effect.sync(() => Reflect.set(globalThis, VOID_SYNC_BRIDGE, bridge)),
       () =>
         Effect.sync(() => {
+          closing.abort();
           // A server that starts before the old one is gone has put its own there.
           if (Reflect.get(globalThis, VOID_SYNC_BRIDGE) === bridge) {
             Reflect.deleteProperty(globalThis, VOID_SYNC_BRIDGE);

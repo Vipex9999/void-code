@@ -356,7 +356,14 @@ interface Merging {
   readonly now: string;
   /** Turns the package holds as taken back. */
   readonly takenBack: ReadonlySet<string>;
+  /** When the last turn ended that comes with the package, by thread. */
+  readonly ended: ReadonlyMap<string, string>;
 }
+
+const later = (one: unknown, other: string | undefined) =>
+  other !== undefined && !(typeof one === "string" && Date.parse(one) >= Date.parse(other))
+    ? other
+    : one;
 
 /**
  * Whether the snapshot this PC has under this name is the one of the turn the row is about. It is
@@ -371,14 +378,16 @@ const mergeRow = (
   { table, fields }: VoidSyncTable,
   row: VoidSyncRow,
   known: VoidSyncRow | undefined,
-  { threadId, projectId, moves, info, now, takenBack }: Merging,
+  { threadId, projectId, moves, info, now, takenBack, ended }: Merging,
 ): VoidSyncRow => {
   if (fields === undefined) return row;
   if (known === undefined && table !== VOID_SYNC_THREADS) return row;
   const payload = parse(row);
   if (known === undefined || (moves && table === VOID_SYNC_THREADS)) {
-    // Without a time all that ever ended in it would light up as news.
-    const next = { ...payload, projectId, lastVisitedAt: now };
+    // Without a time all that ever ended in it would light up as news, and the clock of the other
+    // PC may be ahead of this one.
+    const lastVisitedAt = later(now, ended.get(String(row.thread_id)));
+    const next = { ...payload, projectId, lastVisitedAt };
     return { ...row, ...threadColumns(next), payload_json: JSON.stringify(next) };
   }
   const own = parse(known);
@@ -387,6 +396,8 @@ const mergeRow = (
   let columns: VoidSyncRow = {};
   if (table === VOID_SYNC_THREADS) {
     next = mergeThread(next, own, row.thread_id === threadId ? info : undefined);
+    // What ended on the other PC was seen there: no dot, no sound and no notification for it here.
+    next.lastVisitedAt = later(own.lastVisitedAt, ended.get(String(row.thread_id)));
     columns = {
       ...threadColumns(next),
       fork_run_ids_json: row.fork_run_ids_json ?? known.fork_run_ids_json,
@@ -1047,6 +1058,19 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
     const found = yield* home;
     // In a project that is gone nobody would find it again.
     const moves = isHomeless(here, found);
+    const runsHere = new Map(
+      (yield* sql<{ readonly run: string; readonly ended: string | null }>`
+        SELECT run_id AS run, completed_at AS ended FROM ${sql(VOID_SYNC_RUNS)}
+        WHERE thread_id IN (SELECT value FROM json_each(${ids}))
+      `).map(({ run, ended }) => [run, ended]),
+    );
+    const ended = new Map<string, string>();
+    for (const { thread_id, run_id, completed_at } of incoming.rows.get(VOID_SYNC_RUNS)!.values()) {
+      if (typeof completed_at !== "string" || runsHere.get(String(run_id)) === completed_at)
+        continue;
+      const id = String(thread_id);
+      ended.set(id, String(later(ended.get(id), completed_at)));
+    }
     const {
       changes,
       touched,
@@ -1064,6 +1088,7 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
           row.status === "rolled_back" ? [String(row.run_id)] : [],
         ),
       ),
+      ended,
     });
     // A side chat that is only deleted there stays here, and shows them like a fork.
     if (yield* shownElsewhere(replaced, live)) return yield* refuse("changed", "fork");

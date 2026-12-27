@@ -2,6 +2,7 @@
  * What the extension reaches the server with, called the way it calls it: through the object in the
  * process, with promises and plain values. The PCs are scripted and all data is invented.
  */
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -14,6 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import { VOID_SYNC_BRIDGE, type VoidSyncBridge, VoidSyncBridgeRefused } from "./VoidSyncBridge.ts";
 import type { VoidSyncSection } from "./VoidSyncExport.ts";
+import { voidSyncServerReady } from "./VoidSyncReady.ts";
 import { VOID_SYNC_SCHEMA } from "./VoidSyncTables.ts";
 import {
   addProject,
@@ -115,6 +117,86 @@ it.layer(layerSource, { excludeTestServices: true, timeout: "60 seconds" })(
             assert.notInclude(Reflect.ownKeys(globalThis), VOID_SYNC_BRIDGE);
           }),
         );
+      }),
+    );
+
+    it.effect("says when the server takes commands and when it ends", () =>
+      Effect.gen(function* () {
+        const { pc } = yield* Source;
+        const scope = yield* Scope.make();
+        yield* onPc(
+          pc,
+          Effect.gen(function* () {
+            yield* startBridge(pc).pipe(Scope.provide(scope));
+            const { ready, closing } = there()!;
+            let isReady = false;
+            void ready.then(() => (isReady = true));
+            yield* Effect.sleep("20 millis");
+            assert.isFalse(isReady);
+            yield* voidSyncServerReady;
+            yield* Effect.promise(() => ready);
+            assert.isFalse(closing.aborted);
+            yield* Scope.close(scope, Exit.void);
+            assert.isTrue(closing.aborted);
+          }),
+        );
+      }),
+    );
+
+    it.effect("tells the folders and the accounts of this PC, as the user has set them", () =>
+      Effect.gen(function* () {
+        const { pc } = yield* Source;
+        const path = yield* Path.Path;
+        const { baseDir, attachmentsDir } = pc.config;
+        const [scratch, work] = [path.join(baseDir, "loose"), path.join(baseDir, "work")];
+        const ask = (settings?: Parameters<typeof startBridge>[1]) =>
+          onPc(
+            pc,
+            Effect.scoped(
+              startBridge(pc, settings).pipe(Effect.andThen(Effect.promise(() => there()!.host()))),
+            ),
+          );
+        const usual = yield* ask();
+        assert.equal(usual.attachments, attachmentsDir);
+        assert.equal(usual.scratchRoot, path.join(baseDir, "scratch"));
+        assert.equal(usual.projectsRoot, path.join(baseDir, "projects"));
+        const claude = usual.accounts.find(({ id }) => id === "claudeAgent")!;
+        assert.equal(claude.driver, "claudeAgent");
+        assert.isTrue(path.isAbsolute(claude.configDir!));
+        assert.isUndefined(usual.accounts.find(({ id }) => id === "codex")!.configDir);
+
+        const own = yield* ask({
+          voidScratchDirectory: scratch,
+          voidProjectsDirectory: work,
+          providerInstances: {
+            [ProviderInstanceId.make("claude_home")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { homePath: path.join(baseDir, "home") },
+            },
+            [ProviderInstanceId.make("claude_env")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: false,
+              environment: [
+                { name: "CLAUDE_CONFIG_DIR", value: path.join(baseDir, "env"), sensitive: false },
+              ],
+            },
+          },
+        });
+        assert.equal(own.scratchRoot, scratch);
+        assert.equal(own.projectsRoot, work);
+        const accounts = new Map(own.accounts.map((account) => [account.id, account]));
+        assert.deepEqual(accounts.get("claude_home"), {
+          id: "claude_home",
+          driver: "claudeAgent",
+          enabled: true,
+          configDir: path.join(baseDir, "home"),
+        });
+        assert.deepEqual(accounts.get("claude_env"), {
+          id: "claude_env",
+          driver: "claudeAgent",
+          enabled: false,
+          configDir: path.join(baseDir, "env"),
+        });
       }),
     );
 
