@@ -32,11 +32,13 @@ const OPENS_MS = 400 // so late the dialog opens
 
 /**
  * The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere;
- * `vanishes`: the first window an engine shows is gone (Windows' rule for programs that were started without a window).
+ * `vanishes`: the first window an engine shows is gone (Windows' rule for programs that were started without a window);
+ * `drifts`: a click lands where the user moved the mouse meanwhile.
  */
-function desktop({ misses = false, vanishes = false } = {}) {
+function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
   const open = [] // back to front
   let last = 100, refs = 0, focus = null
+  let pointer = [5, 5]
   const inside = ([x, y, w, h], [px, py]) => px >= x && py >= y && px < x + w && py < y + h
   const shift = (w, [x, y, width, height]) => [w.at[0] + x, w.at[1] + y, width, height]
   const part = (w, [id, role, name, place], more = {}) => ({ id, role, name, place: shift(w, place), window: w, ref: ++refs, text: '', ...more })
@@ -141,12 +143,19 @@ function desktop({ misses = false, vanishes = false } = {}) {
     windows: () => ({ windows: open.filter(w => !w.dead && !w.vanished && !w.owner && !w.overlay).map(describe).reverse() }),
     foreground: () => ({ window: describe(open.findLast(w => !w.dead && !w.overlay)) }),
     at: a => ({ window: describe(at([a.x, a.y]).window) }),
-    cursor: () => ({ x: 5, y: 5 }),
-    move: () => ({}),
-    click: a => {
-      if (a.hwnd && at([a.x, a.y]).window?.hwnd !== a.hwnd) return { pressed: false }
-      press([a.x, a.y])
-      return { pressed: true }
+    cursor: () => ({ x: pointer[0], y: pointer[1] }),
+    move: a => ((pointer = [a.x, a.y]), {}),
+    // As VoidComputer.cs does it: an app that is busy is waited for, but its click is not made without another look.
+    click: async a => {
+      pointer = [a.x, a.y]
+      const meant = a.hwnd && open.find(w => w.hwnd === a.hwnd)
+      if (meant?.silent) {
+        for (const until = Date.now() + 1000; meant.silent && Date.now() < until; ) await new Promise(resolve => setTimeout(resolve, 10))
+        if (!drifts) return { pressed: false, reason: meant.silent ? 'busy' : 'late' }
+      }
+      if (meant && at([a.x, a.y]).window !== meant) return { pressed: false, reason: 'window' }
+      press(drifts ? pointer : [a.x, a.y])
+      return { pressed: true, reason: null }
     },
     // A Tab leads from Title to Password, as late as "lag" says; the app answers nothing meanwhile.
     type: a => {
@@ -217,7 +226,7 @@ function desktop({ misses = false, vanishes = false } = {}) {
       if (what === 'slow') w.silent = value === 'on'
       if (what === 'rename') Object.assign(save(), { was: 'Save', name: 'Delete all' })
       if (what === 'rebuild') { w.parts = w.parts.filter(p => p.id !== 'save'); w.parts.push(part(w, PARTS[2])) }
-      if (what === 'freeze') { w.silent = true; setTimeout(() => { w.silent = false; tell(w, 'thawed') }, 400) }
+      if (what === 'freeze') { w.silent = true; setTimeout(() => { w.silent = false; tell(w, 'thawed') }, Number(value) > 5000 ? 1500 : 600) }
       if (what === 'lag') w.lag = Number(value)
       if (what === 'state') return tell(w, 'state', { texts: { title: w.parts.find(p => p.id === 'title').text }, secret: w.parts.find(p => p.id === 'password').text.length })
       tell(w, 'done', { command })
@@ -303,6 +312,11 @@ test('an engine whose first call makes the window vanish: the cases that look at
   const r = await bench({ only: ['first', 'list'] }, desktop({ vanishes: true }))
   assert.deepEqual(r.results.map(c => c.ok), [false, false])
   assert.match(r.results.find(c => c.id === 'first').error, /brought to the front: the window is on the screen; got no window/)
+})
+
+test('an engine that clicks where the user moved the mouse: the case for a busy app fails', async () => {
+  const r = await bench({ only: ['busy'] }, desktop({ drifts: true }))
+  assert.match(r.json.results[0].error, /^expected: only Save is pressed; got \{"pressed":\["first-delete"\]/)
 })
 
 test('the whole task in one call of the service: a click that goes elsewhere fails the case, with what the service said', async () => {

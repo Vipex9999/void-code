@@ -210,7 +210,9 @@ const CASES = {
         const started = Date.now()
         const text = `Entry number ${i}`
         await t.click((await t.found({ hwnds: [w.hwnd], name: 'Entry', role: 'menuitem' })).at)
-        await t.click((await t.found({ hwnds: [w.hwnd], name: 'New entry', role: 'menuitem' }, 3000)).at)
+        const item = await t.found({ hwnds: [w.hwnd], name: 'New entry', role: 'menuitem' }, 3000)
+        check(item.confirmed === true, 'Windows or the app confirms the entry of the menu at the point', item)
+        await t.click(item.at)
         const dialog = await w.event(e => e.event === 'dialog', 'the dialog opens')
         // The window behind it has a field and a button with the same names: they are blocked and do not count.
         const field = await t.found({ hwnds: [w.hwnd], name: 'Title', role: 'textbox' }, 3000)
@@ -369,9 +371,57 @@ const CASES = {
         await t.click((await t.found({ hwnds: [w.hwnd], name: 'Cancel' }, 2000)).at)
         await w.event(e => e.event === 'closed', 'the dialog closes')
       }
+      // Also none that came after its round was looked at.
+      const parts = w.events.filter(e => e.event === 'mouse').map(e => e.part)
+      const count = part => parts.filter(p => p === part).length
+      check(count('open') === 10 + t.repeat && count('entry-cancel') === 10 + t.repeat && count('notes') === said.arrived && parts.length === 20 + 2 * t.repeat + said.arrived, 'no press anywhere else', parts)
       t.figure('arrived before the dialog', said.arrived)
       t.figure('refused', said.refused)
       check(said.arrived && said.refused, 'the clicks came before and after the dialog', said)
+    },
+  },
+  busy: {
+    title: 'A click while the app is busy and the user moves the mouse to another button: it arrives where it was meant, or nothing is pressed',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const user = await t.fresh()
+      const screen = await cu('read_screen')
+      const coordinate = /button "Save" \[(\d+),(\d+)\]/.exec(screen.text).slice(1).map(Number)
+      const [x, y] = w.centre('first-delete')
+      const said = { arrived: 0, refused: 0 }
+      // By its place, because the app cannot say anything about its buttons while it is busy. The user stops before the app is
+      // there again and leaves the pointer on Delete, or goes on for longer than that.
+      for (let i = 0; i < 12; i++) {
+        const before = w.events.length
+        await w.command('freeze 700')
+        let over = false
+        const click = cu('left_click', { coordinate }).finally(() => { over = true })
+        const until = Date.now() + (i % 2 ? 1500 : 450)
+        await sleep(100)
+        while (!over && Date.now() < until) {
+          await user('move', { x: x + (i % 5), y })
+          await sleep(10)
+        }
+        const result = await click
+        await w.event(e => e.event === 'thawed', 'the window wakes up')
+        await sleep(200)
+        const pressed = w.events.slice(before).filter(e => e.event === 'mouse').map(e => e.part)
+        check(JSON.stringify(pressed) === JSON.stringify(result.isError ? [] : ['save']), result.isError ? 'nothing is pressed' : 'only Save is pressed', { pressed, said: result.text })
+        check(i % 2 || !result.isError, 'it arrives when the user is done', result.text)
+        said[result.isError ? 'refused' : 'arrived']++
+      }
+      t.figure('arrived', said.arrived)
+      t.figure('refused because the user went on', said.refused)
+      const presses = w.events.filter(e => e.event === 'mouse').length
+      await w.command('freeze 6000')
+      const started = Date.now()
+      const never = await cu('left_click', { coordinate })
+      t.figure('refused because the app hangs, after ms', Date.now() - started)
+      check(never.isError && /The app is busy/.test(never.text), 'an app that hangs gets no click', never.text)
+      await w.event(e => e.event === 'thawed', 'the window wakes up', 10_000)
+      await sleep(200)
+      check(w.events.filter(e => e.event === 'mouse').length === presses, 'nor later', w.events.slice(-5))
     },
   },
   changes: {
