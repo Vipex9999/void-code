@@ -5,9 +5,10 @@
 //   node tools/cloud-sync-two-pcs.mjs <exe> <seed statev2.sqlite> <out dir> [large]
 // What it goes through: setting up and saving, with a look for readable text in the cloud and for the password in every
 // file and log; the other PC with a wrong and the right password, folders for the projects, fetching, going on with the
-// agent; there and back; both going on with the same thread; the power going while it saves and while it fetches; a cloud
-// that is away, a thread at work, one that is open, one that is deleted; disconnecting and starting anew after a
-// forgotten password; a WebDAV server in place of the folder. "large" instead measures 300 threads with 30,000 messages.
+// agent; there and back; both going on with the same thread; both syncing at the same moment, with a cloud that is late;
+// the power going while it saves and while it fetches; a cloud that is away, a thread at work, one that is open, one
+// that is deleted; disconnecting and starting anew after a forgotten password; a WebDAV server in place of the folder.
+// "large" instead measures 300 threads with 30,000 messages.
 // Only on a throwaway machine of GitHub Actions. The agent is a stand-in (lib/fake-agent.mjs), and the cloud is a folder
 // of this run: Cloud Sync itself refuses a test copy everything else (lib/bring.mjs has the rules for what must come out).
 import fs from 'node:fs'
@@ -363,6 +364,36 @@ async function usual() {
     compare('both have the same two threads')
     for (const pc of both) noDoubles(pc)
     check('and no third one comes with the next sync', both.every(pc => Object.values(pc.threads()).filter(({ title }) => title.startsWith(FORKED)).length === 2))
+  })
+
+  await part('both sync at the same moment, and the cloud is not done yet', async () => {
+    // What the program of a cloud leaves behind when it is not sure which file counts.
+    const beside = filesIn(cloud).filter(file => /vault\.json$|\.vcm$/.test(file)).map(file => file.replace(/(\.\w+)$/, '-Reise-Laptop$1'))
+    for (const file of beside) fs.copyFileSync(file.replace(/-Reise-Laptop(\.\w+)$/, '$1'), file)
+    await Promise.all([one.say(SHOP, 'Zur selben Zeit in der Werkstatt'), two.say(LONG, 'Zur selben Zeit unterwegs')])
+    await Promise.all([one.toPage(), two.toPage()])
+    const same = await Promise.all([one.run(), two.run()])
+    check('both get through', same.every(({ end }) => end === 'done'), same.map(({ headline }) => headline).join(' / '))
+    for (const pc of both) await pc.sync()
+    await one.sync()
+    compare('and have the same then')
+    for (const pc of both) noDoubles(pc)
+
+    const before = new Set(filesIn(cloud)), old = two.threads()
+    await one.say(TALK, 'Noch auf dem Weg durch die Wolken')
+    await one.sync()
+    const late = filesIn(cloud).filter(file => file.endsWith('.vcb') && !before.has(file)), aside = path.join(work, 'late')
+    fs.mkdirSync(aside)
+    for (const file of late) fs.renameSync(file, path.join(aside, path.basename(file)))
+    const said = await two.sync()
+    check('PC 2 says that the thread has not arrived yet', late.length > 0 && said.end === 'done' && words(said).some(text => text.includes(TALK) && text.includes('not fully arrived')), list(words(said)))
+    good('and leaves it as it was', threadProblems(old, two.threads()))
+    await two.shot('2-not-arrived-yet.png')
+    for (const file of late) fs.renameSync(path.join(aside, path.basename(file)), file)
+    const then = await two.sync()
+    check('with the rest it comes', then.end === 'done' && two.threads()[ids[TALK]].said.some(({ text }) => text === 'Noch auf dem Weg durch die Wolken'), list(words(then)))
+    compare('and nothing is missing')
+    for (const file of beside) fs.rmSync(file)
   })
 
   await part('the cloud is away', async () => {
