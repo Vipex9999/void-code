@@ -11,6 +11,11 @@ import { applyBackports } from '../apply-backports.mjs'
 import { check, drop, own, take, Unfinished } from '../../tools/t3-backport.mjs'
 import { kindOf, ourLines, pullRequest, splitPatch } from '../../tools/lib/t3-patch.mjs'
 
+// The tool's throwaway folders, in a folder of this run: another run of it, or the tool itself, has its own in the usual one.
+const temp = path.join(root, 'temp')
+fs.mkdirSync(temp)
+for (const name of ['TMPDIR', 'TMP', 'TEMP']) process.env[name] = temp
+
 const t3 = smallT3(path.join(root, 't3'))
 const RUN = 'apps/server/src/run.ts', TEST = 'apps/server/src/run.test.ts', REGISTRY = 'apps/server/src/persistence/Migrations.ts'
 const swap = (from, to) => text => { assert.ok(text.includes(from), from); return text.replace(from, to) }
@@ -64,7 +69,7 @@ function built(dir) {
   applyBackports(src, { dir })
   return file => fs.readFileSync(path.join(src, file), 'utf8')
 }
-const leftovers = () => fs.readdirSync(path.dirname(root)).filter(name => name.startsWith('void-backport-')).length
+const leftovers = () => fs.readdirSync(temp).filter(name => name.startsWith('void-backport-')).length
 
 test('what is code, what is a test, what stays with T3 Code', () => {
   for (const [file, kind] of Object.entries({
