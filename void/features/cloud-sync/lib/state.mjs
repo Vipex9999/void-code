@@ -66,7 +66,9 @@ export function openState(dir) {
   } catch (error) {
     // 11 damaged, 26 not a database. Everything else (locked, no space) passes, and nothing may be thrown away for it.
     if (![11, 26].includes(error?.errcode)) throw error
-    for (const end of ['-wal', '-shm']) fs.rmSync(file + end, { force: true })
+    for (const end of ['-wal', '-shm']) {
+      try { fs.unlinkSync(file + end) } catch (gone) { if (gone.code !== 'ENOENT') throw gone }
+    }
     fs.renameSync(file, `${file}.damaged`)
     db = openFile(file)
     replaced = true

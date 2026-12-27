@@ -12,7 +12,13 @@ describe("voidPorts", () => {
   });
 
   it("uses the block a test copy of the app hands to its window", () => {
-    const handed = { base: 34860, extensions: 34860, bar: 34861, computerUse: 34862, cloudSync: 34864 };
+    const handed = {
+      base: 34860,
+      extensions: 34860,
+      bar: 34861,
+      computerUse: 34862,
+      cloudSync: 34864,
+    };
     expect(voidServiceUrl("extensions", handed)).toBe("http://127.0.0.1:34860");
     expect(voidServicePort("bar", handed)).toBe(34861);
     expect(voidServicePort("computerUse", handed)).toBe(34862);
