@@ -469,6 +469,147 @@
         "apps/server/src/process/windowsProcessEnvironment.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0034",
+      "pr": 55403,
+      "commit": "1f6627cd20d897b23d92721613873b617eeed761",
+      "kind": "fix",
+      "title": "perf(server): read Windows TCP listeners via iphlpapi FFI instead of spawning netstat",
+      "why": "The search for running web servers no longer starts a helper program every few seconds.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/cli/automaticPort.test.ts",
+        "apps/server/src/preview/PortScanner.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0035",
+      "pr": 55475,
+      "commit": "4ab0f3820d7118e924ad0adfc4f0534f24e1659d",
+      "kind": "fix",
+      "title": "fix(desktop): type into same-site cross-origin preview frames",
+      "why": "An agent can also type into embedded frames that come from another origin of the same site.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/preview/DesktopBrowserHost.test.ts",
+        "apps/desktop/src/preview/GuestInput.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0036",
+      "pr": 55508,
+      "commit": "152f7252689a9474c8e5b3bd2b73901924148946",
+      "kind": "fix",
+      "title": "fix(server): release the event consumer when Stop interrupts turn startup",
+      "why": "A Stop while an answer is starting no longer leaves a stuck background process in the thread.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/story/regressions/run-execution.story.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0037",
+      "pr": 55570,
+      "commit": "9fb0c59b31d8cef3406373e366dafa66138ba207",
+      "kind": "fix",
+      "title": "fix(usage): include archived Codex sessions in usage scans",
+      "why": "The usage display also counts archived Codex sessions.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/usage/UsageService.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0038",
+      "pr": 55472,
+      "commit": "86597a9170768fb434c91ccb03d9435c9f11d981",
+      "kind": "fix",
+      "title": "perf(server): read Windows process table via FFI instead of PowerShell",
+      "why": "An open terminal no longer keeps starting PowerShell on Windows, which saves processor load.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/terminal/Manager.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0039",
+      "pr": 55550,
+      "commit": "58579bf2bd29d43c47bf861cb9664be347149ae1",
+      "kind": "fix",
+      "title": "fix(server): merging an unrelated PR no longer settles the thread",
+      "why": "A thread is no longer settled because a pull request of someone else that it only links to was merged.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0040",
+      "pr": 52886,
+      "commit": "d2428acaecb29decd17c6f5c860a4146879544d1",
+      "kind": "fix",
+      "title": "fix(client-runtime): nest Claude agents under the agent that launched them",
+      "why": "Subagents of subagents are listed under the agent that started them.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0041",
+      "pr": 54601,
+      "commit": "ce87a8f83c11af2c9c6821af4d8424545a865c6a",
+      "kind": "fix",
+      "title": "fix(server): let large workspaces recover after checkpoint staging times out",
+      "why": "Checkpoints in large project folders recover after one of them has taken too long.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/CheckpointService.test.ts",
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0042",
+      "pr": 55735,
+      "commit": "241e553367aea18bb070ab1e2aea7ebd3a36db51",
+      "kind": "fix",
+      "title": "fix(server): relay announces a new approval or question that replaces the last one",
+      "why": "The phone also announces a new approval or question that follows directly on the one before.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/relay/AgentAwarenessRelay.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0043",
+      "pr": 55850,
+      "commit": "6de65bc95a3fbf3c2d0cb762ab6ea70e74bb3e6d",
+      "kind": "fix",
+      "title": "fix(web): Ctrl+V pastes in the terminal on Windows",
+      "why": "Ctrl+V pastes in the terminal on Windows.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/terminal/ghostty/surface.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
