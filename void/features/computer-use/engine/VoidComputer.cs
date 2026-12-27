@@ -693,11 +693,14 @@ namespace VoidCode.ComputerUse
         {
             var user = new UserPointer(Pointer());
             string not = ClickFor(user, r);
-            if (UserHolds()) user.Stay(Pointer());
+            // Also when keys were held with the click: they are up again by now, and the user's click goes on without them.
+            if (not == "user") UntilLetGo();
+            bool holds = UserHolds();
+            if (holds) user.Stay(Pointer());
             else user.Saw(Pointer());
             var at = user.At;
             var screen = Screen.GetBounds(at);
-            return Obj("pressed", not == null, "reason", not, "heldMs", user.HeldMs, "user", user.Moved
+            return Obj("pressed", not == null, "reason", not, "heldMs", user.HeldMs, "userHolds", holds, "user", user.Moved
                 ? Obj("x", Math.Max(screen.Left, Math.Min(screen.Right - 1, at.X)), "y", Math.Max(screen.Top, Math.Min(screen.Bottom - 1, at.Y))) : null);
         }
 
@@ -707,7 +710,7 @@ namespace VoidCode.ComputerUse
             string mods = Str(r, "modifiers", "");
             ThrowIfStopped();
             // In the middle of a drag, or of a click of the user's own.
-            if (UserHolds()) { UntilLetGo(); return "user"; }
+            if (UserHolds()) return "user";
             user.Put(new Point(x, y), Pointer());
             MoveTo(x, y);
             Thread.Sleep(15);
@@ -719,8 +722,7 @@ namespace VoidCode.ComputerUse
             try
             {
                 var f = ButtonFlags(Str(r, "button", "left"));
-                if ((not = PressOn(user, meant, x, y, f)) == "user" && mods.Length == 0) UntilLetGo();
-                if (not != null) return not;
+                if ((not = PressOn(user, meant, x, y, f)) != null) return not;
                 for (int i = 1; i < count; i++)
                 {
                     Thread.Sleep(45);
@@ -821,7 +823,7 @@ namespace VoidCode.ComputerUse
         static LastLook Press(UserPointer user, int x, int y, uint[] button, Func<Point, bool> free, bool again = false)
         {
             var clock = Stopwatch.StartNew();
-            var look = new LastLook(free, user, () => clock.ElapsedMilliseconds);
+            var look = new LastLook(free, user, () => clock.ElapsedMilliseconds, at => Native.SetCursorPos(at.X, at.Y));
             using (new MouseHook(look))
             {
                 // From here on the hook sees every button; this one went down before.

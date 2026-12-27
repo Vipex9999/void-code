@@ -75,7 +75,7 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     const { window: w, part: p } = at(point)
     if (!w) return
     const top = w.owner ?? w
-    tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window') })
+    tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window'), x: point[0], y: point[1], ms: performance.now() })
     if (!p || p.id === 'disabled' || w.blocked) return
     if (/^(textbox|document)$/.test(p.role)) focus = p
     else if (p.id === 'menu-entry') { if (!w.parts.some(x => x.id === 'DropDown')) w.parts.push(part(w, ['DropDown', 'menuitem', 'New entry...', [0, 20, 100, 20]])) }
@@ -153,7 +153,9 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
       if (!hand.clicks || hand.moves % 7) return
       hand.presses++
       if (holding) holding.theirs = true
-      if (!holding || !swallows) press(pointer)
+      const goal = holding ? [holding.from[0] + holding.moved, holding.from[1]] : pointer
+      tell(w, 'press', { x: goal[0], y: goal[1], ms: performance.now() })
+      if (!holding || !swallows) press(goal)
     }, 3)
     return hand
   }
@@ -176,10 +178,12 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     move: a => ((pointer = [a.x, a.y]), {}),
     // As VoidComputer.cs does it: an app that is busy is waited for, but its click is not made without another look.
     click: async a => {
+      const moving = open.some(w => w.hand?.on && !w.dead)
+      if (moving) await new Promise(resolve => setTimeout(resolve, 30)) // it looks at the app first, and the hand is free
       const from = pointer
       pointer = [a.x, a.y]
-      if (open.some(w => w.hand?.on && !w.dead)) {
-        const mine = (holding = { moved: 0, theirs: false })
+      if (moving) {
+        const mine = (holding = { from, moved: 0, theirs: false })
         await new Promise(resolve => setTimeout(resolve, clings ? 200 : 12))
         holding = null
         const said = { heldMs: clings ? 200 : 12, user: { x: from[0] + mine.moved, y: from[1] } }
@@ -372,7 +376,7 @@ test('an engine that clicks where the user moved the mouse: the case for a busy 
 
 test('an engine that lets a moving hand take the pointer along, swallows its presses or holds it for too long: the cases for the hand fail', async () => {
   const error = async (id, options) => (await bench({ only: [id] }, desktop(options))).json.results[0].error
-  assert.match(await error('hand', { drifts: true }), /^expected: all 30 are on Save, none on Delete; got .*"first-delete"/)
+  assert.match(await error('hand', { drifts: true }), /^expected: all of them are on Save, none on Delete; got .*"first-delete"/)
   assert.match(await error('hand', { clings: true }), /^expected: never held for longer than 120 ms/)
   assert.match(await error('wins', { swallows: true }), /^expected: every press of the user \(\d+\) and ours \(\d+\) arrives, and no other/)
 })

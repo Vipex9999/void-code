@@ -10,7 +10,7 @@
 //
 // It tells what happens as one JSON object per line (on stdout and in the log): "ready" with the real places of its
 // parts, "mouse" for every press of a button with the part that got it, "click", "saved" and "done" for each command.
-// The hand takes other commands: move on|off, clicks on|off, where (see Hand).
+// The hand takes other commands: move on|off, clicks on|off, where (see Hand). It tells "press" with the place it means.
 // Commands come as lines on stdin: wander on|off, slow on|off, freeze <ms>, lag <ms> (that long the window does nothing
 // after each Tab, before the keyboard moves), rename, rebuild, state, quit.
 // --legacy describes itself to Windows the way programs before .NET Framework 4.7.1 do. --row adds a row with a button in
@@ -34,6 +34,8 @@ namespace VoidCode.ComputerUse.Test
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         static readonly object Gate = new object();
+        /// Milliseconds on a clock that all programs share.
+        public static double Now { get { return Math.Round(System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency, 1); } }
         static readonly StreamWriter Out = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         public static string Log;
 
@@ -65,6 +67,7 @@ namespace VoidCode.ComputerUse.Test
     class Presses : IMessageFilter
     {
         public static volatile int Lag;
+        [DllImport("user32.dll")] static extern int GetMessagePos();
         public bool PreFilterMessage(ref Message m)
         {
             if (m.Msg == 0x100 /* WM_KEYDOWN */ && m.WParam.ToInt64() == 9 /* Tab */ && Lag > 0) Thread.Sleep(Lag);
@@ -72,7 +75,7 @@ namespace VoidCode.ComputerUse.Test
             {
                 var part = Control.FromChildHandle(m.HWnd);
                 Told.Tell("mouse", "button", m.Msg == 0x204 ? "right" : m.Msg == 0x207 ? "middle" : "left", "part", part == null ? "?" : part.Name.Length > 0 ? part.Name : part.GetType().Name,
-                    "x", Cursor.Position.X, "y", Cursor.Position.Y);
+                    "x", (int)(short)GetMessagePos(), "y", GetMessagePos() >> 16, "ms", Told.Now);
             }
             return false;
         }
@@ -406,7 +409,9 @@ namespace VoidCode.ComputerUse.Test
                 else keptSince = -1;
                 if (clicks && clock.Elapsed.TotalMilliseconds >= pressAt)
                 {
+                    double now = Told.Now;
                     Mouse(0x0002 /* left down */, 0, 0);
+                    Told.Tell("press", "x", mine.X, "y", mine.Y, "ms", now);
                     Thread.Sleep(random.Next(20, 50));
                     Mouse(0x0004 /* left up */, 0, 0);
                     presses++;

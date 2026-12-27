@@ -656,6 +656,26 @@ namespace VoidCode.ComputerUse
                             Is(!look.Takes(Move, false, new Point(9, 9), spot), "and so does what the hand does then");
                             Is(look.Takes(Down, true, spot, spot) && look.Takes(Up, true, spot, spot), "ours is taken back whole");
                         }
+                        // Their press goes where their hand is, not to the button the pointer was put on; once, and only while it is held.
+                        long ms = 0;
+                        var hand = new UserPointer(new Point(40, 40));
+                        hand.Put(spot, new Point(40, 40));
+                        var went = new List<Point>();
+                        var back = new LastLook(at => true, hand, () => ms, went.Add);
+                        back.Takes(Move, false, new Point(12, 10), spot);
+                        Is(!back.Takes(Down, false, spot, spot) && !back.Takes(Down, false, spot, spot), "both pass");
+                        Same(went.Count + " " + went[0] + " " + hand.At + " " + hand.Moved, "1 " + new Point(45, 41) + " " + new Point(45, 41) + " True");
+                        hand.Saw(new Point(50, 41)); // and on from there
+                        Same(hand.At + "", new Point(50, 41) + "");
+                        went.Clear();
+                        back = new LastLook(at => true, hand, () => ms, went.Add);
+                        back.Takes(Down, true, spot, spot);
+                        back.Takes(Up, true, spot, spot);
+                        back.Takes(Down, false, spot, spot);
+                        back = new LastLook(at => true, hand, () => ms, went.Add);
+                        ms = LastLook.HoldMs;
+                        back.Takes(Down, false, spot, spot);
+                        Same(went.Count + "", "0");
                         // Ours was there first: it stays whole.
                         var first = new LastLook(at => true, new UserPointer(spot), () => 5);
                         Is(!first.Takes(Down, true, spot, spot) && !first.Takes(Down, false, spot, spot) && !first.Takes(Up, true, spot, spot) && !first.Theirs && !first.Held, "ours is let go");

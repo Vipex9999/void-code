@@ -548,6 +548,16 @@ test("a hand on the mouse during a click: the pointer goes on from where that ha
   })
 })
 
+test('a user who drags something keeps the pointer: nothing moves it before the next try', async () => {
+  let tries = 0
+  const cu = await screen([SAVE()], { answers: { click: () => (++tries < 3 ? { pressed: false, reason: 'user', userHolds: tries === 1, user: { x: 77, y: 88 } } : { pressed: true, reason: null }) } })
+  await closing(cu, async () => {
+    assert.equal((await cu.run('left_click', { target: 'e1' })).isError, undefined)
+    const calls = cu.calls.filter(c => c.cmd === 'click' || c.cmd === 'move').map(c => c.cmd)
+    assert.deepEqual(calls, ['click', 'click', 'move', 'click', 'move'])
+  })
+})
+
 test('rule: Tab together with another key is refused: that key would go wherever Tab leads', async () => {
   await refused(FORM(), ['key', { text: 'Tab+a' }], /Press Tab on its own/, { before: cu => void (cu.desk.focus = 'e1') })
   await refused(FORM(), ['key', { text: 'Tab+Return' }], /Press Tab on its own/, { before: cu => void (cu.desk.focus = 'e1') })

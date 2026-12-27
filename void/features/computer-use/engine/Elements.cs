@@ -658,6 +658,9 @@ namespace VoidCode.ComputerUse
         /// The user's mouse wanted to go there from where the pointer is, and it was held back.
         public void Wanted(Point to, Point from) { lock (gate) Follow(to, from); }
 
+        /// The pointer goes back to the user before the click is over; to that place.
+        public Point Back() { lock (gate) { Moved = true; return put = at; } }
+
         /// The user has a button down: the pointer belongs where it is.
         public void Stay(Point now) { lock (gate) { at = put = now; Moved = true; } }
 
@@ -678,7 +681,8 @@ namespace VoidCode.ComputerUse
     /// again; never for longer than HoldMs, whatever else happens. When Windows is about to hand the press over, `free` is
     /// asked once, with the place where it would land, and one that would land elsewhere is taken back whole, with its
     /// letting go. Buttons and wheel of the user always pass, and other programs' (remote control, a mouse shared between
-    /// computers): a button of theirs ends the holding, and the press of the engine is taken back.
+    /// computers): a button of theirs ends the holding, and the press of the engine is taken back. Before their press goes on,
+    /// `toUser` puts the pointer where their hand is: they mean what is there, not the button the engine was about to press.
     class LastLook
     {
         public const long HoldMs = 120;
@@ -686,6 +690,7 @@ namespace VoidCode.ComputerUse
         readonly Func<Point, bool> free;
         readonly UserPointer user;
         readonly Func<long> clock; // milliseconds since the holding began
+        readonly Action<Point> toUser;
         long over = -1;
         bool looked;
         public bool Held { get; private set; }
@@ -694,7 +699,7 @@ namespace VoidCode.ComputerUse
         /// How long moves were held back.
         public long HeldMs { get { return Math.Min(over < 0 ? clock() : over, HoldMs); } }
 
-        public LastLook(Func<Point, bool> free, UserPointer user, Func<long> clock) { this.free = free; this.user = user; this.clock = clock; }
+        public LastLook(Func<Point, bool> free, UserPointer user, Func<long> clock, Action<Point> toUser = null) { this.free = free; this.user = user; this.clock = clock; this.toUser = toUser; }
 
         /// Whether this event of the mouse is taken back. what: its message; ours: the engine sent it; at: where it happens,
         /// for a move where the pointer would go; now: where the pointer is.
@@ -709,8 +714,10 @@ namespace VoidCode.ComputerUse
             if (!ours)
             {
                 if (!Down(what)) return false;
+                bool first = !looked && over < 0 && clock() < HoldMs;
                 if (!looked) GiveWay();
                 Release();
+                if (first && toUser != null) toUser(user.Back());
                 return false;
             }
             if (!looked)

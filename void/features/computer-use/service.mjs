@@ -402,10 +402,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
   }
 
-  /** After it: a user who is using the mouse gets it back where they had it; otherwise it stays (hover menus stay open). */
-  async function afterPointer(at) {
+  /**
+   * After it: a user who is using the mouse gets it back where they had it; otherwise it stays (hover menus stay open).
+   * theirs: they are dragging something right now, so the pointer is theirs already and nothing moves it.
+   */
+  async function afterPointer(at, theirs = false) {
     if (userMoved && userPointer) {
-      await engine.call('move', userPointer).catch(() => {})
+      if (!theirs) await engine.call('move', userPointer).catch(() => {})
       parked = userPointer
     } else parked = point(at)
     aimed = point(at)
@@ -1094,13 +1097,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const { p } = spot
       await notePointer()
       stillHolding(s)
-      const { pressed, reason, user } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
+      const { pressed, reason, user, userHolds } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
       // The user's hand was on the mouse meanwhile: it goes back to where that hand has got to.
       if (point(user)) {
         userPointer = point(user)
         userMoved = true
       }
-      await afterPointer(p)
+      await afterPointer(p, userHolds === true)
       if (pressed !== false) return spot
       // The app was busy for a while, or the user pressed something first: what is there may be another now, so all of it
       // is checked again.

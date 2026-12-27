@@ -32,6 +32,7 @@ const LIST_GOAL_MS = 150
 const LIST_MS = 200 // median
 const LIST_CALLS = 40 // questions to Windows, 35 at the time of writing
 const HOLD_MS = 120 // the longest the engine may hold the user's mouse still at a time (LastLook.HoldMs)
+const BATCH_SHARE = 40 // % of the moves of the user's mouse that may be held back while click follows click
 const HANG_MS = 1000 // the longest an app that hangs may keep the engine
 const CASE_MS = 90_000
 const ENTRY_MS = 6000 // at most, for each time the dialog is filled in
@@ -444,20 +445,29 @@ const CASES = {
       }
       await hand.command('move off')
       const { moves, kept, longest } = await hand.where()
+      // One right after the other, without looking in between: the hand still has nearly all of the time.
+      await hand.command('move on')
+      const batch = await cu('computer_batch', { actions: Array(20).fill({ action: 'left_click', target: { name: 'Save', role: 'button' } }), look: 'none' })
+      check(!batch.isError && /^20\. left click on/m.test(batch.text), 'a batch of 20 clicks is made', batch.text)
+      await hand.command('move off')
+      const after = await hand.where()
+      const share = Math.round((100 * (after.kept - kept)) / (after.moves - moves))
       await sleep(200)
       const pressed = w.events.filter(e => e.event === 'mouse').map(e => e.part)
-      check(pressed.length === 30 && pressed.every(part => part === 'save'), 'all 30 are on Save, none on Delete', pressed)
-      check(w.events.filter(e => e.event === 'click').length === 30, 'and the button takes each of them', w.events.filter(e => e.event === 'click').length)
+      check(pressed.length === 50 && pressed.every(part => part === 'save'), 'all of them are on Save, none on Delete', pressed)
+      check(w.events.filter(e => e.event === 'click').length === 50, 'and the button takes each of them', w.events.filter(e => e.event === 'click').length)
       const held = cu.clicks.map(c => c.heldMs)
       t.figure('moves of the hand', moves)
       t.figure('of them held back', kept)
       t.figure('held at a time, ms: the median / the longest / as the hand saw it', `${median(held)} / ${Math.max(...held)} / ${longest}`)
+      t.figure('moves held back during a batch of 20 clicks, %', share)
       t.figure('tries that were not made', cu.clicks.filter(c => !c.pressed).length)
       t.figure('median of one click, ms', median(times))
       t.figure('pointer beside the hand after a click, pixels: the median / the most', `${median(off)} / ${Math.max(...off)}`)
       check(kept > 0, 'the hand was moving while the clicks were made', { moves, kept })
       // The hand only looks every few milliseconds, on a computer that is busy.
       check(Math.max(...held) <= HOLD_MS && longest <= HOLD_MS + 40, `never held for longer than ${HOLD_MS} ms`, { held, longest })
+      check(share <= BATCH_SHARE, `the hand has the mouse at least ${100 - BATCH_SHARE} % of the time, also during a batch`, { moves: after.moves - moves, kept: after.kept - kept })
       check(median(off) <= 20 && Math.max(...off) <= 80, 'the pointer goes on where the hand is', off)
     },
   },
@@ -483,7 +493,15 @@ const CASES = {
       await sleep(300)
       const pressed = w.events.filter(e => e.event === 'mouse').map(e => e.part)
       const count = part => pressed.filter(p => p === part).length
+      // Where the presses of the user arrived, and where the hand was: ours comes after theirs, so theirs is the next one.
+      const beside = hand.events.filter(e => e.event === 'press').map(p => {
+        const m = w.events.find(e => e.event === 'mouse' && e.ms >= p.ms)
+        return m ? Math.max(Math.abs(m.x - p.x), Math.abs(m.y - p.y)) : Infinity
+      })
       t.figure('presses of the user', presses)
+      t.figure('they arrive beside where the hand was, pixels: the median / the most', `${median(beside)} / ${Math.max(...beside)}`)
+      t.figure('of them more than 40 pixels', beside.filter(n => n > 40).length)
+      t.figure('presses of the user that hit Save', count('save') - arrived)
       t.figure('clicks that arrived / were refused', `${arrived} / ${refused}`)
       t.figure('times ours gave way', gaveWay())
       t.figure('held at a time as the hand saw it, ms', longest)
