@@ -7,6 +7,11 @@
 // has the screen and bringing them back afterwards, the tier check before every action, and the end of a
 // takeover (the turn ended, Esc, the thread's MCP server went away, or nothing happened for a while).
 //
+// An action goes to a spot of the last picture (coordinate) or to a button or field by its name or number (target,
+// targets.mjs). Never a wrong click: the engine has to find exactly that element, in sight, usable, at rest, and at the
+// point; then the rules for the app under the point hold as for any click. Clicks are always made with the real mouse.
+// A batch ends at the first doubt and before buttons that delete, send, pay or publish (policy.mjs, isSensitive).
+//
 // Every tool call leaves one line of figures (never content) in <data>/metrics.jsonl, see metrics.mjs.
 //
 // Every request needs the token from <data>/token, and requests that carry an Origin header (web pages)
@@ -20,6 +25,7 @@ import { Engine, ToolError } from './engine/client.mjs'
 import { ownMarks } from './marks.mjs'
 import { createMetrics } from './metrics.mjs'
 import * as policy from './policy.mjs'
+import { aimOf, FIELDS, has, LIST, listText, parseTarget, plain, pointOf, readBack, refusal, sameAs, sameField } from './targets.mjs'
 import { servicePort } from '../../extensions/ports.mjs'
 
 export const PORT = servicePort('computerUse')
@@ -35,11 +41,23 @@ const SETTLE_APP_START = { firstMs: 250, quietMs: 300, timeoutMs: 2000 } // a ne
 const SETTLE_HIDE = { whole: true, firstMs: 80, quietMs: 80, timeoutMs: 600 }
 // What changes the screen: afterwards the engine waits, and the result brings a new picture.
 const ACTS = new Set(['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'open_application'])
-const LOOKS = new Set(['auto', 'none'])
+// What comes back after an action: auto is picture and list.
+const LOOKS = new Set(['auto', 'picture', 'elements', 'none'])
+const APPEARS_MS = 1000 // so long a batch looks for a name that its last action may have brought up
+const FOCUS_MS = 600 // so long a clicked field has to get the keyboard
+const LATE_MS = 600 // so long a browser needs to name what is in a page, once somebody asked
+const POLL_MS = 100
+const MOST_REFS = 2000 // elements the service remembers per thread, as many as the engine
+// Nothing was done, and what is on the screen now helps: the list goes along with these refusals.
+const DOUBTS = new Set(['target', 'timeout', 'sensitive'])
 const START_MENU_FRESH_MS = 5 * 60_000
 
 const fail = (message, kind) => {
   throw new ToolError(message, kind)
+}
+/** Something was done (`done`), but it did not come out as meant: said, and no batch goes on after it. */
+const failAfter = (done, message, kind) => {
+  throw Object.assign(new ToolError(message, kind), { done })
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const STOPPED = 'The user stopped computer use with Esc. Do not continue with the computer; tell the user where you stopped and wait for their answer.'
@@ -121,6 +139,14 @@ export function createService({ engineExe, building = () => null, enabled, compa
         saveHidden()
         void release('engine')
       }
+      // A new engine counts its elements from 1 again.
+      if (event.event === 'exit') {
+        asked.clear()
+        for (const s of sessions.values()) {
+          s.refs.clear()
+          s.laterRefs.clear()
+        }
+      }
     },
   })
 
@@ -150,6 +176,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
   }
 
   const sessions = new Map()
+  // Windows whose app was asked for its elements before (namesPartsLate).
+  const asked = new Set()
   let holder = null
   let hidden = []
   // Apps that are not granted are on the screen and the engine cannot put them aside: no pictures of it then.
@@ -194,7 +222,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   function session(thread) {
     let s = sessions.get(thread)
     if (!s) {
-      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, later: null, seen: 0, answeredAt: 0, stoppedAt: 0, take: null }
+      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, later: null, seen: 0, refs: new Map(), laterRefs: new Map(), laterRefsAt: 0, batch: null, answeredAt: 0, stoppedAt: 0, take: null }
       sessions.set(thread, s)
     }
     return s
@@ -582,8 +610,12 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return (await engine.call('at', { x: p.x, y: p.y })).window
   }
 
-  async function unchanged(s, p) {
+  /** The spot looks as in the last screenshot the model saw. must: not knowing how it looked is a no too. */
+  async function unchanged(s, p, must = false) {
+    const unsure = 'The app does not say what is at that spot, and the last screenshot does not show it as it is now. Look at a new screenshot and click by coordinate.'
+    if (must && !s.shot) fail(unsure, 'target')
     const r = await engine.call('patch', { x: p.x, y: p.y, ...shown(s.shot), ...(s.seen ? { seen: s.seen } : {}) })
+    if (must && !(r.known === true && r.same === true)) fail(unsure, 'target')
     if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.', 'screen-changed')
   }
 
@@ -646,19 +678,41 @@ export function createService({ engineExe, building = () => null, enabled, compa
    * picture before.
    */
   function noteSeen(s, arrived) {
-    if (!s.later || arrived < s.later.takenAt || arrived - s.answeredAt < sameAnswerMs) return
+    if (arrived - s.answeredAt < sameAnswerMs) return
+    if (arrived >= s.laterRefsAt) {
+      for (const [ref, element] of s.laterRefs) {
+        s.refs.delete(ref) // to the end: the oldest go first
+        s.refs.set(ref, element)
+      }
+      s.laterRefs.clear()
+      for (const ref of s.refs.keys()) {
+        if (s.refs.size <= MOST_REFS) break
+        s.refs.delete(ref)
+      }
+    }
+    if (!s.later || arrived < s.later.takenAt) return
     s.shot = s.later.shot
     s.seen = s.later.number
     s.later = null
   }
 
-  /** The result of an action together with a new picture, so the model need not ask for one. */
-  async function withPicture(s, content, moving = false) {
+  /** The result of an action together with the new state, so the model need not ask for it. */
+  async function withPicture(s, content, moving = false, look = 'auto') {
+    const still = moving ? ' Something on the screen is still moving.' : ''
+    const lines = error => {
+      if (lostScreen(error)) throw error
+      return `No list of buttons and fields: ${error?.message ?? error}`
+    }
     try {
       stillHolding(s)
+      if (look === 'elements' && engine.can.elements) {
+        await takeover(s)
+        return [...content, text(`${await list(s, { shot: s.shot })}${still && `\n${still.trim()}`}`)]
+      }
       const { image, what } = await capture(s, true)
       stillHolding(s)
-      return [image, ...content, text(`New screenshot: ${what}${moving ? ' Something on the screen is still moving.' : ''}`)]
+      const parts = look === 'auto' && engine.can.elements ? [text(await list(s, { shot: s.later.shot }).catch(lines))] : []
+      return [image, ...content, text(`New screenshot: ${what}${still}`), ...parts]
     } catch (error) {
       s.later = null
       if (lostScreen(error)) throw error
@@ -667,30 +721,230 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
   }
 
+  const settleAfter = name => (name === 'open_application' ? SETTLE_APP_START : SETTLE)
+
   /** One tool call: the tool, and after an action the quiet screen and its picture (batches do that themselves). */
   async function perform(s, name, a) {
-    const content = await tools[name](s, a)
+    let content
+    try {
+      content = await tools[name](s, a)
+    } catch (error) {
+      if (!(error instanceof ToolError) || lostScreen(error)) throw error
+      if (error.done) {
+        // As an error the model would do it again.
+        meters.getStore().stopped = error.kind
+        content = [text(`${error.done}\nBut: ${error.message}`)]
+      } else {
+        if (DOUBTS.has(error.kind) && engine.can.elements && holder === s.thread) await addList(s, error)
+        throw error
+      }
+    }
     if (!engine.can.settle) return content
-    if (ACTS.has(name)) return withPicture(s, content, await settle(s, name === 'open_application' ? SETTLE_APP_START : SETTLE))
-    return name === 'wait' && holder === s.thread ? withPicture(s, content) : content
+    if (ACTS.has(name)) return withPicture(s, content, await settle(s, settleAfter(name)))
+    return (name === 'wait' || name === 'wait_for') && holder === s.thread ? withPicture(s, content) : content
+  }
+
+  /** A refusal brings the new state along, as text: with a picture Claude's API does not take a result that is an error. */
+  async function addList(s, error) {
+    const room = LIST.text - error.message.length - 1
+    if (room < 500) return
+    const state = await list(s, { shot: s.shot, room }).catch(e => {
+      if (lostScreen(e)) throw e
+      return ''
+    })
+    if (state) error.message += `\n${state}`
+  }
+
+  // ---- buttons and fields ----
+
+  /** The windows whose elements the thread may see and use: those of its granted apps. */
+  async function ownWindowsOf(s) {
+    if (engine.scope === 'window') return [(await view(s)).hwnd]
+    const usable = w => w && !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && grantFor(s, w)
+    const open = (await windows()).filter(usable)
+    if (!open.length) open.push(...[(await engine.call('foreground')).window].filter(usable)) // a dialog alone
+    if (!open.length) fail('No window of a granted app is open. Use open_application first.', 'not-granted')
+    if (open.some(w => policy.namesPartsLate(w) && !asked.has(w.hwnd))) {
+      // Asking is what makes them build their list.
+      await input(s, 'elements', { hwnds: open.map(w => w.hwnd), max: 1 })
+      await pause(LATE_MS)
+    }
+    for (const w of open) asked.add(w.hwnd)
+    return open.map(w => w.hwnd)
+  }
+
+  /** element => where it is in a picture, [x, y]; null when it is not on it. */
+  const placeIn = shot => e => {
+    if (!shot || !Number.isFinite(e?.x) || !Number.isFinite(e?.w)) return null
+    const [x, y] = [e.x + Math.floor(e.w / 2) - shot.x, e.y + Math.floor(e.h / 2) - shot.y]
+    return x >= 0 && y >= 0 && x < shot.sw && y < shot.sh ? [Math.floor((x * shot.w) / shot.sw), Math.floor((y * shot.h) / shot.sh)] : null
+  }
+
+  /** The model gets to read these: from its next answer on, their numbers mean what they are now. */
+  function showed(s, elements) {
+    for (const e of elements) if (e?.ref) s.laterRefs.set(e.ref, { role: e.role, name: e.name })
+    s.laterRefsAt = performance.now()
+  }
+
+  /** The list of buttons and fields as text. shot: the picture its places are for. */
+  async function list(s, { shot, find = '', room }) {
+    demandUnexposed()
+    const hwnds = await ownWindowsOf(s)
+    const answer = await input(s, 'elements', { hwnds, max: LIST.entries, ...(find ? { find, labels: true } : {}) })
+    const names = new Map((await windows()).map(w => [w.hwnd, label(w)]))
+    const { text: lines, shown: read } = listText(answer, { place: placeIn(shot), windowName: hwnd => names.get(hwnd) ?? null, find, room })
+    showed(s, read)
+    return lines
+  }
+
+  /** What has the keyboard, or null when the app does not say. */
+  async function focused(s) {
+    if (!engine.can.elements) return null
+    try {
+      const answer = await input(s, 'locate', { focused: true })
+      return answer.found === true ? answer : null
+    } catch (error) {
+      if (lostScreen(error)) throw error
+      return null
+    }
+  }
+
+  /** Before anything is typed: never into a password field. Returns what has the keyboard, null when that is unknown. */
+  async function demandFocus(s, { presses = false } = {}) {
+    const f = await focused(s)
+    if (f && has(f, 'password')) fail('The keyboard is in a password field. Void Code never types there: ask the user to do this step.', 'password')
+    if (presses && s.batch && f && policy.isSensitive(f)) refuseSensitive(f)
+    return f
+  }
+
+  function refuseSensitive(e) {
+    fail(`"${plain(e.name)}" can delete, send, pay or publish something, so a batch stops before it. If the user asked for exactly this, do this one step on its own, without a batch.`, 'sensitive')
+  }
+
+  /** A batch does not press such a button by its place either, as far as the app says what is there. */
+  async function demandHarmless(s, p) {
+    if (!s.batch || !engine.can.elements) return
+    let there = null
+    try {
+      there = await input(s, 'locate', { x: p.x, y: p.y })
+    } catch (error) {
+      if (lostScreen(error)) throw error
+    }
+    if (there?.found === true && policy.isSensitive(there)) refuseSensitive(there)
+  }
+
+  /**
+   * The element a target means, ready to be clicked at `p`. Anything but a clear yes is a refusal. In a batch a name may
+   * take a moment to appear, because the action before it opens the window it is in.
+   */
+  async function locate(s, target) {
+    if (!engine.can.elements) fail('Buttons and fields have no names on this computer: use coordinate.', 'input')
+    const refused = answer => {
+      showed(s, [...(answer.candidates ?? []).slice(0, 10), ...(answer.reason === 'changed' ? [answer] : [])])
+      fail(refusal(target, answer, placeIn(s.shot)), 'target')
+    }
+    // Numbers of one thread mean nothing in another, and only what the model has read under a number is meant by it.
+    const known = target.ref ? s.refs.get(target.ref) : null
+    if (target.ref && !known) refused({ reason: 'unknown' })
+    const until = performance.now() + (s.batch?.acted ? APPEARS_MS : 0)
+    for (;;) {
+      const answer = await input(s, 'locate', target.ref ? { ref: target.ref } : { name: target.name, ...(target.role ? { role: target.role } : {}), hwnds: await ownWindowsOf(s) })
+      if (known && answer.role && !sameAs(known, answer)) refused({ ...answer, reason: 'changed' })
+      const p = answer.found === true ? pointOf(answer) : null
+      if (p) return { ...answer, p }
+      if (!['missing', 'moving', 'disabled', 'gone'].includes(answer.reason) || (target.ref && answer.reason === 'gone') || performance.now() >= until) refused(answer.found === true ? {} : answer)
+      await pause(POLL_MS)
+    }
+  }
+
+  /**
+   * The spot an action goes to, allowed and checked. kind: what it needs there (policy.NEEDS); sure: the spot has to look
+   * as in the last screenshot; also: more kinds that are needed there; glide: shows the action; found: the target, when it
+   * was looked for already.
+   */
+  async function aim(s, a, kind, { sure = false, presses = false, also = [], glide = async () => {}, found = null } = {}) {
+    const goal = aimOf(a)
+    if (goal.error) fail(goal.error, 'input')
+    const demandAt = async p => {
+      const w = await windowAt(p)
+      for (const needed of [kind, ...also]) demand(s, w, needed)
+      return w
+    }
+    if (!goal.target) {
+      const p = toScreen(s, goal.coordinate)
+      await demandAt(p)
+      if (presses) await demandHarmless(s, p)
+      if (sure) await unchanged(s, p)
+      await glide(p)
+      return { p, said: `at [${goal.coordinate.join(', ')}]`, element: null }
+    }
+    const e = found ?? (await locate(s, goal.target))
+    const inFront = w => {
+      if (w?.hwnd !== e.hwnd) fail(refusal(goal.target, { reason: 'covered' }), 'target')
+    }
+    inFront(await demandAt(e.p))
+    if (presses && s.batch && policy.isSensitive(e)) refuseSensitive(e)
+    // The app does not say what is at the point: then the spot has to look as the model saw it.
+    if (e.confirmed !== true) await unchanged(s, e.p, true)
+    if (overlays.size) {
+      await glide(e.p)
+      // The cursor took its time to get there: once more, by the number, which cannot mean another one.
+      const again = await input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] })
+      const p = pointOf(again)
+      if (!p || !sameAs(e, again)) fail(refusal(goal.target, again.found === true ? { reason: 'changed' } : again, placeIn(s.shot)), 'target')
+      if (e.confirmed === true && again.confirmed !== true) fail(refusal(goal.target, {}), 'target')
+      if (!near(p, e.p)) fail(refusal(goal.target, { reason: 'moving' }), 'target')
+      inFront(await demandAt(p))
+    }
+    return { p: e.p, said: `on ${[e.ref, e.role, `"${plain(e.name)}"`].filter(Boolean).join(' ')}`, element: e }
   }
 
   const MOUSE = { left_click: ['left', 1], double_click: ['left', 2], triple_click: ['left', 3], right_click: ['right', 1], middle_click: ['middle', 1] }
 
   async function click(s, name, a) {
     await takeover(s)
-    const p = toScreen(s, a.coordinate)
     const [button, count] = MOUSE[name]
     const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
     const kind = button === 'left' && !modifiers ? 'click' : 'click-other'
-    demand(s, await windowAt(p), kind)
     if (modifiers && policy.isSystemCombo(`${modifiers}+a`) && !s.systemKeys) fail(`Holding ${modifiers} while clicking needs the system-keys grant (request_access with systemKeyCombos).`, 'not-granted')
-    await unchanged(s, p)
-    await show(name, p)
+    const { said } = await press(s, name, a, kind, { button, count, modifiers })
+    return [text(`${name.replace('_', ' ')} ${said}`)]
+  }
+
+  /** One checked click with the real mouse; also: what else has to be allowed there. */
+  async function press(s, name, a, kind, { button, count, modifiers }, also = [], found = null) {
+    const spot = await aim(s, a, kind, { sure: true, presses: true, also, found, glide: p => show(name, p) })
+    const { p } = spot
     await notePointer()
+    stillHolding(s)
     await engine.call('click', { x: p.x, y: p.y, button, count, modifiers })
     await afterPointer(p)
-    return [text(`${name.replace('_', ' ')} at [${a.coordinate.join(', ')}]`)]
+    return spot
+  }
+
+  /**
+   * Types, and never goes on into a password field: a tab or a line break can lead to another field, so what has the
+   * keyboard is asked again after each, until that key left it the same twice (a text of many lines, an editor's tabs).
+   */
+  async function typeChecked(s, whole, at) {
+    const parts = engine.can.elements ? (whole.match(/[^\t\n]*(?:\t+|\n+)|[^\t\n]+/g) ?? []) : [whole]
+    const stayed = { tab: 0, line: 0 }
+    let before = 'line'
+    let typed = 0
+    for (const part of parts) {
+      if (typed && stayed[before] < 2) {
+        await pause(30)
+        const now = await focused(s)
+        if (now && has(now, 'password')) failAfter(`typed ${typed} of ${whole.length} characters`, 'The keyboard moved to a password field, so the rest was not typed. Void Code never types there: ask the user to do this step.', 'password')
+        // A space or a line break would press the button the tab led to.
+        if (now && s.batch && /[\n ]/.test(part) && policy.isSensitive(now)) failAfter(`typed ${typed} of ${whole.length} characters`, `The keyboard moved to "${plain(now.name)}", which can delete, send, pay or publish something, so the rest was not typed.`, 'sensitive')
+        stayed[before] = (now?.ref ?? null) === (at?.ref ?? null) ? stayed[before] + 1 : 0
+        at = now
+      }
+      await input(s, 'type', { text: part }, 120_000)
+      typed += part.length
+      before = part.includes('\t') ? 'tab' : 'line'
+    }
   }
 
   async function keysTarget(s) {
@@ -698,6 +952,12 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (!w || policy.isShellWindow(w)) fail('No granted app is in front. Use open_application, or click into the app first.', 'not-granted')
     demand(s, w, 'keys')
     return w
+  }
+
+  /** Single keys can write and press too. Others (Ctrl+S, Tab, arrows) need no question. */
+  async function demandKeys(s, combo) {
+    const presses = policy.pressesFocused(combo)
+    if (policy.entersText(combo) || (presses && s.batch)) await demandFocus(s, { presses })
   }
 
   async function demandClipboard() {
@@ -708,6 +968,48 @@ export function createService({ engineExe, building = () => null, enabled, compa
   const tools = {
     async screenshot(s) {
       return screenshot(s)
+    },
+
+    async read_screen(s, a) {
+      await takeover(s)
+      const find = typeof a.find === 'string' ? a.find.trim().slice(0, 200) : ''
+      const picture = a.picture !== false || !engine.can.elements
+      const seen = picture ? await capture(s) : null
+      const lines = engine.can.elements ? await list(s, { shot: s.shot, find }) : 'Buttons and fields have no names on this computer: use the picture and coordinate.'
+      return [...(seen ? [seen.image, text(seen.what)] : []), text(lines)]
+    },
+
+    async wait_for(s, a) {
+      await takeover(s)
+      if (!engine.can.elements) fail('Buttons and fields have no names on this computer: use wait and a screenshot.', 'input')
+      const target = parseTarget({ name: a.name, role: a.role }) ?? fail('name is required.', 'input')
+      const gone = a.gone === true
+      const seconds = Math.max(0, Math.min(30, Number(a.timeout ?? 10) || 0))
+      const what = `${target.role ? `${plain(target.role)} ` : ''}"${plain(target.name)}"`
+      const from = performance.now()
+      let answer
+      for (;;) {
+        stillHolding(s)
+        lastActivity = Date.now()
+        const hwnds = await ownWindowsOf(s).catch(error => {
+          // While one window closes and the next opens there can be none.
+          if (error.kind === 'not-granted') return []
+          throw error
+        })
+        const ask = role => (hwnds.length ? input(s, 'locate', { name: target.name, ...(role ? { role } : {}), hwnds }) : { found: false, reason: 'missing', complete: false })
+        answer = await ask(target.role)
+        // Without a role plain text counts too ("Saved").
+        if (answer.reason === 'missing' && !target.role && hwnds.length) {
+          const asText = await ask('text')
+          if (asText.reason !== 'missing') answer = asText
+        }
+        const unread = answer.complete === false || answer.silent?.length > 0
+        if (gone ? answer.reason === 'missing' && !unread : answer.found === true || answer.reason === 'several' || answer.reason === 'unsure') break
+        if (performance.now() - from >= seconds * 1000) fail(gone ? `${what} is still there after ${seconds}s.` : `${what} did not appear within ${seconds}s. ${refusal(target, answer, placeIn(s.shot))}`, 'timeout')
+        await pause(Math.min(POLL_MS * 1.5, Math.max(1, seconds * 1000 - (performance.now() - from))), 'waitMs')
+      }
+      if (!gone) showed(s, answer.ref ? [answer] : (answer.candidates ?? []))
+      return [text(`${what} is ${gone ? 'gone' : 'there'} (after ${((performance.now() - from) / 1000).toFixed(1)}s)`)]
     },
 
     async zoom(s, a) {
@@ -733,14 +1035,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async mouse_move(s, a) {
       await takeover(s)
-      const p = toScreen(s, a.coordinate)
-      demand(s, await windowAt(p), 'move')
-      await show('move', p)
+      const { p, said } = await aim(s, a, 'move', { glide: at => show('move', at) })
       await notePointer()
+      stillHolding(s)
       await engine.call('move', p)
       // Pointing is what was asked for: the pointer stays, so hover menus and tooltips can be seen.
       parked = point(p)
-      return [text(`pointer at [${a.coordinate.join(', ')}]`)]
+      return [text(`pointer ${said}`)]
     },
 
     async left_click_drag(s, a) {
@@ -749,6 +1050,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const to = toScreen(s, a.coordinate)
       demand(s, await windowAt(from), 'drag')
       demand(s, await windowAt(to), 'drag')
+      // Pressed and let go at one spot is a click.
+      await demandHarmless(s, from)
       await unchanged(s, from)
       await show('drag', from, { x2: to.x, y2: to.y })
       await notePointer()
@@ -762,6 +1065,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await takeover(s)
       const c = await engine.call('cursor')
       demand(s, await windowAt(c), 'press')
+      await demandHarmless(s, c)
       await show('down', c)
       await engine.call('button', { button: 'left', action: 'down' })
       parked = point(c)
@@ -780,26 +1084,67 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async scroll(s, a) {
       await takeover(s)
-      const p = toScreen(s, a.coordinate)
       const direction = a.scroll_direction
       if (!['up', 'down', 'left', 'right'].includes(direction)) fail('scroll_direction must be up, down, left or right.', 'input')
       const amount = Math.max(1, Math.min(50, Math.round(Number(a.scroll_amount ?? 3)) || 3))
       const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
-      demand(s, await windowAt(p), modifiers ? 'click-other' : 'scroll')
-      await show('scroll', p, { direction })
+      const { p, said } = await aim(s, a, modifiers ? 'click-other' : 'scroll', { glide: at => show('scroll', at, { direction }) })
       await notePointer()
+      stillHolding(s)
       await engine.call('scroll', { x: p.x, y: p.y, direction, amount, modifiers })
       await afterPointer(p)
-      return [text(`scrolled ${direction} ${amount} at [${a.coordinate.join(', ')}]`)]
+      return [text(`scrolled ${direction} ${amount} ${said}`)]
     },
 
     async type(s, a) {
       await takeover(s)
-      if (typeof a.text !== 'string' || !a.text) fail('text is required.', 'input')
-      await keysTarget(s)
-      await show('type', cursor, { text: a.text.slice(0, 40) })
-      await input(s, 'type', { text: a.text }, 120_000)
-      return [text(`typed ${a.text.length} characters`)]
+      const clear = a.clear === true
+      if (typeof a.text !== 'string' || (!a.text && !clear)) fail('text is required.', 'input')
+      if (a.coordinate !== undefined && a.coordinate !== null) fail('type takes a target, not a coordinate: click there first.', 'input')
+      let field = null
+      let at = null
+      const done = []
+      const stop = (message, kind) => (done.length ? failAfter(done.join(', '), message, kind) : fail(message, kind))
+      if (a.target !== undefined && a.target !== null) {
+        const goal = parseTarget(a.target) ?? fail(aimOf(a).error, 'input')
+        const e = await locate(s, goal)
+        if (has(e, 'password')) fail(`"${plain(e.name)}" is a password field. Void Code never types there: ask the user to do this step.`, 'password')
+        // A button would be pressed by the click that is meant to put the cursor into it.
+        if (!FIELDS.has(e.role)) fail(`"${plain(e.name)}" is no text field (${plain(e.role)}). Click where the text goes, then use type without target.`, 'target')
+        const spot = await press(s, 'left_click', { target: a.target }, 'click', { button: 'left', count: 1, modifiers: '' }, ['keys'], e)
+        done.push(`clicked ${spot.said}`)
+        field = spot.element
+        for (const until = performance.now() + FOCUS_MS; ; await pause(POLL_MS / 2)) {
+          at = await focused(s)
+          if (sameField(field, at) || performance.now() >= until) break
+        }
+        if (at && has(at, 'password')) stop('The keyboard is in a password field, so nothing was typed. Void Code never types there: ask the user to do this step.', 'password')
+        if (!sameField(field, at)) stop(`The keyboard is not in it${at ? ` but in ${at.role} "${plain(at.name)}"` : ', as far as the app says'}, so nothing was typed.`, 'target')
+      }
+      await keysTarget(s).catch(error => stop(error.message, error.kind))
+      if (!field) at = await demandFocus(s, { presses: /[\n ]/.test(a.text) })
+      if (clear) {
+        if (!at || !FIELDS.has(at.role)) stop('clear needs a text field that has the keyboard: name it with target.', 'target')
+        await input(s, 'key', { combo: 'ctrl+a', repeat: 1 })
+        if (!a.text) await input(s, 'key', { combo: 'Delete', repeat: 1 })
+        done.push('cleared the field')
+      }
+      if (a.text) {
+        await show('type', cursor, { text: a.text.slice(0, 40) })
+        await typeChecked(s, a.text, at)
+        done.push(`typed ${a.text.length} characters`)
+      }
+      const said = done.join(', ')
+      const read = field ?? (clear ? at : null)
+      if (!read?.ref) return [text(said)]
+      const now = await input(s, 'locate', { ref: read.ref, value: true }).catch(error => {
+        if (lostScreen(error)) throw error
+        return {}
+      })
+      if (has(now, 'password')) return [text(said)]
+      const outcome = readBack(a.text, now.value, clear)
+      if (outcome === 'other') failAfter(said, `The field now says "${plain(now.value, 200)}", which is not what was typed. Look before you go on.`, 'mismatch')
+      return [text(outcome === 'same' ? `${said}; the field says so` : said)]
     },
 
     async key(s, a) {
@@ -808,6 +1153,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       if (!combo) fail('text is required, e.g. "ctrl+s" or "Return".', 'input')
       if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} acts on Windows itself and needs the system-keys grant (request_access with systemKeyCombos: true).`, 'not-granted')
       await keysTarget(s)
+      await demandKeys(s, combo)
       const repeat = Math.max(1, Math.min(100, Math.round(Number(a.repeat ?? 1)) || 1))
       await show('key', cursor, { text: combo })
       await input(s, 'key', { combo, repeat })
@@ -820,6 +1166,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       if (!combo) fail('text is required.', 'input')
       if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} needs the system-keys grant.`, 'not-granted')
       await keysTarget(s)
+      await demandKeys(s, combo)
       const seconds = Math.max(0.05, Math.min(10, Number(a.duration ?? 1) || 1))
       await show('key', cursor, { text: combo })
       await input(s, 'key', { combo, holdMs: Math.round(seconds * 1000) }, 20_000)
@@ -938,40 +1285,71 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const actions = Array.isArray(a.actions) ? a.actions : fail('actions must be a list of { action, ...arguments }.', 'input')
       if (!actions.length || actions.length > 50) fail('A batch holds 1 to 50 actions.', 'input')
       const look = a.look ?? 'auto'
-      if (!LOOKS.has(look)) fail('look must be "auto" or "none".', 'input')
-      let acted = false
-      let moving = false
-      const done = []
-      let last = []
+      if (!LOOKS.has(look)) fail('look must be "auto", "picture", "elements" or "none".', 'input')
+      // What can be seen to be wrong is said before anything is done.
       for (const [i, step] of actions.entries()) {
         const name = step?.action
-        if (!BATCHABLE.has(name)) fail(`Action ${i + 1}: "${name}" cannot run in a batch.${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}`, 'input')
-        meters.getStore()?.steps.push(name)
-        try {
-          last = await tools[name](s, step)
-          moving = false
-          if (ACTS.has(name)) {
-            acted = true
-            // The next step finds a quiet screen. Before a wait it is that wait's part, at the end that of the picture.
-            const next = actions[i + 1]?.action
-            if (engine.can.settle && (next ? next !== 'wait' : look !== 'none')) moving = await settle(s)
-          } else if (name === 'wait' && holder === s.thread) acted = true
-        } catch (error) {
-          if (!(error instanceof ToolError)) throw error
-          fail(`Action ${i + 1} (${name}) failed: ${error.message}${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}\nThe rest of the batch did not run.`, error.kind)
-        }
-        done.push(`${i + 1}. ${last.filter(c => c.type === 'text').map(c => c.text).join(' ')}`)
+        if (!BATCHABLE.has(name)) fail(`Action ${i + 1}: "${name}" cannot run in a batch. Nothing was done.`, 'input')
+        const wrong = AIMED.has(name) ? aimOf(step).error : null
+        if (wrong) fail(`Action ${i + 1} (${name}): ${wrong} Nothing was done.`, 'input')
       }
-      const images = last.filter(c => c.type === 'image')
-      const content = [...images, text(done.join('\n'))]
-      return engine.can.settle && acted && look !== 'none' && !images.length ? withPicture(s, content, moving) : content
+      s.batch = { acted: false }
+      try {
+        return await runBatch(s, actions, look)
+      } finally {
+        s.batch = null
+      }
     },
   }
-  const BATCHABLE = new Set(['screenshot', 'zoom', 'left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'cursor_position', 'wait'])
+  const BATCHABLE = new Set(['screenshot', 'read_screen', 'zoom', 'left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'open_application', 'cursor_position', 'wait', 'wait_for'])
+  const AIMED = new Set([...Object.keys(MOUSE), 'mouse_move', 'scroll'])
+  const WAITS = new Set(['wait', 'wait_for'])
+
+  async function runBatch(s, actions, look) {
+    let moving = false
+    const done = []
+    let last = []
+    for (const [i, step] of actions.entries()) {
+      const name = step.action
+      const next = actions[i + 1]?.action
+      if (name === 'read_screen' && next) {
+        done.push(`${i + 1}. read_screen left out: a batch shows how it ends`)
+        continue
+      }
+      meters.getStore()?.steps.push(name)
+      try {
+        last = await tools[name](s, step)
+        moving = false
+        if (ACTS.has(name)) {
+          s.batch.acted = true
+          // The next step finds a quiet screen. Before a wait it is that wait's part, at the end that of the picture.
+          if (engine.can.settle && (next ? !WAITS.has(next) : look !== 'none')) moving = await settle(s, settleAfter(name))
+        } else if (WAITS.has(name) && holder === s.thread) s.batch.acted = true
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error
+        if (error.done) {
+          s.batch.acted = true
+          done.push(`${i + 1}. ${error.done}`)
+        }
+        const before = done.length ? `\nDone before it:\n${done.join('\n')}` : ''
+        const what = `Action ${i + 1} (${name}) ${error.done ? 'did not come out as meant' : 'failed'}: ${error.message}${before}\nThe rest of the batch did not run.`
+        if (lostScreen(error) || !s.batch.acted || !engine.can.settle || holder !== s.thread) fail(what, error.kind)
+        // Something was done, so the model needs to see where that led. It may not come as an error: such a result
+        // takes text only (Claude's API), and it would read as if nothing had happened.
+        meters.getStore().stopped = error.kind
+        return withPicture(s, [text(`THE BATCH STOPPED EARLY. ${what}`)], await settle(s))
+      }
+      done.push(`${i + 1}. ${name === 'read_screen' ? 'read the screen' : last.filter(c => c.type === 'text').map(c => c.text).join(' ')}`)
+    }
+    const images = last.filter(c => c.type === 'image')
+    const read = actions.at(-1).action === 'read_screen'
+    const content = [...images, text(done.join('\n')), ...(read ? last.filter(c => c.type === 'text') : [])]
+    return engine.can.settle && s.batch.acted && look !== 'none' && !images.length && !read ? withPicture(s, content, moving, look) : content
+  }
 
   /** Runs one tool and records its figures, also when it fails. */
   async function measured(s, name, args) {
-    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, settleMs: 0, steps: [] }
+    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, settleMs: 0, steps: [], stopped: null }
     const at = new Date().toISOString()
     const from = performance.now()
     const held = holder === s.thread
@@ -999,7 +1377,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
         // Part of engineMs: waiting for a quiet screen.
         ...(meter.settleMs ? { settleMs: Math.round(meter.settleMs) } : {}),
         imageBytes: content.reduce((sum, c) => sum + (c.type === 'image' ? Buffer.byteLength(String(c.data ?? ''), 'base64') : 0), 0),
-        error,
+        // Also when the result is none, because something was done before it stopped.
+        error: error ?? meter.stopped,
       })
     }
   }

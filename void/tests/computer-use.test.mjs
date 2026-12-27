@@ -126,14 +126,24 @@ test('MCP: in a thread it offers the full tool set with valid schemas, and unkno
   try {
     const init = await mcp.call('initialize', { protocolVersion: '2099-01-01', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
     assert.match(init.result.instructions, /request_access/)
+    // Claude Code cuts longer ones.
+    assert.ok(init.result.instructions.length < 2048, String(init.result.instructions.length))
     const { tools } = (await mcp.call('tools/list', {})).result
     const names = tools.map(t => t.name)
-    for (const name of ['request_access', 'screenshot', 'zoom', 'left_click', 'double_click', 'type', 'key', 'scroll', 'left_click_drag', 'open_application', 'list_apps', 'computer_batch', 'wait']) {
+    for (const name of ['request_access', 'screenshot', 'zoom', 'left_click', 'double_click', 'type', 'key', 'scroll', 'left_click_drag', 'open_application', 'list_apps', 'computer_batch', 'wait', 'read_screen', 'wait_for']) {
       assert.ok(names.includes(name), name)
     }
     for (const t of tools) {
       assert.equal(t.inputSchema.type, 'object', t.name)
       for (const r of t.inputSchema.required ?? []) assert.ok(r in t.inputSchema.properties, `${t.name}.${r}`)
+      // Not every provider takes these.
+      assert.doesNotMatch(JSON.stringify(t.inputSchema), /"(oneOf|anyOf|allOf|\$ref)"/, t.name)
+    }
+    // By name or by place; the arguments of before still work.
+    for (const name of ['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'scroll']) {
+      const { properties, required } = tools.find(t => t.name === name).inputSchema
+      assert.ok(properties.target && properties.coordinate, name)
+      assert.ok(!required.includes('target') && !required.includes('coordinate'), name)
     }
     const bad = await mcp.call('nope/nothing', {})
     assert.equal(bad.error.code, -32601)
@@ -200,6 +210,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
   const script = path.join(home, 'void', 'computer-use', 'mcp.mjs')
   fs.copyFileSync(MCP, script)
   const grants = []
+  const opened = []
   const selections = new Map()
   const server = http.createServer((req, res) => {
     let body = ''
@@ -229,6 +240,10 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
         grants.push(JSON.parse(body))
         return json({ ok: true })
       }
+      if (req.url === '/v1/tool') {
+        opened.push(JSON.parse(body))
+        return json({ content: [{ type: 'text', text: 'Brave is open.' }] })
+      }
       if (req.url.startsWith('/v1/attach')) return res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       json({ ok: true })
     })
@@ -237,7 +252,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
   const mcp = startMcp({ T3CODE_THREAD_ID: 'thread-ask', VOID_THREAD_ID: 'thread-ask', VOID_COMPUTER_PORT: String(server.address().port) }, script)
   try {
     await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 'test', version: '1' } })
-    const answer = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer', 'Brave', 'Editor', 'Netflix'], reason: 'Ordner und Seiten ansehen', clipboardWrite: true } })
+    const answer = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer', 'Brave', 'Editor', 'Netflix'], reason: 'Ordner und Seiten ansehen', clipboardWrite: true, open: 'Brave' } })
     let asks = []
     for (let i = 0; i < 100 && asks.length === 0; i++) {
       await new Promise(resolve => setTimeout(resolve, 20))
@@ -255,7 +270,11 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     // The user unticks Explorer: the card sends its ticks to the service, then answers yes.
     selections.set(card.id, { apps: ['Brave'], extras: ['clipboardWrite'] })
     mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: asks[0].id, result: { action: 'accept' } }) + '\n')
-    const text = (await answer).result.content[0].text
+    const { content } = (await answer).result
+    const text = content[0].text
+    // The app to start with is opened after the grant, and its answer comes along.
+    assert.deepEqual(opened.map(o => [o.name, o.args.app]), [['open_application', 'Brave']])
+    assert.equal(content[1].text, 'Brave is open.')
     assert.match(text, /Windows-Explorer: declined by the user \(unticked on the card\)/)
     assert.match(text, /Brave: granted, tier full/)
     assert.match(text, /Editor: already granted/)
@@ -265,7 +284,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     assert.deepEqual(grants.map(g => [g.apps.map(a => a.name), g.clipboardWrite]), [[['Brave'], true]])
 
     // A yes without ticks (the card's message was lost) grants nothing.
-    const second = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer'], reason: 'Ordner ansehen' } })
+    const second = mcp.call('tools/call', { name: 'request_access', arguments: { apps: ['Explorer'], reason: 'Ordner ansehen', open: 'Explorer' } })
     let next = []
     for (let i = 0; i < 100 && next.length === 0; i++) {
       await new Promise(resolve => setTimeout(resolve, 20))
@@ -274,6 +293,7 @@ test('MCP: all apps and extra rights of one request go on one approval card', as
     mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: next[0].id, result: { action: 'accept' } }) + '\n')
     assert.match((await second).result.content[0].text, /Windows-Explorer: not granted: the card sent no selection/)
     assert.equal(grants.length, 1)
+    assert.equal(opened.length, 1, 'an app that was not allowed is not opened')
   } finally {
     mcp.stop()
     server.close()

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 // Longer than this between two calls of a takeover is not the model thinking (an approval, the user).
 const THINKING_LIMIT_MS = 120_000
 // Rounds with only these look at the screen or wait; they move nothing.
-const LOOKING = new Set(['screenshot', 'zoom', 'wait', 'cursor_position'])
+const LOOKING = new Set(['screenshot', 'read_screen', 'zoom', 'wait', 'wait_for', 'cursor_position'])
 const HANDS = new Set(['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'open_application', 'write_clipboard'])
 
 export function parseLines(content) {

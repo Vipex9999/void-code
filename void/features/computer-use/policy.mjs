@@ -10,6 +10,7 @@
 //   full   everything else, browsers included (the user wants to be guided through websites; the approval card
 //          warns that pages can carry false instructions, and the model never types passwords or pays)
 // The check runs before every action, against the app in front and the app under the target point.
+// Below: the buttons a batch never presses (delete, send, pay, publish), whatever the tier.
 
 const set = list => new Set(list.map(s => s.toLowerCase()))
 
@@ -118,7 +119,12 @@ export function tierHint(tier) {
 
 // ---- keys ----
 
-const MOD = { ctrl: 'ctrl', control: 'ctrl', ctl: 'ctrl', shift: 'shift', alt: 'alt', option: 'alt', super: 'win', win: 'win', windows: 'win', cmd: 'win', command: 'win', meta: 'win' }
+// Every name the engine knows for a modifier (VoidComputer.cs, BuildKeys): one that is missing here gets past the rules below.
+const MOD = {
+  ctrl: 'ctrl', control: 'ctrl', ctl: 'ctrl', control_l: 'ctrl', ctrl_l: 'ctrl', shift: 'shift', shift_l: 'shift',
+  alt: 'alt', option: 'alt', alt_l: 'alt', menu_alt: 'alt',
+  super: 'win', win: 'win', windows: 'win', cmd: 'win', command: 'win', meta: 'win', super_l: 'win', meta_l: 'win',
+}
 
 /** "Ctrl+Shift+T" -> ["ctrl", "shift", "t"]: modifiers named one way, lower case. */
 export function normalizeCombo(combo) {
@@ -140,6 +146,59 @@ export function isSystemCombo(combo) {
 }
 
 export const pressesEscape = combo => normalizeCombo(combo).some(k => k === 'esc' || k === 'escape')
+
+const LEADS_ON = /^(tab|return|enter|kp_enter|esc|escape|backspace|delete|del|home|end|insert|ins|caps_?lock|(page_?|arrow_?)?(up|down|left|right)|prior|next|f\d{1,2}|shift)$/
+
+/** Whether a combo can put something into a field: characters and pasting. Everything not known to be harmless does. */
+export function entersText(combo) {
+  const keys = normalizeCombo(combo)
+  const has = k => keys.includes(k)
+  const main = keys.filter(k => !['ctrl', 'shift', 'alt', 'win'].includes(k))
+  if (has('win')) return main.includes('v')
+  if (has('ctrl') && !has('alt')) return main.includes('v')
+  if (has('alt') && !has('ctrl')) return false
+  if (has('shift') && main.some(k => k === 'insert' || k === 'ins')) return true
+  return main.some(k => !LEADS_ON.test(k))
+}
+
+/** Whether a combo presses the button that has the keyboard. */
+export const pressesFocused = combo => {
+  const keys = normalizeCombo(combo)
+  return !keys.some(k => ['ctrl', 'alt', 'win'].includes(k)) && keys.some(k => ['return', 'enter', 'kp_enter', 'space', ' '].includes(k))
+}
+
+// ---- buttons a batch stops before ----
+
+// Words on buttons that delete, send, buy, pay or publish, in German and English. Whole words: "Send" but not "Sender",
+// "Löschen" but not "Gelöscht". A word too many costs one more call, a word too few a mail that is gone.
+const SENSITIVE = [
+  // delete
+  'delete', 'remove', 'erase', 'wipe', 'uninstall', 'discard', 'shred', 'move to (the )?(trash|bin|recycle bin)', 'empty (the )?(trash|bin|recycle bin)', 'factory reset',
+  'löschen', 'lösche', 'entfernen', 'entferne', 'deinstallieren', 'verwerfen', 'vernichten', '(in den )?papierkorb (verschieben|leeren)', 'in den papierkorb', 'zurücksetzen',
+  // send
+  'send', 'submit', 'senden', 'sende', 'absenden', 'abschicken', 'verschicken', 'versenden', 'schicken', 'einreichen', 'übermitteln',
+  // buy and pay
+  'buy', 'purchase', 'pay', 'place (your |my |the )?order', 'order now', 'check ?out', 'subscribe', 'donate', 'bid', 'transfer', 'withdraw', 'send money', 'confirm (and pay|payment|order|purchase)',
+  'kaufen', 'kauf', 'bestellen', 'bestellung (abschließen|aufgeben|absenden|bestätigen)', 'bezahlen', 'zahlen', 'zahlung', 'kostenpflichtig', 'zahlungspflichtig', 'zur kasse', 'abonnieren', 'abo abschließen', 'buchen', 'spenden', 'überweisen', 'überweisung', 'bieten', 'auszahlen',
+  // publish
+  'publish', 'post', 'tweet', 'go live', 'deploy', 'merge', 'veröffentlichen', 'veröffentliche', 'posten', 'freigeben', 'live schalten',
+]
+const SENSITIVE_NAME = new RegExp(`(?<![\\p{L}\\p{N}])(${SENSITIVE.join('|')})(?![\\p{L}\\p{N}])`, 'iu')
+// "Order" and "Bestellung" are also what lists are sorted by: only alone on a button they place one.
+const SENSITIVE_ALONE = /^(order|bestellung|yes, delete.*|ja, löschen.*)$/iu
+// Something to press, whatever it says. The name of a field or a window is that of its content; anything else (rows, plain
+// text, groups) can be a button of a web page, but then its text is short.
+const PRESSED = new Set(['button', 'link', 'menuitem', 'image', 'custom', 'checkbox', 'radio', 'tab'])
+const NEVER_PRESSED = new Set(['textbox', 'document', 'combobox', 'slider', 'spinbutton', 'window', 'titlebar', 'scrollbar', 'thumb', 'progressbar'])
+const SHORT_NAME = 40
+
+/** A button (role, name) that deletes, sends, buys, pays or publishes: a batch ends before it. */
+export function isSensitive(element) {
+  const role = String(element?.role ?? '')
+  const name = String(element?.name ?? '').normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim()
+  if (!name || NEVER_PRESSED.has(role) || (!PRESSED.has(role) && name.length > SHORT_NAME)) return false
+  return SENSITIVE_NAME.test(name) || SENSITIVE_ALONE.test(name)
+}
 
 // ---- screenshots ----
 
@@ -196,6 +255,10 @@ const SHELL_CLASSES = set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_Seconda
 
 /** The desktop, the taskbar and system popups: never hidden. Clicks there need Explorer granted. */
 export const isShellWindow = w => SHELL_CLASSES.has(String(w?.cls ?? w?.class ?? '').toLowerCase())
+
+// Browsers and apps made with their technology say what is in a page only some time after somebody asked first.
+const LATE_CLASSES = /^(Chrome_WidgetWin_\d+|MozillaWindowClass|MozillaDialogClass)$/i
+export const namesPartsLate = w => LATE_CLASSES.test(String(w?.class ?? ''))
 
 /** Void Code's own overlay windows carry this title; they are never hidden and never block a click. */
 export const OVERLAY_TITLE = 'Void Code Computer Use'

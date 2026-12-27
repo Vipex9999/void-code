@@ -7,87 +7,13 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import readline from 'node:readline'
 import { execFile } from 'node:child_process'
-import { EventEmitter } from 'node:events'
-import { PassThrough } from 'node:stream'
 import { describeEngine } from '../features/computer-use/engine/client.mjs'
 import { compiler } from '../features/computer-use/engine/windows.mjs'
 import { ownMarks } from '../features/computer-use/marks.mjs'
-import { createService } from '../features/computer-use/service.mjs'
+import { EDITOR, GRANT, MUSIC, setup, words } from './lib/computer-engine.mjs'
 
 const ENGINE = path.join(import.meta.dirname, '..', 'features', 'computer-use', 'engine')
-const EDITOR = { hwnd: 1, exe: 'editor.exe', description: 'Editor', class: 'EditorWnd', path: 'C:/Apps/editor.exe', title: 'Notes', x: 100, y: 50, w: 400, h: 200 }
-const MUSIC = { hwnd: 3, exe: 'music.exe', description: 'Music', class: 'MusicWnd', path: 'C:/Apps/music.exe', title: 'Song', x: 0, y: 0, w: 300, h: 300 }
-const GRANT = [{ found: true, name: 'Editor', exes: ['editor.exe'], tier: 'full' }]
-
-/**
- * A service with a stand-in engine. `ready` is the engine's first line, `answers` what it says to a command: an object,
- * or a function of the request (it may take its time, and throw for a refusal). `calls` is what it was asked.
- */
-function setup({ ready = {}, answers = {}, options = {} }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-engine-'))
-  const exe = path.join(dir, 'engine')
-  fs.writeFileSync(exe, '')
-  const calls = []
-  const pointer = { x: 5, y: 5 }
-  const usual = {
-    windows: { windows: [EDITOR, MUSIC] },
-    foreground: { window: EDITOR },
-    at: { window: EDITOR },
-    screens: { screens: [{ index: 0, x: 0, y: 0, w: 1000, h: 800 }] },
-    capture: r => ({ data: 'cGljdHVyZQ==', x: 0, y: 0, screenWidth: 1000, screenHeight: 800, width: r.width, height: r.height }),
-    zoom: r => ({ data: 'em9vbQ==', width: r.width, height: r.height }),
-    hide: r => ({ hidden: r.hwnds }),
-    cursor: () => ({ ...pointer }),
-    move: r => void Object.assign(pointer, { x: r.x, y: r.y }),
-    click: r => void Object.assign(pointer, { x: r.x, y: r.y }),
-    ...answers,
-  }
-  let say = () => {}
-  const spawnEngine = () => {
-    const proc = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, kill() {} })
-    say = message => proc.stdout.write(`${JSON.stringify(message)}\n`)
-    // One request after the other, like the real engine.
-    let turn = Promise.resolve()
-    readline.createInterface({ input: proc.stdin }).on('line', line => {
-      const { id, ...r } = JSON.parse(line)
-      turn = turn.then(async () => {
-        calls.push(r)
-        try {
-          const answer = usual[r.cmd]
-          say({ id, ok: true, ...(typeof answer === 'function' ? await answer(r) : answer) })
-        } catch (error) {
-          say({ id, ok: false, error: error.message })
-        }
-      })
-    })
-    proc.stdin.on('end', () => {
-      proc.exitCode = 0
-      proc.emit('exit')
-    })
-    say({ ready: true, pid: 1, ...ready })
-    return proc
-  }
-  const svc = createService({ engineExe: () => exe, spawnEngine, enabled: () => true, dataDir: path.join(dir, 'data'), t3Db: null, ...options })
-  svc.grant('t', GRANT, { clipboardRead: true, clipboardWrite: true })
-  return {
-    svc,
-    calls,
-    say: message => say(message),
-    metrics: path.join(dir, 'data', 'metrics.jsonl'),
-    commands: () => calls.map(c => c.cmd),
-    run: (name, args = {}, thread = 't') => svc.runTool(thread, name, args),
-    async close() {
-      await svc.release('test')
-      await svc.metricsWritten()
-      svc.stopEngine()
-      fs.rmSync(dir, { recursive: true, force: true })
-    },
-  }
-}
-
-const words = result => result.content.filter(c => c.type === 'text').map(c => c.text).join('\n')
 
 test('what an engine can do is in its first line; one that names no contract version is version 1', () => {
   const v1 = { protocol: 1, platform: 'win32', scope: 'screen', can: { elements: false, settle: false, hideOthers: true, userInput: false, clipboard: true, background: false } }
