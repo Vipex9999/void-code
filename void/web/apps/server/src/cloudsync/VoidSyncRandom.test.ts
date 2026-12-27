@@ -116,6 +116,7 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
   const path = yield* Path.Path;
   const { chance, pick } = makeDice(seed);
   const log: Array<string> = [];
+  const drops = seed % 2 === 0;
   const texts: Array<string> = [];
   /** What the user deleted. */
   const thrown: Array<string> = [];
@@ -239,8 +240,10 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     const title = `${String(version.exported.info.title)} (copy)`;
     const { threadId, rows } = yield* apply(side, version, { copy: { title } });
     side.copied.push(version.exported);
-    // Both PCs may make this copy, and it is the same one: so it is the same version as well.
-    if (rows > 0 || !side.versions.has(threadId)) yield* note(side, threadId, version.vector);
+    // Both PCs may make this copy, and it is the same one: so it is the same version as well, one
+    // that has nothing to do with those of the thread. What they count there may differ by now, and
+    // a message in the copy would then look like one the other PC has already.
+    if (rows > 0 || !side.versions.has(threadId)) yield* note(side, threadId, { copy: 1 });
     log.push(`${side.name} keeps a copy ${threadId}`);
   });
 
@@ -307,8 +310,9 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
       const now = yield* Effect.exit(takeOut(side, id));
       const fingerprint = Exit.isSuccess(now) ? now.value.fingerprint : undefined;
       if (["written", "sessions"].includes(end)) {
-        // With threads below it that only this PC has it is another one.
+        // With threads below it that only one PC has it is another one.
         if (
+          !drops &&
           Exit.isSuccess(now) &&
           now.value.threadIds.length === theirs.exported.threadIds.length
         ) {
@@ -561,6 +565,7 @@ const makeWorld = Effect.fn("makeWorld")(function* (seed: number) {
     return rows.map(({ text }) => text);
   });
   return {
+    drops,
     stored,
     thrown,
     a,
@@ -583,8 +588,7 @@ for (const seed of SEEDS) {
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld(seed);
-        const { a, b, log, texts, actions, check, chance, pick } = world;
-        const drops = seed % 2 === 0;
+        const { drops, a, b, log, texts, actions, check, chance, pick } = world;
         let step = 0;
         // What led to a failure is the only way to understand it.
         yield* Effect.addFinalizer((exit) =>
