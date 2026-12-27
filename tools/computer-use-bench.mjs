@@ -58,7 +58,7 @@ const CASES = {
       const find = (role, name) => answer.elements.filter(e => e.role === role && e.name === name)
       const missing = [
         ['button', 'Save'], ['button', 'Delete', 2], ['button', 'Not now'], ['button', 'Moving target'], ['textbox', 'Title'], ['textbox', 'Password'],
-        ['textbox', 'Notes'], ['checkbox', 'Read only'], ['combobox', 'Color'], ['menuitem', 'Entry'], ['menuitem', 'Help'], ['listitem', 'Row 1'], ['listitem', 'Row 10'],
+        ['document', 'Notes'], ['checkbox', 'Read only'], ['combobox', 'Color'], ['menuitem', 'Entry'], ['menuitem', 'Help'], ['listitem', 'Row 1'], ['listitem', 'Row 10'],
       ].filter(([role, name, count = 1]) => find(role, name).length !== count).map(([role, name, count = 1]) => `${role} "${name}" ${find(role, name).length} times instead of ${count}`)
       check(!missing.length, `on the list: ${missing.join(', ')}`, answer.elements.map(e => `${e.role} ${e.name}`))
       check(!find('listitem', 'Row 1000').length, 'a row out of sight is not on the list')
@@ -314,7 +314,7 @@ const CASES = {
   row: {
     title: 'A row with a button in it, where a click at the row would go: the button is not pressed by the name of the row',
     async run(t) {
-      const w = await t.open()
+      const w = await t.open(['--row'])
       const cu = await t.service()
       const screen = await cu('read_screen')
       const line = /(e\d+) (\w+) "Invoice 17" \[(\d+),(\d+)\]/.exec(screen.text)
@@ -341,11 +341,14 @@ const CASES = {
       const w = await t.open()
       const cu = await t.service()
       const said = { arrived: 0, refused: 0 }
-      // Notes lies under the middle of the window, where the dialog opens 700 ms after the first click.
-      for (let i = 0; i < 12; i++) {
+      // Notes lies under the middle of the window, where the dialog opens 700 ms after the first click. Each time the click
+      // comes a little later while it still arrives, and earlier when it does not: so it keeps to the moment that counts.
+      let wait = 0.2
+      let step = 0.1
+      for (let i = 0; i < 10 + t.repeat; i++) {
         const before = w.events.length
         const result = await cu('computer_batch', {
-          actions: [{ action: 'left_click', target: { name: 'Open late' } }, { action: 'wait', duration: i * 0.04 }, { action: 'left_click', target: { name: 'Notes' } }],
+          actions: [{ action: 'left_click', target: { name: 'Open late' } }, { action: 'wait', duration: wait }, { action: 'left_click', target: { name: 'Notes' } }],
           look: 'none',
         })
         const dialog = await w.event(e => e.event === 'dialog', 'the dialog opens')
@@ -354,11 +357,14 @@ const CASES = {
         const arrived = /^3\. left click on/m.test(result.text)
         check(JSON.stringify(pressed) === JSON.stringify(arrived ? ['open', 'notes'] : ['open']), `${arrived ? 'only Notes' : 'nothing more'} is pressed (window ${dialog.hwnd})`, { pressed, said: result.text })
         said[arrived ? 'arrived' : 'refused']++
+        if (said.refused && step > 0.005) step /= 2
+        wait = Math.max(0, wait + (arrived ? step : -step))
         await t.click((await t.found({ hwnds: [w.hwnd], name: 'Cancel' }, 2000)).at)
         await w.event(e => e.event === 'closed', 'the dialog closes')
       }
       t.figure('arrived before the dialog', said.arrived)
       t.figure('refused', said.refused)
+      check(said.arrived && said.refused, 'the clicks came before and after the dialog', said)
     },
   },
   changes: {
@@ -529,10 +535,15 @@ const CASES = {
           if (!hwnd) throw new Error('no window')
           await t.engine('activate', { hwnd })
           // Browsers build their list only once somebody asks, so the first one is short.
+          const started = Date.now()
           const first = await t.elements([hwnd], { max: 1000 })
+          // Explorer needs a moment for its first one too: how long until all of it can be read.
+          let all = first
+          while (!all.complete && Date.now() - started < 5000) await sleep(100), all = await t.elements([hwnd], { max: 1000 })
+          const whole = Date.now() - started
           await sleep(1500)
           const second = await t.elements([hwnd], { max: 1000 })
-          t.figure(app.name, `${first.elements.length} elements in ${first.ms} ms, then ${second.elements.length} in ${second.ms} ms${second.complete ? '' : ' (not to the end)'}`)
+          t.figure(app.name, `${first.elements.length} elements in ${first.ms} ms${first.complete ? '' : ` (all after ${whole} ms)`}, then ${second.elements.length} in ${second.ms} ms${second.complete ? '' : ' (not to the end)'}`)
           t.save(`lists/${app.name.toLowerCase()}.txt`, second.elements.map(e => `${e.ref} ${e.role} "${e.name}" [${e.x},${e.y} ${e.w}x${e.h}] ${e.state}`).join('\n') + '\n')
         } catch (error) {
           t.figure(app.name, `not measured: ${short(error.message, 150)}`)
@@ -668,7 +679,7 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
     }
     const started = Date.now()
     let timer
-    const limit = CASE_MS + (id === 'entry' || id === 'onecall' ? repeat * ENTRY_MS : 0)
+    const limit = CASE_MS + (['entry', 'onecall', 'opening'].includes(id) ? repeat * ENTRY_MS : 0)
     try {
       const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`not done after ${limit / 1000} s`)), limit) })
       await Promise.race([run(tools), late])

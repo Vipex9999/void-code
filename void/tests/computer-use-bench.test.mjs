@@ -23,12 +23,12 @@ const PARTS = [
   ['menu-entry', 'menuitem', 'Entry', [0, 0, 50, 20]], ['menu-help', 'menuitem', 'Help', [50, 0, 50, 20]],
   ['save', 'button', 'Save', [20, 40, 100, 30]], ['first-delete', 'button', 'Delete', [130, 40, 100, 30]], ['second-delete', 'button', 'Delete', [240, 40, 100, 30]],
   ['disabled', 'button', 'Not now', [350, 40, 100, 30]], ['under', 'button', 'Under', [460, 40, 100, 30]], ['moving', 'button', 'Moving target', [20, 320, 100, 30]], ['open', 'button', 'Open late', [570, 40, 100, 30]],
-  ['title', 'textbox', 'Title', [110, 90, 400, 24]], ['password', 'textbox', 'Password', [110, 124, 400, 24]], ['notes', 'textbox', 'Notes', [110, 158, 400, 90]],
+  ['title', 'textbox', 'Title', [110, 90, 400, 24]], ['password', 'textbox', 'Password', [110, 124, 400, 24]], ['notes', 'document', 'Notes', [110, 158, 400, 90]],
   ['row-remove', 'button', 'Remove', [300, 382, 160, 34]], ['row', 'listitem', 'Invoice 17', [240, 376, 280, 48]],
   ['read-only', 'checkbox', 'Read only', [110, 262, 120, 24]], ['color', 'combobox', 'Color', [240, 262, 150, 24]],
 ]
 const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]], ['entry-cancel', 'button', 'Cancel', [270, 98, 80, 28]]]
-const OPENS_MS = 150 // so late the dialog opens
+const OPENS_MS = 400 // so late the dialog opens
 
 /**
  * The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere;
@@ -73,7 +73,7 @@ function desktop({ misses = false, vanishes = false } = {}) {
     const top = w.owner ?? w
     tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window') })
     if (!p || p.id === 'disabled' || w.blocked) return
-    if (p.role === 'textbox') focus = p
+    if (/^(textbox|document)$/.test(p.role)) focus = p
     else if (p.id === 'menu-entry') { if (!w.parts.some(x => x.id === 'DropDown')) w.parts.push(part(w, ['DropDown', 'menuitem', 'New entry...', [0, 20, 100, 20]])) }
     else if (p.id === 'DropDown') {
       w.parts = w.parts.filter(x => x !== p)
@@ -203,7 +203,7 @@ function desktop({ misses = false, vanishes = false } = {}) {
     else if (args.includes('--overlay')) Object.assign(w, { overlay: true, place: [0, 0, 1920, 1080] })
     else {
       w.place = [...w.at, 860, 560]
-      w.parts = PARTS.map(p => part(w, p))
+      w.parts = PARTS.filter(p => args.includes('--row') || !/^row/.test(p[0])).map(p => part(w, p))
       rows(w, 1)
       w.parts.find(p => p.id === 'password').text = 'not to be read'
     }
