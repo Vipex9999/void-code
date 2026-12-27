@@ -10,9 +10,12 @@
 //
 // It tells what happens as one JSON object per line (on stdout and in the log): "ready" with the real places of its
 // parts, "mouse" for every press of a button with the part that got it, "click", "saved" and "done" for each command.
-// The hand takes other commands: move on|off, clicks on|off, where (see Hand). It tells "press" with the place it means.
-// Commands come as lines on stdin: wander on|off, slow on|off, freeze <ms>, lag <ms> (that long the window does nothing
-// after each Tab, before the keyboard moves), rename, rebuild, state, quit.
+// The hand takes other commands: move on|off, clicks on|off, press, nudge <dx>,<dy>, where (see Hand). It tells "press" with
+// the place it means and a number of its own, which Windows hands on to the window: "mouse" has it as "hand", or "engine" when
+// Computer Use pressed. So every press is known again wherever and however late it arrives.
+// Commands come as lines on stdin: wander on|off, slow on|off, work on|off (the window answers at once, but its thread
+// never rests, as in a game), freeze <ms>, lag <ms> (that long the window does nothing after each Tab, before the keyboard
+// moves), rename, rebuild, state, quit.
 // --legacy describes itself to Windows the way programs before .NET Framework 4.7.1 do. --row adds a row with a button in
 // it; it is not there otherwise, because Windows needs some 6 ms to ask each part of a window, and the list is timed.
 //   csc /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:TestWindow.exe TestWindow.cs
@@ -68,15 +71,25 @@ namespace VoidCode.ComputerUse.Test
     {
         public static volatile int Lag;
         [DllImport("user32.dll")] static extern int GetMessagePos();
+        [DllImport("user32.dll")] static extern IntPtr GetMessageExtraInfo();
+
+        static void Tell(string what, string button, ref Message m)
+        {
+            var part = Control.FromChildHandle(m.HWnd);
+            long mark = GetMessageExtraInfo().ToInt64() & 0xFFFFFFFF;
+            Told.Tell(what, "button", button, "part", part == null ? "?" : part.Name.Length > 0 ? part.Name : part.GetType().Name,
+                "x", (int)(short)GetMessagePos(), "y", GetMessagePos() >> 16, "ms", Told.Now,
+                "hand", mark >> 24 == Hand.Mark >> 24 ? (object)(mark & 0xFFFFFF) : null, "engine", mark >> 16 == 0x766F /* VoidComputer.cs, OwnMouse */);
+        }
+
         public bool PreFilterMessage(ref Message m)
         {
             if (m.Msg == 0x100 /* WM_KEYDOWN */ && m.WParam.ToInt64() == 9 /* Tab */ && Lag > 0) Thread.Sleep(Lag);
-            if (m.Msg == 0x201 || m.Msg == 0xA1 /* on a title bar */ || m.Msg == 0x203 || m.Msg == 0x204 || m.Msg == 0x207)
-            {
-                var part = Control.FromChildHandle(m.HWnd);
-                Told.Tell("mouse", "button", m.Msg == 0x204 ? "right" : m.Msg == 0x207 ? "middle" : "left", "part", part == null ? "?" : part.Name.Length > 0 ? part.Name : part.GetType().Name,
-                    "x", (int)(short)GetMessagePos(), "y", GetMessagePos() >> 16, "ms", Told.Now);
-            }
+            // Also the second press of a double click.
+            if (m.Msg == 0x201 || m.Msg == 0xA1 /* on a title bar */ || m.Msg == 0x203) Tell("mouse", "left", ref m);
+            else if (m.Msg == 0x204 || m.Msg == 0x206) Tell("mouse", "right", ref m);
+            else if (m.Msg == 0x207 || m.Msg == 0x209) Tell("mouse", "middle", ref m);
+            else if (m.Msg == 0x20A) Tell("wheel", "", ref m);
             return false;
         }
     }
@@ -115,6 +128,7 @@ namespace VoidCode.ComputerUse.Test
         readonly Button moving;
         readonly SlowPart slow;
         readonly Label last;
+        bool working;
         readonly System.Windows.Forms.Timer wander = new System.Windows.Forms.Timer { Interval = 15 };
 
         public TestWindow(string title, Point at, bool withRow)
@@ -253,6 +267,10 @@ namespace VoidCode.ComputerUse.Test
             {
                 case "wander": wander.Enabled = on; break;
                 case "slow": slow.Slow = on; break;
+                case "work":
+                    if (on && !working) BeginInvoke(new Action(Work));
+                    working = on;
+                    break;
                 case "lag": Presses.Lag = int.Parse(words[1]); break;
                 case "rename": save.Text = "Delete all"; break;
                 case "rebuild": Controls.Remove(save); save.Dispose(); save = AddSave(); break;
@@ -267,6 +285,16 @@ namespace VoidCode.ComputerUse.Test
                 default: Told.Tell("unknown", "command", command); return;
             }
             Told.Tell("done", "command", command);
+        }
+
+        /// Everything that comes is done within a millisecond, and in between the thread works instead of waiting.
+        void Work()
+        {
+            while (working && !IsDisposed)
+            {
+                Thread.SpinWait(20000);
+                Application.DoEvents();
+            }
         }
 
         public void Listen()
@@ -329,20 +357,23 @@ namespace VoidCode.ComputerUse.Test
 
     /// A hand on the mouse, as Windows sees one: small moves from where the pointer is, every few milliseconds, never the same
     /// twice; with "clicks on" it also presses now and then. It knows where its pointer ought to be when nobody else takes
-    /// it, and notices when a move of its own does nothing, because somebody holds it back.
+    /// it, and notices when a move of its own does nothing, because somebody holds it back. "press" and "nudge" do one thing
+    /// with a hand that otherwise rests.
     static class Hand
     {
         // INPUT of a 64-bit program, as far as a mouse needs it.
-        [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public int dx; [FieldOffset(12)] public int dy; [FieldOffset(20)] public uint flags; }
+        [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public int dx; [FieldOffset(12)] public int dy; [FieldOffset(20)] public uint flags; [FieldOffset(32)] public IntPtr mark; }
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, ref INPUT input, int size);
         [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint number, int[] value, uint flags);
         [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint number, IntPtr value, uint flags);
         [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
         static readonly Queue<string> Commands = new Queue<string>();
+        /// Goes along with each press, plus its number. Computer Use marks its own with 0x766F....
+        public const long Mark = 0x4A000000;
 
-        static void Mouse(uint flags, int dx, int dy)
+        static void Mouse(uint flags, int dx, int dy, int number = 0)
         {
-            var input = new INPUT { type = 0, dx = dx, dy = dy, flags = flags };
+            var input = new INPUT { type = 0, dx = dx, dy = dy, flags = flags, mark = new IntPtr(number == 0 ? 0 : Mark + number) };
             if (SendInput(1, ref input, 40) != 1) Told.Tell("error", "message", "Windows refused the hand: " + Marshal.GetLastWin32Error());
         }
 
@@ -370,6 +401,15 @@ namespace VoidCode.ComputerUse.Test
             Point mine = Cursor.Position;
             int vx = 5, vy = 2, moves = 0, kept = 0, presses = 0;
             double keptSince = -1, longest = 0, pressAt = 0;
+            Action press = () =>
+            {
+                double now = Told.Now;
+                presses++;
+                Mouse(0x0002 /* left down */, 0, 0, presses);
+                Told.Tell("press", "n", presses, "x", mine.X, "y", mine.Y, "ms", now);
+                Thread.Sleep(random.Next(20, 50));
+                Mouse(0x0004 /* left up */, 0, 0, presses);
+            };
             for (;;)
             {
                 string command = null;
@@ -384,6 +424,13 @@ namespace VoidCode.ComputerUse.Test
                 else if (command != null)
                 {
                     if (command.StartsWith("move ")) { moving = command.EndsWith("on"); mine = Cursor.Position; }
+                    if (command == "press") press();
+                    if (command.StartsWith("nudge "))
+                    {
+                        var by = Array.ConvertAll(command.Substring(6).Split(','), int.Parse);
+                        Mouse(0x0001 /* move */, by[0], by[1]);
+                        mine.Offset(by[0], by[1]);
+                    }
                     if (command.StartsWith("clicks ")) { clicks = command.EndsWith("on"); pressAt = clock.Elapsed.TotalMilliseconds + 200; }
                     Told.Tell("done", "command", command);
                 }
@@ -409,12 +456,7 @@ namespace VoidCode.ComputerUse.Test
                 else keptSince = -1;
                 if (clicks && clock.Elapsed.TotalMilliseconds >= pressAt)
                 {
-                    double now = Told.Now;
-                    Mouse(0x0002 /* left down */, 0, 0);
-                    Told.Tell("press", "x", mine.X, "y", mine.Y, "ms", now);
-                    Thread.Sleep(random.Next(20, 50));
-                    Mouse(0x0004 /* left up */, 0, 0);
-                    presses++;
+                    press();
                     pressAt = clock.Elapsed.TotalMilliseconds + random.Next(150, 400);
                 }
                 Thread.Sleep(random.Next(1, 9));

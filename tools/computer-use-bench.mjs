@@ -10,7 +10,8 @@
 //
 // The out dir gets results.json (every case with its figures and, when it failed, what was expected and the engine's
 // last answers), summary.md, engine.jsonl (everything the engine was asked and said, pictures left out), a picture of the
-// screen for each failed case, and lists/ with what the engine reads from Notepad, Explorer and Edge. It ends with 1 when a
+// screen for each failed case, and lists/ with what the engine reads from Notepad, Explorer and Edge and with every press in
+// the cases where the user clicks as well. It ends with 1 when a
 // case failed.
 //
 // It moves the real mouse and types: never on a computer someone uses.
@@ -32,6 +33,7 @@ const LIST_GOAL_MS = 150
 const LIST_MS = 200 // median
 const LIST_CALLS = 40 // questions to Windows, 35 at the time of writing
 const HOLD_MS = 120 // the longest the engine may hold the user's mouse still at a time (LastLook.HoldMs)
+const BESIDE = 10 // pixels a press of the user may arrive beside where the hand is
 const BATCH_SHARE = 40 // % of the moves of the user's mouse that may be held back while click follows click
 const HANG_MS = 1000 // the longest an app that hangs may keep the engine
 const CASE_MS = 90_000
@@ -48,6 +50,63 @@ class Wrong extends Error {}
 /** `got` is what the engine or the window said; it ends up in the message, so the log alone explains a failure. */
 function check(ok, expected, got) {
   if (!ok) throw new Wrong(got === undefined ? expected : `${expected}; got ${short(got)}`)
+}
+
+const inside = ([x, y, w, h], at) => at.x >= x && at.y >= y && at.x < x + w && at.y < y + h
+
+/**
+ * Ends what the hand does and looks at each of its presses: it arrived once, and where the hand was. targets: the parts
+ * Computer Use aims at. Returns the presses of Computer Use.
+ */
+async function usersPresses(t, w, hand, targets) {
+  await hand.command('clicks off')
+  await hand.command('move off')
+  const { presses, longest } = await hand.where()
+  await sleep(300)
+  const mouse = w.events.filter(e => e.event === 'mouse')
+  const ours = mouse.filter(e => e.engine)
+  const theirs = hand.events.filter(e => e.event === 'press').map(p => ({ ...p, came: mouse.filter(e => e.hand === p.n) }))
+  const beside = theirs.flatMap(p => p.came.map(m => Math.max(Math.abs(m.x - p.x), Math.abs(m.y - p.y))))
+  const onTarget = theirs.flatMap(p => p.came.filter(m => targets.some(part => inside(w.parts[part], m) && !inside(w.parts[part], p))))
+  t.save(`lists/${t.id}.json`, [...w.events.filter(e => /mouse|wheel/.test(e.event)), ...hand.events.filter(e => e.event === 'press')].sort((a, b) => a.ms - b.ms).map(e => JSON.stringify(e)).join('\n') + '\n')
+  t.figure('presses of the user', presses)
+  t.figure('they arrive beside where the hand was, pixels: the median / the most', `${median(beside)} / ${Math.max(...beside)}`)
+  t.figure(`of them more than ${BESIDE} pixels`, beside.filter(n => n > BESIDE).length)
+  t.figure('presses of the user on what Computer Use aimed at', onTarget.length)
+  t.figure('held at a time as the hand saw it, ms', longest)
+  check(theirs.length === presses && theirs.every(p => p.came.length === 1) && mouse.length === presses + ours.length, `every press of the user (${presses}) and ours (${ours.length}) arrives once, and no other`, { missing: theirs.filter(p => p.came.length !== 1), others: mouse.filter(e => !e.engine && !e.hand) })
+  check(!onTarget.length, 'no press of the user is on what Computer Use aimed at', onTarget)
+  check(Math.max(...beside) <= BESIDE, 'the presses of the user arrive where the hand is', beside)
+  check(longest <= HOLD_MS + 40, `never held for longer than ${HOLD_MS} ms`, longest)
+  return ours
+}
+
+/** Computer Use clicks at Save, again and again, while the user moves the mouse and clicks with it. */
+async function together(t, { prepare } = {}) {
+  const w = await t.open()
+  const cu = await t.service()
+  await prepare?.(w)
+  const hand = await t.hand(w, ['first-delete', 'second-delete'])
+  await hand.command('move on')
+  await hand.command('clicks on')
+  const gaveWay = () => cu.clicks.filter(c => c.reason === 'user').length
+  const times = []
+  let arrived = 0, refused = 0
+  for (let i = 0; i < 30 || (gaveWay() < 3 && i < 80); i++) {
+    const started = Date.now()
+    const result = await cu('left_click', { target: { name: 'Save', role: 'button' } })
+    times.push(Date.now() - started)
+    check(!result.isError || /The user is pressing a mouse button/.test(result.text), 'made, or refused because of the user', result.text)
+    result.isError ? refused++ : arrived++
+    await hand.where()
+  }
+  t.figure('clicks that arrived / were refused', `${arrived} / ${refused}`)
+  t.figure('times ours gave way', gaveWay())
+  t.figure('median of one click, ms', median(times))
+  const ours = await usersPresses(t, w, hand, ['save'])
+  check(ours.length === arrived && ours.every(e => e.part === 'save'), `ours (${arrived}) are on Save`, ours.map(e => e.part))
+  check(gaveWay() > 0, 'the user pressed at the very moment at least once', cu.clicks.map(c => c.reason))
+  check(arrived >= refused * 5, 'nearly all of ours are made', { arrived, refused })
 }
 
 // ---- the cases ----
@@ -472,45 +531,75 @@ const CASES = {
     },
   },
   wins: {
-    title: 'The user moves the mouse and clicks with it at the same time: every press of the user arrives, ours is made after it or not at all',
+    title: 'The user moves the mouse and clicks with it at the same time: every press of the user arrives where the hand is, ours is made after it or not at all',
+    run: t => together(t),
+  },
+  late: {
+    title: 'The same in an app that never rests, so that each click has to wait for it',
+    run: t => together(t, { prepare: w => w.command('work on') }),
+  },
+  kinds: {
+    title: 'The same while Computer Use clicks twice, clicks with the right button and turns the wheel',
     async run(t) {
       const w = await t.open()
       const cu = await t.service()
+      const coordinate = await t.shown(cu, w.centre('rows'))
       const hand = await t.hand(w, ['first-delete', 'second-delete'])
       await hand.command('move on')
       await hand.command('clicks on')
-      const gaveWay = () => cu.clicks.filter(c => c.reason === 'user').length
-      let arrived = 0, refused = 0
-      for (let i = 0; i < 30 || (gaveWay() < 3 && i < 120); i++) {
-        const result = await cu('left_click', { target: { name: 'Save', role: 'button' } })
+      const made = { double_click: 0, right_click: 0, scroll: 0 }
+      let refused = 0
+      for (let i = 0; i < 30; i++) {
+        const name = Object.keys(made)[i % 3]
+        const result = await cu(name, name === 'scroll' ? { coordinate, scroll_direction: i % 2 ? 'down' : 'up', scroll_amount: 10 } : { target: { name: 'Save', role: 'button' } })
         check(!result.isError || /The user is pressing a mouse button/.test(result.text), 'made, or refused because of the user', result.text)
-        result.isError ? refused++ : arrived++
-        await hand.where()
+        result.isError ? refused++ : made[name]++
       }
-      await hand.command('clicks off')
-      await hand.command('move off')
-      const { presses, longest } = await hand.where()
-      await sleep(300)
-      const pressed = w.events.filter(e => e.event === 'mouse').map(e => e.part)
-      const count = part => pressed.filter(p => p === part).length
-      // Where the presses of the user arrived, and where the hand was: ours comes after theirs, so theirs is the next one.
-      const beside = hand.events.filter(e => e.event === 'press').map(p => {
-        const m = w.events.find(e => e.event === 'mouse' && e.ms >= p.ms)
-        return m ? Math.max(Math.abs(m.x - p.x), Math.abs(m.y - p.y)) : Infinity
-      })
-      t.figure('presses of the user', presses)
-      t.figure('they arrive beside where the hand was, pixels: the median / the most', `${median(beside)} / ${Math.max(...beside)}`)
-      t.figure('of them more than 40 pixels', beside.filter(n => n > 40).length)
-      t.figure('presses of the user that hit Save', count('save') - arrived)
-      t.figure('clicks that arrived / were refused', `${arrived} / ${refused}`)
-      t.figure('times ours gave way', gaveWay())
-      t.figure('held at a time as the hand saw it, ms', longest)
-      check(pressed.length === presses + arrived, `every press of the user (${presses}) and ours (${arrived}) arrives, and no other`, { total: pressed.length, save: count('save'), deletes: count('first-delete') + count('second-delete') })
-      // A press just before the pointer is held goes where the pointer is seen by then; those are few.
-      check(median(beside) <= 5 && beside.filter(n => n > 40).length <= presses / 10, 'the presses of the user arrive where the hand is', beside)
-      check(count('save') >= arrived, 'ours are on Save', { save: count('save'), arrived })
-      check(gaveWay() > 0, 'the user pressed at the very moment at least once', cu.clicks.map(c => c.reason))
-      check(arrived >= refused * 5, 'nearly all of ours are made', { arrived, refused })
+      const ours = await usersPresses(t, w, hand, ['save', 'rows'])
+      const count = button => ours.filter(e => e.button === button).length
+      const wheel = w.events.filter(e => e.event === 'wheel' && e.engine)
+      const astray = wheel.filter(e => !inside(w.parts.rows, e))
+      t.figure('double clicks / right clicks / times scrolled', Object.values(made).join(' / '))
+      t.figure('refused', refused)
+      t.figure('turns of the wheel / of them beside the list', `${wheel.length} / ${astray.length}`)
+      check(ours.every(e => e.part === 'save'), 'ours are on Save', ours.filter(e => e.part !== 'save'))
+      // When the user presses between the two of a double click, the second one is not made.
+      check(count('left') >= made.double_click && count('left') <= made.double_click * 2 && count('right') === made.right_click, 'as many as were said', { left: count('left'), right: count('right'), made })
+      check(!astray.length && wheel.length >= made.scroll * 10, 'the wheel turns over the list only', { astray, turns: wheel.length })
+      check(30 - refused >= refused * 5, 'nearly all of it is made', { made, refused })
+    },
+  },
+  resting: {
+    title: 'The hand rests on the mouse and then presses without moving it, after Computer Use has clicked elsewhere: the press goes where the user left the pointer',
+    async run(t) {
+      const w = await t.open()
+      const hand = await t.hand(w, ['first-delete', 'first-delete'])
+      const save = { target: { name: 'Save', role: 'button' } }
+      const steps = {
+        left_click: () => save,
+        double_click: () => save,
+        right_click: () => save,
+        scroll: async cu => ({ coordinate: await t.shown(cu, w.centre('rows')), scroll_direction: 'down', scroll_amount: 3 }),
+        computer_batch: () => ({ actions: [{ action: 'left_click', ...save }, { action: 'left_click', target: { name: 'Under' } }], look: 'none' }),
+      }
+      const [x, y] = w.centre('first-delete')
+      for (const [name, args] of Object.entries(steps)) {
+        for (const what of ['press', 'nudge 3,2']) {
+          await t.engine('move', { x, y })
+          await hand.where()
+          // Each time one that has not seen the user move the mouse: afterwards it hands the pointer back after every click.
+          const cu = await t.service()
+          const result = await cu(name, await args(cu))
+          check(!result.isError, `${name} is made`, result.text)
+          const at = await t.engine('cursor')
+          check(Math.abs(at.x - x) > 40, 'until then the pointer stays, so that what opened under it stays open', at)
+          await hand.command(what)
+          const there = await hand.where()
+          check(there.off <= 2, `after ${name} and "${what}" the pointer is where the hand is`, there)
+        }
+      }
+      const ours = await usersPresses(t, w, hand, ['save', 'under', 'rows'])
+      check(ours.every(e => e.part === 'save' || e.part === 'under'), 'ours are on Save and Under', ours)
     },
   },
   changes: {
@@ -742,6 +831,7 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
     recent = []
     fs.appendFileSync(trace, JSON.stringify({ case: id }) + '\n')
     const tools = {
+      id,
       repeat,
       apps,
       engine: ask,
@@ -816,6 +906,12 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
         if (ready.parts) await ask('activate', { hwnd: ready.hwnd })
         return opened
       },
+    }
+    /** A place of the screen in pixels of the pictures the service shows. */
+    tools.shown = async (cu, [x, y]) => {
+      const [display] = (await ask('screens')).screens
+      const scale = Number(/(\d+)×\d+/.exec((await cu('read_screen')).text)[1]) / display.w
+      return [Math.round(x * scale), Math.round(y * scale)]
     }
     /** A window without a border, exactly there: Windows likes to make small ones wider. */
     tools.cover = async (...place) => {
