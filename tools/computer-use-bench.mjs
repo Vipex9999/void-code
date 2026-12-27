@@ -297,7 +297,7 @@ const CASES = {
     },
   },
   settle: {
-    title: 'Waiting for a quiet screen: at once when nothing moves, a menu counts, an endless movement ends at the limit',
+    title: 'Waiting for a quiet screen: at once when nothing moves, an endless movement ends at the limit, a dialog that opens late counts',
     async run(t) {
       const w = await t.open()
       await t.engine('settle', { display: 0, timeoutMs: 5000 })
@@ -312,6 +312,12 @@ const CASES = {
       await w.command('wander on')
       const moving = await t.engine('settle', { display: 0, timeoutMs: 1000 })
       check(moving.changed && !moving.settled && moving.ms < 1500, 'ends at the limit and says that something moves', moving)
+      await w.command('wander off')
+      await t.press(w, { name: 'Open late' }, 'open')
+      const late = await t.engine('settle', { display: 0, firstMs: 3000, timeoutMs: 5000 })
+      t.figure('a dialog that opens after 700 ms, ms', late.ms)
+      const dialog = await w.event(e => e.event === 'dialog', 'the dialog opens')
+      check(late.changed && late.settled && late.ms < 2500, `the dialog (window ${dialog.hwnd}) is noticed and waited for`, late)
     },
   },
   apps: {

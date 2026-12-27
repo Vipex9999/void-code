@@ -564,7 +564,6 @@ namespace VoidCode.ComputerUse
         static ScreenLook LookAt(Rectangle display, bool whole, List<Rectangle> ignore, HashSet<long> ignoreWindows, Bitmap shot, int[] pixels)
         {
             var windows = new Dictionary<long, Rectangle>();
-            var watched = new List<Rectangle>();
             var ignored = new List<Rectangle>();
             Func<Rectangle, Rectangle> onDisplay = part =>
             {
@@ -590,15 +589,12 @@ namespace VoidCode.ComputerUse
                 if (Cloaked(hwnd)) return true;
                 var part = onDisplay(FrameOf(hwnd));
                 if (part.IsEmpty) return true;
-                windows[hwnd.ToInt64()] = part;
-                (own ? ignored : watched).Add(part);
+                if (own) ignored.Add(part);
+                else windows[hwnd.ToInt64()] = part;
                 return true;
             }, IntPtr.Zero);
-            if (watched.Count == 0) watched.Add(new Rectangle(Point.Empty, display.Size));
 
-            var area = watched[0];
-            foreach (var part in watched) area = Rectangle.Union(area, part);
-            area = Settling.Align(area, display.Size);
+            var area = Settling.Area(windows, display.Size);
             using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(display.X + area.X, display.Y + area.Y, area.X, area.Y, area.Size, CopyPixelOperation.SourceCopy);
             var data = shot.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
             try
@@ -606,7 +602,7 @@ namespace VoidCode.ComputerUse
                 for (int y = 0; y < area.Height; y++) Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), pixels, y * area.Width, area.Width);
             }
             finally { shot.UnlockBits(data); }
-            return Settling.Shrink(pixels, area, display.Size, watched, ignored);
+            return Settling.Shrink(pixels, area, display.Size, windows, ignored);
         }
 
         // ---- mouse ----

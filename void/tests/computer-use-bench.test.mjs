@@ -18,7 +18,7 @@ const run = (program, args, options = {}) => new Promise(resolve => execFile(pro
 const PARTS = [
   ['menu-entry', 'menuitem', 'Entry', [0, 0, 50, 20]], ['menu-help', 'menuitem', 'Help', [50, 0, 50, 20]],
   ['save', 'button', 'Save', [20, 40, 100, 30]], ['first-delete', 'button', 'Delete', [130, 40, 100, 30]], ['second-delete', 'button', 'Delete', [240, 40, 100, 30]],
-  ['disabled', 'button', 'Not now', [350, 40, 100, 30]], ['under', 'button', 'Under', [460, 40, 100, 30]], ['moving', 'button', 'Moving target', [20, 320, 100, 30]],
+  ['disabled', 'button', 'Not now', [350, 40, 100, 30]], ['under', 'button', 'Under', [460, 40, 100, 30]], ['moving', 'button', 'Moving target', [20, 320, 100, 30]], ['open', 'button', 'Open late', [570, 40, 100, 30]],
   ['title', 'textbox', 'Title', [110, 90, 400, 24]], ['password', 'textbox', 'Password', [110, 124, 400, 24]], ['notes', 'textbox', 'Notes', [110, 158, 400, 90]],
   ['read-only', 'checkbox', 'Read only', [110, 262, 120, 24]], ['color', 'combobox', 'Color', [240, 262, 150, 24]],
 ]
@@ -73,9 +73,13 @@ function desktop({ misses = false } = {}) {
       w.dead = true
       top.blocked = false
       tell(top, 'closed')
-    } else tell(w, 'click', { part: p.id })
+    } else {
+      tell(w, 'click', { part: p.id })
+      if (p.id === 'open') w.opening = true
+    }
   }
 
+  const moves = () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 })
   const answers = {
     ping: () => ({ pong: true }),
     arm: a => ({ armed: a.on }),
@@ -88,7 +92,13 @@ function desktop({ misses = false } = {}) {
       if (a.combo === 'End') { rows(w, 981); tell(w, 'click', { part: 'row-1000' }) }
       return {}
     },
-    settle: () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 }),
+    settle: () => {
+      const w = open.find(x => x.opening && !x.dead)
+      if (!w) return moves()
+      w.opening = false
+      tell(w, 'dialog', { hwnd: ++last })
+      return { changed: true, settled: true, ms: 900 }
+    },
     elements(a) {
       const windows = family(a.hwnds)
       const silent = windows.filter(w => w.silent).map(w => w.hwnd)
@@ -169,13 +179,13 @@ test('every case of the bench passes on a desktop where everything works', async
 })
 
 test('a click that goes elsewhere: the case fails and says what was expected, what came and what the engine said', async () => {
-  const r = await bench({ only: ['clicks', 'settle'] }, desktop({ misses: true }))
-  assert.deepEqual(r.results.map(c => [c.id, c.ok]), [['clicks', false], ['settle', true]])
-  const [clicks] = r.json.results
+  const r = await bench({ only: ['warm', 'clicks'] }, desktop({ misses: true }))
+  assert.deepEqual(r.results.map(c => [c.id, c.ok]), [['warm', true], ['clicks', false]])
+  const [, clicks] = r.json.results
   assert.match(clicks.error, /^expected: a click at \{"name":"Save","role":"button"\} arrives within 5 s; got \[/)
   assert.deepEqual(clicks.engine.slice(-2).map(l => l.cmd), ['locate', 'click'])
   assert.ok(clicks.windows[0].some(e => e.event === 'mouse' && e.part === 'window'), 'where the click went')
-  assert.ok(r.files.includes('clicks.jpg') && !r.files.includes('settle.jpg'))
+  assert.ok(r.files.includes('clicks.jpg') && !r.files.includes('warm.jpg'))
   assert.match(r.summary, /1 of 2 cases failed[\s\S]*\*\*clicks\*\*: expected/)
   assert.match(r.log, /FAILED clicks/)
   assert.ok(r.trace.split('\n').filter(Boolean).every(l => JSON.parse(l)))

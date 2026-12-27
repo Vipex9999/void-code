@@ -147,14 +147,23 @@ namespace VoidCode.ComputerUse
             return Rectangle.FromLTRB(area.Left / Cell * Cell, area.Top / Cell * Cell, Math.Min(display.Width, Cells(area.Right) * Cell), Math.Min(display.Height, Cells(area.Bottom) * Cell));
         }
 
-        /// The cells of a display of which only `area` (aligned) was read: `pixels` holds it row by row (0xRRGGBB).
-        /// Watched is what lies in `watched` and not in `ignored`.
-        public static ScreenLook Shrink(int[] pixels, Rectangle area, Size display, List<Rectangle> watched, List<Rectangle> ignored)
+        /// The part of a display that has to be read to watch these windows, in whole cells; all of it when there are none.
+        public static Rectangle Area(Dictionary<long, Rectangle> windows, Size display)
         {
-            var look = new ScreenLook { Columns = Cells(display.Width), Rows = Cells(display.Height) };
+            var area = Rectangle.Empty;
+            foreach (var window in windows.Values) area = area.IsEmpty ? window : Rectangle.Union(area, window);
+            return Align(area.IsEmpty ? new Rectangle(Point.Empty, display) : area, display);
+        }
+
+        /// A look at a display of which only `area` was read: `pixels` holds it row by row (0xRRGGBB). Watched is what lies
+        /// in `windows`, or everything when there are none, and not in `ignored`.
+        public static ScreenLook Shrink(int[] pixels, Rectangle area, Size display, Dictionary<long, Rectangle> windows, List<Rectangle> ignored)
+        {
+            var look = new ScreenLook { Windows = windows, Columns = Cells(display.Width), Rows = Cells(display.Height) };
             look.Cells = new int[look.Columns * look.Rows];
             for (int i = 0; i < look.Cells.Length; i++) look.Cells[i] = -1;
-            foreach (var rectangle in watched) Fill(look, Rectangle.Intersect(rectangle, area), 0);
+            if (windows.Count == 0) Fill(look, area, 0);
+            foreach (var rectangle in windows.Values) Fill(look, Rectangle.Intersect(rectangle, area), 0);
             foreach (var rectangle in ignored) Fill(look, Rectangle.Intersect(rectangle, area), -1);
             for (int y = area.Top; y < area.Bottom; y += Cell)
                 for (int x = area.Left; x < area.Right; x += Cell)

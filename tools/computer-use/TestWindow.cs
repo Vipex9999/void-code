@@ -107,7 +107,6 @@ namespace VoidCode.ComputerUse.Test
         readonly SlowPart slow;
         readonly Label last;
         readonly System.Windows.Forms.Timer wander = new System.Windows.Forms.Timer { Interval = 15 };
-        int step = 4;
 
         public TestWindow(string title, Point at)
         {
@@ -160,8 +159,8 @@ namespace VoidCode.ComputerUse.Test
             moving = Press("moving", "Moving target", 20, 320);
             wander.Tick += (s, e) =>
             {
-                if (moving.Left < 20 || moving.Right > 520) step = -step;
-                moving.Left += step;
+                // Back to the start instead of turning round: it must never be where it was a moment ago.
+                moving.Left = moving.Right > 520 ? 20 : moving.Left + 4;
             };
             slow = new SlowPart { Name = "slow", AccessibleName = "Slow part", Bounds = new Rectangle(20, 380, 200, 40), BorderStyle = BorderStyle.FixedSingle };
             Controls.Add(slow);

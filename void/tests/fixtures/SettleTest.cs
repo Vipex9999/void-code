@@ -1,4 +1,4 @@
-// Tests for engine/Settle.cs without a screen: looks and the clock are made up here. computer-use-settle.test.mjs
+// Tests for engine/Settle.cs without a screen: looks and the clock are made up here. computer-use-engine.test.mjs
 // compiles the two files together and runs them; prints "ok <name>" per case, ends with 1 when one fails.
 using System;
 using System.Collections.Generic;
@@ -26,9 +26,11 @@ namespace VoidCode.ComputerUse
             }
             public ScreenLook Look()
             {
-                var look = Settling.Shrink(Pixels, new Rectangle(Point.Empty, Display), Display, new List<Rectangle>(Windows.Values), Ignored);
-                look.Windows = Windows;
-                return look;
+                // As the engine does it: only the part with the windows is read.
+                var area = Settling.Area(Windows, Display);
+                var read = new int[area.Width * area.Height];
+                for (int y = 0; y < area.Height; y++) Array.Copy(Pixels, (area.Top + y) * Display.Width + area.Left, read, y * area.Width, area.Width);
+                return Settling.Shrink(read, area, Display, Windows, Ignored);
             }
         }
 
@@ -75,6 +77,12 @@ namespace VoidCode.ComputerUse
                         var r = Run((s, t) => { if (t >= 200) s.Windows[Menu] = menu; });
                         Show(r, true, true, 320, 460);
                         Is(r.Result.Regions.Contains(menu), "the window is a region");
+                    } },
+                { "a menu that opens beside the app's window counts, an app without windows means the whole display", () =>
+                    {
+                        Action<Scene> small = s => s.Windows[App] = new Rectangle(0, 0, 200, 100);
+                        Show(Run((s, t) => { small(s); if (t >= 200) s.Windows[Menu] = new Rectangle(240, 20, 80, 120); }), true, true, 320, 460);
+                        Show(Run((s, t) => { s.Windows.Clear(); if (t >= 60) s.Paint(new Rectangle(300, 150, 40, 20), Black); }), true, true, 180, 300);
                     } },
                 { "a window that closes or moves counts", () =>
                     {
@@ -131,7 +139,7 @@ namespace VoidCode.ComputerUse
                         Is(area == new Rectangle(4, 0, 6, 6), "aligned " + area);
                         var pixels = new int[36];
                         for (int i = 0; i < 36; i++) pixels[i] = unchecked((int)0xFF000000) | (i % 2 == 0 ? 0x204060 : 0x406080);
-                        var look = Settling.Shrink(pixels, area, size, new List<Rectangle> { new Rectangle(4, 0, 6, 6) }, new List<Rectangle>());
+                        var look = Settling.Shrink(pixels, area, size, new Dictionary<long, Rectangle> { { App, new Rectangle(4, 0, 6, 6) } }, new List<Rectangle>());
                         Is(look.Columns == 3 && look.Rows == 2, "size");
                         Is(look.Cells[0] == -1 && look.Cells[3] == -1, "not watched");
                         foreach (int i in new[] { 1, 2, 4, 5 }) Is(look.Cells[i] == 0x305070, i + ": " + look.Cells[i].ToString("x"));
