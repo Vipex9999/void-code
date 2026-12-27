@@ -3,9 +3,13 @@ run-name: Test and measure Computer Use's engine
 
 # Runs Computer Use's real engine against a test window on a clean Windows: does it know the buttons and fields, does
 # every click arrive, is every doubtful one refused, how long does it take, and does an app that hangs hold it up
-# (tools/computer-use-bench.mjs). Only by hand. No Void Code, no agent and no secret takes part. What came out is in the
-# summary of the run and in the artifact "computer-use-bench" (results.json, pictures of failed cases, engine.jsonl).
+# (tools/computer-use-bench.mjs). By hand, or by pushing a branch named probe/…: GitHub starts a workflow by hand only once
+# its file is on the main branch, and a new engine wants its test before that. No Void Code, no agent and no secret takes
+# part. What came out is in the summary of the run and in the artifact "computer-use-bench" (results.json, pictures of
+# failed cases, engine.jsonl).
 on:
+  push:
+    branches: ['probe/**']
   workflow_dispatch:
     inputs:
       only:

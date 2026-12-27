@@ -304,8 +304,8 @@ test('the bench refuses to run anywhere but on GitHub', async () => {
   assert.match(r.stderr, /Only for GitHub Actions/)
   assert.ok(!fs.existsSync(out))
   const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'computer-use-bench.yml'), 'utf8')
-  assert.match(workflow, /^on:\n  workflow_dispatch:\n/m, 'only by hand')
-  assert.doesNotMatch(workflow, /secrets\.|^ {2}(push|schedule|pull_request|workflow_run):/m)
+  assert.match(workflow, /^on:\n  push:\n    branches: \['probe\/\*\*'\]\n  workflow_dispatch:\n/m, 'only by hand or for a branch pushed to try an engine')
+  assert.doesNotMatch(workflow, /secrets\.|^ {2}(schedule|pull_request|pull_request_target|workflow_run):/m)
 })
 
 test('the test window compiles, is not started, and is not part of the app', { skip: compiler() ? false : 'needs the C# compiler of Windows' }, async () => {
