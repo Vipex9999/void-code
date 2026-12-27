@@ -1,7 +1,7 @@
-// What the installer tests on GitHub share (update-test-windows, beside-t3-windows, move-faults-windows): where the old
-// Void Code, the new one and the official T3 Code live on Windows, starting and stopping them, and reading what they
-// left behind. Everything here works on the real folders and the real registry of the machine, so it refuses to run
-// anywhere but on a throwaway machine of GitHub Actions.
+// What the installer tests on GitHub share (update-test-windows, beside-t3-windows, move-faults-windows) and
+// native-windows with them: where the old Void Code, the new one and the official T3 Code live on Windows, starting and
+// stopping them, and reading what they left behind. Everything here works on the real folders and the real registry of
+// the machine, so it refuses to run anywhere but on a throwaway machine of GitHub Actions.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -178,6 +178,7 @@ export async function connect(port, out, ms = 120_000) {
     wait(30_000).then(() => null),
   ])
   return {
+    cdp,
     js: async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value,
     shot: async name => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); if (r?.data) fs.writeFileSync(path.join(out, name), Buffer.from(r.data, 'base64')) },
     close: () => ws.close(),

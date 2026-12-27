@@ -327,7 +327,7 @@ jobs:
           # skills and the settings. New test files of these parts are picked up by their names, and a part without tests
           # yet does not stop the others. Job windows-tests runs every test file on Windows too.
           shopt -s nullglob
-          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs)
+          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs ../overlay/void/tests/native-probes.test.mjs)
           shopt -u nullglob
           T3_CHECKOUT="$PWD" node --test "${own[@]}"
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
@@ -598,7 +598,8 @@ jobs:
         run: node --test void/tests/*.test.mjs
 
   # The installed app on a machine of its own: updates from earlier versions (up to 0.1.16-void.8 Void Code had T3
-  # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, and what goes wrong on the way.
+  # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, what goes wrong on the way,
+  # and what only a real Windows shows (tools/native-windows.mjs: notification area, clipboard, terminal, checkpoints).
   # The two pinned releases stay for good: "Take down the releases" below ends at v0.1.15-void.5, and
   # void/tests/installer.test.mjs fails if that ever reaches them.
   update:
@@ -618,6 +619,7 @@ jobs:
           - { id: setup-faults, name: Faults of the setup, void: v0.1.16-void.8, run: faults, args: setup }
           - { id: move-killed-1, name: Move killed at every step (1/2), void: v0.1.16-void.8, run: faults, args: 1/2 }
           - { id: move-killed-2, name: Move killed at every step (2/2), void: v0.1.16-void.8, run: faults, args: 2/2 }
+          - { id: native, name: What only a real Windows shows, run: native }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -667,6 +669,7 @@ jobs:
               node tools/update-test-windows.mjs earlier/*.exe installer "$seed" "$out" "$VERSION" official/*.exe ;;
             beside) node tools/beside-t3-windows.mjs official/*.exe "$ours" "$seed" "$out" $ARGS ;;
             faults) node tools/move-faults-windows.mjs earlier/*.exe "$ours" "$seed" "$out" "$ARGS" ;;
+            native) node tools/native-windows.mjs "$ours" "$seed" "$out" ;;
             *) echo "Unknown test: $RUN" >&2; exit 1 ;;
           esac
       - uses: actions/upload-artifact@v7
