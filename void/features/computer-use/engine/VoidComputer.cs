@@ -249,6 +249,7 @@ namespace VoidCode.ComputerUse
         {
             if (on) stopRequested = false;
             if (on) WarmElements();
+            else Unwatch(true);
             if (on && hotkeyThread == null)
             {
                 var started = new ManualResetEvent(false);
@@ -368,11 +369,11 @@ namespace VoidCode.ComputerUse
                 case "elements": return Elements(r);
                 case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
-                case "move": MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
+                case "move": Unwatch(false); MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
                 case "click": return Click(r);
                 case "button": Button(Str(r, "button", "left"), Str(r, "action", "down")); return Obj();
                 case "drag": Drag(r); return Obj();
-                case "scroll": Scroll(r); return Obj();
+                case "scroll": return Scroll(r);
                 case "type": TypeText(Str(r, "text", ""), Int(r, "delayMs", 0)); return Obj();
                 case "key": KeyCombo(Str(r, "combo", ""), Math.Max(1, Int(r, "repeat", 1)), Int(r, "holdMs", 0)); return Obj();
                 case "keydown": KeysDown(Str(r, "combo", "")); return Obj();
@@ -678,35 +679,92 @@ namespace VoidCode.ComputerUse
         {
             var f = ButtonFlags(button);
             if (action != "up") ThrowIfStopped();
+            Unwatch(false);
             ownDown = action != "up";
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
         const int TakesClickMs = 1000, RestsMs = 150;
-        const int Astray = 3; // pixels the pointer may be beside the point
+        const int Astray = UserPointer.Astray;
+
+        // The pointer while the engine borrows it, and the hook that goes with it: from before it is taken until the user has it
+        // back. After a click it can stay on the button for as long as the user does not touch the mouse. The hook costs nothing
+        // then, and it ends with what the user does next.
+        static UserPointer borrowed;
+        static MouseHook watch;
+        static readonly Stopwatch Since = Stopwatch.StartNew();
+        static bool? names; // what the last one knew of the user's mouse
+
+        static UserPointer Watch()
+        {
+            if (borrowed != null && borrowed.Begin()) return borrowed;
+            Unwatch(false);
+            borrowed = new UserPointer(Pointer, ToUser, UserHolds, () => Since.ElapsedMilliseconds) { Names = names };
+            watch = new MouseHook(borrowed);
+            return borrowed;
+        }
+
+        /// back: the user gets the pointer, and the hook ends by itself; otherwise it stays, because the place is what was asked
+        /// for (mouse_move, a drag).
+        static void Unwatch(bool back)
+        {
+            if (borrowed == null) return;
+            Settle(borrowed);
+            if (back)
+            {
+                borrowed.GiveBack();
+                return;
+            }
+            borrowed.Leave();
+            watch.Dispose();
+            names = borrowed.Names;
+            borrowed = null;
+        }
+
+        /// Does something with the pointer and says where it is again when the user used the mouse meanwhile. It is put back here
+        /// and not by the service, because the hand goes on moving until its answer has come. back: he is using the mouse, so he
+        /// gets it in any case.
+        static Dictionary<string, object> Borrowing(Dictionary<string, object> r, Func<UserPointer, string> work)
+        {
+            ThrowIfStopped();
+            var user = Watch();
+            string not;
+            try { not = work(user); }
+            catch (Exception) { Unwatch(true); throw; }
+            Settle(user);
+            object there = null;
+            bool back = Bool(r, "back"), rests = user.Rests();
+            if (back && rests)
+            {
+                // An app may still ask where the pointer is when it gets the press.
+                Thread.Sleep(10);
+                user.GiveBack();
+            }
+            if (back || !rests && user.Moved)
+            {
+                var at = Pointer();
+                there = Obj("x", at.X, "y", at.Y);
+            }
+            return Obj("pressed", not == null, "reason", not, "heldMs", user.HeldMs, "user", there);
+        }
 
         /// Nothing was pressed: "window" when another one than the one that was meant (hwnd) is at the point now, "busy" when
         /// its app does not take the click, "late" when it does again after a while (what is at the point may have changed since
         /// it was checked), "user" when the user pressed a button of the mouse just then, "moved" when something keeps taking
-        /// the pointer away. No reason when it was pressed. user: where the pointer is again, when the user moved it meanwhile:
-        /// put back here and not by the service, because the hand goes on moving until its answer has come.
+        /// the pointer away. No reason when it was pressed. user: where the pointer is again, when the user used it meanwhile.
         static Dictionary<string, object> Click(Dictionary<string, object> r)
         {
-            var user = new UserPointer(Pointer());
-            string not = ClickFor(user, r);
-            // Also when keys were held with the click: they are up again by now, and the user's click goes on without them.
-            if (not == "user") UntilLetGo();
-            user.Saw(Pointer());
-            // An app may still ask where the pointer is when it gets the press.
-            if (not == null && user.Moved) Thread.Sleep(10);
-            if (UserHolds()) user.Stay(Pointer());
-            else
+            return Borrowing(r, user =>
             {
-                user.Saw(Pointer());
-                if (user.Moved) ToUser(user.Back());
-            }
-            return Obj("pressed", not == null, "reason", not, "heldMs", user.HeldMs, "user", user.Moved ? Obj("x", user.At.X, "y", user.At.Y) : null);
+                string not = ClickFor(user, r);
+                // Also when keys were held with the click: they are up again by now, and the user's click goes on without them.
+                if (not == "user") UntilLetGo(user);
+                return not;
+            });
         }
+
+        /// What the user pressed meanwhile comes first.
+        static void Settle(UserPointer user) { while (user.Owes) Thread.Sleep(1); }
 
         /// Windows keeps the pointer on the screens by itself.
         static void ToUser(Point at) { Native.SetCursorPos(at.X, at.Y); }
@@ -715,21 +773,18 @@ namespace VoidCode.ComputerUse
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
-            ThrowIfStopped();
             // In the middle of a drag, or of a click of the user's own.
             if (UserHolds()) return "user";
-            user.Put(new Point(x, y), Pointer());
-            MoveTo(x, y);
-            Thread.Sleep(15);
             long meant = Convert.ToInt64(Num(r, "hwnd", 0));
             bool rests;
-            string not = meant != 0 && mods.Length > 0 ? InTheWay(meant, x, y, out rests) : null;
+            // An app can be busy for long: until it answers the user has the pointer.
+            string not = meant == 0 ? null : mods.Length > 0 ? InTheWay(meant, x, y, out rests) : TakesInput(meant);
             if (not != null) return not;
             if (mods.Length > 0) KeysDown(mods);
             try
             {
-                var f = ButtonFlags(Str(r, "button", "left"));
-                if ((not = PressOn(user, meant, x, y, f)) != null) return not;
+                string button = Str(r, "button", "left");
+                if ((not = PressOn(user, meant, x, y, button)) != null) return not;
                 for (int i = 1; i < count; i++)
                 {
                     Thread.Sleep(45);
@@ -738,7 +793,7 @@ namespace VoidCode.ComputerUse
                     if (meant != 0 && !InFront(meant, x, y)) break;
                     for (int tries = 0; tries < 3; tries++)
                     {
-                        var look = Press(user, x, y, f, at => Near(at, x, y) && (meant == 0 || InFront(meant, x, y)) && Near(Pointer(), x, y), again: true);
+                        var look = Press(user, x, y, button, at => Near(at, x, y) && (meant == 0 || InFront(meant, x, y)) && Near(Pointer(), x, y), again: true);
                         if (!look.Held || look.Theirs) break;
                     }
                 }
@@ -748,16 +803,6 @@ namespace VoidCode.ComputerUse
         }
 
         static Point Pointer() { Native.POINT p; return Native.GetCursorPos(out p) ? new Point(p.X, p.Y) : Point.Empty; }
-
-        /// Puts the pointer there; false when it is there already.
-        static bool Borrow(UserPointer user, int x, int y)
-        {
-            var now = Pointer();
-            if (Near(now, x, y)) return false;
-            user.Put(new Point(x, y), now);
-            MoveTo(x, y);
-            return true;
-        }
 
         // The model holds a button itself (left_mouse_down).
         static bool ownDown;
@@ -770,9 +815,22 @@ namespace VoidCode.ComputerUse
             return false;
         }
 
-        static void UntilLetGo()
+        static void UntilLetGo(UserPointer user)
         {
-            for (var clock = Stopwatch.StartNew(); UserHolds() && clock.ElapsedMilliseconds < TakesClickMs; Thread.Sleep(10)) ThrowIfStopped();
+            for (var clock = Stopwatch.StartNew(); (UserHolds() || user.JustPressed) && clock.ElapsedMilliseconds < TakesClickMs; Thread.Sleep(5)) ThrowIfStopped();
+        }
+
+        /// Null when the app takes input, "late" when it did not at first.
+        static string TakesInput(long hwnd)
+        {
+            bool waited = false;
+            for (var clock = Stopwatch.StartNew(); !Listens(hwnd); Thread.Sleep(20))
+            {
+                ThrowIfStopped();
+                if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
+                waited = true;
+            }
+            return waited ? "late" : null;
         }
 
         /// Why a click meant for a window would not get there, looked at last of all: a dialog can have opened there since the
@@ -781,33 +839,31 @@ namespace VoidCode.ComputerUse
         static string InTheWay(long hwnd, int x, int y, out bool rests)
         {
             rests = false;
-            var clock = Stopwatch.StartNew();
-            bool waited = false;
-            while (!Listens(hwnd))
-            {
-                ThrowIfStopped();
-                if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
-                waited = true;
-                Thread.Sleep(20);
-            }
-            if (waited) return "late";
+            string not = TakesInput(hwnd);
+            if (not != null) return not;
             uint thread = ThreadOf(hwnd);
-            for (clock.Restart(); !(rests = !Busy.Now(thread)) && clock.ElapsedMilliseconds < RestsMs; ) Thread.Sleep(1);
+            for (var clock = Stopwatch.StartNew(); !(rests = !Busy.Now(thread)) && clock.ElapsedMilliseconds < RestsMs; ) Thread.Sleep(1);
             if (!Listens(hwnd)) return "busy";
             return InFront(hwnd, x, y) ? null : "window";
         }
 
         /// Presses and lets go when nothing is in the way. Windows can take many milliseconds to accept a press, enough for a
         /// dialog to open. It shows every press to a mouse hook right before it hands it over: that is where the last look
-        /// belongs, and there the press can still be taken back. While an app is waited for the user's mouse is free.
-        static string PressOn(UserPointer user, long hwnd, int x, int y, uint[] button)
+        /// belongs, and there the press can still be taken back. While it waits until the app rests, the pointer is there
+        /// already, so that the app has noticed it, but the user's mouse is free: a move or a press of his takes the pointer
+        /// back (UserPointer).
+        static string PressOn(UserPointer user, long hwnd, int x, int y, string button)
         {
             uint thread = hwnd == 0 ? 0 : ThreadOf(hwnd);
             string why = "window"; // something there comes and goes
             for (int again = 0; ; again++)
             {
                 ThrowIfStopped();
-                if (Borrow(user, x, y)) Thread.Sleep(15);
+                // The place of a press of the user is taken, and an app has had a moment to ask for it.
+                for (var clock = Stopwatch.StartNew(); user.JustPressed && clock.ElapsedMilliseconds < TakesClickMs; Thread.Sleep(5)) ThrowIfStopped();
+                bool put;
+                if (!user.Take(new Point(x, y), out put)) return "user";
+                if (put) Thread.Sleep(15);
                 bool rests = false;
                 var not = hwnd == 0 ? null : InTheWay(hwnd, x, y, out rests);
                 if (not != null) return not;
@@ -824,27 +880,48 @@ namespace VoidCode.ComputerUse
 
         const int StaysMs = 30;
 
-        /// One press and its letting go, while the user's mouse is held still (LastLook). A pointer that had to be put back has
-        /// to stay for a moment: the app notices it, and it shows whether a program takes it away again without a mouse
-        /// (SetCursorPos), which no hook can hold back. Then nothing is pressed. again: right after the press before.
-        static LastLook Press(UserPointer user, int x, int y, uint[] button, Func<Point, bool> free, bool again = false)
+        static LastLook Press(UserPointer user, int x, int y, string button, Func<Point, bool> free, bool again = false)
+        {
+            var f = ButtonFlags(button);
+            int key = button == "right" ? 2 : button == "middle" ? 4 : 1;
+            return Press(user, x, y, new[] { MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0) }, key, free, again);
+        }
+
+        /// One press and its letting go (or, without a key, one turn of the wheel), while the user's mouse is held still
+        /// (LastLook). A pointer that had to be put back has to stay for a moment: the app notices it, and it shows whether a
+        /// program takes it away again without a mouse (SetCursorPos), which no hook can hold back. Then nothing is pressed.
+        /// again: right after the press before.
+        static LastLook Press(UserPointer user, int x, int y, Native.INPUT[] inputs, int key, Func<Point, bool> free, bool again)
         {
             var clock = Stopwatch.StartNew();
-            var look = new LastLook(free, user, () => clock.ElapsedMilliseconds, ToUser);
-            using (new MouseHook(look))
+            var look = new LastLook(free, () => clock.ElapsedMilliseconds, () => LetGo(key));
+            user.Press(look);
+            try
             {
-                // From here on the hook sees every button; this one went down before.
-                if (UserHolds()) look.GiveWay();
-                else if (Borrow(user, x, y) && !again && !Stays(x, y)) look.Miss();
+                bool put;
+                if (!user.Take(new Point(x, y), out put)) look.GiveWay();
+                else if (put && !again && !Stays(x, y)) look.Miss();
                 else
                 {
-                    try { Send(MouseInput(button[0], 0, 0, 0), MouseInput(button[1], 0, 0, 0)); }
+                    try { Send(inputs); }
                     catch (Exception) { if (!look.Held) throw; }
-                    finally { look.Release(); }
+                    // An app may still ask where the pointer is when it gets the press.
+                    if (key != 0 && !look.Held && user.Moved) Thread.Sleep(10);
                 }
+            }
+            finally
+            {
+                look.Release();
+                user.Press(null);
             }
             user.HeldMs = Math.Max(user.HeldMs, look.HeldMs);
             return look;
+        }
+
+        /// Waits until Windows has handed over the letting go: only then the button counts as up.
+        static void LetGo(int key)
+        {
+            for (var clock = Stopwatch.StartNew(); key != 0 && Native.GetAsyncKeyState(key) < 0 && clock.ElapsedMilliseconds < 30; ) Thread.Yield();
         }
 
         static bool Stays(int x, int y) { Thread.Sleep(StaysMs); return Near(Pointer(), x, y); }
@@ -854,20 +931,21 @@ namespace VoidCode.ComputerUse
 
         static bool Near(Point at, int x, int y) { return Math.Abs(at.X - x) <= Astray && Math.Abs(at.Y - y) <= Astray; }
 
-        /// Asks look about every mouse event for as long as it exists; Windows takes it away with this process, however that
-        /// ends. It asks on the thread that wanted it, which has to take messages meanwhile: on the one that presses, a press
-        /// once got through without an answer.
+        /// Asks user about every mouse event for as long as it exists. It ends with what the user does after the engine is done
+        /// (UserPointer.Over), and Windows takes it away with this process, however that ends. It asks on the thread that wanted it, which
+        /// has to take messages meanwhile: on the one that presses, a press once got through without an answer.
         class MouseHook : IDisposable
         {
-            readonly LastLook look;
+            readonly UserPointer user;
             readonly Native.HookProc proc; // kept: Windows calls it, and nothing else would hold it
             readonly ManualResetEvent ready = new ManualResetEvent(false);
             readonly Thread thread;
             uint id;
+            int ended;
 
-            public MouseHook(LastLook look)
+            public MouseHook(UserPointer user)
             {
-                this.look = look;
+                this.user = user;
                 proc = Asked;
                 thread = new Thread(Run) { IsBackground = true, Name = "mouse-hook", Priority = ThreadPriority.Highest };
                 thread.Start();
@@ -883,31 +961,104 @@ namespace VoidCode.ComputerUse
                 ready.Set();
                 while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
                 if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+                // An event that Windows was just asking about: without an answer it would be lost.
+                for (int i = 0; i < 5; i++, Thread.Sleep(1)) Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, 0);
             }
 
             IntPtr Asked(int code, IntPtr what, IntPtr info)
             {
-                bool taken = false;
+                bool takes = false;
                 try
                 {
                     if (code >= 0)
                     {
                         var e = (Native.MOUSEHOOK)Marshal.PtrToStructure(info, typeof(Native.MOUSEHOOK));
-                        // The first bit of the flags says that a program sent it.
-                        taken = look.Takes(what.ToInt64(), (e.flags & 1) != 0 && e.dwExtraInfo == OwnMouse, new Point(e.pt.X, e.pt.Y), Pointer());
+                        takes = user.Takes(what.ToInt64(), Sender(what.ToInt64(), e), new Point(e.pt.X, e.pt.Y), at => Again(what.ToInt64(), e, at));
+                        if (user.Over) End();
                     }
                 }
                 catch (Exception) { } // an error here would end the whole engine
-                return taken ? new IntPtr(1) : Native.CallNextHookEx(IntPtr.Zero, code, what, info);
+                return takes ? new IntPtr(1) : Native.CallNextHookEx(IntPtr.Zero, code, what, info);
             }
 
-            public void Dispose() { Native.PostThreadMessage(id, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero); thread.Join(); ready.Dispose(); }
+            By Sender(long what, Native.MOUSEHOOK e)
+            {
+                if ((e.flags & 1) != 0 && what == Interlocked.Read(ref making)) return By.Again;
+                uint mark = unchecked((uint)e.dwExtraInfo.ToInt64());
+                // The first bit of the flags says that a program sent it.
+                if ((e.flags & 1) != 0 && mark >> 16 == 0x766F) return e.dwExtraInfo == OwnMouse ? By.Engine : By.OtherEngine;
+                return (mark & 0xFFFFFF00) == 0xFF515700 ? By.Touch : By.Mouse;
+            }
+
+            long making;
+            class Event { public long What; public Point At; public Native.INPUT Input; }
+            readonly Queue<Event> taken = new Queue<Event>();
+            bool makes;
+
+            /// Has a button of the user, or a turn of the wheel, made again on a thread of its own. Not in a window that takes
+            /// none from this program: there his own arrives, only with the place from before.
+            bool Again(long what, Native.MOUSEHOOK e, Point at)
+            {
+                bool swapped = Native.GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0;
+                uint flags;
+                switch (what)
+                {
+                    case 0x201: flags = swapped ? Native.MOUSEEVENTF_RIGHTDOWN : Native.MOUSEEVENTF_LEFTDOWN; break;
+                    case 0x204: flags = swapped ? Native.MOUSEEVENTF_LEFTDOWN : Native.MOUSEEVENTF_RIGHTDOWN; break;
+                    case 0x202: flags = swapped ? Native.MOUSEEVENTF_RIGHTUP : Native.MOUSEEVENTF_LEFTUP; break;
+                    case 0x205: flags = swapped ? Native.MOUSEEVENTF_LEFTUP : Native.MOUSEEVENTF_RIGHTUP; break;
+                    case 0x207: flags = Native.MOUSEEVENTF_MIDDLEDOWN; break;
+                    case 0x208: flags = Native.MOUSEEVENTF_MIDDLEUP; break;
+                    case 0x20B: flags = 0x80 /* MOUSEEVENTF_XDOWN */; break;
+                    case 0x20C: flags = 0x100 /* MOUSEEVENTF_XUP */; break;
+                    case 0x20A: flags = Native.MOUSEEVENTF_WHEEL; break;
+                    case 0x20E: flags = Native.MOUSEEVENTF_HWHEEL; break;
+                    default: return false;
+                }
+                uint pid;
+                Native.GetWindowThreadProcessId(RootAt(at.X, at.Y), out pid);
+                if (!selfElevated && IsElevated((int)pid)) return false;
+                var input = MouseInput(flags, 0, 0, e.mouseData >> 16);
+                input.U.mi.dwExtraInfo = e.dwExtraInfo;
+                lock (taken)
+                {
+                    taken.Enqueue(new Event { What = what, At = at, Input = input });
+                    if (makes) return true;
+                    makes = true;
+                }
+                new Thread(Make) { IsBackground = true, Name = "mouse-again", Priority = ThreadPriority.Highest }.Start();
+                return true;
+            }
+
+            void Make()
+            {
+                for (;;)
+                {
+                    Event next;
+                    lock (taken)
+                    {
+                        if (taken.Count == 0) { makes = false; return; }
+                        next = taken.Dequeue();
+                    }
+                    for (var clock = Stopwatch.StartNew(); !user.Ready(next.At, clock.ElapsedMilliseconds > LastLook.HoldMs / 2); ) Thread.Sleep(1);
+                    Interlocked.Exchange(ref making, next.What);
+                    Native.SendInput(1, new[] { next.Input }, Marshal.SizeOf(typeof(Native.INPUT)));
+                    Interlocked.Exchange(ref making, 0);
+                    user.Made();
+                }
+            }
+
+            /// Once: afterwards Windows may give the number of the thread to another one.
+            void End() { if (Interlocked.Exchange(ref ended, 1) == 0) Native.PostThreadMessage(id, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero); }
+
+            public void Dispose() { End(); thread.Join(); ready.Dispose(); }
         }
 
         static void Drag(Dictionary<string, object> r)
         {
             int fx = Int(r, "fromX", 0), fy = Int(r, "fromY", 0), tx = Int(r, "toX", 0), ty = Int(r, "toY", 0);
             int steps = Math.Max(4, Int(r, "steps", 12));
+            Unwatch(false);
             MoveTo(fx, fy);
             Thread.Sleep(30);
             Send(MouseInput(Native.MOUSEEVENTF_LEFTDOWN, 0, 0, 0));
@@ -925,26 +1076,38 @@ namespace VoidCode.ComputerUse
             finally { Send(MouseInput(Native.MOUSEEVENTF_LEFTUP, 0, 0, 0)); }
         }
 
-        static void Scroll(Dictionary<string, object> r)
+        /// The wheel turns what is under the pointer, so it is borrowed for every step, and in between the user has it.
+        static Dictionary<string, object> Scroll(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), amount = Math.Max(0, Math.Min(100, Int(r, "amount", 3)));
             string dir = Str(r, "direction", "down");
             string mods = Str(r, "modifiers", "");
-            MoveTo(x, y);
-            Thread.Sleep(10);
-            if (mods.Length > 0) KeysDown(mods);
-            try
+            bool horizontal = dir == "left" || dir == "right";
+            int sign = dir == "up" || dir == "right" ? 1 : -1;
+            var turn = new[] { MouseInput(horizontal ? Native.MOUSEEVENTF_HWHEEL : Native.MOUSEEVENTF_WHEEL, 0, 0, sign * 120) };
+            return Borrowing(r, user =>
             {
-                bool horizontal = dir == "left" || dir == "right";
-                int sign = dir == "up" || dir == "right" ? 1 : -1;
-                for (int i = 0; i < amount; i++)
+                bool put;
+                if (user.Take(new Point(x, y), out put)) Thread.Sleep(10);
+                if (mods.Length > 0) KeysDown(mods);
+                try
                 {
-                    ThrowIfStopped();
-                    Send(MouseInput(horizontal ? Native.MOUSEEVENTF_HWHEEL : Native.MOUSEEVENTF_WHEEL, 0, 0, sign * 120));
-                    Thread.Sleep(8);
+                    for (int i = 0; i < amount; i++)
+                    {
+                        for (int tries = 0; ; tries++)
+                        {
+                            ThrowIfStopped();
+                            UntilLetGo(user);
+                            if (UserHolds()) throw new Exception("The user is pressing a mouse button right now, so only " + i + " of " + amount + " steps were scrolled. Wait a moment, then try again.");
+                            if (!Press(user, x, y, turn, 0, at => Near(at, x, y) && Near(Pointer(), x, y), true).Held) break;
+                            if (tries >= 20) throw new Exception("Something keeps moving the mouse away, so only " + i + " of " + amount + " steps were scrolled. Try it once more.");
+                        }
+                        Thread.Sleep(8);
+                    }
                 }
-            }
-            finally { if (mods.Length > 0) KeysUp(mods); }
+                finally { if (mods.Length > 0) KeysUp(mods); }
+                return null;
+            });
         }
 
         // ---- keyboard ----

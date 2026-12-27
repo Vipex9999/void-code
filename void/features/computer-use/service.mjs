@@ -204,7 +204,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
   let keepOpen = new Set()
   // Windows has one pointer for the user and Void Code. userPointer: where the user had it; parked: where the last
   // action left it. Once the user moves the mouse while Void Code works, the pointer goes back to them after each
-  // click, scroll or drag; at the end it goes back to where the user had it.
+  // click, scroll or drag; at the end it goes back to where the user had it. A button the user presses goes where their
+  // hand is also while the pointer is parked after a click or a scroll: the engine sees to it. After mouse_move, a drag or
+  // left_mouse_up it does not: the pointer was to be there, and what the user presses goes where they see it.
   let userPointer = null
   let parked = null
   let userMoved = false
@@ -409,6 +411,22 @@ export function createService({ engineExe, building = () => null, enabled, compa
       parked = userPointer
     } else parked = point(at)
     aimed = point(at)
+  }
+
+  /**
+   * A click or a scroll at p. The engine gives the pointer back itself (back, user): by the time its answer is here the user's
+   * hand is somewhere else already, and a pointer put to where it was would jump. For the same reason nothing is moved when
+   * the engine did not press and the pointer never left the user.
+   */
+  async function pointAt(s, cmd, p, args) {
+    const done = await input(s, cmd, { x: p.x, y: p.y, ...args, ...(userMoved ? { back: true } : {}) })
+    const now = point(done.user) ?? (done.pressed === false ? await pointer() : null)
+    if (done.user || (now && !near(now, p))) {
+      if (done.user || userMoved) [userPointer, userMoved] = [now, true]
+      parked = now
+    } else await afterPointer(p)
+    aimed = point(p)
+    return done
   }
 
   /** The pointer for a button that goes down or up on its own: back where the last action left it, if the user moved it. */
@@ -1103,13 +1121,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const { p } = spot
       await notePointer()
       stillHolding(s)
-      const { pressed, reason, user } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
-      // The user's hand was on the mouse meanwhile: the engine has given it back already, where that hand has got to.
-      if (point(user)) {
-        parked = userPointer = point(user)
-        userMoved = true
-        aimed = p
-      } else await afterPointer(p)
+      const { pressed, reason } = await pointAt(s, 'click', p, { button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
       if (pressed !== false) return spot
       // The app was busy for a while, or the user pressed something first: what is there may be another now, so all of it
       // is checked again.
@@ -1306,8 +1318,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const { p, said } = await aim(s, a, modifiers ? 'click-other' : 'scroll', { glide: at => show('scroll', at, { direction }) })
       await notePointer()
       stillHolding(s)
-      await input(s, 'scroll', { x: p.x, y: p.y, direction, amount, modifiers })
-      await afterPointer(p)
+      await pointAt(s, 'scroll', p, { direction, amount, modifiers })
       return [text(`scrolled ${direction} ${amount} ${said}`)]
     },
 

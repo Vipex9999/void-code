@@ -45,13 +45,17 @@
 // locate {x, y} -> what a click there would press; {focused: true} -> what has the keyboard. Both only look: no `at`.
 // byPlace: something that lets clicks through was in the way of the question, so the places of the elements decided.
 // `value: true` adds the first 500 characters of a field; there is none for a password (state "password").
-// click {x, y, button, count, modifiers, hwnd} -> {pressed, user, heldMs}: false when nothing was pressed, with a reason: "window" when
+// click {x, y, button, count, modifiers, hwnd, back} -> {pressed, user, heldMs}: false when nothing was pressed, with a reason: "window" when
 // another window than `hwnd` is at the point by then (a dialog that opened meanwhile), "busy" when its app takes no input,
 // "late" when it only does again after a while and "user" when the user pressed a button of the mouse just then (for both:
 // look at the spot again, then click), "moved" when something keeps taking the pointer away. For the moment of the press the
 // moves of the user's mouse are held back, never its buttons or wheel, at most 120 ms at a time (heldMs: the longest).
-// user {x, y}: the user moved the mouse meanwhile, and the engine has put the pointer back to where his hand has got to; else
-// null, and it is still at the spot.
+// A button the user presses always goes where his hand is, never to the spot the engine clicks at: before, during and after
+// the click, for as long as the pointer stays there. The first move of his mouse takes the pointer back to his hand.
+// user {x, y}: he used the mouse meanwhile and has the pointer again, there; else null, and it is still at the spot, until he
+// touches the mouse or "move", "drag", "button" or "arm" {on: false} ends it. `back: true`: he gets it back in any case.
+// scroll {x, y, direction, amount, modifiers, back} -> {user, heldMs}: the same for every step of the wheel.
+// move, drag and button leave the pointer where they put it: that is the user's place from then on.
 // An ability the line does not name is missing, and the service goes the way without it. An engine that names no
 // protocol speaks version 1.
 import fs from 'node:fs'
