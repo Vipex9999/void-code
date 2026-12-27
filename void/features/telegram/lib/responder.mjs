@@ -1124,7 +1124,8 @@ export function createResponder(deps) {
       msg = approvalCard({
         lang: lang(), thread, cardId: String(req.id), requestKind: d.requestKind ?? req.kind, command: d.command, cwd: d.cwd,
         reason: d.reason, prompt: d.prompt, files: d.files, appName: d.appName, options: allowed(req).map(decision => ({ decision })),
-        supportsFeedback: d.supportsFeedback !== false, redacted: !!Number(req.redacted) || req.redacted === true || d.redacted === true,
+        // The request's own flag also stands for a cut card: it still forbids Allow, but says nothing about secrets.
+        supportsFeedback: d.supportsFeedback !== false, redacted: d.redacted === true, pcOnly: !!Number(req.redacted),
         detail: d.detail, fullAccess: d.fullAccess, shownInFull, repeat, view,
       })
     }

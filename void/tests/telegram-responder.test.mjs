@@ -399,6 +399,27 @@ describe('buttons on request cards', () => {
     }
   })
 
+  test('a cut approval shown again (tap in /threads) still offers "Mehr zeigen", and never "Erlauben"', async () => {
+    const h = setup()
+    const link = h.thread('t-q4')
+    const command = `echo ${'x'.repeat(2500)} ende`
+    // As the notifier leaves it: the card was cut, so the request is marked; the texts had no secrets.
+    h.approval('t-q4', { redacted: true, steps_json: { requestKind: 'command', command, supportsFeedback: true, redacted: false } })
+    await h.send(h.say('/threads'))
+    await h.send(h.tap(h.outbox.last('sendMessage').mid, CB.overview, 'ov', `h${link.handle}`))
+    const choices = msg => msg.params.reply_markup.inline_keyboard.flat().map(b => decodeCallback(b.callback_data).choice)
+    const card = h.outbox.last('sendMessage')
+    assert.deepEqual(choices(card), ['decline', 'more', 'stop'])
+    assert.match(card.params.text, /Zu lang/)
+    const { out } = await h.send(h.tap(card.mid, CB.approval, h.store.listOpenRequests()[0].id, 'more'))
+    assert.equal(out.action, 'details')
+    const [details, after] = h.outbox.of('sendMessage').slice(-2)
+    assert.match(details.params.text, / ende<\/pre>/)
+    assert.deepEqual(choices(after), ['decline', 'stop'])
+    assert.match(after.params.text, /Erlauben geht hier nur am PC\./)
+    assert.doesNotMatch(after.params.text, /Geheimnisse/)
+  })
+
   test('"decline" on a request that only offers cancel sends cancel', async () => {
     const h = setup()
     h.thread('t-q4')

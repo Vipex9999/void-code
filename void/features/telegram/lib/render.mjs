@@ -60,9 +60,10 @@ const BUTTON_FITS = 36 // what a phone shows of a full-width button text; longer
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g
 // Direction overrides can make a title or name read differently from what it is (Trojan Source). Labels drop them.
 const BIDI_CHARS = /[؜‎‏‪-‮⁦-⁩]/g
-// Characters that hide what a command really does: bidi controls plus zero-width and invisible format characters.
-const HIDDEN_CHAR = /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/
-const HIDDEN_CHARS = new RegExp(HIDDEN_CHAR.source, 'g')
+// Characters that hide what a command really does: bidi controls, zero-width and other invisible characters, and the
+// control characters that cleanText() drops.
+const HIDDEN_CHAR = /[\p{Cf}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u034F\u115F\u1160\u2065\u3164\uFFA0]/u
+const HIDDEN_CHARS = new RegExp(HIDDEN_CHAR.source, 'gu')
 // Direction overrides and isolates have no place in what we show; the plain marks (LRM, RLM, ALM) stay, because
 // right-to-left text needs them. A command is checked for them before escaping and shows them as ⟦U+202E⟧.
 const BIDI_OVERRIDES = /[‪-‮⁦-⁩]/g
@@ -75,9 +76,13 @@ const escapePiece = s => s.replace(BIDI_OVERRIDES, '').replace(/[&<>"]/g, c => H
  * @param {unknown} value
  */
 export function cleanText(value) {
+  return wellFormed(value).replace(CONTROL_CHARS, '')
+}
+
+/** cleanText() that keeps the control characters, for the checks that must not miss them. */
+function wellFormed(value) {
   if (value === null || value === undefined) return ''
-  const s = typeof value === 'string' ? value : String(value)
-  return s.toWellFormed().replace(/\r\n?/g, '\n').replace(CONTROL_CHARS, '')
+  return (typeof value === 'string' ? value : String(value)).toWellFormed().replace(/\r\n?/g, '\n')
 }
 
 /** Text for one line (titles, names, labels): no direction tricks, whitespace collapsed. */
@@ -96,12 +101,12 @@ export function escapeHtml(value) {
 
 /** True when the text holds characters that change how it reads without being seen. */
 export function hasHiddenChars(value) {
-  return HIDDEN_CHAR.test(cleanText(value))
+  return HIDDEN_CHAR.test(wellFormed(value))
 }
 
-/** Makes hidden characters visible as ⟦U+202E⟧, so an approval shows what would really run. */
+/** Clean text with its hidden characters visible as ⟦U+202E⟧, so an approval shows what would really run. */
 export function revealHiddenChars(value) {
-  return cleanText(value).replace(HIDDEN_CHARS, c => `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟧`)
+  return wellFormed(value).replace(HIDDEN_CHARS, c => `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟧`)
 }
 
 const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' })
@@ -1014,6 +1019,7 @@ const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession'
  * @param {{ decision: string }[]} [o.options] decisions the request allows (T3 approval options)
  * @param {boolean} [o.supportsFeedback] the live approval accepts a note with decline
  * @param {boolean} [o.redacted] the redactor removed secrets from the content
+ * @param {boolean} [o.pcOnly] the first card of this request could not offer Allow, so no later one does
  * @param {'full'|'summary'|'hint'} [o.detail] 'hint' = "Freigabe nötig in #Q4 – am PC entscheiden" with Ablehnen only
  * @param {boolean} [o.fullAccess] the thread runs in full-access mode (warning line)
  * @param {boolean} [o.shownInFull] the whole content was already sent (approvalDetails)
@@ -1050,15 +1056,13 @@ export function approvalCard(o) {
   if (app) body.push(escapeHtml(app))
   if (o.repeat) body.push(ht(lang, 'a.buttonsOnly'))
   let truncated = app !== cleanLabel(o.appName)
-  let hidden = false
+  const hidden = [o.command, o.prompt, o.cwd, o.reason, o.appName, ...(Array.isArray(o.files) ? o.files.map(f => f?.path) : [])].some(hasHiddenChars)
   let hasContent = false
-  const command = cleanText(o.command).trim()
+  const command = revealHiddenChars(o.command).trim()
   if (command) {
     hasContent = true
-    hidden = hasHiddenChars(command)
-    const shown = hidden ? revealHiddenChars(command) : command
-    const lines = shown.split('\n')
-    const firstLines = lines.length > COMMAND_LINES ? lines.slice(0, COMMAND_LINES).join('\n') : shown
+    const lines = command.split('\n')
+    const firstLines = lines.length > COMMAND_LINES ? lines.slice(0, COMMAND_LINES).join('\n') : command
     const c = escapeClip(firstLines, COMMAND_MAX)
     truncated ||= c.clipped || lines.length > COMMAND_LINES
     body.push(`<pre>${c.html}${lines.length > COMMAND_LINES && !c.clipped ? '\n…' : ''}</pre>`)
@@ -1067,8 +1071,7 @@ export function approvalCard(o) {
   if (files.length) {
     hasContent = true
     for (const f of files.slice(0, FILES_SHOWN)) {
-      hidden ||= hasHiddenChars(f.path)
-      const p = escapeClip(revealHiddenChars(cleanText(f.path).trim()), 200)
+      const p = escapeClip(revealHiddenChars(f.path).trim(), 200)
       truncated ||= p.clipped
       const counts = [Number.isFinite(f.added) ? `+${f.added}` : '', Number.isFinite(f.removed) ? `−${f.removed}` : ''].filter(Boolean).join(' ')
       body.push(`<code>${p.html}</code>${counts ? ` · ${counts}` : ''}`)
@@ -1078,22 +1081,20 @@ export function approvalCard(o) {
       body.push(htn(lang, 'a.moreFiles', files.length - FILES_SHOWN))
     }
   }
-  const prompt = cleanText(o.prompt).trim()
+  const prompt = revealHiddenChars(o.prompt).trim()
   if (prompt && prompt !== command) {
     hasContent = true
-    hidden ||= hasHiddenChars(prompt)
-    const p = escapeClip(revealHiddenChars(prompt), 1200)
+    const p = escapeClip(prompt, 1200)
     truncated ||= p.clipped
     body.push(`<blockquote>${p.html}</blockquote>`)
   }
-  const cwd = cleanText(o.cwd).trim()
+  const cwd = revealHiddenChars(o.cwd).trim()
   if (cwd) {
-    hidden ||= hasHiddenChars(cwd)
-    const p = escapeClip(revealHiddenChars(cwd), 300)
+    const p = escapeClip(cwd, 300)
     truncated ||= p.clipped
     body.push(`${ht(lang, 'a.in')} <code>${p.html}</code>`)
   }
-  const reason = cleanText(o.reason).trim()
+  const reason = revealHiddenChars(o.reason).trim()
   if (reason) {
     const p = escapeClip(reason, REASON_MAX)
     truncated ||= p.clipped
@@ -1103,7 +1104,7 @@ export function approvalCard(o) {
   const redacted = o.redacted === true
   const card = cut => {
     const needsFull = cut && !o.shownInFull
-    const denyOnly = redacted || hidden || needsFull || !hasContent
+    const denyOnly = redacted || hidden || needsFull || !hasContent || o.pcOnly === true
     // Notes, not body: what is said about the content must survive when the content is cut.
     const notes = []
     if (o.fullAccess) notes.push(`⚠ ${ht(lang, 'a.fullAccess')}`)
@@ -1111,6 +1112,7 @@ export function approvalCard(o) {
     else if (hidden) notes.push(ht(lang, 'a.hidden'))
     else if (needsFull) notes.push(ht(lang, 'a.tooLong'))
     else if (!hasContent) notes.push(ht(lang, 'a.noDetails'))
+    else if (o.pcOnly) notes.push(ht(lang, 'a.pcOnly'))
 
     const row1 = []
     if (canAccept && !denyOnly) row1.push(button(t(lang, 'b.allowOnce'), cb('accept'), 'success'))
@@ -1140,32 +1142,31 @@ export function approvalDetails({ lang: l, thread, view = 'flat', command, promp
     pieces.push(escapeHtml(app))
     plain.push(app)
   }
-  const cmd = cleanText(command).trim()
+  const cmd = revealHiddenChars(command).trim()
   if (cmd) {
-    const shown = hasHiddenChars(cmd) ? revealHiddenChars(cmd) : cmd
-    pieces.push(`<pre>${escapeHtml(shown)}</pre>`)
-    plain.push(shown)
+    pieces.push(`<pre>${escapeHtml(cmd)}</pre>`)
+    plain.push(cmd)
   }
   for (const f of Array.isArray(files) ? files : []) {
-    const p = revealHiddenChars(cleanText(f?.path).trim())
+    const p = revealHiddenChars(f?.path).trim()
     if (!p) continue
     const counts = [Number.isFinite(f.added) ? `+${f.added}` : '', Number.isFinite(f.removed) ? `−${f.removed}` : ''].filter(Boolean).join(' ')
     pieces.push(`<code>${escapeHtml(p)}</code>${counts ? ` · ${counts}` : ''}`)
     plain.push(counts ? `${p} · ${counts}` : p)
   }
-  const pr = cleanText(prompt).trim()
+  const pr = revealHiddenChars(prompt).trim()
   if (pr && pr !== cmd) {
-    pieces.push(escapeHtml(revealHiddenChars(pr)))
-    plain.push(revealHiddenChars(pr))
+    pieces.push(escapeHtml(pr))
+    plain.push(pr)
   }
-  const dir = cleanText(cwd).trim()
+  const dir = revealHiddenChars(cwd).trim()
   if (dir) {
-    pieces.push(`${ht(lang, 'a.in')} <code>${escapeHtml(revealHiddenChars(dir))}</code>`)
-    plain.push(`${t(lang, 'a.folder')}: ${revealHiddenChars(dir)}`)
+    pieces.push(`${ht(lang, 'a.in')} <code>${escapeHtml(dir)}</code>`)
+    plain.push(`${t(lang, 'a.folder')}: ${dir}`)
   }
-  const why = cleanText(reason).trim()
+  const why = revealHiddenChars(reason).trim()
   if (why) {
-    const line = `${t(lang, 'a.reason')}: ${quote(lang, revealHiddenChars(why))}`
+    const line = `${t(lang, 'a.reason')}: ${quote(lang, why)}`
     pieces.push(escapeHtml(line))
     plain.push(line)
   }

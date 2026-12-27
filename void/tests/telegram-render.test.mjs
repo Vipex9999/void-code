@@ -580,6 +580,36 @@ test('approval card: warnings and what is said about the content survive when th
   assert.ok(!choicesOf(hidden).includes('accept'))
 })
 
+test('approval card: a character nobody can see, in any part, is shown as its code and leaves only Ablehnen', () => {
+  const one = { command: 'ls', thread: Q4, cardId: 'r', supportsFeedback: true }
+  for (const [ch, code] of [['\u0000', '0000'], ['\u0008', '0008'], ['\u001B', '001B'], ['\u007F', '007F'], ['\u0085', '0085'], ['\u00AD', '00AD'], ['\u200B', '200B'], ['\u202E', '202E'], ['\u3164', '3164'], ['\u{E0041}', 'E0041']]) {
+    const evil = `a${ch}b`
+    for (const extra of [{ command: evil }, { files: [{ path: evil }] }, { prompt: evil }, { cwd: evil }, { reason: evil }]) {
+      const label = `${code} ${Object.keys(extra)[0]}`
+      const msg = r.approvalCard({ ...one, ...extra, shownInFull: true })
+      assert.deepEqual(choicesOf(msg), ['decline', 'stop'], label)
+      assert.ok(msg.text.includes(`a⟦U+${code}⟧b`), label)
+      assert.match(msg.text, /unsichtbare Zeichen/)
+      assert.ok(r.approvalDetails({ ...one, ...extra })[0].params.text.includes(`a⟦U+${code}⟧b`), label)
+    }
+    assert.deepEqual(choicesOf(r.approvalCard({ ...one, appName: evil })), ['decline', 'stop'], `${code} appName`)
+  }
+  assert.ok(choicesOf(r.approvalCard({ ...one, command: 'printf "ä\\t€"\r\n\techo 日本 😀 ❤️' })).includes('accept'), 'ordinary text stays allowed')
+})
+
+test('approval card: once Allow was refused no later card offers it, and it says why without inventing secrets', () => {
+  for (const lang of ['de', 'en']) {
+    const o = { lang, thread: Q4, cardId: 'r', supportsFeedback: true, command: 'x'.repeat(1801), pcOnly: true }
+    const again = r.approvalCard(o)
+    assert.deepEqual(choicesOf(again), ['decline', 'more', 'stop'], 'the whole content stays one tap away')
+    assert.ok(again.text.includes(texts.t(lang, 'a.tooLong')))
+    const shown = r.approvalCard({ ...o, shownInFull: true })
+    assert.deepEqual(choicesOf(shown), ['decline', 'stop'])
+    assert.ok(shown.text.includes(texts.t(lang, 'a.pcOnly')))
+    for (const msg of [again, shown]) assert.ok(!msg.text.includes(texts.t(lang, 'a.secret')))
+  }
+})
+
 test('approval card: hint detail, repeat after a typed "ja", full-access warning, prompt as quote, English', () => {
   const hint = r.approvalCard({ thread: Q4, cardId: 'r', command: 'secret stuff', detail: 'hint' })
   assert.equal(hint.text, '🔐 Freigabe nötig in #Q4 – am PC entscheiden')
