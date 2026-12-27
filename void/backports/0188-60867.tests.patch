@@ -1,0 +1,20 @@
+diff --git a/packages/client-runtime/src/voice-input/controller.test.ts b/packages/client-runtime/src/voice-input/controller.test.ts
+index c5db982fa2d03187fb6d5ccfa330f92cbc6aeece..3a3ca0b0c485f8b8462b29073441207c7722543d 100644
+--- a/packages/client-runtime/src/voice-input/controller.test.ts
++++ b/packages/client-runtime/src/voice-input/controller.test.ts
+@@ -233,6 +233,15 @@ describe("resolveTranscriptCommit", () => {
+     );
+     expect(result).toMatchObject({ kind: "commit", text: expected });
+   });
++
++  it("keeps the draft when its whole text was selected as dictation started", () => {
++    const text = "first dictation. second dictation.";
++    const captured = draft({ text, selection: { start: 0, end: text.length } });
++    const result = resolveTranscriptCommit(captured, captured, "third dictation", "en-US");
++    expect(result).toMatchObject({ kind: "commit" });
++    expect(result.kind === "commit" && result.text).toContain(text);
++    expect(result.kind === "commit" && result.text).toContain("third dictation");
++  });
+ });
+ 
+ describe("VoiceInputController", () => {

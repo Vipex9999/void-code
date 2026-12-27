@@ -1,0 +1,45 @@
+diff --git a/apps/web/src/components/chat/MarkdownCodeBlock.logic.test.ts b/apps/web/src/components/chat/MarkdownCodeBlock.logic.test.ts
+index cdc76225bad631ad3ead340d7347921fb6a2bcb5..1166457f1805c321ad9e505165ea20ffb5255b10 100644
+--- a/apps/web/src/components/chat/MarkdownCodeBlock.logic.test.ts
++++ b/apps/web/src/components/chat/MarkdownCodeBlock.logic.test.ts
+@@ -1,7 +1,11 @@
+ import { describe, expect, it } from "vite-plus/test";
+ 
+-import { markdownTree } from "../../markdown/wordsHast";
+-import { isClosedCodeFence } from "./MarkdownCodeBlock.logic";
++import { markdownTree, wordsHast } from "../../markdown/wordsHast";
++import {
++  extractFenceTitle,
++  extractPreCodeMeta,
++  isClosedCodeFence,
++} from "./MarkdownCodeBlock.logic";
+ 
+ describe("isClosedCodeFence", () => {
+   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
+@@ -43,3 +47,26 @@ describe("isClosedCodeFence in a blockquote", () => {
+     expect(quotedPre([...body, "> ```"].join("\n"))).toBe(true);
+   });
+ });
++
++describe("extractFenceTitle", () => {
++  it.each([
++    ['title="My file"', "My file"],
++    ["app/page.tsx {1,3}", "app/page.tsx"],
++    ["C:\\repo\\src\\App.tsx {1,3}", "C:\\repo\\src\\App.tsx"],
++    ["... metadata", null],
++  ])("labels %j as %j", (meta, title) => {
++    expect(extractFenceTitle(meta)).toBe(title);
++  });
++
++  it("restores the backslash that Markdown read as an escape", () => {
++    const text = "```ts C:\\repo\\.config\\a.ts\nconst a = 1;\n```";
++    const [pre] = wordsHast(text, {
++      math: false,
++      breaks: false,
++      escapeHtml: true,
++      insights: false,
++      extensions: {},
++    }).children;
++    expect(extractFenceTitle(extractPreCodeMeta(pre, text))).toBe("C:\\repo\\.config\\a.ts");
++  });
++});

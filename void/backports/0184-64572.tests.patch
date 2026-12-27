@@ -1,0 +1,26 @@
+diff --git a/apps/desktop/src/settings/DesktopClientSettings.test.ts b/apps/desktop/src/settings/DesktopClientSettings.test.ts
+index b1e249b973dbd312746485ff3aa282f251973e79..9c6d34b4124533bff2c3f43035cc823477376be9 100644
+--- a/apps/desktop/src/settings/DesktopClientSettings.test.ts
++++ b/apps/desktop/src/settings/DesktopClientSettings.test.ts
+@@ -208,4 +208,21 @@ describe("DesktopClientSettings", () => {
+         }),
+       ),
+   );
++
++  it.effect("starts from defaults and saves again after power loss zero-fills the file", () =>
++    withClientSettings(
++      Effect.gen(function* () {
++        const environment = yield* DesktopEnvironment.DesktopEnvironment;
++        const fileSystem = yield* FileSystem.FileSystem;
++        const settings = yield* DesktopClientSettings.DesktopClientSettings;
++        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
++        yield* fileSystem.writeFileString(environment.clientSettingsPath, "\0".repeat(512));
++
++        assert.deepEqual(yield* settings.get, Option.none());
++
++        yield* settings.set(clientSettings);
++        assert.deepEqual(yield* settings.get, Option.some(clientSettings));
++      }),
++    ),
++  );
+ });

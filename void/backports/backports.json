@@ -2528,6 +2528,128 @@
         "packages/shared/src/nodeSqliteClient.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0183",
+      "pr": 65503,
+      "commit": "69312fe94fcd7512fc00dfec3988b9bf52900a44",
+      "kind": "fix",
+      "title": "fix(desktop): the last text typed in the composer survives a crash",
+      "why": "The last text typed in the message field survives a crash of the app.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/composerDraftStore.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0184",
+      "pr": 64572,
+      "commit": "e5d6a36b77cc0a90114be8d8a8979fe51957211e",
+      "kind": "fix",
+      "title": "fix(desktop): losing power during a settings save no longer locks you out of the app",
+      "why": "A power cut while the settings are saved no longer locks you out of the app.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/desktop/src/settings/DesktopClientSettings.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0185",
+      "pr": 56306,
+      "commit": "34e59d77a9f679abcace3f1dd64b8ff43786a303",
+      "kind": "fix",
+      "title": "fix(web): plain Windows file paths in chat become file links",
+      "why": "Windows file paths in the text of an answer are file links you can click.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/markdown/wordsHast.test.ts",
+        "packages/shared/src/markdownLinks.test.ts",
+        "packages/shared/src/threadFindText.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0186",
+      "pr": 58507,
+      "commit": "aa2fcf84e3158abd16ee6a0a2c9548b60a8a667a",
+      "kind": "fix",
+      "title": "fix(server,web): handle paths with spaces and file:/// URIs in HTML artifacts and drive links",
+      "why": "HTML previews show images whose path has spaces or starts with file:///, and links to files on a drive work with such paths.",
+      "needs": [
+        "0185"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/htmlRender/HtmlRender.test.ts",
+        "apps/web/src/markdown/wordsHast.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0187",
+      "pr": 64517,
+      "commit": "8d9ee5d0f939c4d175ae17e4df1ff56404762b3f",
+      "kind": "fix",
+      "title": "fix(web): show Windows file paths in chat code block headers",
+      "why": "The heading above a code block shows Windows file paths too.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/components/chat/MarkdownCodeBlock.logic.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0188",
+      "pr": 60867,
+      "commit": "2c63f1cce189396114cf4382172509f1780c33cf",
+      "kind": "fix",
+      "title": "fix(voice): dictation no longer replaces a whole selected draft",
+      "why": "Dictating no longer replaces the whole draft when all of it was selected.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "packages/client-runtime/src/voice-input/controller.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0189",
+      "pr": 62600,
+      "commit": "bbe4e2e16f4d694546dd6b329cdbf44523577099",
+      "kind": "fix",
+      "title": "fix(server): a new Claude waits until the old one of its conversation has exited",
+      "why": "A newly started Claude waits until the old one of the same conversation has ended, so the two never write into one history.",
+      "needs": [
+        "0024",
+        "0167"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0190",
+      "pr": 65537,
+      "commit": "9e2d1f4859ec0d24bcfb43c48af574ddfa7dfeeb",
+      "kind": "fix",
+      "title": "fix(server): deleting a thread with gigabytes of tool output no longer crashes the backend",
+      "why": "Deleting a thread with a huge amount of tool output no longer crashes the server.",
+      "needs": [
+        "0170"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/TurnStartReads.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
