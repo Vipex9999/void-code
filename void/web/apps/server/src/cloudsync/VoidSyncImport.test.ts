@@ -1,29 +1,151 @@
 /**
- * What an import does to a PC's database, with two PCs that each run a server of their own. Every
- * CLI is scripted, every folder is temporary and all data is invented.
+ * What an import does to a PC's database, with PCs that each run a server of their own. Every CLI
+ * is scripted, every folder is temporary and all data is invented.
  */
 import { assert, it } from "@effect/vitest";
+import { type RunId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as CheckpointService from "../orchestration-v2/CheckpointService.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { VoidSyncImportRefused, type VoidSyncImportStep } from "./VoidSyncImport.ts";
 import {
   addProject,
   allRows,
-  elsewhere,
-  exportThread,
   bringIn,
+  changeRows,
+  copySessions,
+  count,
+  createThread,
+  effectsDone,
+  elsewhere,
+  type Exported,
+  exportThread,
   foldersOf,
   forkThreadId,
+  hasHistory,
+  isRecord,
+  json,
   layerSource,
   mainThreadId,
   makePc,
+  nativeIds,
+  nextCommandId,
   onPc,
+  type Package,
+  type Pc,
+  PROJECTION,
+  projectId,
   projectionOf,
+  repack,
+  type Row,
+  run,
+  runStatuses,
   searchHits,
+  sendMessage,
+  shellOf,
   Source,
+  startRelay,
   storedKeys,
+  SUBAGENT_PROMPT,
+  TABLES,
+  THREADS,
 } from "./VoidSyncTestkit.ts";
 
-it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "60 seconds" })(
+/** The thread and the fork of PC A as they come out of the cloud, with folders as placeholders. */
+class Cloud extends Context.Service<Cloud, { readonly main: Exported; readonly fork: Exported }>()(
+  "t3/cloudsync/VoidSyncImport.test/Cloud",
+) {}
+const layerCloud = Layer.effect(
+  Cloud,
+  Effect.gen(function* () {
+    const { pc } = yield* Source;
+    return yield* onPc(
+      pc,
+      Effect.all({
+        main: exportThread(mainThreadId, foldersOf(pc)),
+        fork: exportThread(forkThreadId, foldersOf(pc)),
+      }),
+    );
+  }),
+).pipe(Layer.provideMerge(layerSource));
+
+const WATCH = {
+  startedAt: "2026-02-02T00:00:00.000Z",
+  headSha: null,
+  failedChecks: [],
+  passed: false,
+  passedChecks: [],
+  remarksThrough: "2026-02-02T00:00:00.000Z",
+  remarkIds: [],
+  conflicting: false,
+  wakes: 0,
+  until: "merged",
+} as const;
+const takeOut = (pc: Pc, threadId = mainThreadId) =>
+  Effect.andThen(effectsDone, exportThread(threadId, foldersOf(pc)));
+const refusal = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.flip(effect).pipe(
+    Effect.map((error) => (error instanceof VoidSyncImportRefused ? error.reason : String(error))),
+  );
+/** What an import must not change when it is refused. */
+const untouched = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const before = yield* allRows;
+    const reason = yield* refusal(effect);
+    const after = yield* allRows;
+    assert.deepEqual(
+      Object.keys(after).filter(
+        (table) => JSON.stringify(after[table]) !== JSON.stringify(before[table]),
+      ),
+      [],
+    );
+    return reason;
+  });
+const send = (threadId: ThreadId, text: string) =>
+  run(threadId, sendMessage(threadId, text)).pipe(Effect.tap(effectsDone));
+const changeThread = (threadId: string, fields: Row) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_patch(payload_json, ${JSON.stringify(fields)})
+      WHERE thread_id = ${threadId}
+    `;
+  });
+const payloadOf = (rows: Package, table: string, index = 0) =>
+  json(rows.get(`${PROJECTION}${table}`)![index]!.payload_json);
+
+/** A PC that has the thread, and what it and the cloud have in common. */
+const makeOwner = Effect.fn("makeOwner")(function* (name: string) {
+  const { main } = yield* Cloud;
+  const source = yield* Source;
+  const pc = yield* makePc(name);
+  yield* copySessions(source.main, pc);
+  yield* onPc(pc, addProject(pc).pipe(Effect.andThen(bringIn(pc, main))));
+  return { pc, base: main };
+});
+/** Another PC goes on from there. */
+const goOn = Effect.fn("goOn")(function* (name: string, ...texts: ReadonlyArray<string>) {
+  const { pc } = yield* makeOwner(name);
+  return yield* onPc(
+    pc,
+    Effect.gen(function* () {
+      for (const text of texts) yield* send(mainThreadId, text);
+      return { pc, next: yield* takeOut(pc) };
+    }),
+  );
+});
+
+it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60 seconds" })(
   "an import of Cloud Sync",
   (it) => {
     it.effect(
@@ -31,33 +153,1075 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
       () =>
         Effect.gen(function* () {
           const source = yield* Source;
-          const [main, fork] = yield* onPc(
-            source.pc,
-            Effect.all([
-              exportThread(mainThreadId, foldersOf(source.pc)),
-              exportThread(forkThreadId, foldersOf(source.pc)),
-            ]),
-          );
+          const { main, fork } = yield* Cloud;
           const b = yield* makePc("new");
           yield* onPc(
             b,
             Effect.gen(function* () {
               yield* addProject(b);
+              // Without the source T3 Code could not even open the fork.
+              assert.equal(yield* untouched(bringIn(b, fork)), "source_missing");
               const first = yield* bringIn(b, main);
-              assert.isTrue(first.same);
-              yield* bringIn(b, fork);
+              const { revision, same, awaits, kept, deletedHere } = first;
+              assert.deepEqual(
+                { same, awaits, kept, deletedHere },
+                { same: true, awaits: [], kept: [], deletedHere: [] },
+              );
+              assert.equal((yield* bringIn(b, fork)).same, true);
               assert.deepEqual(yield* storedKeys(source.threadIds), source.keys);
-              const again = yield* exportThread(mainThreadId, foldersOf(b));
+              for (const [index, threadId] of source.threadIds.entries()) {
+                const projection = yield* projectionOf(threadId);
+                const expected = elsewhere(source.projections[index]!);
+                assert.deepEqual(projection.turnItems, expected.turnItems);
+                assert.deepEqual(projection.messages, expected.messages);
+                assert.deepEqual(projection.runs, expected.runs);
+                assert.deepEqual(projection.checkpoints, expected.checkpoints);
+                assert.deepEqual(projection.visibleTurnItems, expected.visibleTurnItems);
+                assert.isNotNull(projection.thread.lastVisitedAt);
+              }
+              const again = yield* takeOut(b);
               assert.equal(again.fingerprint, main.fingerprint);
-              assert.equal((yield* bringIn(b, main)).rows, 0);
-              const before = yield* allRows;
-              const refused = yield* Effect.flip(bringIn(b, { ...main, schema: 9999 }));
-              assert.equal((refused as { reason: string }).reason, "too_new");
-              assert.deepEqual(yield* allRows, before);
-              const { checkpoints, turnItems } = yield* projectionOf(mainThreadId);
-              assert.deepEqual(turnItems, elsewhere(source.projections[0]!).turnItems);
-              assert.isTrue(checkpoints.every(({ status }) => status === "missing"));
+              assert.equal(again.revision, revision);
+              assert.deepEqual(again.sessions, main.sessions);
+              // The mark of an import stays on the PC.
+              assert.notInclude(JSON.stringify([...again.package]), "void-cloud-sync");
               assert.sameMembers(yield* searchHits("zebrafish"), [mainThreadId]);
+              assert.equal(yield* count("orchestration_v2_effect_outbox"), 0);
+              const before = yield* allRows;
+              assert.equal((yield* bringIn(b, main)).rows, 0);
+              assert.deepEqual(yield* allRows, before);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a thread that comes back from another PC keeps what belongs to this one",
+      () =>
+        Effect.gen(function* () {
+          const a = yield* makePc("back-a");
+          const base = yield* onPc(
+            a,
+            Effect.gen(function* () {
+              yield* addProject(a);
+              yield* run(
+                mainThreadId,
+                createThread(mainThreadId),
+                sendMessage(mainThreadId, "The first words."),
+              );
+              yield* effectsDone;
+              yield* send(mainThreadId, SUBAGENT_PROMPT);
+              const { checkpoints } = yield* projectionOf(mainThreadId);
+              assert.isTrue(checkpoints.some(({ status }) => status === "ready"));
+              yield* changeThread(mainThreadId, {
+                worktreePath: a.workspace,
+                branch: "feature",
+                lastVisitedAt: "2026-02-02T00:00:00.000Z",
+                pullRequests: [
+                  {
+                    host: "example.test",
+                    repository: "a/b",
+                    number: 7,
+                    url: "https://example.test/a/b/7",
+                    repositoryWebUrl: "https://example.test/a/b",
+                    source: "manual",
+                    linkedAt: "2026-02-02T00:00:00.000Z",
+                    snapshot: null,
+                    stack: null,
+                    watch: WATCH,
+                  },
+                ],
+              });
+              return yield* takeOut(a);
+            }),
+          );
+          assert.notInclude(JSON.stringify([...base.package]), a.workspace);
+
+          const b = yield* makePc("back-b");
+          yield* copySessions(base.package, b, b.workspace, a);
+          const next = yield* onPc(
+            b,
+            Effect.gen(function* () {
+              yield* addProject(b);
+              yield* bringIn(b, base);
+              const thread = yield* send(mainThreadId, "Go on with PC B.");
+              assert.deepEqual(runStatuses(thread), ["completed", "completed", "completed"]);
+              return yield* takeOut(b);
+            }),
+          );
+          assert.notEqual(next.fingerprint, base.fingerprint);
+
+          yield* copySessions(next.package, a, a.workspace, b);
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              // The state a client of PC A has, and the thread as the server read it before.
+              const before = yield* projectionOf(mainThreadId);
+              assert.deepEqual(before.thread.pullRequests![0]!.watch, WATCH);
+              const sequence = yield* maxSequence;
+              const { rows, same } = yield* bringIn(a, next, { base });
+              assert.isTrue(same);
+              // Only what the turn brought is written.
+              assert.isBelow(rows, 40);
+
+              const after = yield* projectionOf(mainThreadId);
+              assert.lengthOf(after.runs, 3);
+              assert.include(JSON.stringify(after.messages), "Go on with PC B.");
+              assert.equal(after.thread.worktreePath, a.workspace);
+              assert.equal(after.thread.branch, "feature");
+              assert.deepEqual(after.thread.lastVisitedAt, before.thread.lastVisitedAt);
+              assert.deepEqual(after.thread.pullRequests![0]!.watch, WATCH);
+              const status = (projection: typeof before) =>
+                Object.fromEntries(projection.checkpoints.map((entry) => [entry.id, entry.status]));
+              const known = status(before);
+              assert.isNotEmpty(known);
+              for (const [id, value] of Object.entries(status(after))) {
+                assert.equal(value, known[id] ?? "missing");
+              }
+              // Such a client gets the thread as a whole and not the events it missed.
+              const stats = yield* OrchestrationEventStore.OrchestrationEventStore.use((store) =>
+                Effect.flatMap(maxSequence, (throughSequence) =>
+                  store.getAgentReplayStats({
+                    threadId: mainThreadId,
+                    afterSequence: sequence,
+                    throughSequence,
+                    maxEvents: 100,
+                  }),
+                ),
+              ).pipe(Effect.provide(OrchestrationEventStore.layer));
+              assert.isTrue(stats.hasCreateEvent);
+
+              const again = yield* takeOut(a);
+              assert.equal(again.fingerprint, next.fingerprint);
+              for (const [table] of TABLES) {
+                if (table === THREADS) continue;
+                assert.deepEqual(again.package.get(table), next.package.get(table), table);
+              }
+              assert.equal((yield* bringIn(a, next, { base })).rows, 0);
+              yield* send(mainThreadId, "And here again.");
+            }),
+          );
+          // In the session PC B went on with, which knows everything.
+          assert.deepEqual(a.claude.prompts.slice(-1), [
+            { sessionId: nativeIds(base.package)[0]!, text: "And here again." },
+          ]);
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a running session of the thread ends first, and one of another thread goes on",
+      () =>
+        Effect.gen(function* () {
+          const { next, pc: b } = yield* goOn("session-b", "From PC B.");
+          const { pc: a, base } = yield* makeOwner("session-a");
+          const { fork } = yield* Cloud;
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              yield* copySessions(fork.package, a);
+              yield* bringIn(a, fork);
+              yield* send(forkThreadId, "In the fork.");
+              // Opens the session of the thread, and takes the turn back out again.
+              const sql = yield* SqlClient.SqlClient;
+              const bindings = sql<{ readonly thread_id: string }>`
+                SELECT thread_id FROM orchestration_v2_projection_provider_session_bindings
+              `.pipe(Effect.map((rows) => rows.map((row) => row.thread_id)));
+              yield* send(mainThreadId, "From PC A.");
+              assert.sameMembers(yield* bindings, [forkThreadId, mainThreadId]);
+              const own = yield* takeOut(a);
+              assert.equal(yield* untouched(bringIn(a, next, { base })), "changed");
+              // As if PC B had gone on from here.
+              yield* bringIn(a, next, { base: own });
+              assert.deepEqual(yield* bindings, [forkThreadId]);
+              yield* copySessions(next.package, a, a.workspace, b);
+              const opened = a.claude.opened.length;
+              yield* send(forkThreadId, "Still the fork.");
+              assert.lengthOf(a.claude.opened, opened);
+              yield* send(mainThreadId, "And now the thread.");
+              assert.lengthOf(a.claude.opened, opened + 1);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a thread somebody has open is left alone, also when it is opened in the last moment",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("viewed-b", "From PC B.");
+          const { pc, base } = yield* makeOwner("viewed-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const viewers = yield* ThreadViewers.ThreadViewers;
+              const [main, child] = next.threadIds;
+              for (const threadId of [main!, child!]) {
+                const reason = yield* viewers
+                  .view(threadId)
+                  .pipe(Effect.andThen(untouched(bringIn(pc, next, { base }))), Effect.scoped);
+                assert.equal(reason, "viewed");
+              }
+              const late = yield* untouched(
+                bringIn(pc, next, {
+                  base,
+                  onStep: (step) => (step === "quiet" ? viewers.view(main!) : Effect.void),
+                }),
+              ).pipe(Effect.scoped);
+              assert.equal(late, "viewed");
+              // In the transaction as well, after the rows were compared.
+              const last = yield* untouched(
+                Effect.gen(function* () {
+                  let looks = 0;
+                  const watched = ThreadViewers.ThreadViewers.of({
+                    ...viewers,
+                    isViewed: () => ++looks > 2 * next.threadIds.length,
+                  });
+                  yield* bringIn(pc, next, { base }).pipe(
+                    Effect.provideService(ThreadViewers.ThreadViewers, watched),
+                  );
+                }),
+              );
+              assert.equal(last, "viewed");
+              assert.isAbove((yield* bringIn(pc, next, { base })).rows, 0);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "an end after any of the five steps leaves the old state or the new one, and can be repeated",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("abort-b", "From PC B.");
+          const { pc, base } = yield* makeOwner("abort-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const steps: Array<VoidSyncImportStep | "placed files" | "placed sessions"> = [];
+              const attempt = (end?: VoidSyncImportStep) =>
+                bringIn(pc, next, {
+                  base,
+                  placeFiles: () => Effect.sync(() => void steps.push("placed files")),
+                  placeSessions: () => Effect.sync(() => void steps.push("placed sessions")),
+                  onStep: (step) =>
+                    Effect.sync(() => void steps.push(step)).pipe(
+                      Effect.andThen(step === end ? Effect.interrupt : Effect.void),
+                    ),
+                });
+              const before = yield* allRows;
+              for (const step of ["checked", "files", "quiet"] as const) {
+                assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(attempt(step))));
+                assert.deepEqual(yield* allRows, before);
+              }
+              steps.length = 0;
+              assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(attempt("written"))));
+              assert.deepEqual(steps, ["checked", "placed files", "files", "quiet", "written"]);
+              const written = yield* allRows;
+              assert.equal((yield* takeOut(pc)).fingerprint, next.fingerprint);
+              // The base is still the old one: the caller did not get to note the new one.
+              for (const step of ["sessions", undefined] as const) {
+                steps.length = 0;
+                yield* Effect.exit(attempt(step));
+                assert.deepEqual(steps.slice(-3), ["written", "placed sessions", "sessions"]);
+                assert.deepEqual(yield* allRows, written);
+              }
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a write that fails halfway leaves nothing behind",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("halfway-b", "From PC B.");
+          const { pc, base } = yield* makeOwner("halfway-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`
+                CREATE TRIGGER full_disk BEFORE INSERT ON orchestration_v2_turn_item_positions
+                BEGIN SELECT RAISE(ABORT, 'full'); END
+              `;
+              const before = yield* allRows;
+              assert.isTrue(Exit.isFailure(yield* Effect.exit(bringIn(pc, next, { base }))));
+              assert.deepEqual(yield* allRows, before);
+              yield* sql`DROP TRIGGER full_disk`;
+              assert.isTrue((yield* bringIn(pc, next, { base })).same);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a thread that was changed here is not replaced, whatever the header says",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("changed-b", "From PC B.");
+          const { pc, base } = yield* makeOwner("changed-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              // Nothing in common is known, and the thread here is another one.
+              assert.equal(yield* untouched(bringIn(pc, next)), "changed");
+              // Only opened and renamed here: that is no content, so the new state may come.
+              yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
+                orchestrator.dispatch({
+                  type: "thread.metadata.update",
+                  commandId: nextCommandId(),
+                  threadId: mainThreadId,
+                  title: "Named on PC A",
+                }),
+              );
+              const { revision } = yield* takeOut(pc);
+              assert.notEqual(revision, base.revision);
+              yield* bringIn(pc, next, { base });
+              assert.equal((yield* shellOf(mainThreadId))!.title, "Named on PC A");
+              yield* send(mainThreadId, "From PC A.");
+              assert.equal(yield* untouched(bringIn(pc, next, { base })), "changed");
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "the title and the like: what only one PC changed counts, and of two changes the later one",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const at = (minute: number) => `2030-01-01T00:0${minute}:00.000Z`;
+          const theirs = (fields: Row) =>
+            repack(
+              main,
+              changeRows(main.package, THREADS, (_row, index) => index === 0, {
+                columns: { updated_at: fields.updatedAt },
+                payload: fields,
+              }),
+            );
+          const merged = Effect.fn("merged")(function* (
+            name: string,
+            here: Row,
+            there: Row,
+            known: boolean,
+          ) {
+            const { pc } = yield* makeOwner(name);
+            return yield* onPc(
+              pc,
+              Effect.gen(function* () {
+                yield* changeThread(mainThreadId, here);
+                yield* bringIn(pc, theirs(there), { base: known ? main : { ...main, info: {} } });
+                const { title, pinnedAt, archivedAt, updatedAt } = (yield* projectionOf(
+                  mainThreadId,
+                )).thread;
+                return {
+                  title,
+                  pinned: pinnedAt != null,
+                  archived: archivedAt !== null,
+                  updatedAt: DateTime.formatIso(updatedAt),
+                };
+              }),
+            );
+          });
+          const here = { title: "Here", updatedAt: at(1) };
+          const there = { title: "There", pinnedAt: at(2), updatedAt: at(2) };
+          assert.deepEqual(yield* merged("merge-both", here, there, true), {
+            title: "There",
+            pinned: true,
+            archived: false,
+            updatedAt: at(2),
+          });
+          assert.deepEqual(
+            yield* merged("merge-later", { ...here, updatedAt: at(3) }, there, true),
+            {
+              title: "Here",
+              pinned: true,
+              archived: false,
+              updatedAt: at(3),
+            },
+          );
+          // Pinned over there first and renamed here later: both stay.
+          const only = { pinnedAt: at(2), updatedAt: at(2) };
+          assert.deepEqual(yield* merged("merge-one", here, only, true), {
+            title: "Here",
+            pinned: true,
+            archived: false,
+            updatedAt: at(2),
+          });
+          // Without a common state the later one counts as a whole.
+          assert.deepEqual(yield* merged("merge-none", here, only, false), {
+            title: "Thread from PC A",
+            pinned: true,
+            archived: false,
+            updatedAt: at(2),
+          });
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "the copy of a conflict has new ids for everything and lives beside the original",
+      () =>
+        Effect.gen(function* () {
+          const source = yield* Source;
+          const { pc: b, next } = yield* goOn("conflict-b", "Only PC B heard this.");
+          const { pc: a } = yield* makeOwner("conflict-a");
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              yield* send(mainThreadId, "Only PC A heard this.");
+              const original = yield* projectionOf(mainThreadId);
+              const files: Array<readonly [string, string]> = [];
+              const copied = yield* bringIn(a, next, {
+                copy: { title: "Thread (from PC B)" },
+                placeFiles: ({ attachments }) => Effect.sync(() => void files.push(...attachments)),
+                placeSessions: () => Effect.die("a copy has no session"),
+              });
+              const copyId = copied.threadId;
+              assert.isFalse(copied.same);
+              assert.notEqual(copyId, mainThreadId);
+              assert.deepEqual(yield* projectionOf(mainThreadId), original);
+
+              const copy = yield* takeOut(a, copyId);
+              yield* hasNewIds(next, copy, new Map(files));
+              assert.deepEqual(
+                files.map(([before]) => before),
+                next.attachments,
+              );
+              assert.include(files[0]![0], source.attachmentId);
+              assert.deepEqual(
+                copy.attachments,
+                files.map(([, after]) => after),
+              );
+              const { thread, messages, checkpoints } = yield* projectionOf(copyId);
+              assert.equal(thread.title, "Thread (from PC B)");
+              assert.include(JSON.stringify(messages), "Only PC B heard this.");
+              assert.isTrue(checkpoints.every(({ status }) => status === "missing"));
+              assert.sameMembers(yield* searchHits("zebrafish"), [mainThreadId, copyId]);
+
+              const inCopy = yield* send(copyId, "Go on in the copy.");
+              assert.equal(inCopy.runs.at(-1)!.status, "completed");
+              const inOriginal = yield* send(mainThreadId, "Go on in the original.");
+              assert.equal(inOriginal.runs.at(-1)!.status, "completed");
+              // Brought in once more, it is the same copy, and what was added to it stays.
+              const again = yield* bringIn(a, next, { copy: { title: "Thread (from PC B)" } });
+              assert.equal(again.threadId, copyId);
+              assert.equal(again.rows, 0);
+              assert.lengthOf((yield* projectionOf(copyId)).runs, inCopy.runs.length);
+            }),
+          );
+          const [copyPrompt, originalPrompt] = a.claude.prompts.slice(-2);
+          hasHistory(copyPrompt!.text);
+          assert.include(copyPrompt!.text, "Only PC B heard this.");
+          assert.equal(originalPrompt!.text, "Go on in the original.");
+          const native = nativeIds(next.package)[0]!;
+          assert.equal(originalPrompt!.sessionId, native);
+          assert.notEqual(copyPrompt!.sessionId, native);
+          assert.isTrue(b.claude.opened.every(({ sessionId }) => sessionId === native));
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a fork shows the source it came from, also when that is here only as a copy",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          // PC B goes on and forks from its own third turn. PC A has a third turn as well.
+          const { pc: b } = yield* makeOwner("fork-b");
+          const forkId = ThreadId.make("thread-cloud-sync-fork-b");
+          const { source, fork } = yield* onPc(
+            b,
+            Effect.gen(function* () {
+              const thread = yield* send(mainThreadId, "Only PC B heard this.");
+              yield* forkFrom(forkId, thread.runs.at(-1)!.id);
+              return { source: yield* takeOut(b), fork: yield* takeOut(b, forkId) };
+            }),
+          );
+          assert.deepEqual(fork.needs, [mainThreadId]);
+          const { pc: a } = yield* makeOwner("fork-a");
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              // Its source is here, but not the turn it came from.
+              assert.equal(yield* untouched(bringIn(a, fork)), "source_missing");
+              yield* send(mainThreadId, "Only PC A heard this.");
+              const copy = yield* bringIn(a, source, { copy: { title: "From PC B" } });
+              assert.notDeepEqual(copy.threadId, mainThreadId);
+              const placed = yield* bringIn(a, fork, { sources: [source] });
+              assert.equal(placed.threadId, forkId);
+              assert.isFalse(placed.same);
+              const shown = JSON.stringify((yield* projectionOf(forkId)).visibleTurnItems);
+              assert.include(shown, "Only PC B heard this.");
+              assert.notInclude(shown, "Only PC A heard this.");
+              const again = yield* takeOut(a, forkId);
+              assert.deepEqual(again.needs, [copy.threadId]);
+              const next = yield* send(forkId, "Go on in the fork.");
+              assert.equal(next.runs.at(-1)!.status, "completed");
+              // The other way round nothing is mixed up either: the fork of a thread both have.
+              assert.notEqual(main.fingerprint, source.fingerprint);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a package from a newer database or a newer Void Code is refused, an older one is lifted",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const b = yield* makePc("versions");
+          yield* onPc(
+            b,
+            Effect.gen(function* () {
+              yield* addProject(b);
+              const { schema } = main;
+              assert.equal(
+                yield* untouched(bringIn(b, { ...main, schema: schema + 1 })),
+                "too_new",
+              );
+              assert.equal(
+                yield* untouched(bringIn(b, { ...main, schema: schema - 1 })),
+                "too_old",
+              );
+              const unknown = repack(
+                main,
+                changeRows(main.package, `${PROJECTION}runs`, (_row, index) => index === 0, {
+                  payload: { status: "dreaming" },
+                }),
+              );
+              assert.equal(yield* untouched(bringIn(b, unknown)), "too_new");
+
+              // As if the last two migrations had renamed a column and filled another one.
+              const older = new Map(main.package).set(
+                THREADS,
+                main.package.get(THREADS)!.map(({ title, ...row }) => ({ ...row, name: title })),
+              );
+              const lifted = yield* bringIn(
+                b,
+                { ...repack(main, older), schema: schema - 2 },
+                {
+                  upgrades: new Map([
+                    [
+                      schema - 1,
+                      (table: string, row: Row) => {
+                        if (table !== THREADS) return row;
+                        const { name, ...rest } = row;
+                        return { ...rest, title: name };
+                      },
+                    ],
+                    [schema, (_table: string, row: Row) => row],
+                  ]),
+                },
+              );
+              assert.isTrue(lifted.same);
+              assert.equal((yield* takeOut(b)).fingerprint, main.fingerprint);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a package that does not hold what it says is refused",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const b = yield* makePc("damaged");
+          yield* onPc(
+            b,
+            Effect.gen(function* () {
+              yield* addProject(b);
+              const messages = `${PROJECTION}messages`;
+              const one = main.package.get(messages)!;
+              const cases: Record<string, Exported> = {
+                "a section is missing": { ...main, texts: main.texts.slice(1) },
+                "a row is missing": {
+                  ...repack(main, new Map(main.package).set(messages, one.slice(1))),
+                  rows: main.rows,
+                },
+                "a row says something else": {
+                  ...repack(
+                    main,
+                    changeRows(main.package, messages, (_row, index) => index === 0, {
+                      payload: { text: "Something else" },
+                    }),
+                  ),
+                  fingerprint: main.fingerprint,
+                },
+                "a row twice": repack(main, new Map(main.package).set(messages, [...one, one[0]!])),
+                "a row of another thread": repack(
+                  main,
+                  changeRows(main.package, messages, (_row, index) => index === 0, {
+                    columns: { thread_id: "thread-of-somebody-else" },
+                  }),
+                ),
+                "an unknown column": repack(
+                  main,
+                  changeRows(main.package, messages, (_row, index) => index === 0, {
+                    columns: { "thread_id) VALUES (1); --": "x" },
+                  }),
+                ),
+                "an unknown table": {
+                  ...main,
+                  texts: [
+                    ...main.texts,
+                    { name: "x", rows: 1, text: `["auth_sessions",{"id":"x"}]\n` },
+                  ],
+                },
+                "no JSON": { ...main, texts: [{ name: "x", rows: 1, text: "[" }] },
+                "threads that are not named": { ...main, threadIds: main.threadIds.slice(0, -1) },
+              };
+              for (const [name, exported] of Object.entries(cases)) {
+                assert.equal(yield* untouched(bringIn(b, exported)), "damaged", name);
+              }
+              const nowhere = bringIn(b, main, { projectId: "project-that-is-gone" });
+              assert.equal(yield* untouched(nowhere), "project_missing");
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a thread the user deleted here comes back only when it was picked",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const { pc, base } = yield* makeOwner("deleted");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const orchestrator = yield* Orchestrator.OrchestratorV2;
+              yield* orchestrator.dispatch({
+                type: "thread.delete",
+                commandId: nextCommandId(),
+                threadId: mainThreadId,
+              });
+              yield* effectsDone;
+              assert.isNull(yield* shellOf(mainThreadId));
+              const shell = yield* exportThread(mainThreadId, {
+                ...foldersOf(pc),
+                includeDeleted: true,
+              });
+              assert.isTrue(shell.deleted);
+              assert.equal(yield* untouched(bringIn(pc, main, { base })), "deleted");
+              const back = yield* bringIn(pc, main, { base, restoreDeleted: true });
+              assert.isTrue(back.same);
+              assert.equal((yield* takeOut(pc)).fingerprint, main.fingerprint);
+              assert.include(
+                JSON.stringify((yield* projectionOf(mainThreadId)).visibleTurnItems),
+                "zebrafish",
+              );
+              // The empty rest from a PC that deleted it takes nothing away.
+              const before = yield* allRows;
+              const kept = yield* bringIn(pc, shell, { base });
+              assert.deepEqual([kept.rows, kept.kept], [0, [mainThreadId]]);
+              assert.deepEqual(yield* allRows, before);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a side chat or subagent that is deleted on one PC only is neither emptied nor brought back",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const child = main.threadIds[1]!;
+          const emptied = repack(
+            main,
+            new Map(
+              [...main.package].map(([table, rows]) => {
+                const thread = TABLES.find(([name]) => name === table)![1];
+                return [
+                  table,
+                  table === THREADS
+                    ? rows.map((row) =>
+                        row.thread_id === child
+                          ? {
+                              ...row,
+                              deleted_at: "2026-03-03T00:00:00.000Z",
+                              payload_json: JSON.stringify({
+                                ...json(row.payload_json),
+                                deletedAt: "2026-03-03T00:00:00.000Z",
+                              }),
+                            }
+                          : row,
+                      )
+                    : rows.filter((row) => row[thread] !== child),
+                ];
+              }),
+            ),
+          );
+          const { pc } = yield* makeOwner("child");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const before = yield* takeOut(pc);
+              const kept = yield* bringIn(pc, emptied, { base: before });
+              assert.deepEqual([kept.kept, kept.same], [[child], false]);
+              assert.equal((yield* takeOut(pc)).fingerprint, main.fingerprint);
+            }),
+          );
+          const other = yield* makePc("child-deleted");
+          yield* onPc(
+            other,
+            Effect.gen(function* () {
+              yield* addProject(other);
+              yield* bringIn(other, emptied);
+              const here = yield* takeOut(other);
+              const stays = yield* bringIn(other, main, { base: here });
+              assert.deepEqual([stays.deletedHere, stays.same], [[child], false]);
+              assert.isNull(yield* shellOf(ThreadId.make(child)));
+              const back = yield* bringIn(other, main, { base: here, restoreDeleted: true });
+              assert.deepEqual([back.deletedHere, back.same], [[], true]);
+              assert.equal((yield* takeOut(other)).fingerprint, main.fingerprint);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a thread at work, or a part of another one, is not touched",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const { next } = yield* goOn("busy-b", "From PC B.");
+          const { pc, base } = yield* makeOwner("busy-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const setStatus = (status: string) => sql`
+                UPDATE orchestration_v2_projection_runs SET status = ${status},
+                  payload_json = json_set(payload_json, '$.status', ${status})
+                WHERE thread_id = ${mainThreadId} AND ordinal = 2
+              `;
+              yield* setStatus("running");
+              assert.equal(yield* untouched(bringIn(pc, next, { base })), "busy");
+              yield* setStatus("completed");
+              const child = main.threadIds[1]!;
+              const sole = {
+                ...repack(
+                  main,
+                  new Map(
+                    [...main.package].map(([table, rows]) => {
+                      const thread = TABLES.find(([name]) => name === table)![1];
+                      return [table, rows.filter((row) => row[thread] === child)];
+                    }),
+                  ),
+                ),
+                threadId: ThreadId.make(child),
+                threadIds: [child],
+              };
+              assert.equal(yield* untouched(bringIn(pc, sole)), "nested");
+            }),
+          );
+          const other = yield* makePc("taken");
+          yield* onPc(
+            other,
+            Effect.gen(function* () {
+              yield* addProject(other);
+              const foreign = ThreadId.make("thread-with-the-same-message");
+              yield* run(foreign, createThread(foreign), sendMessage(foreign, "Hello."));
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`
+                UPDATE orchestration_v2_projection_messages
+                SET message_id = ${String(main.package.get(`${PROJECTION}messages`)![0]!.message_id)}
+                WHERE thread_id = ${foreign} AND role = 'user'
+              `;
+              assert.equal(yield* untouched(bringIn(other, main)), "taken");
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "rows keep the order they had, also when a new one belongs between two that are here",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const messages = `${PROJECTION}messages`;
+          const items = `${PROJECTION}turn_items`;
+          const without = (table: string, index: number) =>
+            main.package.get(table)!.filter((_row, at) => at !== index);
+          const shorter = repack(
+            main,
+            new Map(main.package)
+              .set(messages, without(messages, 1))
+              .set(items, without(items, 0))
+              .set(
+                "orchestration_v2_turn_item_positions",
+                without("orchestration_v2_turn_item_positions", 0),
+              ),
+          );
+          const b = yield* makePc("order");
+          yield* onPc(
+            b,
+            Effect.gen(function* () {
+              const source = yield* Source;
+              yield* addProject(b);
+              const base = yield* bringIn(b, shorter).pipe(Effect.andThen(takeOut(b)));
+              yield* bringIn(b, main, { base });
+              // T3 Code reads thread by thread.
+              for (const id of main.threadIds) {
+                const keys = TABLES.flatMap(([table, thread, key]) => {
+                  const rows = main.package.get(table)!.filter((row) => row[thread] === id);
+                  return rows.length === 0 ? [] : [[table, rows.map((row) => String(row[key]))]];
+                });
+                assert.deepEqual(yield* storedKeys([ThreadId.make(id)]), Object.fromEntries(keys));
+              }
+              assert.deepEqual(
+                (yield* projectionOf(mainThreadId)).turnItems,
+                source.projections[0]!.turnItems,
+              );
+              assert.sameMembers(yield* searchHits("zebrafish"), [mainThreadId]);
+              // Rows that are gone over there go here too, and so does their place in the search.
+              const now = yield* takeOut(b);
+              yield* bringIn(b, repack(main, new Map(main.package).set(messages, [])), {
+                base: now,
+              });
+              assert.deepEqual(yield* searchHits("zebrafish"), []);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "turns a fork here shows do not go with the state of another PC",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const { pc, base } = yield* makeOwner("shown");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const forkId = ThreadId.make("thread-cloud-sync-fork-here");
+              yield* forkFrom(forkId, (yield* projectionOf(mainThreadId)).runs.at(-1)!.id);
+              const last = main.package
+                .get(`${PROJECTION}runs`)!
+                .findLastIndex((row) => row.thread_id === mainThreadId);
+              const shorter = repack(
+                main,
+                new Map(main.package).set(
+                  `${PROJECTION}runs`,
+                  main.package.get(`${PROJECTION}runs`)!.filter((_row, index) => index !== last),
+                ),
+              );
+              assert.equal(yield* untouched(bringIn(pc, shorter, { base })), "changed");
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a run from another PC is not told to the phone again, and the next one here is",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("phone-b", "From PC B.");
+          const { pc: a, base } = yield* makeOwner("phone-a");
+          // The run ended while PC A was on.
+          const late = repack(
+            next,
+            changeRows(next.package, `${PROJECTION}runs`, (row) => row.ordinal === 3, {
+              columns: { completed_at: "2099-01-01T00:00:00.000Z" },
+              payload: { completedAt: "2099-01-01T00:00:00.000Z" },
+            }),
+          );
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              const sent = yield* startRelay;
+              yield* bringIn(a, late, { base });
+              yield* Effect.sleep("6 seconds");
+              yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
+                orchestrator.dispatch({
+                  type: "thread.metadata.update",
+                  commandId: nextCommandId(),
+                  threadId: mainThreadId,
+                  title: "Renamed here",
+                }),
+              );
+              yield* Effect.sleep("6 seconds");
+              assert.deepEqual(sent, []);
+              yield* send(mainThreadId, "From PC A.");
+              yield* Effect.sleep("100 millis").pipe(
+                Effect.repeat({ until: () => sent.includes("main completed"), times: 250 }),
+              );
+              assert.include(sent, "main completed");
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a thread that hit the usage limit is not continued by the other PC, and here only as before",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const now = DateTime.nowUnsafe();
+          const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+          const runs = main.package.get(`${PROJECTION}runs`)!;
+          const last = runs.find((row) => row.thread_id === mainThreadId && row.ordinal === 2)!;
+          const { rootNodeId } = json(last.payload_json);
+          const failure = { class: "usage_limit", message: "Limit reached", code: null };
+          const limited = changeRows(
+            changeRows(main.package, `${PROJECTION}runs`, (row) => row === last, {
+              columns: { status: "failed" },
+              payload: { status: "failed" },
+            }),
+            `${PROJECTION}turn_items`,
+            (row) => row.type === "assistant_message" && row.run_id === last.run_id,
+            {
+              columns: { type: "error", status: "failed", node_id: rootNodeId },
+              payload: {
+                type: "error",
+                nodeId: rootNodeId,
+                status: "failed",
+                failure: { ...failure, retryable: true, resetAt },
+              },
+            },
+          );
+          const mark = { runId: last.run_id, resetAt, autoResume: false, snooze: false };
+          const there = repack(
+            main,
+            changeRows(limited, THREADS, (_row, index) => index === 0, {
+              payload: { limitRecovery: mark },
+            }),
+          );
+          const b = yield* makePc("limit");
+          yield* onPc(
+            b,
+            Effect.gen(function* () {
+              yield* addProject(b);
+              yield* bringIn(b, there);
+              const waiting = ProjectionStore.ProjectionStoreV2.use((store) =>
+                store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: true }),
+              ).pipe(Effect.map((found) => found.map(({ id }) => id)));
+              assert.deepEqual(yield* waiting, []);
+              // The user of this PC said it shall go on: the same state from the cloud leaves that.
+              yield* changeThread(mainThreadId, { limitRecovery: { autoResume: true } });
+              const own = yield* waiting;
+              const renamed = repack(
+                there,
+                changeRows(there.package, THREADS, (_row, index) => index === 0, {
+                  payload: { title: "Renamed", updatedAt: "2099-01-01T00:00:00.000Z" },
+                }),
+              );
+              assert.isAbove((yield* bringIn(b, renamed, { base: there })).rows, 0);
+              assert.equal((yield* shellOf(mainThreadId))!.title, "Renamed");
+              assert.deepEqual(yield* waiting, own);
+              const { limitRecovery } = (yield* projectionOf(mainThreadId)).thread;
+              assert.isTrue(limitRecovery!.autoResume);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "the first message goes through without the session, also after a restart of the server",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const b = yield* makePc("no-session");
+          yield* onPc(b, addProject(b).pipe(Effect.andThen(bringIn(b, main))));
+          yield* onPc(
+            b,
+            Effect.gen(function* () {
+              const thread = yield* send(mainThreadId, "First here.");
+              assert.equal(thread.runs.at(-1)!.status, "completed");
+              assert.equal((yield* send(mainThreadId, "Second.")).runs.at(-1)!.status, "completed");
+            }),
+            { recoverOnStartup: true },
+          );
+          assert.lengthOf(b.claude.prompts, 2);
+          hasHistory(b.claude.prompts[0]!.text);
+          assert.equal(b.claude.prompts[1]!.text, "Second.");
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "20,000 rows are written in one go without holding up the server",
+      () =>
+        Effect.gen(function* () {
+          const { main } = yield* Cloud;
+          const items = `${PROJECTION}turn_items`;
+          const positions = "orchestration_v2_turn_item_positions";
+          const model = main.package.get(items)!.find((row) => row.type === "assistant_message")!;
+          const place = main.package
+            .get(positions)!
+            .find((row) => row.turn_item_id === model.turn_item_id)!;
+          const many = Array.from({ length: 10_000 }, (_, index) => {
+            const id = `turn-item:many:${index}`;
+            const ordinal = 1_000 + index;
+            return {
+              item: {
+                ...model,
+                turn_item_id: id,
+                ordinal,
+                payload_json: JSON.stringify({
+                  ...json(model.payload_json),
+                  id,
+                  ordinal,
+                  text: `Answer ${index} `.repeat(20),
+                }),
+              },
+              place: { ...place, turn_item_id: id, ordinal },
+            };
+          });
+          const large = repack(
+            main,
+            new Map(main.package)
+              .set(items, [...main.package.get(items)!, ...many.map(({ item }) => item)])
+              .set(positions, [
+                ...main.package.get(positions)!,
+                ...many.map((entry) => entry.place),
+              ]),
+          );
+          const { pc, base } = yield* makeOwner("large");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              let longest = 0;
+              let last = performance.now();
+              const timer = setInterval(() => {
+                const now = performance.now();
+                longest = Math.max(longest, now - last);
+                last = now;
+              }, 1);
+              const start = performance.now();
+              let quietAt = 0;
+              const { rows } = yield* bringIn(pc, large, {
+                base,
+                onStep: (step) =>
+                  Effect.sync(() => {
+                    if (step === "quiet") quietAt = performance.now();
+                  }),
+              }).pipe(Effect.ensuring(Effect.sync(() => clearInterval(timer))));
+              const end = performance.now();
+              yield* Effect.logInfo(
+                `import: ${rows} rows, ${Math.round(end - start)} ms, of that ${Math.round(end - quietAt)} ms locked, longest stretch ${Math.round(longest)} ms`,
+              );
+              assert.equal(rows, 20_000);
+              assert.isBelow(longest, 250);
+              assert.equal((yield* takeOut(pc)).fingerprint, large.fingerprint);
             }),
           );
         }),
@@ -65,3 +1229,84 @@ it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "6
     );
   },
 );
+
+const maxSequence = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql<{ readonly last: number }>`SELECT MAX(sequence) AS last FROM orchestration_events`,
+).pipe(Effect.map(([row]) => row!.last));
+
+const forkFrom = (threadId: ThreadId, runId: RunId) =>
+  run(
+    threadId,
+    {
+      type: "thread.fork",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: nextCommandId(),
+      sourceThreadId: mainThreadId,
+      targetThreadId: threadId,
+      sourcePoint: { type: "run", runId },
+      title: "A fork",
+    },
+    sendMessage(threadId, "In the fork."),
+  );
+
+/** No id of the package is left in the copy, and all that name the same thing have the same new one. */
+const hasNewIds = Effect.fn("hasNewIds")(function* (
+  before: Exported,
+  after: Exported,
+  files: ReadonlyMap<string, string>,
+) {
+  const ids = new Map<string, string>(files);
+  for (const [table, , key] of TABLES) {
+    const old = before.package.get(table)!;
+    const copied = after.package.get(table)!;
+    assert.lengthOf(copied, old.length, table);
+    for (const [index, row] of old.entries()) {
+      const id = String(row[key]);
+      const next = String(copied[index]![key]);
+      assert.notEqual(next, id);
+      assert.equal(ids.get(id) ?? next, next);
+      ids.set(id, next);
+    }
+  }
+  assert.equal(new Set(ids.values()).size, ids.size);
+  const [oldSessions, newSessions] = [before, after].map(({ package: rows }) => nativeIds(rows));
+  assert.lengthOf(newSessions!, oldSessions!.length);
+  assert.isTrue(newSessions!.every((id) => !oldSessions!.includes(id)));
+  // Answers quote ids. Text is never touched.
+  const texts = new Set(["text", "title", "output", "input", "result", "prompt", "search_text"]);
+  const bare = (value: unknown, key = ""): unknown => {
+    if (texts.has(key)) return null;
+    if (Array.isArray(value)) return value.map((entry) => bare(entry, key));
+    if (!isRecord(value)) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([inner, entry]) => [
+        inner,
+        bare(
+          inner.endsWith("_json") && typeof entry === "string" ? JSON.parse(entry) : entry,
+          inner,
+        ),
+      ]),
+    );
+  };
+  for (const [table, rows] of after.package) {
+    const text = JSON.stringify(rows.map((row) => bare(row)));
+    for (const id of [...ids.keys(), ...oldSessions!]) {
+      assert.notInclude(text, JSON.stringify(id), table);
+      assert.notInclude(text, encodeURIComponent(id), table);
+    }
+  }
+  // T3 Code works out the name of a snapshot from the id of its scope.
+  for (const [index, row] of after.package.get(`${PROJECTION}checkpoints`)!.entries()) {
+    const { ref, scopeId, ordinalWithinScope } = json(row.payload_json);
+    assert.equal(
+      ref,
+      yield* CheckpointService.checkpointRefForScopeOrdinal({
+        scopeId: scopeId as never,
+        ordinalWithinScope: Number(ordinalWithinScope),
+      }),
+    );
+    assert.notEqual(ref, payloadOf(before.package, "checkpoints", index).ref);
+  }
+});

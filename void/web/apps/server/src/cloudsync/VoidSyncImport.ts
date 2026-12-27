@@ -230,6 +230,9 @@ const decodeThread = Schema.decodeUnknownEffect(OrchestrationV2AppThreadJson);
 /** Turns the last of which T3 Code publishes. It is one of the last few by number. */
 const MUTED_RUNS = 5;
 const DETACH_TIMEOUT = "30 seconds";
+/** Rows stored with one statement: many are faster, and all others wait while one runs. */
+const BATCH_ROWS = 64;
+const BATCH_LENGTH = 256 * 1024;
 /** Sessions can still write what they leave behind after they were ended. */
 const ATTEMPTS = 5;
 
@@ -660,19 +663,31 @@ const writeChanges = Effect.fn("VoidSyncImport.writeChanges")(function* (
         .join(", ")}`,
     );
     const names = sql.literal(columns.join(", "));
+    let batch: Array<VoidSyncRow> = [];
+    let size = 0;
+    const store = Effect.suspend(() => {
+      if (batch.length === 0) return Effect.void;
+      const taken = batch;
+      batch = [];
+      size = 0;
+      return Effect.andThen(sql`INSERT INTO ${sql(table)} ${sql.insert(taken)} ${upsert}`, slice);
+    });
     for (const { key, row, move } of write) {
-      yield* slice;
       let stored = row;
       if (move) {
         const where = isKey(sql, entry, key);
+        // In the order they come, or the row would be stored before the ones that wait.
+        yield* store;
         if (stored === undefined) {
           [stored] = yield* sql<VoidSyncRow>`SELECT ${names} FROM ${sql(table)} WHERE ${where}`;
         }
         yield* sql`DELETE FROM ${sql(table)} WHERE ${where}`;
       }
-      const values = Object.fromEntries(columns.map((column) => [column, stored![column] ?? null]));
-      yield* sql`INSERT INTO ${sql(table)} ${sql.insert(values)} ${upsert}`;
+      batch.push(Object.fromEntries(columns.map((column) => [column, stored![column] ?? null])));
+      size += String(stored!.payload_json).length;
+      if (batch.length >= BATCH_ROWS || size >= BATCH_LENGTH) yield* store;
     }
+    yield* store;
   }
 });
 const isKey = (sql: SqlClient.SqlClient, { key }: VoidSyncTable, value: string) => {
@@ -926,29 +941,36 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
     const runs = Map.groupBy(incoming.rows.get(VOID_SYNC_RUNS)!.values(), (row) =>
       String(row.thread_id),
     );
-    for (const id of touched) {
-      const last = (runs.get(id) ?? [])
-        .toSorted((one, other) => Number(other.ordinal) - Number(one.ordinal))
-        .slice(0, MUTED_RUNS);
-      voidSyncMute(
-        id,
-        last.map((row) => String(row.run_id)),
+    // The phone was told about them on the other PC.
+    const mute = () =>
+      [...touched].map((id) =>
+        voidSyncMute(
+          id,
+          (runs.get(id) ?? [])
+            .toSorted((one, other) => Number(other.ordinal) - Number(one.ordinal))
+            .slice(0, MUTED_RUNS)
+            .map((row) => String(row.run_id)),
+        ),
       );
-    }
-    const stored = yield* sink.write({
-      onlyIf: Effect.gen(function* () {
-        // Since the rows were compared nothing may have happened to the thread, by an agent's
-        // session that was ending or by somebody who opened it.
-        if ((yield* readRevision(ids)) !== revision) return false;
-        if (all.some((id) => viewers.isViewed(id))) {
-          return false;
-        }
-        if ((yield* missingSource(incoming)) !== null) return false;
-        yield* writeChanges(changes);
-        return true;
-      }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
-      events,
-    });
+    let unmute: ReturnType<typeof mute> = [];
+    const stored = yield* sink
+      .write({
+        onlyIf: Effect.gen(function* () {
+          // Since the rows were compared nothing may have happened to the thread, by an agent's
+          // session that was ending or by somebody who opened it.
+          if ((yield* readRevision(ids)) !== revision) return false;
+          if (all.some((id) => viewers.isViewed(id))) {
+            return false;
+          }
+          if ((yield* missingSource(incoming)) !== null) return false;
+          yield* writeChanges(changes);
+          // Before the events are out, and only when they will be.
+          unmute = mute();
+          return true;
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
+        events,
+      })
+      .pipe(Effect.onError(() => Effect.sync(() => unmute.forEach((undo) => undo()))));
     if (stored.length === 0) return null;
     return { ...result, revision: Math.max(...stored.map(({ sequence }) => sequence)) };
   });

@@ -7,8 +7,14 @@
  */
 const muted = new Map<string, ReadonlySet<string>>();
 
+/** Gives back what takes it back: both PCs name their next run the same, and one here is news. */
 export const voidSyncMute = (threadId: string, runIds: Iterable<string>) => {
-  muted.set(threadId, new Set([...(muted.get(threadId) ?? []), ...runIds]));
+  const before = muted.get(threadId);
+  muted.set(threadId, new Set([...(before ?? []), ...runIds]));
+  return () => {
+    if (before === undefined) muted.delete(threadId);
+    else muted.set(threadId, before);
+  };
 };
 
 export const voidSyncIsMuted = (threadId: string, runId: string | null) =>

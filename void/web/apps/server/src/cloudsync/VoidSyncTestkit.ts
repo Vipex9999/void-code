@@ -442,6 +442,16 @@ export const run = (threadId: ThreadId, ...commands: ReadonlyArray<Orchestration
     projectionThreadIds: [threadId],
   }).pipe(Effect.map((result) => result.projections.get(threadId)!));
 
+/** Waits for what a turn leaves to do after it, like its snapshot. */
+export const effectsDone = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  Effect.sleep("20 millis").pipe(
+    Effect.andThen(
+      sql`SELECT 1 FROM orchestration_v2_effect_outbox WHERE status IN ('pending', 'running')`,
+    ),
+    Effect.repeat({ until: (open) => open.length === 0, times: 400 }),
+  ),
+);
+
 export const runStatuses = (projection: OrchestrationV2ThreadProjection) =>
   projection.runs.map((entry) => entry.status);
 
@@ -709,7 +719,10 @@ export const count = (table: string) =>
 export const allRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name
+    SELECT name FROM sqlite_master WHERE type = 'table'
+      -- Ids too large for a number, and only the way the search index is stored
+      AND name NOT IN ('orchestration_v2_message_search_data', 'orchestration_v2_message_search_idx')
+    ORDER BY name
   `;
   const result: Record<string, ReadonlyArray<Row>> = {};
   for (const { name } of tables) result[name] = yield* sql<Row>`SELECT * FROM ${sql(name)}`;
