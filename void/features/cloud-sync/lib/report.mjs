@@ -1,0 +1,237 @@
+// Cloud Sync: what a run has done, first as data and then in sentences for whoever reads the page. No word of the
+// inside: nobody has to know what a manifest, a version or a blob is. A report holds titles, so it is only shown and
+// never written into a log; it holds no password, key, address or path, whatever went wrong.
+//
+//   { kind, startedAt, endedAt, end: 'done'|'cancelled'|'failed', error, bytes, items, warnings }
+//   items: { what, thread, title, … }
+//     saved     isNew, bytes, left: [{ what: 'attachment'|'sessions'|'folder', name? }], worktree
+//     fetched   new here; updated: went on elsewhere; both: from, missing (agents this PC has not set up)
+//     copied    original, from: both went on with a thread, and this is the other version of it
+//     renamed   before
+//     needed    came along for a fork
+//     skipped   reason, detail, from, project
+//   warnings: { code, device }
+
+export function createReport(kind, startedAt) {
+  const items = [], warnings = []
+  return {
+    kind, startedAt, endedAt: null, end: null, error: null, bytes: 0, items, warnings,
+    add(what, details) {
+      // Fetching and saving look at the same thread, and once is enough to say that it is at work.
+      if (what === 'skipped' && items.some(item => item.what === what && item.thread === details.thread)) return
+      items.push({ what, ...details })
+    },
+    warn(code, details = {}) {
+      if (!warnings.some(warning => warning.code === code && warning.device === (details.device ?? null))) warnings.push({ code, device: details.device ?? null })
+    },
+  }
+}
+
+// ---- in words ----
+
+const AGENTS = { claudeAgent: 'Claude', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor', grok: 'Grok', opencode: 'OpenCode' }
+const agentName = driver => AGENTS[driver] ?? driver
+
+const WORDS = {
+  de: {
+    quote: title => `„${title || 'Ohne Titel'}“`,
+    threads: count => count === 1 ? '1 Thread' : `${count} Threads`,
+    pc: name => name ? `„${name}“` : 'dem anderen PC',
+    saved: n => `${n} gesichert.`, fetched: n => `${n} neu geholt.`, updated: n => `${n} auf den neuesten Stand gebracht.`,
+    nothing: 'Alles ist schon auf dem neuesten Stand.',
+    cancelled: 'Angehalten. Was schon fertig ist, bleibt, der Rest folgt beim nächsten Mal.',
+    copied: (title, copy) => `${title} wurde auf beiden PCs weitergeführt. Die andere Fassung liegt als ${copy} daneben.`,
+    renamed: (before, title) => `${before} heißt jetzt ${title}.`,
+    missing: (title, agent) => `${title} arbeitet mit ${agent}. Richte ${agent} auf diesem PC ein, bevor du weiterschreibst.`,
+    left: {
+      attachment: title => `Ein Anhang von ${title} ist zu groß und bleibt nur auf diesem PC.`,
+      sessions: title => `Das Gedächtnis des Agents von ${title} ist zu groß. Auf dem anderen PC geht es mit den Nachrichten weiter.`,
+      folder: title => `Die Dateien von ${title} sind zu groß und bleiben nur auf diesem PC.`,
+    },
+    worktree: title => `${title} hat einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
+    skipped: {
+      busy: title => `${title} arbeitet noch und folgt danach.`,
+      question: title => `${title} wartet auf deine Antwort und folgt danach.`,
+      viewed: (title, { other }) => other ? `${title} wartet, weil ${other} gerade offen ist. Schließe den Thread und versuche es noch einmal.` : `${title} ist gerade offen. Schließe den Thread auf allen Geräten und versuche es noch einmal.`,
+      not_loaded: title => `${title} stammt aus einer älteren Version. Öffne den Thread einmal, dann kommt er mit.`,
+      too_new: title => `${title} kommt von einer neueren Version. Bitte aktualisiere Void Code auf diesem PC.`,
+      too_old: (title, { from }) => `${title} kommt von einer älteren Version. Aktualisiere Void Code auf ${from} und sichere dort noch einmal.`,
+      project_unmapped: (title, { project }) => `${title} braucht noch einen Ordner. Wähle ihn für das Projekt ${project} aus.`,
+      folder_missing: (title, { project }) => `Der Ordner für das Projekt ${project} ist nicht da. Darum bleibt ${title} noch in der Cloud.`,
+      source_missing: title => `${title} ist eine Abzweigung und wartet auf den Thread, aus dem sie kommt.`,
+      waiting: title => `${title} ist in der Cloud noch nicht ganz angekommen und folgt beim nächsten Mal.`,
+      deleted: title => `${title} hast du auf diesem PC gelöscht.`,
+      damaged: (title, { from }) => `${title} ist in der Cloud beschädigt und bleibt draußen. Sichere den Thread auf ${from} noch einmal.`,
+      changed: title => `${title} hat sich gerade verändert und folgt beim nächsten Mal.`,
+      set_back: title => `${title} ist auf diesem PC auf einem älteren Stand. Hole zuerst die Threads aus der Cloud.`,
+      too_large: title => `${title} ist zu groß für die Cloud und bleibt auf diesem PC.`,
+      other: title => `Mit ${title} hat es nicht geklappt. Hier ist nichts verändert, der nächste Versuch kommt beim nächsten Mal.`,
+    },
+    many: {
+      busy: n => `${n} arbeiten noch und folgen danach.`,
+      not_loaded: n => `${n} stammen aus einer älteren Version. Öffne sie einmal, dann kommen sie mit.`,
+      too_new: n => `${n} kommen von einer neueren Version. Bitte aktualisiere Void Code auf diesem PC.`,
+      waiting: n => `${n} sind in der Cloud noch nicht ganz angekommen und folgen beim nächsten Mal.`,
+      project_unmapped: (n, { project }) => `${n} brauchen noch einen Ordner. Wähle ihn für das Projekt ${project} aus.`,
+      folder_missing: (n, { project }) => `Der Ordner für das Projekt ${project} ist nicht da. Darum bleiben ${n} noch in der Cloud.`,
+      set_back: n => `${n} sind auf diesem PC auf einem älteren Stand. Hole zuerst die Threads aus der Cloud.`,
+    },
+    warnings: {
+      device_waiting: pc => `Der neueste Stand von ${pc} ist noch nicht ganz in der Cloud angekommen.`,
+      device_too_new: pc => `Auf ${pc} läuft eine neuere Version. Bitte aktualisiere Void Code auf diesem PC.`,
+      device_rolled_back: pc => `Die Cloud zeigt von ${pc} einen älteren Stand als beim letzten Mal. Er wurde nicht benutzt.`,
+      device_damaged: pc => `Der Stand von ${pc} ist in der Cloud beschädigt. Sichere dort noch einmal.`,
+      device_reused: () => 'Dieser PC wurde kopiert oder zurückgesetzt. In der Cloud zählt er ab jetzt als neuer PC, damit nichts verloren geht.',
+      state_replaced: () => 'Die Notizen von Cloud Sync auf diesem PC waren beschädigt und wurden neu angelegt. Deine Threads sind davon nicht betroffen.',
+    },
+    errors: {
+      offline: 'Die Cloud ist gerade nicht erreichbar. Es geht beim nächsten Mal weiter.',
+      busy: 'Die Cloud braucht eine Pause. Versuche es in ein paar Minuten noch einmal.',
+      full: 'In der Cloud ist kein Platz mehr.',
+      denied: 'Die Cloud nimmt die Anmeldung nicht an. Verbinde sie noch einmal.',
+      forbidden: 'Void Code darf in diesem Ordner nicht lesen oder schreiben.',
+      no_cloud: 'An dieser Adresse antwortet keine passende Cloud.',
+      certificate: 'Die Verbindung zur Cloud ist nicht sicher. Dieser PC kennt ihr Zertifikat nicht.',
+      insecure: 'Die Adresse der Cloud muss mit https beginnen.',
+      insecure_local: 'Die Adresse im eigenen Netz ist nicht verschlüsselt. Bestätige das beim Verbinden.',
+      redirected: 'Die Cloud verweist auf eine andere Adresse. Verbinde sie dort noch einmal.',
+      not_connected: 'Es ist noch keine Cloud verbunden.',
+      vault_missing: 'In der Cloud fehlt der Schlüssel von Cloud Sync. Vielleicht ist er noch nicht angekommen, oder es ist ein anderer Ordner.',
+      truncated: 'Die Cloud ist noch nicht ganz angekommen. Versuche es gleich noch einmal.',
+      other_vault: 'In dieser Cloud liegt ein anderer Bestand als bisher. Verbinde sie noch einmal.',
+      wrong_password: 'Das Passwort passt nicht zu dieser Cloud.',
+      weak_password: 'Das Passwort braucht mindestens 12 Zeichen.',
+      altered: 'Der Schlüssel in der Cloud ist beschädigt oder wurde verändert.',
+      rolled_back: 'Die Cloud zeigt einen älteren Stand als beim letzten Mal.',
+      too_new: 'Die Cloud wird schon von einer neueren Version benutzt. Bitte aktualisiere Void Code auf diesem PC.',
+      no_space_for_backup: 'Vor dem ersten Holen legt Void Code eine Sicherheitskopie an. Dafür reicht der Platz auf diesem PC nicht.',
+      disk_full: 'Auf diesem PC ist kein Platz mehr.',
+      decrypt_failed: 'Die gespeicherte Anmeldung lässt sich auf diesem PC nicht öffnen. Verbinde die Cloud noch einmal.',
+      bad_file: 'Die gespeicherte Anmeldung ist beschädigt. Verbinde die Cloud noch einmal.',
+      blocked: 'Windows erlaubt hier den Schutz der Anmeldung nicht. Das legt meist die Firma fest.',
+      unsupported_platform: 'Cloud Sync gibt es auf diesem System noch nicht.',
+      other: 'Etwas ist schiefgegangen. Hier ist nichts verloren, versuche es später noch einmal.',
+    },
+  },
+  en: {
+    quote: title => `“${title || 'Untitled'}”`,
+    threads: count => count === 1 ? '1 thread' : `${count} threads`,
+    pc: name => name ? `“${name}”` : 'the other PC',
+    saved: n => `${n} saved.`, fetched: n => `${n} new on this PC.`, updated: n => `${n} brought up to date.`,
+    nothing: 'Everything is up to date already.',
+    cancelled: 'Stopped. What is done stays, the rest follows next time.',
+    copied: (title, copy) => `Both PCs went on with ${title}. The other version is next to it as ${copy}.`,
+    renamed: (before, title) => `${before} is now called ${title}.`,
+    missing: (title, agent) => `${title} works with ${agent}. Set up ${agent} on this PC before you go on.`,
+    left: {
+      attachment: title => `An attachment of ${title} is too large and stays on this PC only.`,
+      sessions: title => `The agent's memory of ${title} is too large. The other PC goes on from the messages.`,
+      folder: title => `The files of ${title} are too large and stay on this PC only.`,
+    },
+    worktree: title => `${title} has a working folder of its own. The files in it stay on this PC.`,
+    skipped: {
+      busy: title => `${title} is still working and follows afterwards.`,
+      question: title => `${title} waits for your answer and follows afterwards.`,
+      viewed: (title, { other }) => other ? `${title} has to wait because ${other} is open. Close that thread and try again.` : `${title} is open. Close the thread on all devices and try again.`,
+      not_loaded: title => `${title} comes from an older version. Open the thread once, then it comes along.`,
+      too_new: title => `${title} comes from a newer version. Please update Void Code on this PC.`,
+      too_old: (title, { from }) => `${title} comes from an older version. Update Void Code on ${from} and save there once more.`,
+      project_unmapped: (title, { project }) => `${title} still needs a folder. Choose one for the project ${project}.`,
+      folder_missing: (title, { project }) => `The folder of the project ${project} is not there, so ${title} stays in the cloud for now.`,
+      source_missing: title => `${title} is a fork and waits for the thread it comes from.`,
+      waiting: title => `${title} has not fully arrived in the cloud yet and follows next time.`,
+      deleted: title => `You deleted ${title} on this PC.`,
+      damaged: (title, { from }) => `${title} is damaged in the cloud and stays out. Save the thread on ${from} once more.`,
+      changed: title => `${title} has just changed and follows next time.`,
+      set_back: title => `${title} is at an older state on this PC. Fetch the threads from the cloud first.`,
+      too_large: title => `${title} is too large for the cloud and stays on this PC.`,
+      other: title => `${title} did not work out. Nothing has changed here, and it is tried again next time.`,
+    },
+    many: {
+      busy: n => `${n} are still working and follow afterwards.`,
+      not_loaded: n => `${n} come from an older version. Open them once, then they come along.`,
+      too_new: n => `${n} come from a newer version. Please update Void Code on this PC.`,
+      waiting: n => `${n} have not fully arrived in the cloud yet and follow next time.`,
+      project_unmapped: (n, { project }) => `${n} still need a folder. Choose one for the project ${project}.`,
+      folder_missing: (n, { project }) => `The folder of the project ${project} is not there, so ${n} stay in the cloud for now.`,
+      set_back: n => `${n} are at an older state on this PC. Fetch the threads from the cloud first.`,
+    },
+    warnings: {
+      device_waiting: pc => `The newest state of ${pc} has not fully arrived in the cloud yet.`,
+      device_too_new: pc => `A newer version runs on ${pc}. Please update Void Code on this PC.`,
+      device_rolled_back: pc => `The cloud shows an older state of ${pc} than last time. It was not used.`,
+      device_damaged: pc => `The state of ${pc} is damaged in the cloud. Save there once more.`,
+      device_reused: () => 'This PC was copied or set back. From now on it counts as a new PC in the cloud, so that nothing gets lost.',
+      state_replaced: () => 'The notes of Cloud Sync on this PC were damaged and have been started anew. Your threads are not affected.',
+    },
+    errors: {
+      offline: 'The cloud cannot be reached right now. It goes on next time.',
+      busy: 'The cloud needs a break. Try again in a few minutes.',
+      full: 'There is no space left in the cloud.',
+      denied: 'The cloud refuses the sign-in. Connect it once more.',
+      forbidden: 'Void Code may not read or write in this folder.',
+      no_cloud: 'There is no suitable cloud at this address.',
+      certificate: 'The connection to the cloud is not secure. This PC does not know its certificate.',
+      insecure: 'The address of the cloud has to begin with https.',
+      insecure_local: 'The address in your own network is not encrypted. Confirm that when you connect.',
+      redirected: 'The cloud points to another address. Connect it there once more.',
+      not_connected: 'No cloud is connected yet.',
+      vault_missing: 'The key of Cloud Sync is missing in the cloud. Maybe it has not arrived yet, or this is another folder.',
+      truncated: 'The cloud has not fully arrived yet. Try again in a moment.',
+      other_vault: 'This cloud holds something else than before. Connect it once more.',
+      wrong_password: 'The password does not fit this cloud.',
+      weak_password: 'The password needs at least 12 characters.',
+      altered: 'The key in the cloud is damaged or was changed.',
+      rolled_back: 'The cloud shows an older state than last time.',
+      too_new: 'A newer version already uses this cloud. Please update Void Code on this PC.',
+      no_space_for_backup: 'Before the first fetch Void Code makes a safety copy. There is not enough space for it on this PC.',
+      disk_full: 'There is no space left on this PC.',
+      decrypt_failed: 'The stored sign-in cannot be opened on this PC. Connect the cloud once more.',
+      bad_file: 'The stored sign-in is damaged. Connect the cloud once more.',
+      blocked: 'Windows does not allow the sign-in to be protected here. Usually the company decides that.',
+      unsupported_platform: 'Cloud Sync does not work on this system yet.',
+      other: 'Something went wrong. Nothing is lost here, try again later.',
+    },
+  },
+}
+
+/** The sentence for an error code of a run or of connect(). */
+export const describeError = (code, language = 'en') => (WORDS[language] ?? WORDS.en).errors[code] ?? (WORDS[language] ?? WORDS.en).errors.other
+
+const WORDED = item => item.reason === 'busy' && item.detail === 'question' ? 'question' : item.reason
+/** From this many on the same reason is said once for all. */
+const MANY = 4
+
+/**
+ * @param {object} report  as a run returns it
+ * @param {'de'|'en'} [language]
+ * @returns {{ headline: string, lines: { tone: 'good'|'info'|'warning', text: string, thread: string|null }[] }}
+ */
+export function describe(report, language = 'en') {
+  const words = WORDS[language] ?? WORDS.en
+  const { quote, pc, threads } = words
+  const lines = []
+  const say = (tone, text, thread = null) => lines.push({ tone, text, thread })
+  const of = what => report.items.filter(item => item.what === what)
+
+  const done = ['saved', 'fetched', 'updated'].filter(what => of(what).length > 0).map(what => words[what](threads(of(what).length)))
+  const headline = report.end === 'failed' ? describeError(report.error, language) : report.end === 'cancelled' ? words.cancelled
+    : done.length ? done.join(' ') : report.items.length || report.warnings.length ? '' : words.nothing
+  if (report.end !== 'done' && done.length) say('good', done.join(' '))
+
+  for (const { code, device } of report.warnings) say('warning', words.warnings[code]?.(pc(device)) ?? describeError(code, language))
+  for (const item of of('copied')) say('info', words.copied(quote(item.original), quote(item.title)), item.thread)
+  for (const item of of('renamed')) say('info', words.renamed(quote(item.before), quote(item.title)), item.thread)
+  for (const item of report.items) for (const driver of item.missing ?? []) say('warning', words.missing(quote(item.title), agentName(driver)), item.thread)
+  for (const item of of('saved')) {
+    for (const what of new Set(item.left.map(({ what }) => what))) say('warning', words.left[what](quote(item.title)), item.thread)
+    if (item.worktree) say('info', words.worktree(quote(item.title)), item.thread)
+  }
+  const more = item => ({ from: pc(item.from), project: quote(item.project?.title), other: ['viewed', 'busy'].includes(item.reason) && item.other ? quote(item.other) : null })
+  for (const same of Map.groupBy(of('skipped'), item => JSON.stringify([WORDED(item), item.project?.id ?? null])).values()) {
+    const reason = WORDED(same[0])
+    if (same.length >= MANY && words.many[reason]) say('info', words.many[reason](threads(same.length), more(same[0])))
+    else for (const item of same) say(['busy', 'question', 'viewed', 'waiting', 'changed', 'deleted'].includes(reason) ? 'info' : 'warning', (words.skipped[reason] ?? words.skipped.other)(quote(item.title), more(item)), item.thread)
+  }
+  return { headline: headline || lines.shift()?.text || words.nothing, lines }
+}

@@ -1,0 +1,448 @@
+// Cloud Sync: how a version from the cloud comes into this PC, and what happens when both PCs went on with a thread.
+//
+// Nothing that somebody wrote may go. So a thread here is only replaced by a version that has all of it, or after its
+// own version went into a thread of its own, the copy "Name (from Laptop)". The rules, and why they are as they are:
+//   - Every PC takes the same version as the winner (versions.mjs) and makes the same copy of the other one: its ids and
+//     its counters come only from what it was made of.
+//   - Forks that show turns of a version that becomes a copy have to show the copy before the turns go.
+//   - Side chats and subagents that stay here, or stay deleted here, make no version of our own. If they did, two PCs
+//     would send each other versions for ever. Those the other PC knows nothing of do: it has to hear of them.
+//   - Whatever is written is noted at once (`written` below). Whatever was begun is noted before.
+import fs from 'node:fs'
+import path from 'node:path'
+import { advance, isHere, isKnown, lookAt, note, versionOf } from './look.mjs'
+import { placeSessions } from './native-claude.mjs'
+import { attachmentName, atRest, CLAUDE, foldersOf, fromPackage, matchAccounts, placing, refusalOf, stageHere, takeIn, takeOut } from './pack.mjs'
+import { samePath } from './paths.mjs'
+import { claimFolder, placeFolder, putFile } from './scratch.mjs'
+import { copyClock, isCopied, leading, mergeHeads, relate, remember } from './versions.mjs'
+import { merge } from './vector.mjs'
+
+/** Why a thread cannot come in now, in the same shape as a refusal of the server. */
+export class NotNow extends Error {
+  /** @param {string|null} [other]  title of the fork that is in the way */
+  constructor(reason, detail = null, other = null) {
+    super(`Cloud Sync cannot do that now: ${reason}`)
+    this.name = 'NotNow'
+    Object.assign(this, { reason, detail, other })
+  }
+}
+export const reasonOf = error => error instanceof NotNow ? { reason: error.reason, detail: error.detail, other: error.other } : refusalOf(error)
+const isRefused = (error, reason, detail) => {
+  const refused = refusalOf(error)
+  return refused?.reason === reason && (detail === undefined || refused.detail === detail)
+}
+
+// ---- where it goes ----
+
+const slug = title => title.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'thread'
+
+/** The project here for one of the cloud, made when only its folder was chosen. `folder` null: it goes on without one. */
+async function projectFor(run, id) {
+  const { state, bridge, host } = run
+  const scratch = async () => {
+    const found = run.projects.find(({ folder }) => samePath(folder, host.scratchRoot))
+    if (found) return { project: found.projectId, folder: null }
+    await fs.promises.mkdir(host.scratchRoot, { recursive: true })
+    const { projectId } = await bridge.ensureProject({ folder: host.scratchRoot, title: 'No project' })
+    run.projects = await bridge.listProjects()
+    return { project: projectId, folder: null }
+  }
+  if (id === null) return scratch()
+  const mapped = state.project(id)
+  if (mapped && mapped.folder === null) return scratch()
+  const same = run.projects.find(({ projectId }) => projectId === (mapped?.project ?? id))
+  if (same) {
+    if (!mapped) state.putProject(id, { folder: same.folder, project: same.projectId })
+    return { project: same.projectId, folder: same.folder }
+  }
+  if (!mapped) throw new NotNow('project_unmapped', id)
+  if (!(await fs.promises.stat(mapped.folder).catch(() => null))?.isDirectory()) throw new NotNow('folder_missing', id)
+  const { projectId } = await bridge.ensureProject({ folder: mapped.folder, title: run.cloudProjects.get(id)?.title ?? path.basename(mapped.folder) })
+  run.projects = await bridge.listProjects()
+  state.putProject(id, { folder: mapped.folder, project: projectId })
+  return { project: projectId, folder: mapped.folder }
+}
+
+/** Where a thread that is new here works. One without a project gets a folder, the same one when it is tried again. */
+async function newPlace(run, info, key) {
+  const { state, host } = run
+  const { project, folder } = await projectFor(run, info.project ?? null)
+  if (folder !== null) return { project, folder, former: [], own: false }
+  const begun = state.begun(`folder:${key}`)
+  if (begun && (await fs.promises.stat(begun).catch(() => null))?.isDirectory()) return { project, folder: begun, former: [], own: true }
+  const claimed = await claimFolder(host.scratchRoot, slug(info.title ?? ''))
+  state.begin(`folder:${key}`, claimed)
+  return { project, folder: claimed, former: [], own: true }
+}
+
+// ---- into the server ----
+
+/** Hands a package to the server; a fork whose source is here only as a copy goes to that copy. */
+async function apply(run, pack, options) {
+  const { state, bridge, signal } = run
+  const names = new Set(pack.header.needs)
+  const sources = state.copies().map(({ version }) => version).filter(version => version.fingerprint !== pack.header.fingerprint && version.threadIds.some(id => names.has(id)))
+  const attempts = [options.sources ?? [], ...sources.map(source => [source]), ...(sources.length > 1 ? [sources] : [])]
+  await run.beforeWriting()
+  let first
+  for (const attempt of attempts) {
+    try {
+      return await atRest(run, () => bridge.applyPackage({ ...options, header: pack.header, sections: pack.texts, sources: attempt, ...(signal ? { signal } : {}) }))
+    } catch (error) {
+      if (!isRefused(error, 'source_missing')) throw error
+      first ??= error
+    }
+  }
+  throw first
+}
+
+const PLACED = Symbol('attachments')
+/** Attachments go in before the rows that show them. They never change, so one that is there already is the same. */
+async function placeAttachments(run, pack, ids) {
+  if (pack[PLACED]) return
+  for (const { name, ...file } of pack.staged.attachment) await putFile(run.host.attachments, { name: attachmentName(name, ids), ...file })
+  run.attachments = undefined
+  pack[PLACED] = true
+}
+
+/** The files a thread goes on with: Claude's sessions, and its folder when it has no project. */
+async function placeRest(run, id, pack, place) {
+  const { state } = run
+  const st = state.thread(id)
+  const { configDir } = foldersOf(run, place, st.header.accounts[st.info.providerInstanceId] ?? st.info.providerInstanceId)
+  const sessions = pack.header.sessions.filter(({ driver }) => driver === CLAUDE).map(({ nativeId }) => ({ id: nativeId, cwd: place.folder }))
+  if (pack.staged.session.length && configDir) await placeSessions({ configDir, sessions, files: pack.staged.session })
+  if (place.own && pack.staged.file.length) {
+    const { known } = await placeFolder(place.folder, pack.staged.file, st.header.files)
+    state.putThread(id, { header: { ...st.header, files: known } })
+  }
+  state.finish(`rest:${id}`)
+}
+
+/** What of a thread was cut off after its rows were written. Only while nobody has gone on with it. */
+export async function finishRest(run, id) {
+  const { state, bridge } = run
+  const begun = state.begun(`rest:${id}`), st = state.thread(id)
+  if (!isHere(run, id) || st?.fingerprint !== begun.fingerprint || !st.entry || (st.local !== null && st.revision !== await bridge.revision(id))) return state.finish(`rest:${id}`)
+  if (await bridge.quietState(id) || await bridge.isViewed(id)) return
+  const pack = await takeIn(run, st.entry, { roles: ['session', 'file'] })
+  // Its next message has to start from the file.
+  await bridge.detach(id)
+  await placeRest(run, id, pack, st.header.place)
+}
+
+const accountsFor = (run, info, before) => {
+  const { names, missing } = matchAccounts(info.accounts, run.host.accounts, before)
+  return { names, missing, named: Object.fromEntries(names) }
+}
+
+// ---- a thread of its own ----
+
+const copyTitle = (run, version) => {
+  const from = version.info.by?.name ?? '?'
+  return `${version.info.title ?? ''} ${run.language === 'de' ? `(vom ${from})` : `(from ${from})`}`.trim()
+}
+
+/** Makes the copy of a version, once. `own`: it is the one that is here. */
+async function bringCopy(run, version, { own = null } = {}) {
+  const { state } = run
+  const known = state.copy(version.fingerprint)
+  if (known) return known.version
+  const pack = own ?? await takeIn(run, version.entry, { copy: true })
+  if (own) pack.staged = await stageHere(run, own)
+  const st = own && state.thread(own.id)
+  const { names, missing, named } = accountsFor(run, version.info, st?.header.accounts)
+  const place = st && !st.header.place.own ? { ...st.header.place, former: [] } : await newPlace(run, version.info, version.fingerprint)
+  const { map } = foldersOf(run, place)
+  const { header } = pack
+  const title = copyTitle(run, version)
+  const clock = copyClock(version.fingerprint)
+  const info = { ...version.info, title, titleRenamed: true, by: version.info.by, stamps: {}, past: [], copied: [], copyOf: version.fingerprint, deleted: undefined }
+  let copyId
+  const record = result => state.atomically(() => {
+    state.finish(`import:${result.threadId}`)
+    state.finish(`folder:${version.fingerprint}`)
+    state.putCopy(version.fingerprint, result.threadId, { fingerprint: header.fingerprint, threadIds: header.threadIds, sessions: header.sessions })
+    if (result.deletedHere.includes(result.threadId)) return
+    if (result.rows === 0) return
+    run.report.add('copied', { thread: result.threadId, title, from: version.info.by?.name ?? null, original: version.info.title ?? null, missing })
+    state.putThread(result.threadId, { clock, fingerprint: version.fingerprint, local: null, revision: result.revision, info, header: { threadIds: [], runs: [], place, accounts: named, files: {}, kept: [] } })
+  })
+  const result = await apply(run, pack, {
+    projectId: place.project, copy: { title }, base: null, place: placing(run, null), fromPackage: fromPackage({ map, names, id: header.threadId, free: place.own }),
+    placeFiles: async placed => {
+      copyId = placed.threadId
+      if (isHere(run, copyId)) return
+      state.begin(`import:${copyId}`, { turns: pack.runs.length, clock, info, header: { accounts: named }, entry: null, sent: 0 })
+      if (!pack[PLACED] && place.own && pack.staged.file.length) await placeFolder(place.folder, pack.staged.file)
+      await placeAttachments(run, pack, placed.attachments)
+    },
+    onStep: (step, done) => {
+      if (step === 'written') record(done)
+      run.at(`copy:${step}`)
+    },
+  }).catch(error => {
+    if (copyId && refusalOf(error)) state.finish(`import:${copyId}`)
+    throw error
+  })
+  if (result.rows === 0) record(result)
+  if (result.deletedHere.includes(result.threadId)) return state.copy(version.fingerprint).version
+  run.listed.set(result.threadId, { threadId: result.threadId, title, deleted: false, revision: result.revision })
+  if (result.rows > 0) {
+    const out = await takeOut(run, result.threadId)
+    state.atomically(() => {
+      // It names its sources as they are called here, and that is the content of this very version.
+      if (out.header.revision === result.revision) state.putThread(result.threadId, { fingerprint: out.header.fingerprint })
+      note(run, out, { come: out.header.revision === result.revision })
+    })
+  } else await lookAt(run, result.threadId)
+  return state.copy(version.fingerprint).version
+}
+
+// ---- room for the version that won ----
+
+/** Throws unless nothing of a thread runs and nobody looks at it: better before anything is changed than in the middle. */
+async function mustRest(run, id, fork = null) {
+  const { bridge } = run
+  if (await bridge.isViewed(id)) throw new NotNow('viewed', null, fork)
+  await atRest(run, async () => {
+    const quiet = await bridge.quietState(id)
+    if (quiet) throw Object.assign(new Error(quiet.reason), { name: 'VoidSyncBridgeRefused', ...quiet })
+  })
+}
+
+/** The version here goes on as a copy, with the forks that show its turns, and `pack` can take its place. */
+async function makeRoom(run, id, pack) {
+  const { state, bridge } = run
+  const st = state.thread(id)
+  const kept = new Map(pack.runs.map(([run, message]) => [run, message]))
+  const own = new Set(st.header.runs.map(([run]) => run))
+  const forks = state.threads().filter(fork => fork.id !== id && isKnown(fork) && isHere(run, fork.id) &&
+    Object.entries(fork.header.shown ?? {}).some(([run, message]) => own.has(run) && kept.get(run) !== message))
+  await mustRest(run, id)
+  for (const fork of forks) await mustRest(run, fork.id, fork.info.title)
+  if (forks.some(({ id }) => run.refused.has(id))) throw new NotNow('busy')
+
+  // Threads that only stay here belong into the copy too. Otherwise it is made of the same bytes as on every other PC.
+  const fromCloud = st.local !== st.fingerprint && st.header.kept.length === 0 && st.sent === 1
+  const mine = fromCloud ? null : await takeOut(run, id)
+  if (mine && mine.header.revision !== st.revision) throw new NotNow('changed')
+  const source = await bringCopy(run, mine ? { fingerprint: mine.header.fingerprint, info: st.info } : versionOf(st), { own: mine })
+  run.at('room:copied')
+
+  for (const { id: forkId } of forks) {
+    const { st: fork, refused } = await lookAt(run, forkId)
+    if (refused) throw new NotNow(refused.reason, refused.detail)
+    const out = await takeOut(run, forkId)
+    const names = new Map(Object.entries(fork.header.accounts))
+    const { map } = foldersOf(run, fork.header.place)
+    const result = await apply(run, out, {
+      projectId: fork.header.place.project, base: { fingerprint: out.header.fingerprint, revision: out.header.revision, info: out.header.info },
+      place: placing(run, fork), fromPackage: fromPackage({ map, names, id: forkId, free: fork.header.place.own }), sources: [source],
+      onStep: step => run.at(`fork:${step}`),
+    })
+    // The other PC may have it at an older copy of this version.
+    if (result.rows > 0) await lookAt(run, forkId)
+  }
+
+  // They went into the copy, and the other version has no place for them: a side chat would show a turn that is gone.
+  const theirs = new Set(pack.live)
+  const only = st.header.live.filter(own => own !== id && !theirs.has(own))
+  if (only.length > 0) {
+    state.begin(`room:${id}`, { runs: st.header.runs })
+    for (const nested of only) {
+      await atRest(run, () => bridge.deleteThread(nested))
+      run.at('room:deleted')
+    }
+  }
+  const { refused } = await lookAt(run, id)
+  if (refused) throw new NotNow(refused.reason, refused.detail)
+  if (state.thread(id).fingerprint !== st.fingerprint) throw new NotNow('changed')
+}
+
+// ---- one version for another ----
+
+const versionFields = heads => Object.fromEntries(Object.entries(heads).filter(([name]) => name !== 'stamps'))
+
+/** Puts a version into the place of the thread that is here, or where there is none yet. */
+async function replace(run, id, version, pack, { clock, heads, past, copied }) {
+  const { state } = run
+  const before = state.thread(id)
+  const here = isHere(run, id) ? before : null
+  // One that was deleted together with its project needs a new place.
+  const known = here ?? (isKnown(before) && run.listed.has(id) && run.projects.some(({ projectId }) => projectId === before.header.place?.project) ? before : null)
+  const place = known?.header.place ?? await newPlace(run, version.info, id)
+  const { names, missing, named } = accountsFor(run, version.info, known?.header.accounts)
+  const { map } = foldersOf(run, place)
+  const info = { ...version.info, ...heads, past, copied }
+  const next = { clock, fingerprint: version.fingerprint, info, entry: version.entry, sent: 1, lost: 0, deleted: pack.header.deleted ? 'shell' : null }
+  const hasRest = pack.staged.session.length > 0 || (place.own && pack.staged.file.length > 0)
+  const header = { accounts: named, files: known?.header.files ?? {}, kept: [], place }
+  state.begin(`import:${id}`, { ...next, header, runs: pack.runs, local: pack.header.fingerprint })
+  let written = null
+  try {
+    written = await apply(run, pack, {
+      projectId: place.project, restoreDeleted: run.listed.get(id)?.deleted === true, place: placing(run, known),
+      base: here ? { fingerprint: here.local, revision: here.revision, info: { ...here.entry?.info, ...versionFields(mergeHeads(here.info, here.info).fields) } } : null,
+      fromPackage: fromPackage({ map, names, fields: versionFields(heads), id, free: place.own }),
+      placeFiles: placed => placeAttachments(run, pack, placed.attachments),
+      placeSessions: async () => {
+        run.at('import:placing')
+        // Without them it goes on from its messages, and the next run tries again.
+        await placeRest(run, id, pack, place).catch(error => { if (run.over()) throw error })
+      },
+      onStep: (step, result) => {
+        if (step === 'written') {
+          state.atomically(() => {
+            state.putThread(id, {
+              ...next, local: result.same ? pack.header.fingerprint : null, revision: result.revision,
+              header: { ...header, threadIds: pack.header.threadIds, live: pack.live, needs: pack.header.needs, awaits: pack.header.awaits, shown: pack.header.shown,
+                sessions: pack.header.sessions, runs: pack.runs, kept: result.kept },
+            })
+            for (const name of [`import:${id}`, `room:${id}`, `folder:${id}`]) state.finish(name)
+            if (hasRest) state.begin(`rest:${id}`, { fingerprint: next.fingerprint })
+            if (result.onlyHere.length > 0) state.begin(`more:${id}`)
+          })
+          written = result
+          run.report.add(pack.header.deleted ? 'needed' : here ? 'updated' : 'fetched', { thread: id, title: info.title ?? '', from: version.info.by?.name ?? null, missing })
+        }
+        run.at(`import:${step}`)
+      },
+    })
+  } catch (error) {
+    if (run.over()) throw error
+    if (!written) {
+      state.finish(`import:${id}`)
+      throw error
+    }
+    // The thread is here. What failed after it was only its files.
+  }
+  run.listed.set(id, { ...run.listed.get(id), threadId: id, title: info.title, deleted: pack.header.deleted === true, revision: written.revision })
+  run.refused.delete(id)
+  if (!pack.header.deleted && !written.same) await settleRest(run, id)
+}
+
+/** What a thread is here after a package came in that is not all of it: other side chats, or a copy as its source. */
+export async function settleRest(run, id) {
+  const { state } = run
+  const more = state.begun(`more:${id}`) !== null
+  const came = state.thread(id)
+  const out = await takeOut(run, id)
+  state.atomically(() => {
+    const st = note(run, out, { come: came.local === null && out.header.revision === came.revision })
+    if (more && st.fingerprint === came.fingerprint) advance(run, st)
+    state.finish(`more:${id}`)
+  })
+}
+
+/** Title, pin and the like from the other PC, for a thread whose content is the same. No version comes of it. */
+async function applyHeads(run, id, heads) {
+  const { state } = run
+  const st = state.thread(id)
+  if (await run.bridge.isViewed(id) || await run.bridge.quietState(id)) return
+  const out = await takeOut(run, id)
+  if (out.header.revision !== st.revision) return
+  const { map } = foldersOf(run, st.header.place)
+  const fields = versionFields(heads)
+  await apply(run, out, {
+    projectId: st.header.place.project, place: placing(run, st), base: { fingerprint: st.local, revision: st.revision, info: { ...st.entry?.info, ...versionFields(mergeHeads(st.info, st.info).fields) } },
+    fromPackage: fromPackage({ map, names: new Map(Object.entries(st.header.accounts)), fields, id, free: st.header.place.own }),
+    onStep: (step, result) => {
+      if (step === 'written') state.putThread(id, { revision: result.revision, info: { ...state.thread(id).info, ...heads } })
+      run.at(`heads:${step}`)
+    },
+  })
+  if (heads.title !== st.info.title) run.report.add('renamed', { thread: id, title: heads.title, before: st.info.title })
+}
+
+// ---- which one ----
+
+const LISTS = ['past', 'copied']
+/** The lists of versions with the same content belong together. */
+const joined = versions => Object.fromEntries(LISTS.map(list => [list, remember(versions.flatMap(({ info }) => info[list] ?? []))]))
+
+/** What the cloud means for a thread. Reads nothing but the state. */
+export function decide(run, id, { explicit = false, needed = false } = {}) {
+  const st = run.state.thread(id)
+  const listed = run.listed.get(id)
+  const here = isHere(run, id) && isKnown(st)
+  const cloud = (run.cloud.get(id) ?? []).map(version => ({ ...version, own: false }))
+  if (listed?.deleted && st?.deleted !== 'shell' && !explicit) return { kind: cloud.some(({ info }) => !info.deleted) ? 'deleted_here' : 'nothing', cloud }
+  const others = cloud.filter(({ info }) => !info.deleted)
+  // Also what this PC had in the cloud before its database was set back, or before the thread went.
+  if (st?.entry && (st.lost || !here)) others.push({ clock: st.entry.clock, fingerprint: st.entry.fingerprint, info: st.entry.info, entry: st.entry, own: false })
+  if (!here && others.length === 0 && needed && !listed) others.push(...cloud)
+  if (others.length === 0) return { kind: 'nothing', cloud }
+  const own = here ? versionOf(st) : null
+  const versions = own ? [own, ...others] : others
+  const set = leading(versions)
+  const [winner] = set
+  const losers = set.slice(1)
+  const same = versions.filter(version => version === winner || relate(version, winner) === 'same')
+  const lists = joined(same)
+  const clock = versions.reduce((all, version) => merge(all, version.clock), winner.clock)
+  const heads = others.reduce((heads, { info }) => {
+    const { fields, stamps } = mergeHeads(heads, info)
+    return { ...fields, stamps }
+  }, (({ fields, stamps }) => ({ ...fields, stamps }))(mergeHeads((own ?? winner).info, (own ?? winner).info)))
+  return {
+    kind: winner.own ? losers.length ? 'conflict' : 'keep' : !own ? 'new' : set.some(version => version.own) ? 'conflict' : 'newer',
+    st, own, here, cloud, winner, losers, same, clock, heads, past: lists.past, copied: remember(lists.copied, ...losers.map(({ fingerprint }) => fingerprint)),
+    changedHeads: own !== null && mergeHeads(own.info, heads).changed,
+  }
+}
+
+/** Brings one thread to what the cloud and this PC have together. Throws why it cannot be done now. */
+export async function settle(run, id, options = {}) {
+  const { state } = run
+  for (let attempt = 1; ; attempt++) {
+    if (isHere(run, id)) {
+      const { refused } = await lookAt(run, id)
+      if (refused) run.refused.set(id, refused)
+      else run.refused.delete(id)
+    }
+    const plan = decide(run, id, options)
+    const { kind, st, winner, losers, clock, heads, same } = plan
+    if (kind === 'nothing') return plan
+    if (kind === 'deleted_here') throw new NotNow('deleted')
+    const refused = run.refused.get(id)
+    if (refused && kind !== 'keep') throw new NotNow(refused.reason, refused.detail)
+    if (refused) return plan
+    if (!winner.own && isHere(run, id)) await mustRest(run, id)
+    try {
+      if (winner.own) {
+        for (const loser of losers) await bringCopy(run, loser)
+        const now = state.thread(id)
+        const info = { ...now.info, past: plan.past, copied: plan.copied }
+        // The very same content is in the cloud already, from another PC: that one will do.
+        const twin = !st.sent && same.find(version => version.entry && version.fingerprint === st.fingerprint)
+        if (twin || now.lost || JSON.stringify([clock, info]) !== JSON.stringify([now.clock, now.info])) {
+          state.putThread(id, { clock, info, lost: 0, ...(twin ? { entry: twin.entry, sent: 1 } : {}) })
+        }
+        if (plan.changedHeads) await applyHeads(run, id, heads).catch(error => { if (run.over() || !reasonOf(error)) throw error })
+        return plan
+      }
+      const pack = await takeIn(run, winner.entry)
+      for (const loser of losers) if (!loser.own) await bringCopy(run, loser)
+      const roomFor = async () => {
+        await makeRoom(run, id, pack)
+        return remember(plan.copied, st.fingerprint)
+      }
+      let copied = plan.copied
+      if (plan.own && (losers.some(({ own }) => own) || isCopied(plan.own, winner))) copied = await roomFor()
+      try {
+        await replace(run, id, winner, pack, { clock, heads, past: plan.past, copied })
+      } catch (error) {
+        if (!isRefused(error, 'changed', 'fork')) throw error
+        copied = await roomFor()
+        await replace(run, id, winner, pack, { clock, heads, past: plan.past, copied })
+      }
+      return plan
+    } catch (error) {
+      if (run.over()) throw error
+      const again = isRefused(error, 'changed') || (error instanceof NotNow && error.reason === 'changed')
+      if (!again || attempt === 3) throw error
+    }
+  }
+}

@@ -189,7 +189,8 @@ export interface VoidSyncImportOptions<E, R> {
   readonly placeFiles?: (placed: VoidSyncPlaced) => Effect.Effect<void, E, R>;
   /** Not called for a copy. A failure leaves the thread as it is: it goes on from its history. */
   readonly placeSessions?: (placed: VoidSyncPlaced) => Effect.Effect<void, E, R>;
-  readonly onStep?: (step: VoidSyncImportStep) => Effect.Effect<void, E, R>;
+  /** `result` from "written" on: whoever keeps it there knows what is here, whatever comes then. */
+  readonly onStep?: (step: VoidSyncImportStep, result?: VoidSyncImport) => Effect.Effect<void, E, R>;
   readonly upgrades?: ReadonlyMap<number, VoidSyncUpgrade>;
 }
 
@@ -1188,9 +1189,9 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
 
   const whole = Effect.gen(function* () {
     const result = yield* replace();
-    yield* step("written");
+    yield* step("written", result);
     if (options.copy === undefined) yield* options.placeSessions?.(placed) ?? Effect.void;
-    yield* step("sessions");
+    yield* step("sessions", result);
     return result;
   });
   // T3 Code takes the locks from a thread down to those below it, and before them the one that

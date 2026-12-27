@@ -13,8 +13,10 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeWorkerThreads from "node:worker_threads";
 
 import type * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
@@ -70,7 +72,7 @@ export interface VoidSyncBridgePackage
   readonly place: VoidSyncBridgeExport["place"];
   readonly placeFiles?: (placed: VoidSyncPlaced) => Later<void>;
   readonly placeSessions?: (placed: VoidSyncPlaced) => Later<void>;
-  readonly onStep?: (step: VoidSyncImportStep) => Later<void>;
+  readonly onStep?: (step: VoidSyncImportStep, result?: VoidSyncImport) => Later<void>;
 }
 
 /** Why something was not done, as `reason` and `detail`. Anything else is a fault. */
@@ -114,6 +116,16 @@ export interface VoidSyncBridge {
     readonly folder: string;
     readonly title: string;
   }) => Promise<{ readonly projectId: string; readonly created: boolean }>;
+  /** The projects here, "No project" included. That one has the folder of all threads without one. */
+  readonly listProjects: () => Promise<
+    ReadonlyArray<{ readonly projectId: string; readonly title: string; readonly folder: string }>
+  >;
+  /** Deletes a side chat or a subagent's thread, whose turns went into a copy before. */
+  readonly deleteThread: (threadId: string) => Promise<void>;
+  /** The size of the database, for whoever wants to copy it. */
+  readonly databaseSize: () => Promise<number>;
+  /** Writes a copy of the whole database into a file that is not there yet, and reads it once. */
+  readonly backup: (options: { readonly file: string } & Stoppable) => Promise<void>;
   /** Whether a run came here from another PC, where it was reported already. */
   readonly isMuted: (threadId: string, runId: string | null) => boolean;
 }
@@ -131,6 +143,7 @@ const later = <A>(call: () => Later<A>) =>
 type Services =
   | Digest.Digest
   | EventSink.EventSinkV2
+  | Orchestrator.OrchestratorV2
   | ProjectService.ProjectService
   | ProviderSessionManager.ProviderSessionManagerV2
   | SqlClient.SqlClient
@@ -139,6 +152,47 @@ type Services =
 
 const isRefused = Schema.is(Schema.Union([VoidSyncExportRefused, VoidSyncImportRefused]));
 const isExtensionFailed = Schema.is(ExtensionFailed);
+
+/**
+ * On a thread and a connection of its own: a gigabyte takes seconds, and neither the server nor its
+ * database may wait for that. With WAL those who write go on meanwhile.
+ */
+const COPY = `
+const { workerData } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+const from = new DatabaseSync(workerData.from, { readOnly: true });
+from.exec("PRAGMA busy_timeout = 5000");
+from.prepare("VACUUM INTO ?").run(workerData.to);
+from.close();
+const copy = new DatabaseSync(workerData.to, { readOnly: true });
+const found = copy.prepare("PRAGMA quick_check(1)").get().quick_check;
+copy.close();
+if (found !== "ok") throw new Error("The copy of the database is damaged.");
+`;
+const copyDatabase = (from: string, to: string, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const worker = new NodeWorkerThreads.Worker(COPY, { eval: true, workerData: { from, to } });
+    const stop = () => {
+      reject(signal!.reason);
+      void worker.terminate();
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+    worker.once("error", reject);
+    worker.once("exit", (code) => {
+      signal?.removeEventListener("abort", stop);
+      if (code === 0) resolve();
+      else reject(new Error("The copy of the database was not finished."));
+    });
+  });
+/** The file of the database, as SQLite itself names it. */
+const databaseFile = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const files = yield* sql<{ readonly name: string; readonly file: string }>`
+    PRAGMA database_list
+  `;
+  return files.find(({ name }) => name === "main")!.file;
+});
 
 const make = Effect.gen(function* () {
   const runExit = Effect.runPromiseExitWith(yield* Effect.context<Services>());
@@ -194,7 +248,7 @@ const make = Effect.gen(function* () {
           ...(placeSessions === undefined
             ? {}
             : { placeSessions: (placed) => later(() => placeSessions(placed)) }),
-          ...(onStep === undefined ? {} : { onStep: (step) => later(() => onStep(step)) }),
+          ...(onStep === undefined ? {} : { onStep: (step, result) => later(() => onStep(step, result)) }),
         }),
         signal,
       ),
@@ -235,6 +289,41 @@ const make = Effect.gen(function* () {
           }),
         ).pipe(Effect.map(({ project, created }) => ({ projectId: project.id, created }))),
       ),
+    listProjects: () =>
+      ask(
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{
+            readonly projectId: string;
+            readonly title: string;
+            readonly folder: string;
+          }>`
+            SELECT project_id AS "projectId", title, workspace_root AS folder
+            FROM projection_projects WHERE deleted_at IS NULL ORDER BY rowid
+          `,
+        ),
+      ),
+    deleteThread: (threadId) =>
+      ask(
+        Orchestrator.OrchestratorV2.use((orchestrator) =>
+          orchestrator.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make(`void-cloud-sync:${crypto.randomUUID()}`),
+            threadId: ThreadId.make(threadId),
+          }),
+        ).pipe(Effect.asVoid),
+      ),
+    databaseSize: () =>
+      ask(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const [found] = yield* sql<{ readonly bytes: number }>`
+            SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size
+          `;
+          return found!.bytes;
+        }),
+      ),
+    backup: async ({ file, signal }) => copyDatabase(await ask(databaseFile), file, signal),
     isMuted: voidSyncIsMuted,
   } satisfies VoidSyncBridge;
 });

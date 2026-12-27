@@ -32,11 +32,16 @@ export { samePath }
 const V2 = 'orchestration_v2_projection_'
 /** The tables of a package whose rows can hold a path. */
 export const PATH_TABLES = Object.freeze(['projection_projects',
-  ...['threads', 'runs', 'provider_sessions', 'checkpoint_scopes', 'subagents', 'turn_items'].map(name => V2 + name)])
+  ...['threads', 'runs', 'provider_sessions', 'provider_threads', 'checkpoint_scopes', 'subagents', 'turn_items'].map(name => V2 + name)])
 /** Folders an agent works in. These always become placeholders; everything else in a row is only shown. */
 const WORK = new Set(['projection_projects.workspace_root', `${V2}threads.$.worktreePath`, `${V2}runs.$.workspacePreparation.worktreePath`,
-  `${V2}provider_sessions.$.cwd`, `${V2}checkpoint_scopes.$.cwd`])
-const ENTRIES = Map.groupBy([...COLUMNS, ...TRANSCRIPTS].filter(([table]) => PATH_TABLES.includes(table)), ([table]) => table)
+  `${V2}provider_sessions.$.cwd`, `${V2}provider_threads.$.nativeMetadata.cursorStoreCwd`, `${V2}checkpoint_scopes.$.cwd`])
+/** Paths the move leaves alone: it looks for them again by itself, another PC could not. */
+const MORE = [
+  [`${V2}checkpoint_scopes`, 'payload_json', { keys: ['$.repositoryPath'], when: ['"repositoryPath"'] }],
+  [`${V2}provider_threads`, 'payload_json', { keys: ['$.nativeMetadata.cursorStoreCwd'], when: ['"cursorStoreCwd"'] }],
+]
+const ENTRIES = Map.groupBy([...COLUMNS, ...TRANSCRIPTS, ...MORE].filter(([table]) => PATH_TABLES.includes(table)), ([table]) => table)
 
 const TOKEN = '<void-cloud-sync>'
 const PLACE = /^<void-cloud-sync>\/([^/]*)(?:\/(.*))?$/s

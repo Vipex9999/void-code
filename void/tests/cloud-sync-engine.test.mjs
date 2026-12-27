@@ -1,0 +1,772 @@
+// Cloud Sync, the run itself: two and three PCs with a data folder each and one cloud between them, a folder and the
+// WebDAV server of fixtures/cloud-sync. Every PC has a server of its own (fake-server.mjs); the engine, its notes, the
+// sealed files and the way into the cloud are the real ones. Nothing here is a real cloud, key or chat.
+import { root } from './lib/isolate.mjs'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { createEngine } from '../features/cloud-sync/lib/engine.mjs'
+import { describe } from '../features/cloud-sync/lib/report.mjs'
+import { createSecrets } from '../features/cloud-sync/lib/secrets.mjs'
+import { createServer } from './fixtures/cloud-sync/fake-server.mjs'
+import { startFakeWebdav } from './fixtures/cloud-sync/fake-webdav.mjs'
+
+const PASSWORD = 'eine lange Passphrase'
+const store = { name: 'test', protect: async plain => Buffer.from(plain).reverse(), unprotect: async sealed => Buffer.from(sealed).reverse() }
+class PowerGone extends Error {}
+
+let worlds = 0
+/** A cloud and the PCs around it. `access` for each of them is the same way into it. */
+function world({ access } = {}) {
+  const base = path.join(root, `world-${++worlds}`)
+  const cloud = path.join(base, 'cloud')
+  fs.mkdirSync(cloud, { recursive: true })
+  let time = 1_800_000_000_000
+  const way = access ?? { kind: 'folder', folder: cloud }
+  const pcs = []
+  return {
+    base, cloud, way, pcs, tick: ms => { time += ms },
+    async pc(name, { project = 'project-1', connect = true, ...more } = {}) {
+      const server = createServer({ root: base, name, ...more })
+      server.addScratch()
+      if (project) server.addProject(project, 'App')
+      const dir = path.join(base, name, 'data')
+      const open = () => createEngine({
+        dir, bridge: server.bridge, host: () => server.host, secrets: createSecrets({ dir, platform: 'test', store }), language: 'de', now: () => (time += 1000), patience: { pause: 1 },
+        at: step => { me.steps.push(step); if (me.stopAt?.(step)) { me.stopAt = null; throw new PowerGone(step) } }, onEvent: event => me.onEvent?.(event),
+      })
+      const me = Object.assign(server, {
+        dir, steps: [], stopAt: null, engine: open(),
+        /** The PC goes off and on again. */
+        async restart() {
+          await me.engine.close()
+          me.engine = open()
+        },
+        join: password => me.engine.connect({ access: way, password: password ?? PASSWORD, deviceName: name }),
+        /** A run that has to go through. */
+        async run(kind, options) {
+          const report = await me.engine[kind](options)
+          assert.equal(report.end, 'done', `${name} ${kind}: ${report.error}`)
+          assert.deepEqual(report.items.filter(({ reason }) => reason === 'unexpected'), [])
+          return report
+        },
+      })
+      if (connect) await me.join()
+      pcs.push(me)
+      return me
+    },
+    async close() { for (const me of pcs) await me.engine.close() },
+  }
+}
+/** Everybody syncs until nothing moves any more. */
+async function settleAll(...pcs) {
+  for (let round = 0; round < 4; round++) for (const pc of pcs) await pc.run('sync')
+}
+/** Both show the same threads with the same words, and the cloud has nothing new for anyone. */
+async function assertSame(...pcs) {
+  await settleAll(...pcs)
+  const [first, ...others] = pcs
+  for (const other of others) assert.deepEqual(other.titles(), first.titles())
+  const before = pcs.map(pc => files(pc))
+  for (const pc of pcs) assert.deepEqual((await pc.run('sync')).items, [], pc.name)
+  assert.deepEqual(pcs.map(pc => files(pc)), before, 'they must not go on sending each other versions')
+}
+const files = pc => pc.engine.status().device && fs.existsSync(path.join(pc.root, 'cloud', 'Void Code', 'devices')) ? fs.readdirSync(path.join(pc.root, 'cloud', 'Void Code', 'devices'), { recursive: true }).length : 0
+const reasons = report => report.items.filter(({ what }) => what === 'skipped').map(({ reason }) => reason)
+const what = report => report.items.map(({ what }) => what).sort()
+
+/** One test in the folder and once more over WebDAV. */
+function both(name, body) {
+  test(name, async () => {
+    const w = world()
+    try {
+      await body(w)
+    } finally {
+      await w.close()
+    }
+  })
+  test(`${name} (WebDAV)`, async () => {
+    const fake = await startFakeWebdav()
+    const w = world({ access: { kind: 'webdav', address: fake.address, name: 'ada', password: 'app-password-1', localHttp: true } })
+    try {
+      await body(w)
+    } finally {
+      await w.close()
+      await fake.close()
+    }
+  })
+}
+
+both('a thread goes from one PC to the other and back, with its session, files and attachments', async w => {
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Hallo')
+  a.say('thread:1', 'mit Bild', { attachment: 'ein Bild' })
+  a.say('thread:2', 'ohne Projekt', { project: null })
+  fs.writeFileSync(path.join(a.threads.get('thread:2').worktree, 'notiz.txt'), 'wichtig')
+  a.rename('thread:2', 'Über Äpfel')
+  const saved = await a.run('save')
+  assert.deepEqual(what(saved), ['saved', 'saved'])
+  assert.ok(saved.bytes > 0)
+
+  const got = await b.run('fetch')
+  assert.deepEqual(what(got), ['fetched', 'fetched'])
+  assert.deepEqual(b.titles(), a.titles())
+  assert.equal(b.threads.get('thread:1').projectId, 'project-1')
+  assert.equal(fs.readFileSync(b.sessionFile('thread:1'), 'utf8'), fs.readFileSync(a.sessionFile('thread:1'), 'utf8'))
+  const own = b.threads.get('thread:2').worktree
+  assert.equal(path.dirname(own), b.host.scratchRoot)
+  assert.equal(path.basename(own), 'uber-apfel')
+  assert.equal(fs.readFileSync(path.join(own, 'notiz.txt'), 'utf8'), 'wichtig')
+  assert.equal(fs.readdirSync(b.host.attachments).length, 1)
+
+  b.say('thread:1', 'weiter am Heim-PC')
+  fs.writeFileSync(path.join(own, 'notiz.txt'), 'noch wichtiger')
+  b.say('thread:2', 'auch hier')
+  await b.run('save')
+  assert.deepEqual(what(await a.run('fetch')), ['updated', 'updated'])
+  assert.deepEqual(a.shown('thread:1'), ['Hallo', 'mit Bild', 'weiter am Heim-PC'])
+  assert.equal(fs.readFileSync(path.join(a.threads.get('thread:2').worktree, 'notiz.txt'), 'utf8'), 'noch wichtiger')
+  assert.equal(fs.readFileSync(a.sessionFile('thread:1'), 'utf8'), fs.readFileSync(b.sessionFile('thread:1'), 'utf8'))
+  await assertSame(a, b)
+})
+
+both('both went on: the same PC keeps the thread everywhere, the other version is a copy with a name', async w => {
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  a.rename('thread:1', 'Plan')
+  await assertSame(a, b)
+  a.say('thread:1', 'vom Laptop')
+  b.say('thread:1', 'vom Heim-PC')
+  await a.run('sync')
+  const report = await b.run('sync')
+  await assertSame(a, b)
+  const titles = a.titles()
+  assert.equal(Object.keys(titles).length, 2)
+  const copy = Object.keys(titles).find(title => title !== 'Plan')
+  assert.match(copy, /^Plan \(vom (Laptop|Heim-PC)\)$/)
+  assert.deepEqual(new Set(Object.values(titles).map(words => words.join())), new Set(['Anfang,vom Laptop', 'Anfang,vom Heim-PC']))
+  assert.equal(titles[copy].at(-1), copy.includes('Laptop') ? 'vom Laptop' : 'vom Heim-PC')
+  assert.ok(report.items.some(({ what }) => what === 'copied'))
+  assert.match(describe(report, 'de').lines.map(({ text }) => text).join('\n'), /„Plan“ wurde auf beiden PCs weitergeführt\. Die andere Fassung liegt als „Plan \(vom (Laptop|Heim-PC)\)“ daneben\./)
+
+  // Whoever goes on in the copy, or in the thread, does not make a second one.
+  const copyId = a.live().find(({ title }) => title === copy).id
+  a.say(copyId, 'mehr in der Kopie')
+  b.say('thread:1', 'mehr im Thread')
+  await assertSame(a, b)
+  assert.equal(b.shown(copyId).at(-1), 'mehr in der Kopie')
+  assert.equal(Object.keys(a.titles()).length, 2)
+})
+
+test('three PCs that all went on end with the same thread and the same two copies', async () => {
+  const w = world()
+  const [a, b, c] = [await w.pc('eins'), await w.pc('zwei'), await w.pc('drei')]
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b, c)
+  for (const pc of [a, b, c]) pc.say('thread:1', `von ${pc.name}`)
+  await a.run('save')
+  await b.run('sync')
+  await c.run('sync')
+  await assertSame(a, b, c)
+  assert.deepEqual(Object.values(a.titles()).map(words => words.at(-1)).sort(), ['von drei', 'von eins', 'von zwei'])
+  await w.close()
+})
+
+test('forks and side chats of the version that becomes a copy go on without a missing word', async () => {
+  for (const names of [['eins', 'zwei'], ['zwei', 'eins'], ['drei', 'vier']]) {
+    const w = world()
+    const [a, b] = [await w.pc(names[0]), await w.pc(names[1])]
+    a.say('thread:1', 'Anfang')
+    await assertSame(a, b)
+    for (const pc of [a, b]) {
+      pc.say('thread:1', `zwei ${pc.name}`)
+      pc.fork('thread:1', 2, `thread:fork-${pc.name}`, `Abzweigung ${pc.name}`)
+      pc.sideChat('thread:1', `thread:side-${pc.name}`, `nebenbei ${pc.name}`)
+    }
+    await assertSame(a, b)
+    for (const pc of [a, b]) for (const own of names) assert.deepEqual(pc.shown(`thread:fork-${own}`), ['Anfang', `zwei ${own}`, `Abzweigung ${own}`])
+    const words = pc => pc.live().flatMap(thread => thread.runs.map(({ text }) => text))
+    for (const pc of [a, b]) for (const own of names) assert.ok(words(pc).includes(`nebenbei ${own}`), `${pc.name} has the side chat of ${own}`)
+    await w.close()
+  }
+})
+
+test('a thread that was deleted here does not come back by itself, and comes when it is chosen', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'bleibt')
+  a.say('thread:2', 'geht')
+  await assertSame(a, b)
+  b.remove('thread:2')
+  a.say('thread:2', 'geht weiter')
+  await a.run('sync')
+  assert.deepEqual((await b.run('sync')).items, [])
+  await b.restart()
+  await b.run('sync')
+  assert.ok(b.threads.get('thread:2').deleted)
+  // Nor does it go from the other PC.
+  await a.run('sync')
+  assert.ok(!a.threads.get('thread:2').deleted)
+  const { threads } = await b.engine.preview('fetch')
+  assert.equal(threads.find(({ id }) => id === 'thread:2').state, 'deleted_here')
+
+  assert.deepEqual(what(await b.run('fetch', { threads: ['thread:2'] })), ['fetched'])
+  assert.deepEqual(b.shown('thread:2'), ['geht', 'geht weiter'])
+  await assertSame(a, b)
+  await w.close()
+})
+
+test('a side chat that one PC deleted is no version of its own, and stays where it is', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  a.sideChat('thread:1', 'thread:side', 'nebenbei')
+  await assertSame(a, b)
+  a.remove('thread:side')
+  await assertSame(a, b)
+  assert.ok(!b.threads.get('thread:side').deleted)
+  b.say('thread:1', 'weiter')
+  await assertSame(a, b)
+  assert.deepEqual(a.shown('thread:1'), ['Anfang', 'weiter'])
+  assert.ok(a.threads.get('thread:side').deleted)
+  await w.close()
+})
+
+test('title and pin: the later change counts, on both PCs, and no copy comes of it', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  a.rename('thread:1', 'früher')
+  await a.run('save')
+  w.tick(60_000)
+  b.rename('thread:1', 'später')
+  a.pin('thread:1', '2027-01-01T00:00:00.000Z')
+  a.say('thread:1', 'mehr')
+  await a.run('sync')
+  await assertSame(a, b)
+  assert.deepEqual(Object.keys(a.titles()), ['später'])
+  for (const pc of [a, b]) assert.equal(pc.threads.get('thread:1').pinnedAt, '2027-01-01T00:00:00.000Z')
+  b.pin('thread:1', null)
+  await assertSame(a, b)
+  assert.equal(a.threads.get('thread:1').pinnedAt, null)
+  await w.close()
+})
+
+test('threads at work, open ones and those from an older T3 Code are left out with a reason, and follow', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  for (const [id, busy] of [['thread:1', null], ['thread:2', 'run'], ['thread:3', 'question'], ['thread:4', 'not_loaded']]) {
+    a.say(id, 'Anfang')
+    a.threads.get(id).busy = busy
+  }
+  const report = await a.run('save')
+  assert.deepEqual(reasons(report).sort(), ['busy', 'busy', 'not_loaded'])
+  const text = describe(report, 'de')
+  assert.equal(text.headline, '1 Thread gesichert.')
+  assert.deepEqual(text.lines.map(({ text }) => text), [
+    '„thread:2“ arbeitet noch und folgt danach.', '„thread:3“ wartet auf deine Antwort und folgt danach.', '„thread:4“ stammt aus einer älteren Version. Öffne den Thread einmal, dann kommt er mit.',
+  ])
+  for (const thread of a.threads.values()) thread.busy = null
+  await assertSame(a, b)
+
+  a.say('thread:1', 'weiter')
+  await a.run('save')
+  b.viewed.add('thread:1')
+  const open = await b.run('fetch')
+  assert.deepEqual(reasons(open), ['viewed'])
+  assert.match(describe(open, 'de').headline, /„thread:1“ ist gerade offen/)
+  assert.equal((await b.engine.preview('fetch')).threads.find(({ id }) => id === 'thread:1').waits, 'viewed')
+  b.viewed.clear()
+  assert.deepEqual(what(await b.run('fetch')), ['updated'])
+  assert.deepEqual(b.shown('thread:1'), ['Anfang', 'weiter'])
+  await w.close()
+})
+
+/** What happens in the test with cuts, once with each step as the last one before the power goes. */
+async function story(stopAt, cutAt) {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  a.say('thread:3', 'ohne Projekt', { project: null })
+  await settleAll(a, b)
+  a.say('thread:1', 'vom Laptop')
+  a.sideChat('thread:1', 'thread:side-a', 'nebenbei Laptop')
+  a.say('thread:2', 'neu', { attachment: 'Bild' })
+  b.say('thread:1', 'vom Heim-PC')
+  b.fork('thread:1', 2, 'thread:fork', 'Abzweigung')
+  b.sideChat('thread:1', 'thread:side-b', 'nebenbei Heim-PC')
+  b.say('thread:3', 'mehr')
+  a.steps.length = b.steps.length = 0
+  let stopped = null
+  const runs = [[a, 'save'], [b, 'sync'], [a, 'sync'], [b, 'sync']]
+  if (cutAt) runs[cutAt.run][0].cutAt = cutAt.where
+  for (const [index, [pc, kind]] of runs.entries()) {
+    let seen = 0
+    if (stopAt?.run === index) pc.stopAt = () => seen++ === stopAt.step
+    try {
+      const report = await pc.engine[kind]()
+      if (report.end !== 'done') assert.fail(`${report.error}`)
+      if (report.items.some(({ reason }) => reason === 'unexpected')) {
+        assert.ok(cutAt, 'something unexpected without a cut')
+        await pc.restart()
+      }
+    } catch (error) {
+      if (!(error instanceof PowerGone)) throw error
+      stopped = error.message
+      assert.deepEqual(pc.engine.status().unfinished?.kind, kind)
+      pc.stopAt = null
+      await pc.restart()
+      // Goes on by itself, or not at all before the other PC does.
+      if (stopAt.step % 2) await pc.run(pc.engine.unfinished().kind)
+    }
+    pc.stopAt = null
+  }
+  const counts = runs.map(([pc]) => pc.steps.length)
+  await assertSame(a, b)
+  for (const pc of [a, b]) {
+    const titles = Object.values(pc.titles()).map(words => words.join('/'))
+    const label = `${pc.name} ${JSON.stringify(stopAt ?? cutAt)} ${stopped}`
+    assert.equal(titles.filter(words => words === 'Anfang/vom Laptop').length, 1, label)
+    assert.equal(titles.filter(words => words === 'Anfang/vom Heim-PC').length, 1, label)
+    assert.equal(titles.filter(words => words === 'Anfang/vom Heim-PC/Abzweigung').length, 1, label)
+    assert.equal(titles.filter(words => words === 'ohne Projekt/mehr').length, 1, label)
+    assert.equal(titles.filter(words => words === 'neu').length, 1, label)
+    assert.equal(titles.length, 5, label)
+    const words = pc.live().flatMap(thread => thread.runs.map(({ text }) => text))
+    for (const text of ['nebenbei Laptop', 'nebenbei Heim-PC']) assert.equal(words.filter(word => word === text).length, 1, `${text} ${label}`)
+    const scratch = fs.readdirSync(pc.host.scratchRoot)
+    assert.equal(scratch.length, 1, `one folder for the thread without a project: ${label}`)
+    assert.equal(fs.existsSync(path.join(pc.dir, 'staging')), false)
+  }
+  await w.close()
+  return { stopped, counts }
+}
+
+test('the power goes at any step of any run: the next one is right, nothing is lost and nothing twice', { timeout: 600_000 }, async t => {
+  await story()
+  for (const run of [0, 1, 2, 3]) {
+    await t.test(`run ${run + 1}`, async () => {
+      let step = 0
+      while ((await story({ run, step })).stopped !== null) step++
+      assert.ok(step > 5, `only ${step} steps`)
+    })
+  }
+})
+
+test('the power goes between the database and the notes: what came in counts as come in', async () => {
+  for (const run of [1, 2, 3]) for (const where of ['before', 'after']) await story(null, { run, where })
+})
+
+both('the connection breaks while saving: the cloud shows the old state, and the next run brings the rest', async w => {
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  a.say('thread:1', 'weiter')
+  a.onEvent = ({ phase, type }) => { if (type === 'progress' && phase === 'save') void a.engine.cancel() }
+  const report = await a.engine.save()
+  assert.equal(report.end, 'cancelled')
+  a.onEvent = null
+  assert.deepEqual((await b.run('fetch')).items, [])
+  assert.deepEqual(b.shown('thread:1'), ['Anfang'])
+  await a.run('save')
+  await b.run('fetch')
+  assert.deepEqual(b.shown('thread:1'), ['Anfang', 'weiter'])
+})
+
+test('a cloud that is not there, and one that is full, end the run with their reason, and it stays open', async () => {
+  const w = world()
+  const a = await w.pc('Laptop')
+  a.say('thread:1', 'Anfang')
+  fs.renameSync(w.cloud, `${w.cloud}-away`)
+  const report = await a.engine.save()
+  assert.deepEqual([report.end, report.error], ['failed', 'offline'])
+  assert.equal(describe(report, 'de').headline, 'Die Cloud ist gerade nicht erreichbar. Es geht beim nächsten Mal weiter.')
+  assert.deepEqual(a.engine.unfinished(), { kind: 'save', threads: null })
+  fs.renameSync(`${w.cloud}-away`, w.cloud)
+  await a.run('save')
+  assert.equal(a.engine.unfinished(), null)
+  await w.close()
+
+  const fake = await startFakeWebdav()
+  const v = world({ access: { kind: 'webdav', address: fake.address, name: 'ada', password: 'app-password-1', localHttp: true } })
+  const b = await v.pc('Heim-PC')
+  b.say('thread:1', 'Anfang')
+  fake.inject('PUT', { status: 507 }, { times: 99 })
+  assert.equal((await b.engine.save()).error, 'full')
+  await v.close()
+  await fake.close()
+})
+
+test('a folder that catches up slowly: the manifest is there, its contents are not', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  a.say('thread:1', 'weiter')
+  a.say('thread:2', 'neu')
+  const blobs = path.join(w.cloud, 'Void Code', 'blobs')
+  const list = () => fs.readdirSync(blobs, { recursive: true }).filter(name => name.endsWith('.vcb'))
+  const before = new Set(list())
+  await a.run('save')
+  const late = list().filter(name => !before.has(name))
+  const contents = late.map(name => fs.readFileSync(path.join(blobs, name)))
+  // One is missing, one is cut off, one is only reserved space.
+  for (const [i, name] of late.entries()) {
+    const file = path.join(blobs, name)
+    if (i % 3 === 0) fs.rmSync(file)
+    else fs.writeFileSync(file, i % 3 === 1 ? contents[i].subarray(0, contents[i].length - 3) : Buffer.alloc(contents[i].length))
+  }
+  const report = await b.run('fetch')
+  assert.deepEqual(reasons(report), ['waiting', 'waiting'])
+  assert.match(describe(report, 'de').headline, /in der Cloud noch nicht ganz angekommen/)
+  assert.deepEqual(b.titles(), { 'thread:1': ['Anfang'] })
+  late.forEach((name, i) => fs.writeFileSync(path.join(blobs, name), contents[i]))
+  await b.run('fetch')
+  assert.deepEqual(b.titles(), a.titles())
+
+  // The newest manifest itself is cut off: the one before counts so long.
+  a.say('thread:1', 'noch mehr')
+  await a.run('save')
+  const devices = path.join(w.cloud, 'Void Code', 'devices', a.engine.status().device.id)
+  const newest = path.join(devices, fs.readdirSync(devices).sort().at(-1))
+  const whole = fs.readFileSync(newest)
+  fs.writeFileSync(newest, whole.subarray(0, 100))
+  const waiting = await b.run('fetch')
+  assert.deepEqual(waiting.warnings, [{ code: 'device_waiting', device: 'Laptop' }])
+  fs.writeFileSync(newest, whole)
+  await b.run('fetch')
+  assert.deepEqual(b.shown('thread:1'), ['Anfang', 'weiter', 'noch mehr'])
+  await w.close()
+})
+
+test('a damaged content stays out, and a cloud that shows an older state is not believed', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  const devices = path.join(w.cloud, 'Void Code', 'devices', a.engine.status().device.id)
+  a.say('thread:1', 'weiter')
+  const blobs = path.join(w.cloud, 'Void Code', 'blobs')
+  const before = new Set(fs.readdirSync(blobs, { recursive: true }))
+  await a.run('save')
+  const added = fs.readdirSync(blobs, { recursive: true }).filter(name => name.endsWith('.vcb') && !before.has(name)).map(name => path.join(blobs, name))
+  const contents = added.map(file => fs.readFileSync(file))
+  added.forEach((file, i) => {
+    const changed = Buffer.from(contents[i])
+    changed[90] ^= 1
+    fs.writeFileSync(file, changed)
+  })
+  assert.deepEqual(reasons(await b.run('fetch')), ['damaged'])
+  assert.deepEqual(b.shown('thread:1'), ['Anfang'])
+  added.forEach((file, i) => fs.writeFileSync(file, contents[i]))
+  await b.run('fetch')
+
+  for (const name of fs.readdirSync(devices).sort().slice(1)) fs.rmSync(path.join(devices, name))
+  const report = await b.run('fetch')
+  assert.deepEqual(report.warnings, [{ code: 'device_rolled_back', device: 'Laptop' }])
+  assert.deepEqual(b.shown('thread:1'), ['Anfang', 'weiter'])
+  // The PC itself puts it right the next time it saves, under a number nobody has seen.
+  await a.run('save')
+  assert.deepEqual((await b.run('fetch')).warnings, [])
+  await w.close()
+})
+
+test('a second PC with the wrong password gets nothing, and asks a server only once with a wrong login', async () => {
+  const w = world()
+  const a = await w.pc('Laptop')
+  a.say('thread:1', 'geheim')
+  await a.run('save')
+  const b = await w.pc('Heim-PC', { connect: false })
+  await assert.rejects(b.join('ganz falsches Passwort'), { code: 'wrong_password' })
+  assert.equal(b.engine.status().connected, false)
+  assert.equal((await b.engine.fetch()).error, 'not_connected')
+  await b.join()
+  await b.run('fetch')
+  assert.deepEqual(b.shown('thread:1'), ['geheim'])
+  await w.close()
+
+  const fake = await startFakeWebdav()
+  const v = world({ access: { kind: 'webdav', address: fake.address, name: 'ada', password: 'falsch', localHttp: true } })
+  const c = await v.pc('drei', { connect: false })
+  const calls = fake.calls.length
+  await assert.rejects(c.join(), { code: 'denied' })
+  assert.equal(fake.calls.length - calls, 1)
+  await v.close()
+  await fake.close()
+})
+
+test('nothing secret and no title lies on the PC or in the cloud in the clear', async () => {
+  const w = world()
+  const a = await w.pc('Laptop')
+  a.say('thread:1', 'mein Geheimnis')
+  a.rename('thread:1', 'Geheimer Titel')
+  const report = await a.run('save')
+  const { dataKey } = JSON.parse(Buffer.from(JSON.parse(fs.readFileSync(path.join(a.dir, 'secrets.json'), 'utf8')).blob, 'base64').reverse().toString()).vault
+  const told = JSON.stringify([report, a.engine.status(), describe(report, 'de')])
+  for (const secret of [PASSWORD, dataKey, w.cloud.replaceAll('\\', '\\\\')]) assert.ok(!told.includes(secret))
+  for (const name of fs.readdirSync(a.dir)) {
+    if (!name.startsWith('state.sqlite')) continue
+    const bytes = fs.readFileSync(path.join(a.dir, name))
+    for (const secret of [PASSWORD, dataKey]) assert.ok(!bytes.includes(secret), name)
+  }
+  for (const name of fs.readdirSync(path.join(w.cloud, 'Void Code'), { recursive: true })) {
+    const file = path.join(w.cloud, 'Void Code', name)
+    if (!fs.statSync(file).isFile()) continue
+    for (const word of ['Geheim', 'Laptop', 'App', PASSWORD]) assert.ok(!fs.readFileSync(file).includes(word) && !name.includes(word), `${name}: ${word}`)
+  }
+  await w.close()
+})
+
+test('a PC that comes back after a long time, or with a database from a backup, loses and doubles nothing', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'eins')
+  a.say('thread:2', 'eins')
+  await assertSame(a, b)
+  const old = b.snapshot()
+  for (let i = 0; i < 12; i++) {
+    a.say('thread:1', `Runde ${i}`)
+    await a.run('sync')
+  }
+  await b.engine.disconnect()
+  assert.equal((await b.engine.sync()).error, 'not_connected')
+  await b.join()
+  b.say('thread:2', 'unterwegs')
+  await assertSame(a, b)
+  assert.equal(b.shown('thread:1').length, 13)
+  assert.deepEqual(a.shown('thread:2'), ['eins', 'unterwegs'])
+
+  // The database is set back, the notes are not. A save must not send the old state as a new one.
+  b.restore(old)
+  assert.deepEqual(reasons(await b.run('save')), ['set_back', 'set_back'])
+  await assertSame(a, b)
+  assert.equal(b.shown('thread:1').length, 13)
+  assert.deepEqual(b.shown('thread:2'), ['eins', 'unterwegs'])
+  assert.equal(Object.keys(b.titles()).length, 2)
+
+  // And with a message in the old one: that is a version of its own.
+  b.restore(old)
+  b.say('thread:1', 'im alten Stand')
+  await assertSame(a, b)
+  const all = Object.values(a.titles()).map(words => words.at(-1)).sort()
+  assert.deepEqual(all, ['Runde 11', 'im alten Stand', 'unterwegs'])
+  await w.close()
+})
+
+test('the notes of this PC are gone or belong to a copied disk: a new PC for the others, and nothing lost', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'eins')
+  await assertSame(a, b)
+  const id = a.engine.status().device.id
+  await a.engine.close()
+  fs.writeFileSync(path.join(a.dir, 'state.sqlite'), 'kaputt')
+  await a.restart().catch(() => {})
+  a.say('thread:1', 'danach')
+  const report = await a.run('sync')
+  assert.ok(report.warnings.some(({ code }) => code === 'state_replaced'))
+  assert.notEqual(a.engine.status().device.id, id)
+  await settleAll(a, b)
+  assert.ok(Object.values(b.titles()).some(words => words.join() === 'eins,danach'))
+
+  // The disk of b is copied, and both go on under the same id.
+  const twin = await w.pc('Zwilling', { connect: false })
+  await b.engine.close()
+  await twin.engine.close()
+  fs.cpSync(b.dir, twin.dir, { recursive: true })
+  twin.restore(b.snapshot())
+  await b.restart().catch(() => {})
+  await twin.restart().catch(() => {})
+  b.say('thread:1', 'von b')
+  twin.say('thread:1', 'vom Zwilling')
+  await b.run('save')
+  const met = await twin.run('sync')
+  assert.ok(met.warnings.some(({ code }) => code === 'device_reused'))
+  assert.notEqual(twin.engine.status().device.id, b.engine.status().device.id)
+  await assertSame(a, b, twin)
+  const last = Object.values(a.titles()).map(words => words.at(-1))
+  assert.ok(last.includes('von b') && last.includes('vom Zwilling'))
+  await w.close()
+})
+
+test('two copies of a disk that write the same number at the same moment', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'eins')
+  await assertSame(a, b)
+  const twin = await w.pc('Zwilling', { connect: false })
+  await b.engine.close()
+  await twin.engine.close()
+  fs.cpSync(b.dir, twin.dir, { recursive: true })
+  twin.restore(b.snapshot())
+  await b.restart().catch(() => {})
+  await twin.restart().catch(() => {})
+  const devices = path.join(w.cloud, 'Void Code', 'devices', b.engine.status().device.id)
+  const before = fs.readdirSync(devices)
+  b.say('thread:1', 'von b')
+  twin.say('thread:1', 'vom Zwilling')
+  await b.run('save')
+  // The other one has not seen it yet, and writes over it.
+  const [mine] = fs.readdirSync(devices).filter(name => !before.includes(name))
+  fs.rmSync(path.join(devices, mine))
+  await twin.run('save')
+  await assertSame(b, twin, a)
+  const last = Object.values(a.titles()).map(words => words.at(-1))
+  assert.ok(last.includes('von b') && last.includes('vom Zwilling'))
+  await w.close()
+})
+
+test('projects: the same one goes by itself, another one asks for its folder, and without one each thread has its own', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC', { project: null })
+  a.say('thread:1', 'Anfang')
+  a.addProject('project-2', 'Seite')
+  a.say('thread:2', 'anderes', { project: 'project-2' })
+  await a.run('save')
+  const asked = await b.run('fetch')
+  assert.deepEqual(reasons(asked), ['project_unmapped', 'project_unmapped'])
+  assert.match(describe(asked, 'de').lines[0].text + describe(asked, 'de').headline, /Wähle ihn für das Projekt „(App|Seite)“ aus\./)
+  const projects = await b.engine.projects()
+  assert.deepEqual(projects.map(({ title }) => title).sort(), ['App', 'Seite'])
+  const folder = path.join(b.host.projectsRoot, 'Meine App')
+  b.engine.setProject('project-1', { folder })
+  assert.deepEqual(reasons(await b.run('fetch', { threads: ['thread:1'] })), ['folder_missing'])
+  fs.mkdirSync(folder)
+  b.engine.setProject('project-2', { folder: null })
+  assert.deepEqual(what(await b.run('fetch')), ['fetched', 'fetched'])
+  assert.equal(b.projects.get(b.threads.get('thread:1').projectId).folder, folder)
+  assert.equal(path.dirname(b.threads.get('thread:2').worktree), b.host.scratchRoot)
+  b.say('thread:1', 'mehr')
+  b.say('thread:2', 'mehr')
+  await assertSame(a, b)
+  assert.equal(a.threads.get('thread:2').projectId, 'project-2')
+  assert.equal(a.threads.get('thread:2').worktree, null)
+
+  // Only a choice of projects goes and comes, with what a fork needs.
+  a.engine.setSelection({ projects: ['project-2'] })
+  a.say('thread:1', 'bleibt hier')
+  a.say('thread:2', 'geht mit')
+  assert.deepEqual((await a.run('save')).items.map(({ thread }) => thread), ['thread:2'])
+  b.engine.setSelection({ projects: ['project-1'] })
+  assert.deepEqual((await b.run('fetch')).items, [])
+  b.engine.setSelection({ all: true })
+  assert.deepEqual((await b.run('fetch')).items.map(({ thread }) => thread), ['thread:2'])
+  await w.close()
+})
+
+test('a fork brings its source along, also one that was deleted', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.addProject('project-2', 'Seite')
+  b.addProject('project-2', 'Seite')
+  a.say('thread:1', 'Quelle', { project: 'project-2' })
+  a.fork('thread:1', 1, 'thread:fork', 'Abzweigung')
+  a.threads.get('thread:fork').projectId = 'project-1'
+  a.engine.setSelection({ projects: ['project-1'] })
+  await a.run('save')
+  assert.equal((await b.run('fetch')).items.length, 2)
+  assert.deepEqual(b.shown('thread:fork'), ['Quelle', 'Abzweigung'])
+
+  a.engine.setSelection({ all: true })
+  a.say('thread:5', 'weg')
+  a.fork('thread:5', 1, 'thread:fork-5', 'bleibt')
+  a.remove('thread:5')
+  await a.run('save')
+  const report = await b.run('fetch')
+  assert.deepEqual(what(report), ['fetched', 'needed'])
+  assert.ok(b.threads.get('thread:5').deleted)
+  assert.deepEqual(b.shown('thread:fork-5'), ['weg', 'bleibt'])
+  await assertSame(a, b)
+  await w.close()
+})
+
+test('another account of the same agent goes on with a thread, and the first PC finds its own again', async () => {
+  const w = world()
+  const a = await w.pc('Laptop', { account: 'claude-arbeit' }), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await a.run('save')
+  await b.run('fetch')
+  assert.equal(b.threads.get('thread:1').account, 'claudeAgent')
+  b.say('thread:1', 'weiter')
+  await b.run('save')
+  await a.run('fetch')
+  assert.equal(a.threads.get('thread:1').account, 'claude-arbeit')
+  await assertSame(a, b)
+  await w.close()
+})
+
+test('before the first thread comes in there is a copy of the database, once, and never without the space for it', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC'), c = await w.pc('leer')
+  a.say('thread:1', 'Anfang')
+  await a.run('save')
+  b.say('thread:9', 'eigenes')
+  b.size = Number.MAX_SAFE_INTEGER
+  const report = await b.engine.fetch()
+  assert.deepEqual([report.end, report.error, b.backups], ['failed', 'no_space_for_backup', 0])
+  assert.deepEqual(Object.keys(b.titles()), ['thread:9'])
+  b.size = 1024
+  await b.run('fetch')
+  a.say('thread:1', 'weiter')
+  await a.run('save')
+  await b.run('fetch')
+  assert.equal(b.backups, 1)
+  assert.equal(fs.readdirSync(path.join(b.dir, 'backups')).length, 1)
+  await c.run('fetch')
+  assert.equal(c.backups, 0, 'nothing to save on an empty PC')
+  await w.close()
+})
+
+test('stopping for a while, stopping for good, and one run at a time', async () => {
+  const w = world()
+  const a = await w.pc('Laptop')
+  for (let i = 0; i < 5; i++) a.say(`thread:${i}`, 'Anfang')
+  let events = 0
+  a.onEvent = ({ type, phase }) => { if (type === 'progress' && phase === 'save' && ++events === 2) a.engine.pause() }
+  const saving = a.engine.save()
+  while (!a.engine.status().running?.paused) await new Promise(resolve => setTimeout(resolve, 5))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  const { running } = a.engine.status()
+  assert.equal(running.kind, 'save')
+  await assert.rejects(a.engine.fetch(), { code: 'running' })
+  a.onEvent = null
+  a.engine.resume()
+  assert.equal((await saving).end, 'done')
+
+  for (let i = 0; i < 5; i++) a.say(`thread:${i}`, 'weiter')
+  a.onEvent = ({ type, phase, done }) => { if (type === 'progress' && phase === 'save' && done === 2) a.engine.pause() }
+  const stopped = a.engine.save()
+  while (!a.engine.status().running?.paused) await new Promise(resolve => setTimeout(resolve, 5))
+  await a.engine.cancel()
+  const report = await stopped
+  assert.equal(report.end, 'cancelled')
+  assert.equal(a.engine.unfinished(), null)
+  a.onEvent = null
+  const b = await w.pc('Heim-PC')
+  await assertSame(a, b)
+  await w.close()
+})
+
+test('the preview says how much it is before anything goes', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang', { attachment: 'x'.repeat(5000) })
+  const before = await a.engine.preview('save')
+  assert.equal(before.threads[0].state, 'new')
+  assert.ok(before.bytes > 5000)
+  assert.equal(files(a), 0)
+  await a.run('save')
+  assert.equal((await a.engine.preview('save')).bytes, 0)
+  const there = await b.engine.preview('fetch')
+  assert.deepEqual(there.threads.map(({ title, state, from, project }) => [title, state, from, project.title]), [['thread:1', 'new', 'Laptop', 'App']])
+  assert.ok(there.bytes > 5000)
+  assert.equal(b.live().length, 0)
+  await b.run('fetch')
+  a.say('thread:1', 'a')
+  b.say('thread:1', 'b')
+  await a.run('save')
+  assert.equal((await b.engine.preview('fetch')).threads[0].state, 'conflict')
+  await w.close()
+})

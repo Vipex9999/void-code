@@ -1,0 +1,686 @@
+// Cloud Sync: a run from its start to its report. Saving takes what is new here into the cloud, fetching brings in what
+// is new there, and both can stop at any moment: the next run finds out by itself where things are.
+//
+//   save    look at the threads (look.mjs) → contents up (pack.mjs) → the manifest last
+//   fetch   read the manifests → look → decide and bring in, a thread after the ones it needs (bring.mjs)
+//   sync    fetch, then save
+//
+// One run at a time. This module knows no page and no switch: whoever starts it hands over the bridge into the server,
+// what it needs to know of this PC (`host`), and listens to `onEvent`. Nothing here ever writes a password, a key, an
+// address or a title into a log.
+//
+// Errors of connect() and disconnect() are thrown; a run always ends with its report (report.mjs), whose `error` is the
+// code of what ended it: those of remote.mjs, vault.mjs and secrets.mjs, and
+//   not_connected         no cloud is set up on this PC
+//   vault_missing         the cloud is there, but vault.json is not: another folder, or it has not arrived yet
+//   no_space_for_backup   too little space for the copy of the database before the first fetch (options.withoutBackup)
+//   disk_full             no space left on this PC
+//   running               another run is not over yet (thrown)
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { backUp, tidyBackups } from './backups.mjs'
+import { blobPath } from './blobs.mjs'
+import { decide, finishRest, reasonOf, settle, settleRest } from './bring.mjs'
+import { CloudSyncError, deriveKeys, fail } from './crypto.mjs'
+import { isHere, isKnown, lookAtAll, note } from './look.mjs'
+import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPath, parseManifestPath, sealManifest } from './manifest.mjs'
+import { cloudProject, collect, sizeOf, takeOut, upload } from './pack.mjs'
+import { samePath } from './paths.mjs'
+import { describeProject, suggestFolders } from './projects.mjs'
+import { placeVault, twice } from './remote.mjs'
+import { createFolderRemote } from './remote-folder.mjs'
+import { createWebdavRemote } from './remote-webdav.mjs'
+import { createReport } from './report.mjs'
+import { createSecrets } from './secrets.mjs'
+import { openState } from './state.mjs'
+import { createVault, openVault, VAULT_FILE, verifyVault } from './vault.mjs'
+import { copyClock, short } from './versions.mjs'
+
+const STAGING = 'staging'
+/** A long first save shows the other PCs what is there already. */
+const MANIFEST_EVERY_MS = 5 * 60_000
+const ATTEMPTS = 3
+
+/** What ends a whole run. Everything else concerns one thread, and the others go on. */
+const ENDS = new Set(['offline', 'busy', 'full', 'denied', 'forbidden', 'no_cloud', 'certificate', 'insecure', 'insecure_local', 'redirected', 'expired', 'unexpected', 'no_space_for_backup'])
+const DAMAGED = new Set(['altered', 'swapped', 'not_ours', 'other_vault', 'unsafe_path', 'rolled_back', 'invalid'])
+const isDiskFull = error => ['ENOSPC', 'EDQUOT'].includes(error?.code) || error?.errcode === 13
+
+/** Why one thread is left out, or null when the error is not its own. */
+function skipReason(error) {
+  const refused = reasonOf(error)
+  if (refused) return refused
+  if (isDiskFull(error)) return null
+  if (!(error instanceof CloudSyncError)) return { reason: 'unexpected', detail: typeof error?.code === 'string' ? error.code : null }
+  if (ENDS.has(error.code)) return null
+  return { reason: error.code === 'truncated' ? 'waiting' : DAMAGED.has(error.code) ? 'damaged' : error.code, detail: null }
+}
+const codeOf = error => isDiskFull(error) ? 'disk_full' : ['CloudSyncError', 'SecretsError'].includes(error?.name) ? error.code : 'unexpected'
+
+/** A way into a cloud from what connect() was given. */
+export const openAccess = (access, signal) => access.kind === 'folder' ? createFolderRemote({ folder: access.folder, signal })
+  : access.kind === 'webdav' ? createWebdavRemote({ address: access.address, name: access.name, password: access.password, localHttp: access.localHttp === true, signal })
+    : fail('invalid', 'not a kind of cloud')
+
+/**
+ * @param {object} options
+ * @param {string} options.dir       the extension's data folder
+ * @param {object} options.bridge    globalThis[Symbol.for('void.cloud-sync.v1')] of the server
+ * @param {() => { attachments: string, scratchRoot: string, projectsRoot: string, accounts: { id: string, driver: string, configDir?: string }[] }} options.host
+ *   folders and agent accounts of this PC, asked for at the start of each run. configDir: only for Claude
+ * @param {(event: object) => void} [options.onEvent]
+ *   { type: 'progress', kind, phase, done, total, bytes, title } and { type: 'end', report }
+ * @param {'de'|'en'} [options.language]  only for the name of a copy
+ * @param {(name: string) => void} [options.at]  for tests: throws where the PC goes off
+ */
+export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir }), openRemote = openAccess, now = Date.now, onEvent = () => {}, language = 'en', at = () => {}, patience = {}, statfs }) {
+  const state = openState(dir)
+  let active = null, stored = null
+
+  const device = () => {
+    const known = state.get('device')
+    if (known) return known
+    const made = { id: crypto.randomBytes(16).toString('hex'), name: 'PC' }
+    state.set('device', made)
+    return made
+  }
+  async function loadAccess() {
+    stored ??= await secrets.load()
+    if (!stored) fail('not_connected', 'no cloud is set up on this PC')
+    return stored
+  }
+
+  // ---- one at a time ----
+
+  async function alone(kind, work) {
+    if (active) fail('running', 'another run is not over yet')
+    const controller = new AbortController()
+    const mine = active = { kind, controller, paused: null, progress: { phase: null, done: 0, total: 0, bytes: 0, title: null } }
+    mine.over = Promise.resolve().then(() => work(controller.signal, mine)).finally(() => { active = null })
+    return mine.over
+  }
+
+  /** What one run works with, and its end. */
+  const perform = (kind, options, work, { connected = true, marked = true } = {}) => alone(kind, async (signal, mine) => {
+    const report = createReport(kind, now())
+    let dead = null, backedUp = null
+    const emit = () => onEvent({ type: 'progress', kind, ...mine.progress })
+    const run = {
+      bridge, state, signal, report, language, options, now, count: 0,
+      host: host(), device: device(), staging: path.join(dir, STAGING, crypto.randomBytes(6).toString('hex')),
+      have: new Map(), sure: new Set(), cloud: new Map(), cloudProjects: new Map(Object.entries(state.get('projects', {}))),
+      patience: { signal, ...patience },
+      at(name) {
+        try {
+          at(name)
+        } catch (error) {
+          dead = error
+          throw error
+        }
+      },
+      over: () => signal.aborted || dead !== null,
+      async pace() {
+        signal.throwIfAborted()
+        while (mine.paused) await mine.paused.promise
+        signal.throwIfAborted()
+      },
+      tick(bytes) {
+        mine.progress.bytes += bytes
+        emit()
+      },
+      progress(phase, done, total, title = null) {
+        Object.assign(mine.progress, { phase, done, total, title })
+        emit()
+      },
+      /** Before the first thread from elsewhere comes in: a copy of the database. Once for each PC. */
+      beforeWriting: () => backedUp ??= (async () => {
+        if (state.get('backup') || options.withoutBackup || run.listed.size === 0) return
+        run.progress('backup', 0, 1)
+        state.set('backup', { file: await backUp(bridge, dir, { now: now(), signal, ...(statfs ? { statfs } : {}) }), at: now() })
+      })(),
+    }
+    try {
+      if (state.replaced && !state.get('told')) report.warn('state_replaced')
+      state.set('told', true)
+      if (marked) state.begin('run', { kind, threads: options.threads ?? null })
+      await fs.promises.rm(path.join(dir, STAGING), { recursive: true, force: true })
+      await fs.promises.mkdir(run.staging, { recursive: true, mode: 0o700 })
+      if (connected) await openCloud(run)
+      await work(run)
+      report.end = 'done'
+    } catch (error) {
+      if (dead) throw dead
+      report.end = signal.aborted ? 'cancelled' : 'failed'
+      if (!signal.aborted) report.error = codeOf(error)
+      if (report.error === 'unexpected' && process.env.VOID_TEST_CLOUD_SYNC) console.error(error)
+    } finally {
+      run.remote?.close()
+      if (!dead) await fs.promises.rm(path.join(dir, STAGING), { recursive: true, force: true }).catch(() => {})
+    }
+    report.endedAt = now()
+    report.bytes = mine.progress.bytes
+    if (marked) {
+      // One that failed on its way is still open: whoever has the connection back goes on with it.
+      if (report.end !== 'failed') state.finish('run')
+      state.set('report', report)
+    }
+    onEvent({ type: 'end', report })
+    return report
+  })
+
+  // ---- the cloud ----
+
+  async function openCloud(run) {
+    const { vault, access } = await loadAccess()
+    run.remote = openRemote(access, run.signal)
+    const key = { id: vault.id, dataKey: Buffer.from(vault.dataKey, 'base64'), revision: vault.revision }
+    // Alone and before everything else: a password that is refused must go out only once, or the server locks us out.
+    const doc = await twice(async () => {
+      const file = await run.remote.read(VAULT_FILE)
+      return file ? verifyVault(file, key) : fail('vault_missing', 'vault.json is not there')
+    }, run.patience)
+    if (doc.revision > vault.revision) {
+      stored = { access, vault: { ...vault, revision: doc.revision } }
+      await secrets.save(stored)
+    }
+    run.keys = deriveKeys(key.id, key.dataKey)
+  }
+
+  /** Whether this PC is still the only one that writes under its id, and which manifests there are. */
+  async function identify(run, numbers) {
+    const last = state.get('manifest', { number: 0, hash: null })
+    const read = number => run.remote.read(manifestPath(run.device.id, number))
+    let theirs = null, reused = false
+    try {
+      nextNumber(numbers, last.number)
+      if (last.number > 0) {
+        const file = numbers.includes(last.number) ? await read(last.number) : null
+        // Not there, cut off or damaged: it is written again under the next number, with everything it needs.
+        run.again = file === null || hashOf(file) !== last.hash
+        if (file && run.again) {
+          theirs = await openManifest(file, { device: run.device.id, number: last.number }, run.keys).catch(error => error instanceof CloudSyncError ? null : Promise.reject(error))
+          reused = theirs !== null
+        }
+      }
+    } catch (error) {
+      if (error?.code !== 'device_reused') throw error
+      reused = true
+      theirs = (await newestManifest({ device: run.device.id, numbers, load: place => run.remote.read(place) }, run.keys).catch(error => ENDS.has(error?.code) ? Promise.reject(error) : { manifest: null })).manifest
+    }
+    run.numbers = numbers
+    if (!reused) return
+    // Another disk with the same notes writes too, or this one was set back. Whatever the other one has not seen of us
+    // counts from one again, under a new id: it can only become a copy too many, never one too few.
+    const old = run.device.id
+    const packs = new Map((theirs?.packages ?? []).map(pack => [pack.id, pack]))
+    run.device = { ...run.device, id: crypto.randomBytes(16).toString('hex') }
+    run.numbers = []
+    run.again = true
+    state.atomically(() => {
+      state.set('device', run.device)
+      state.set('manifest', { number: 0, hash: null })
+      for (const st of state.threads()) {
+        if (!isKnown(st) || !(old in st.clock)) continue
+        const pack = packs.get(st.id)
+        const seen = st.sent && pack && (pack.fingerprint === st.fingerprint || pack.info.past?.includes(short(st.fingerprint)))
+        const { [old]: _, ...rest } = st.clock
+        state.putThread(st.id, seen ? { highest: 0 } : { clock: { ...rest, [run.device.id]: 1 }, highest: 1 })
+      }
+    })
+    run.report.warn('device_reused')
+  }
+
+  /** The newest manifest of every PC. `others`: also read those of the others. */
+  async function readCloud(run, { others = true } = {}) {
+    const numbers = new Map()
+    for (const { path: place } of await run.remote.list('devices')) {
+      const found = parseManifestPath(place)
+      if (found) numbers.set(found.device, [...numbers.get(found.device) ?? [], found.number])
+    }
+    await identify(run, numbers.get(run.device.id) ?? [])
+    run.at('identified')
+    if (!others) return
+    const names = state.get('devices', {})
+    let done = 0
+    for (const [id, list] of numbers) {
+      run.progress('read', done++, numbers.size)
+      if (id === run.device.id) continue
+      await run.pace()
+      try {
+        const { manifest, waiting } = await twice(() => newestManifest({ device: id, numbers: list, lastSeen: state.seen(id), load: place => run.remote.read(place) }, run.keys), run.patience)
+        if (waiting) run.report.warn('device_waiting', { device: manifest?.device.name ?? names[id] ?? null })
+        if (!manifest) continue
+        state.putSeen(id, manifest.number)
+        names[id] = manifest.device.name
+        for (const project of manifest.projects) run.cloudProjects.set(project.id, project)
+        for (const entry of manifest.packages) {
+          const { clock, fingerprint, info } = entry
+          run.cloud.set(entry.id, [...run.cloud.get(entry.id) ?? [], { clock, fingerprint, info: { ...info, by: info.by ?? { id, name: manifest.device.name } }, entry, writtenAt: manifest.writtenAt }])
+        }
+      } catch (error) {
+        if (!(error instanceof CloudSyncError) || ENDS.has(error.code)) throw error
+        // One PC that cannot be read must not keep the others from it.
+        run.report.warn(`device_${error.code === 'too_new' || error.code === 'rolled_back' ? error.code : 'damaged'}`, { device: names[id] ?? null })
+      }
+    }
+    state.set('devices', names)
+    state.set('projects', Object.fromEntries(run.cloudProjects))
+  }
+
+  const isSelected = info => {
+    const { projects } = state.get('selection', { all: true })
+    return projects === undefined || projects.includes(info.project ?? null)
+  }
+
+  // ---- look ----
+
+  async function look(run) {
+    await lookAtAll(run)
+    for (const { name } of state.allBegun()) {
+      const [what, id] = [name.slice(0, name.indexOf(':')), name.slice(name.indexOf(':') + 1)]
+      if (what === 'import' && !run.listed.has(id)) state.finish(name)
+      if (what === 'more') {
+        if (!isHere(run, id)) state.finish(name)
+        else if (!run.refused.has(id)) await settleRest(run, id)
+      }
+    }
+    run.at('looked')
+  }
+
+  // ---- fetch ----
+
+  /** Those that are needed come along and first. @returns {{ ids: string[], needed: Set<string> }} */
+  function inOrder(run, wanted) {
+    const ids = [], needed = new Set(), seen = new Set()
+    const add = id => {
+      if (seen.has(id)) return
+      seen.add(id)
+      const packs = run.cloud.get(id) ?? []
+      for (const { entry } of packs) for (const need of entry.needs) {
+        needed.add(need)
+        add(need)
+      }
+      // What it still has to read may follow, but it has to come.
+      ids.push(id)
+      for (const { info } of packs) for (const later of info.awaits ?? []) add(later)
+    }
+    wanted.forEach(add)
+    return { ids: ids.filter(id => run.cloud.has(id)), needed }
+  }
+
+  async function fetchAll(run) {
+    await readCloud(run)
+    await look(run)
+    await tidyBackups(dir, now())
+    for (const { name } of state.allBegun()) {
+      if (!name.startsWith('rest:')) continue
+      try {
+        await finishRest(run, name.slice(5))
+      } catch (error) {
+        if (run.over() || !skipReason(error)) throw error
+      }
+    }
+    const explicit = run.options.threads ? new Set(run.options.threads) : null
+    const wanted = explicit ? [...explicit] : [...run.cloud].filter(([, versions]) => versions.some(({ info }) => isSelected(info))).map(([id]) => id)
+    const { ids, needed } = inOrder(run, wanted)
+    let left = ids, done = 0
+    // A fork may need a copy that is only made for a later one.
+    for (let round = 1; left.length > 0; round++) {
+      const again = []
+      let moved = false
+      for (const id of left) {
+        await run.pace()
+        const { info } = run.cloud.get(id)[0]
+        run.progress('fetch', done, ids.length, info.title ?? null)
+        try {
+          const { kind } = await settle(run, id, { explicit: explicit?.has(id) === true, needed: needed.has(id) })
+          moved ||= !['nothing', 'keep'].includes(kind)
+        } catch (error) {
+          if (run.over()) throw error
+          const why = skipReason(error)
+          if (!why) throw error
+          if (why.reason === 'unexpected' && process.env.VOID_TEST_CLOUD_SYNC) console.error(error)
+          if (why.reason === 'source_missing') again.push({ id, info, why })
+          else if (why.reason !== 'deleted') skip(run, id, info, why)
+        }
+        done++
+        run.at('settled')
+      }
+      if (!moved || again.length === 0) {
+        for (const { id, info, why } of again) skip(run, id, info, why)
+        break
+      }
+      left = again.map(({ id }) => id)
+      done -= left.length
+    }
+    run.progress('fetch', ids.length, ids.length)
+  }
+
+  const skip = (run, id, info, { reason, detail, other = null }) => {
+    run.report.add('skipped', {
+      thread: id, title: info.title ?? '', reason, detail, other, from: info.by?.name ?? null,
+      project: ['project_unmapped', 'folder_missing'].includes(reason) ? { id: info.project, title: run.cloudProjects.get(info.project)?.title ?? null } : null,
+    })
+  }
+
+  // ---- save ----
+
+  const projectOfNew = (run, projectId) => cloudProject(run, { projectId, projectFolder: run.projects.find(project => project.projectId === projectId)?.folder ?? null }, null)
+  const isWholeIn = (run, entry) => entry.parts.every(({ blobs }) => blobs.every(name => run.have.has(blobPath(name))))
+
+  async function saveAll(run) {
+    run.have = new Map()
+    const here = state.threads().filter(st => isKnown(st) && isHere(run, st.id))
+    const explicit = run.options.threads ? new Set(run.options.threads) : null
+    const wanted = here.filter(st => explicit ? explicit.has(st.id) : isSelected(st.info))
+    const ids = [], shells = new Set(), seen = new Set()
+    const add = id => {
+      if (seen.has(id)) return
+      seen.add(id)
+      const st = state.thread(id)
+      if (!isKnown(st) || !isHere(run, id)) return void (run.listed.get(id)?.deleted && shells.add(id))
+      for (const need of st.header.needs ?? []) add(need)
+      ids.push(id)
+      for (const later of st.header.awaits ?? []) add(later)
+    }
+    for (const { id } of wanted) add(id)
+    // Not known at all: it was at work every time we looked.
+    for (const [id, why] of run.refused) {
+      const st = state.thread(id)
+      const { title, projectId } = run.listed.get(id)
+      if (isKnown(st) ? seen.has(id) : explicit ? explicit.has(id) : isSelected({ project: projectOfNew(run, projectId) })) skip(run, id, { ...st?.info, title }, why)
+    }
+
+    const open = () => ids.filter(id => !run.refused.has(id) && !state.thread(id).sent)
+    if (open().length > 0 || run.again) {
+      run.have = new Map((await run.remote.list('blobs')).map(({ path: place, size }) => [place, size]))
+      // Contents that are gone from the cloud go up again, as long as this PC still has just that version.
+      for (const id of ids) {
+        const st = state.thread(id)
+        if (st.sent && st.local === st.fingerprint && !isWholeIn(run, st.entry)) state.putThread(id, { sent: 0 })
+      }
+    }
+    const todo = open()
+    let written = now()
+    for (const [index, id] of todo.entries()) {
+      await run.pace()
+      const st = state.thread(id)
+      run.progress('save', index, todo.length, st.info.title)
+      if (st.lost) {
+        skip(run, id, st.info, { reason: 'set_back', detail: null })
+        continue
+      }
+      try {
+        await saveThread(run, id)
+      } catch (error) {
+        if (run.over()) throw error
+        const why = skipReason(error)
+        if (!why) throw error
+        if (why.reason === 'unexpected' && process.env.VOID_TEST_CLOUD_SYNC) console.error(error)
+        skip(run, id, st.info, why)
+      }
+      run.at('saved')
+      if (now() - written > MANIFEST_EVERY_MS) {
+        await writeManifest(run)
+        written = now()
+      }
+    }
+    for (const id of shells) await saveShell(run, id)
+    run.progress('save', todo.length, todo.length)
+    await writeManifest(run)
+  }
+
+  const entryOf = (out, st, parts) => ({ id: out.header.threadId, clock: st.clock, fingerprint: out.header.fingerprint, schema: out.header.schema, needs: out.header.needs, parts, info: st.info })
+
+  async function saveThread(run, id) {
+    const before = state.thread(id)
+    for (let attempt = 1; ; attempt++) {
+      const out = await takeOut(run, id)
+      try {
+        const st = note(run, out)
+        if (st.fingerprint !== out.header.fingerprint) return
+        const collected = await collect(run, out)
+        const { parts, hashes } = await upload(run, out, collected)
+        run.at('uploaded')
+        // Rows and files were read one after the other. When something happened in between they do not belong together.
+        if (await bridge.revision(id) !== out.header.revision) fail('changed', 'the thread went on while it was saved')
+        state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, files: { ...st.header.files, ...hashes } } })
+        run.report.add('saved', {
+          thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left: collected.left, worktree: out.header.worktrees.length > 0,
+        })
+        return
+      } catch (error) {
+        if (run.over() || error?.code !== 'changed' || attempt === ATTEMPTS) throw error
+      } finally {
+        if (!run.over()) await fs.promises.rm(out.folder, { recursive: true, force: true })
+      }
+    }
+  }
+
+  /** The empty rest of a deleted thread, for a fork that shows its turns. */
+  async function saveShell(run, id) {
+    if (state.thread(id)?.deleted === 'shell') return
+    try {
+      const out = await takeOut(run, id, { known: null, includeDeleted: true })
+      if (state.begun(`shell:${id}`)?.fingerprint === out.header.fingerprint) return
+      if (run.have.size === 0) run.have = new Map((await run.remote.list('blobs')).map(({ path: place, size }) => [place, size]))
+      const { parts } = await upload(run, out, { files: [] })
+      const { projectId: _, ...info } = out.header.info
+      state.begin(`shell:${id}`, entryOf(out, { clock: copyClock(out.header.fingerprint), info: { ...info, project: out.project, accounts: out.accounts, by: { id: run.device.id, name: run.device.name }, deleted: true } }, parts))
+    } catch (error) {
+      // Its fork says at the other PC that something is missing.
+      if (run.over() || !skipReason(error)) throw error
+    }
+  }
+
+  /** Everything this PC has in the cloud, as one list. Written only when something in it is new. */
+  async function writeManifest(run) {
+    const packages = new Map()
+    const threads = state.threads().filter(st => isKnown(st) && st.entry && (!st.deleted || st.deleted === 'shell'))
+    for (const st of threads) if (!st.deleted) packages.set(st.id, st.sent && !st.lost ? { ...st.entry, clock: st.clock, info: st.info } : st.entry)
+    const needs = [...packages.values()].flatMap(({ needs }) => needs)
+    for (const id of needs) {
+      if (packages.has(id)) continue
+      const pack = threads.find(st => st.id === id)?.entry ?? state.begun(`shell:${id}`)
+      if (pack) packages.set(id, pack)
+    }
+    const used = new Set([...packages.values()].map(({ info }) => info.project).filter(Boolean))
+    const projects = await Promise.all([...used].map(async id => {
+      const here = state.project(id)?.project ?? id
+      const own = run.projects.find(({ projectId }) => projectId === here)
+      return own ? describeProject({ id, title: own.title, root: own.folder }) : run.cloudProjects.get(id) ?? { id, title: '' }
+    }))
+    for (const project of projects) run.cloudProjects.set(project.id, project)
+    state.set('projects', Object.fromEntries(run.cloudProjects))
+    const content = hashOf(JSON.stringify([run.device, [...packages.values()], projects]))
+    const last = state.get('manifest', { number: 0 })
+    if ((last.content === content || packages.size === 0 && last.number === 0) && !run.again) return
+    const number = nextNumber(run.numbers, last.number)
+    const { path: place, file } = await sealManifest({ device: { id: run.device.id, name: run.device.name }, number, writtenAt: Math.max(0, Math.trunc(now())), packages: [...packages.values()], projects }, run.keys)
+    run.at('manifest:sealed')
+    state.set('manifest', { number, hash: hashOf(file), content })
+    run.at('manifest:noted')
+    await run.remote.write(place, file)
+    run.at('manifest:written')
+    run.again = false
+    run.numbers = [...run.numbers, number]
+    for (const old of outdatedManifests(run.numbers)) await run.remote.remove(manifestPath(run.device.id, old))
+    run.numbers = run.numbers.filter(kept => !outdatedManifests(run.numbers).includes(kept))
+  }
+
+  // ---- what others call ----
+
+  const save = (options = {}) => perform('save', options, async run => {
+    await readCloud(run, { others: false })
+    await look(run)
+    await saveAll(run)
+  })
+  const fetch = (options = {}) => perform('fetch', options, fetchAll)
+  const sync = (options = {}) => perform('sync', options, async run => {
+    await fetchAll(run)
+    await saveAll(run)
+  })
+
+  async function preview(kind) {
+    const threads = []
+    const report = await perform(kind === 'save' ? 'preview_save' : 'preview_fetch', {}, async run => {
+      if (kind === 'fetch') await readCloud(run)
+      await look(run)
+      const projectOf = info => info.project ? { id: info.project, title: run.cloudProjects.get(info.project)?.title ?? run.projects.find(({ projectId }) => projectId === info.project)?.title ?? '' } : null
+      if (kind === 'save') {
+        for (const [id, listed] of run.listed) {
+          if (listed.deleted) continue
+          await run.pace()
+          const st = state.thread(id), refused = run.refused.get(id)
+          const row = { id, title: listed.title, project: isKnown(st) ? projectOf(st.info) : null, selected: !isKnown(st) || isSelected(st.info), bytes: st?.entry ? sizeOf(st.entry) : null, left: [] }
+          if (refused || st.lost || st.sent) {
+            threads.push({ ...row, state: refused ? refused.reason : st.lost ? 'set_back' : 'saved' })
+            continue
+          }
+          const out = await takeOut(run, id)
+          const { files, left } = await collect(run, out)
+          await fs.promises.rm(out.folder, { recursive: true, force: true })
+          threads.push({ ...row, state: st.entry ? 'changed' : 'new', left, bytes: [...out.rows, ...files].reduce((sum, { size }) => sum + size, 0) })
+        }
+        return
+      }
+      for (const id of run.cloud.keys()) {
+        const plan = decide(run, id, {})
+        const version = plan.winner && !plan.winner.own ? plan.winner : plan.cloud.find(({ info }) => !info.deleted)
+        if (plan.kind === 'nothing' || !version) continue
+        const { info } = plan.kind === 'conflict' ? plan.losers.find(({ own }) => !own) ?? version : version
+        const refused = run.refused.get(id)
+        const waits = refused ? refused.reason : isHere(run, id) && plan.kind !== 'keep' && await bridge.isViewed(id) ? 'viewed' : null
+        threads.push({
+          id, title: info.title ?? '', project: projectOf(info), from: info.by?.name ?? null, updatedAt: info.updatedAt ?? null, selected: isSelected(info),
+          bytes: sizeOf(version.entry), state: plan.kind === 'keep' ? 'same' : plan.kind, waits: plan.kind === 'keep' ? null : waits, needs: version.entry.needs,
+        })
+      }
+    }, { connected: kind === 'fetch', marked: false })
+    return { threads, bytes: threads.filter(({ selected, state }) => selected && !['same', 'saved', 'deleted_here'].includes(state)).reduce((sum, { bytes }) => sum + (bytes ?? 0), 0), report }
+  }
+
+  return {
+    /** For the page. Nothing in it is a secret, and nothing of it asks the cloud. */
+    status: () => ({
+      connected: stored !== null || secrets.exists(),
+      device: state.get('device'), cloud: state.get('cloud'), selection: state.get('selection', { all: true }),
+      running: active && { kind: active.kind, paused: active.paused !== null, ...active.progress },
+      unfinished: active ? null : state.begun('run'), backup: state.get('backup'), report: state.get('report'),
+    }),
+
+    /**
+     * Sets up the cloud on this PC, or makes a new vault where there is none.
+     * @param {object} how
+     * @param {{ kind: 'folder', folder: string }|{ kind: 'webdav', address: string, name: string, password: string, localHttp?: boolean }} how.access
+     * @param {string} how.password    of the vault, at least 12 characters
+     * @param {string} how.deviceName  how this PC is called on the others
+     * @param {boolean} [how.replaceVault]  put a new vault in the place of one that stays cut off, after asking the
+     *   user: what is in the cloud cannot be read any more
+     * @returns {Promise<{ created: boolean }>}
+     */
+    connect: ({ access, password, deviceName, replaceVault = false }) => alone('connect', async signal => {
+      const remote = openRemote(access, signal)
+      const wait = { signal, ...patience }
+      try {
+        let file = await remote.read(VAULT_FILE)
+        let vault, created = false
+        if (file && !replaceVault) {
+          let first = true
+          vault = await twice(async () => {
+            if (!first) file = await remote.read(VAULT_FILE) ?? fail('vault_missing', 'vault.json is not there')
+            first = false
+            return openVault(file, password)
+          }, wait)
+        } else {
+          // Files of other PCs and no vault.json: the folder is still catching up. A new one would lock them all out.
+          if (!replaceVault && (await remote.list('devices')).length > 0) fail('vault_missing', 'vault.json has not arrived yet')
+          const made = await createVault(password)
+          const placed = await placeVault(remote, made.file, { replace: replaceVault, ...wait })
+          created = placed.ours
+          vault = created ? made : await openVault(placed.file, password)
+        }
+        const next = { access, vault: { id: vault.id, dataKey: vault.dataKey.toString('base64'), revision: vault.revision } }
+        await secrets.save(next)
+        state.atomically(() => {
+          // What was agreed with another cloud means nothing in this one. The folders of the projects still do.
+          if (state.get('vault') !== vault.id) {
+            const selection = state.get('selection', { all: true }), backup = state.get('backup')
+            state.forget()
+            state.set('selection', selection)
+            state.set('backup', backup)
+          }
+          state.set('vault', vault.id)
+          state.set('device', { ...device(), name: String(deviceName ?? '').trim().slice(0, 60) || 'PC' })
+          state.set('cloud', { kind: access.kind })
+        })
+        stored = next
+        return { created }
+      } finally {
+        remote.close()
+      }
+    }),
+    /** Forgets key and access. What this PC and the cloud agreed on stays, for the case that they come together again. */
+    async disconnect() {
+      await this.cancel()
+      await secrets.remove()
+      stored = null
+      state.finish('run')
+    },
+
+    /** Which threads: { all: true } or { projects: [id of the project in the cloud, null for those without one] } */
+    setSelection(selection) {
+      const projects = selection?.all === true ? null : selection?.projects
+      if (projects !== null && !(Array.isArray(projects) && projects.every(id => id === null || typeof id === 'string'))) fail('invalid', 'not a choice of projects')
+      state.set('selection', projects === null ? { all: true } : { projects: [...new Set(projects)] })
+    },
+    /** Every project of this PC and the cloud, with where its threads go on here. */
+    async projects() {
+      const { projectsRoot, scratchRoot } = host()
+      const own = (await bridge.listProjects()).filter(({ folder }) => !samePath(folder, scratchRoot)).map(({ projectId, title, folder }) => ({ id: projectId, title, root: folder }))
+      const mapped = new Map(state.projects().map(project => [project.id, project]))
+      const cloud = Object.values(state.get('projects', {}))
+      const others = own.filter(({ id }) => !cloud.some(project => project.id === id) && ![...mapped.values()].some(({ project }) => project === id))
+      return Promise.all([...cloud, ...others.map(({ id, title }) => ({ id, title }))].map(async project => {
+        const at = mapped.get(project.id)
+        const suggestions = await suggestFolders({ project, mapped: at?.folder ? { folder: at.folder, projectId: at.project } : null, projects: own, projectsRoot })
+        return { id: project.id, title: project.title, chosen: at ? { folder: at.folder } : null, suggestions }
+      }))
+    },
+    /** Where the threads of a project of the cloud go on here. `folder` null: each in a folder of its own, without a project. */
+    setProject(id, { folder, projectId = null }) {
+      if (folder !== null && !(typeof folder === 'string' && path.isAbsolute(folder))) fail('invalid', 'a project needs its full folder')
+      state.putProject(id, { folder, project: folder === null ? null : projectId })
+    },
+
+    /** 'save': every thread here with its size; 'fetch': every one in the cloud and what it would mean. */
+    preview,
+    save, fetch, sync,
+    pause() {
+      if (active && !active.paused) {
+        active.paused = Promise.withResolvers()
+        const { paused } = active
+        active.controller.signal.addEventListener('abort', () => paused.resolve(), { once: true })
+      }
+    },
+    resume() {
+      active?.paused?.resolve()
+      if (active) active.paused = null
+    },
+    /** Ends the run. What is done stays, and nothing is half done. */
+    async cancel() {
+      const mine = active
+      mine?.controller.abort(new DOMException('stopped', 'AbortError'))
+      await mine?.over.catch(() => {})
+    },
+    /** A run that a restart or a lost connection cut off: { kind, threads }, for save(), fetch() or sync(). */
+    unfinished: () => active ? null : state.begun('run'),
+    async close() {
+      await this.cancel()
+      state.close()
+    },
+  }
+}
+
+const hashOf = value => crypto.createHash('sha256').update(value).digest('hex')

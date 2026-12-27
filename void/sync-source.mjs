@@ -14,6 +14,7 @@ const layerVoidSyncBridgeProvided = VoidSyncBridge.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerEventSink,
+      layerOrchestratorProvided,
       layerProviderSessionManagerProvided,
       ThreadCommandExecutor.layer,
       ThreadViewers.layer,
