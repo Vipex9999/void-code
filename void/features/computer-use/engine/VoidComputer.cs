@@ -119,6 +119,12 @@ namespace VoidCode.ComputerUse
         [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        [StructLayout(LayoutKind.Sequential)] public struct MOUSEHOOK { public POINT pt; public int mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+        public delegate IntPtr HookProc(int code, IntPtr what, IntPtr info);
+        [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int kind, HookProc proc, IntPtr module, uint thread);
+        [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
+        [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr what, IntPtr info);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
         public const uint WM_QUIT = 0x12, WM_HOTKEY = 0x312, WM_APP = 0x8000, MOD_NOREPEAT = 0x4000;
 
         public const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
@@ -362,7 +368,7 @@ namespace VoidCode.ComputerUse
                 case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
                 case "move": MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
-                case "click": Click(r); return Obj();
+                case "click": { string not = Click(r); return Obj("pressed", not == null, "reason", not); }
                 case "button": Button(Str(r, "button", "left"), Str(r, "action", "down")); return Obj();
                 case "drag": Drag(r); return Obj();
                 case "scroll": Scroll(r); return Obj();
@@ -628,10 +634,13 @@ namespace VoidCode.ComputerUse
 
         // ---- mouse ----
 
+        // Goes along with every event of the mouse this engine sends, so that MouseHook knows its own ("void").
+        static readonly IntPtr OwnMouse = new IntPtr(0x766F6964);
+
         static Native.INPUT MouseInput(uint flags, int dx, int dy, int data)
         {
             var i = new Native.INPUT { type = Native.INPUT_MOUSE };
-            i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags };
+            i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags, dwExtraInfo = OwnMouse };
             return i;
         }
 
@@ -671,13 +680,23 @@ namespace VoidCode.ComputerUse
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
-        static void Click(Dictionary<string, object> r)
+        const int TakesClickMs = 1000, RestsMs = 150;
+        const int Astray = 3; // pixels the pointer may be beside the point
+
+        /// Nothing was pressed: "window" when another one than the one that was meant (hwnd) is at the point now, "busy" when
+        /// its app does not take the click, "late" when it does again after a while (what is at the point may have changed since
+        /// it was checked), "moved" when the user keeps moving the mouse away. Null when it was pressed.
+        static string Click(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
             ThrowIfStopped();
             MoveTo(x, y);
             Thread.Sleep(15);
+            long meant = Convert.ToInt64(Num(r, "hwnd", 0));
+            bool rests;
+            string not = meant != 0 && mods.Length > 0 ? InTheWay(meant, x, y, out rests) : null;
+            if (not != null) return not;
             if (mods.Length > 0) KeysDown(mods);
             try
             {
@@ -685,11 +704,113 @@ namespace VoidCode.ComputerUse
                 for (int i = 0; i < count; i++)
                 {
                     ThrowIfStopped();
-                    Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
+                    // What the first press opened there does not get the second one.
+                    if (i > 0 && meant != 0 && !InFront(meant, x, y)) break;
+                    if (i > 0 && meant != 0 && !PointerAt(x, y)) MoveTo(x, y);
+                    if (i > 0 || meant == 0) Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
+                    else if ((not = PressOn(meant, x, y, f)) != null) return not;
                     if (i + 1 < count) Thread.Sleep(45);
                 }
             }
             finally { if (mods.Length > 0) KeysUp(mods); }
+            return null;
+        }
+
+        /// Why a click meant for a window would not get there, looked at last of all: a dialog can have opened there since the
+        /// click was checked. A busy app keeps the click and gives it to whatever is there when it gets to it, and while it
+        /// builds a dialog it still answers, so it has to rest as well. Some never do (videos, games): those only answer.
+        static string InTheWay(long hwnd, int x, int y, out bool rests)
+        {
+            rests = false;
+            var clock = Stopwatch.StartNew();
+            bool waited = false;
+            while (!Listens(hwnd))
+            {
+                ThrowIfStopped();
+                if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
+                waited = true;
+                Thread.Sleep(20);
+            }
+            if (waited) return "late";
+            uint thread = ThreadOf(hwnd);
+            for (clock.Restart(); !(rests = !Busy.Now(thread)) && clock.ElapsedMilliseconds < RestsMs; ) Thread.Sleep(1);
+            if (!Listens(hwnd)) return "busy";
+            return InFront(hwnd, x, y) ? null : "window";
+        }
+
+        /// Presses and lets go when nothing is in the way. Windows can take many milliseconds to accept a press, enough for a
+        /// dialog to open. It shows every press to a mouse hook right before it hands it over: that is where the last look
+        /// belongs, and there the press can still be taken back. The user may have moved the mouse since it was put there.
+        static string PressOn(long hwnd, int x, int y, uint[] button)
+        {
+            uint thread = ThreadOf(hwnd);
+            bool astray = false;
+            for (int again = 0; ; again++)
+            {
+                ThrowIfStopped();
+                if (!PointerAt(x, y)) { MoveTo(x, y); Thread.Sleep(15); }
+                bool rests;
+                var not = InTheWay(hwnd, x, y, out rests);
+                if (not != null) return not;
+                if (again >= 10) return astray ? "moved" : "window"; // something there comes and goes
+                // An app that is at work each time (a video, a game) gets its press while it works.
+                bool resting = rests && again < 5;
+                var look = new LastLook(at => !(astray = !Near(at, x, y)) && !(resting && Busy.Now(thread)) && InFront(hwnd, x, y));
+                using (new MouseHook(look))
+                {
+                    try { Send(MouseInput(button[0], 0, 0, 0), MouseInput(button[1], 0, 0, 0)); }
+                    catch (Exception) { if (!look.Held) throw; }
+                }
+                if (!look.Held) return null;
+            }
+        }
+
+        /// Whether the window has that spot and takes clicks: while it shows a dialog of its own, it does not.
+        static bool InFront(long hwnd, int x, int y) { return RootAt(x, y).ToInt64() == hwnd && UiaSource.Enabled(hwnd); }
+
+        static bool Near(Point at, int x, int y) { return Math.Abs(at.X - x) <= Astray && Math.Abs(at.Y - y) <= Astray; }
+        static bool PointerAt(int x, int y) { Native.POINT p; return !Native.GetCursorPos(out p) || Near(new Point(p.X, p.Y), x, y); }
+
+        /// Asks look about every mouse event for as long as it exists. Windows does so on the thread that wanted it, which has to
+        /// take messages meanwhile: on the one that presses, a press once got through without an answer.
+        class MouseHook : IDisposable
+        {
+            readonly LastLook look;
+            readonly Native.HookProc proc; // kept: Windows calls it, and nothing else would hold it
+            readonly ManualResetEvent ready = new ManualResetEvent(false);
+            readonly Thread thread;
+            uint id;
+
+            public MouseHook(LastLook look)
+            {
+                this.look = look;
+                proc = Asked;
+                thread = new Thread(Run) { IsBackground = true, Name = "mouse-hook", Priority = ThreadPriority.Highest };
+                thread.Start();
+                ready.WaitOne();
+            }
+
+            void Run()
+            {
+                Native.MSG msg;
+                Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, 0); // creates the queue that WM_QUIT goes to
+                id = Native.GetCurrentThreadId();
+                var hook = Native.SetWindowsHookEx(14 /* WH_MOUSE_LL */, proc, Native.GetModuleHandle(null), 0);
+                ready.Set();
+                while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
+                if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+            }
+
+            IntPtr Asked(int code, IntPtr what, IntPtr info)
+            {
+                if (code < 0) return Native.CallNextHookEx(IntPtr.Zero, code, what, info);
+                var e = (Native.MOUSEHOOK)Marshal.PtrToStructure(info, typeof(Native.MOUSEHOOK));
+                // 0x200 is a move; the first bit of the flags says that a program sent it.
+                bool taken = look.Takes(what.ToInt64() == 0x200, (e.flags & 1) != 0 && e.dwExtraInfo == OwnMouse, new Point(e.pt.X, e.pt.Y));
+                return taken ? new IntPtr(1) : Native.CallNextHookEx(IntPtr.Zero, code, what, info);
+            }
+
+            public void Dispose() { Native.PostThreadMessage(id, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero); thread.Join(); ready.Dispose(); }
         }
 
         static void Drag(Dictionary<string, object> r)
@@ -1047,6 +1168,14 @@ namespace VoidCode.ComputerUse
             return root != IntPtr.Zero ? root : h;
         }
 
+        /// Changes how a window is shown. With the first window a program shows, Windows does what the program itself was
+        /// started with instead; the engine is started without a window, so its first call would make the window vanish.
+        static void Show(IntPtr hwnd, int how)
+        {
+            Native.ShowWindow(hwnd, how);
+            if (!Native.IsWindowVisible(hwnd)) Native.ShowWindow(hwnd, how);
+        }
+
         static List<object> HideWindows(List<long> hwnds)
         {
             var done = new List<object>();
@@ -1058,7 +1187,7 @@ namespace VoidCode.ComputerUse
                 if (!Native.GetWindowPlacement(hwnd, ref wp)) continue;
                 if (Native.IsIconic(hwnd)) continue; // already out of the way; leave it as it is
                 Hidden[value] = wp;
-                Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
+                Show(hwnd, Native.SW_SHOWMINNOACTIVE);
                 done.Add(value);
             }
             return done;
@@ -1073,7 +1202,7 @@ namespace VoidCode.ComputerUse
             {
                 var hwnd = new IntPtr(value);
                 if (!Native.IsWindow(hwnd) || Native.IsIconic(hwnd) || Hidden.ContainsKey(value)) continue;
-                Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
+                Show(hwnd, Native.SW_SHOWMINNOACTIVE);
                 done.Add(value);
             }
             return done;
@@ -1097,8 +1226,9 @@ namespace VoidCode.ComputerUse
                     wp.showCmd = wp.showCmd == 3 ? 3 : Native.SW_SHOWNOACTIVATE;
                     wp.flags = 0;
                     Native.SetWindowPlacement(hwnd, ref wp);
+                    if (!Native.IsWindowVisible(hwnd)) Show(hwnd, wp.showCmd);
                 }
-                else Native.ShowWindow(hwnd, Native.SW_SHOWNOACTIVATE);
+                else Show(hwnd, Native.SW_SHOWNOACTIVATE);
                 done.Add(value);
             }
             return done;
@@ -1107,7 +1237,7 @@ namespace VoidCode.ComputerUse
         static bool Activate(IntPtr hwnd)
         {
             if (!Native.IsWindow(hwnd)) return false;
-            if (Native.IsIconic(hwnd)) Native.ShowWindow(hwnd, Native.SW_RESTORE);
+            if (Native.IsIconic(hwnd)) Show(hwnd, Native.SW_RESTORE);
             var fg = Native.GetForegroundWindow();
             uint fgPid;
             uint fgThread = Native.GetWindowThreadProcessId(fg, out fgPid);
@@ -1117,7 +1247,7 @@ namespace VoidCode.ComputerUse
             try
             {
                 Native.BringWindowToTop(hwnd);
-                Native.ShowWindow(hwnd, Native.SW_SHOW);
+                if (!Native.IsWindowVisible(hwnd)) Show(hwnd, Native.SW_SHOW);
                 if (!Native.SetForegroundWindow(hwnd))
                 {
                     // A lone Alt press makes this process "the one with input", which unlocks SetForegroundWindow.

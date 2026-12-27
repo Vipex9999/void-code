@@ -23,20 +23,27 @@ const PARTS = [
   ['menu-entry', 'menuitem', 'Entry', [0, 0, 50, 20]], ['menu-help', 'menuitem', 'Help', [50, 0, 50, 20]],
   ['save', 'button', 'Save', [20, 40, 100, 30]], ['first-delete', 'button', 'Delete', [130, 40, 100, 30]], ['second-delete', 'button', 'Delete', [240, 40, 100, 30]],
   ['disabled', 'button', 'Not now', [350, 40, 100, 30]], ['under', 'button', 'Under', [460, 40, 100, 30]], ['moving', 'button', 'Moving target', [20, 320, 100, 30]], ['open', 'button', 'Open late', [570, 40, 100, 30]],
-  ['title', 'textbox', 'Title', [110, 90, 400, 24]], ['password', 'textbox', 'Password', [110, 124, 400, 24]], ['notes', 'textbox', 'Notes', [110, 158, 400, 90]],
+  ['title', 'textbox', 'Title', [110, 90, 400, 24]], ['password', 'textbox', 'Password', [110, 124, 400, 24]], ['notes', 'document', 'Notes', [110, 158, 400, 90]],
+  ['row-remove', 'button', 'Remove', [300, 382, 160, 34]], ['row', 'listitem', 'Invoice 17', [240, 376, 280, 48]],
   ['read-only', 'checkbox', 'Read only', [110, 262, 120, 24]], ['color', 'combobox', 'Color', [240, 262, 150, 24]],
 ]
-const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]]]
+const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]], ['entry-cancel', 'button', 'Cancel', [270, 98, 80, 28]]]
+const OPENS_MS = 400 // so late the dialog opens
 
-/** The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere. */
-function desktop({ misses = false } = {}) {
+/**
+ * The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere;
+ * `vanishes`: the first window an engine shows is gone (Windows' rule for programs that were started without a window);
+ * `drifts`: a click lands where the user moved the mouse meanwhile.
+ */
+function desktop({ misses = false, vanishes = false, drifts = false } = {}) {
   const open = [] // back to front
   let last = 100, refs = 0, focus = null
+  let pointer = [5, 5]
   const inside = ([x, y, w, h], [px, py]) => px >= x && py >= y && px < x + w && py < y + h
   const shift = (w, [x, y, width, height]) => [w.at[0] + x, w.at[1] + y, width, height]
   const part = (w, [id, role, name, place], more = {}) => ({ id, role, name, place: shift(w, place), window: w, ref: ++refs, text: '', ...more })
   const tell = (w, event, more = {}) => w.events.push({ event, ...more })
-  const visible = w => (w.dead ? [] : w.parts.filter(p => p.shown !== false))
+  const visible = w => (w.dead || w.minimized || w.vanished ? [] : w.parts.filter(p => p.shown !== false))
   const all = () => open.filter(w => !w.dead).flatMap(visible)
   const at = point => {
     for (const w of [...open].reverse()) {
@@ -46,12 +53,20 @@ function desktop({ misses = false } = {}) {
     return { window: null, part: null }
   }
   const rows = (w, from) => {
-    w.parts = w.parts.filter(p => p.role !== 'listitem')
+    w.parts = w.parts.filter(p => !/^row-\d/.test(p.id))
     for (let i = 0; i < 20; i++) w.parts.push(part(w, [`row-${from + i}`, 'listitem', `Row ${from + i}`, [540, 90 + i * 16, 290, 16]]))
   }
   const family = hwnds => open.filter(w => !w.dead && (hwnds.includes(w.hwnd) || hwnds.includes(w.owner?.hwnd)))
   const clickable = p => [[2, 2], [1, 2], [3, 2]].map(([a, b]) => [p.place[0] + Math.floor((p.place[2] * a) / 4), p.place[1] + Math.floor((p.place[3] * b) / 4)]).find(point => at(point).window === p.window)
   const line = p => ({ ref: `e${p.ref}`, role: p.role, name: p.name, x: p.place[0], y: p.place[1], w: p.place[2], h: p.place[3], hwnd: p.window.hwnd, state: [(p.id === 'disabled' || p.window.blocked) && 'disabled', focus === p && 'focused', /password|code/.test(p.id) && 'password', p.id === 'read-only' && 'checked'].filter(Boolean).join(' ') })
+
+  const openLate = w => setTimeout(() => {
+    const dialog = { hwnd: ++last, at: [200, 200], place: [200, 200, 370, 140], events: [], owner: w }
+    dialog.parts = DIALOG.map(d => part(dialog, d))
+    w.blocked = true
+    open.push(dialog)
+    tell(w, 'dialog', { hwnd: dialog.hwnd })
+  }, OPENS_MS)
 
   function press(point) {
     if (misses) point = [point[0], point[1] + 400]
@@ -60,26 +75,20 @@ function desktop({ misses = false } = {}) {
     const top = w.owner ?? w
     tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window') })
     if (!p || p.id === 'disabled' || w.blocked) return
-    if (p.role === 'textbox') focus = p
+    if (/^(textbox|document)$/.test(p.role)) focus = p
     else if (p.id === 'menu-entry') { if (!w.parts.some(x => x.id === 'DropDown')) w.parts.push(part(w, ['DropDown', 'menuitem', 'New entry...', [0, 20, 100, 20]])) }
     else if (p.id === 'DropDown') {
       w.parts = w.parts.filter(x => x !== p)
       tell(w, 'click', { part: 'menu-new' })
-      setTimeout(() => {
-        const dialog = { hwnd: ++last, at: [200, 200], place: [200, 200, 370, 140], events: [], owner: w }
-        dialog.parts = DIALOG.map(d => part(dialog, d))
-        w.blocked = true
-        open.push(dialog)
-        tell(w, 'dialog', { hwnd: dialog.hwnd })
-      }, 30)
-    } else if (p.id === 'entry-save') {
-      tell(top, 'saved', { title: w.parts[0].text })
+      openLate(w)
+    } else if (/^entry-(save|cancel)$/.test(p.id)) {
+      if (p.id === 'entry-save') tell(top, 'saved', { title: w.parts[0].text })
       w.dead = true
       top.blocked = false
       tell(top, 'closed')
     } else {
       tell(w, 'click', { part: p.id })
-      if (p.id === 'open') w.opening = true
+      if (p.id === 'open') openLate(w)
     }
   }
 
@@ -121,30 +130,51 @@ function desktop({ misses = false } = {}) {
   }
 
   const moves = () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 })
-  const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form' }
+  const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form', minimized: w.minimized === true }
+  const named = (hwnds, change) => open.filter(w => hwnds.includes(w.hwnd)).forEach(change)
   const answers = {
     ping: () => ({ pong: true }),
     arm: a => ({ armed: a.on }),
-    activate: () => ({ activated: true }),
+    activate: a => (named([a.hwnd], w => { w.minimized = false }), { activated: true }),
     screens: () => ({ screens: [{ index: 0, x: 0, y: 0, w: 1920, h: 1080 }] }),
-    windows: () => ({ windows: open.filter(w => !w.dead && !w.owner && !w.overlay).map(describe).reverse() }),
+    hide: a => (named(a.hwnds, w => { w.minimized = true }), {}),
+    minimize: a => (named(a.hwnds, w => { w.minimized = true }), {}),
+    restore: a => (named(a.hwnds, w => { w.minimized = false }), {}),
+    windows: () => ({ windows: open.filter(w => !w.dead && !w.vanished && !w.owner && !w.overlay).map(describe).reverse() }),
     foreground: () => ({ window: describe(open.findLast(w => !w.dead && !w.overlay)) }),
     at: a => ({ window: describe(at([a.x, a.y]).window) }),
-    cursor: () => ({ x: 5, y: 5 }),
-    move: () => ({}),
-    click: a => (press([a.x, a.y]), {}),
-    type: a => ((focus.text += a.text), {}),
+    cursor: () => ({ x: pointer[0], y: pointer[1] }),
+    move: a => ((pointer = [a.x, a.y]), {}),
+    // As VoidComputer.cs does it: an app that is busy is waited for, but its click is not made without another look.
+    click: async a => {
+      pointer = [a.x, a.y]
+      const meant = a.hwnd && open.find(w => w.hwnd === a.hwnd)
+      if (meant?.silent) {
+        for (const until = Date.now() + 1000; meant.silent && Date.now() < until; ) await new Promise(resolve => setTimeout(resolve, 10))
+        if (!drifts) return { pressed: false, reason: meant.silent ? 'busy' : 'late' }
+      }
+      if (meant && at([a.x, a.y]).window !== meant) return { pressed: false, reason: 'window' }
+      press(drifts ? pointer : [a.x, a.y])
+      return { pressed: true, reason: null }
+    },
+    // A Tab leads from Title to Password, as late as "lag" says; the app answers nothing meanwhile.
+    type: a => {
+      focus.text += a.text.replace('\t', '')
+      const w = focus.window
+      if (!a.text.endsWith('\t')) return {}
+      w.silent = w.lag > 200
+      setTimeout(() => { focus = w.parts.find(p => p.id === 'password'); w.silent = false }, w.lag ?? 0)
+      return {}
+    },
     key: a => {
       if (a.combo === 'ctrl+a') { focus.text = ''; return {} }
       const w = open.find(x => x.parts.some(p => p.role === 'listitem') && !x.dead)
       if (a.combo === 'End') { rows(w, 981); tell(w, 'click', { part: 'row-1000' }) }
       return {}
     },
-    settle: () => {
-      const w = open.find(x => x.opening && !x.dead)
-      if (!w) return moves()
-      w.opening = false
-      tell(w, 'dialog', { hwnd: ++last })
+    settle: async a => {
+      if (!(a.firstMs > 1000)) return moves()
+      await new Promise(resolve => setTimeout(resolve, OPENS_MS * 1.5))
       return { changed: true, settled: true, ms: 900 }
     },
     elements(a) {
@@ -155,6 +185,7 @@ function desktop({ misses = false } = {}) {
     },
     locate(a) {
       const known = a.ref && all().find(p => `e${p.ref}` === a.ref)
+      if (a.focused && focus?.window.silent) return { found: false, reason: 'silent' }
       if (a.focused && !focus) return { found: false, reason: 'missing' }
       const answer = p => ({ ...line(p), ...(a.value && !/password|code/.test(p.id) ? { value: p.text } : {}), found: true })
       if (a.focused) return answer(focus)
@@ -181,20 +212,23 @@ function desktop({ misses = false } = {}) {
     else if (args.includes('--overlay')) Object.assign(w, { overlay: true, place: [0, 0, 1920, 1080] })
     else {
       w.place = [...w.at, 860, 560]
-      w.parts = PARTS.map(p => part(w, p))
+      w.parts = PARTS.filter(p => args.includes('--row') || !/^row/.test(p[0])).map(p => part(w, p))
       rows(w, 1)
+      w.parts.find(p => p.id === 'password').text = 'not to be read'
     }
     open.push(w)
     const save = () => w.parts.find(p => p.id === 'save')
     const parts = Object.fromEntries(w.parts.map(p => [p.id, p.place]))
-    setTimeout(() => tell(w, 'ready', { hwnd: w.hwnd, ...(w.parts.length ? { parts } : {}) }), 5)
+    setTimeout(() => tell(w, 'ready', { hwnd: w.hwnd, ...(w.parts.length ? { parts } : { place: w.place }) }), 5)
     const send = command => {
       const [what, value] = command.split(' ')
       if (what === 'wander') w.wander = value === 'on'
       if (what === 'slow') w.silent = value === 'on'
       if (what === 'rename') Object.assign(save(), { was: 'Save', name: 'Delete all' })
       if (what === 'rebuild') { w.parts = w.parts.filter(p => p.id !== 'save'); w.parts.push(part(w, PARTS[2])) }
-      if (what === 'freeze') { w.silent = true; setTimeout(() => { w.silent = false; tell(w, 'thawed') }, 400) }
+      if (what === 'freeze') { w.silent = true; setTimeout(() => { w.silent = false; tell(w, 'thawed') }, Number(value) > 5000 ? 1500 : 600) }
+      if (what === 'lag') w.lag = Number(value)
+      if (what === 'state') return tell(w, 'state', { texts: { title: w.parts.find(p => p.id === 'title').text }, secret: w.parts.find(p => p.id === 'password').text.length })
       tell(w, 'done', { command })
     }
     let taken = 0
@@ -202,7 +236,9 @@ function desktop({ misses = false } = {}) {
   }
   const newEngine = () => {
     const own = { ...answers, ...pictures() }
-    return { call: async (cmd, args = {}) => { if (!own[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...own[cmd](args) } } }
+    let shows = 0
+    if (vanishes) own.activate = a => (named([a.hwnd], w => { w.vanished = !shows++ }), { activated: true })
+    return { call: async (cmd, args = {}) => { if (!own[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...(await own[cmd](args)) } } }
   }
   const engine = newEngine()
   // Computer Use's own service in front of the same desktop: its engine's program is a stand-in of its own.
@@ -234,7 +270,7 @@ function desktop({ misses = false } = {}) {
       },
     }
   }
-  return { engine, openWindow, newService, freshEngine: () => ({ ...engine, stop() {} }) }
+  return { engine, openWindow, newService, freshEngine: () => ({ ...newEngine(), stop() {} }) }
 }
 
 async function bench(options, desk = desktop()) {
@@ -272,6 +308,17 @@ test('a click that goes elsewhere: the case fails and says what was expected, wh
   assert.ok(r.trace.split('\n').filter(Boolean).every(l => JSON.parse(l)))
 })
 
+test('an engine whose first call makes the window vanish: the cases that look at it fail', async () => {
+  const r = await bench({ only: ['first', 'list'] }, desktop({ vanishes: true }))
+  assert.deepEqual(r.results.map(c => c.ok), [false, false])
+  assert.match(r.results.find(c => c.id === 'first').error, /brought to the front: the window is on the screen; got no window/)
+})
+
+test('an engine that clicks where the user moved the mouse: the case for a busy app fails', async () => {
+  const r = await bench({ only: ['busy'] }, desktop({ drifts: true }))
+  assert.match(r.json.results[0].error, /^expected: only Save is pressed; got \{"pressed":\["first-delete"\]/)
+})
+
 test('the whole task in one call of the service: a click that goes elsewhere fails the case, with what the service said', async () => {
   const r = await bench({ only: ['onecall'], repeat: 1 }, desktop({ misses: true }))
   assert.deepEqual(r.results.map(c => c.ok), [false])
@@ -286,6 +333,20 @@ test('an engine that breaks: every case is tried and reported, the results are t
   assert.deepEqual(r.results.map(c => c.ok), [false, false])
   for (const c of r.results) assert.match(c.error, /engine refused activate .*stopped/)
   await assert.rejects(bench({ only: ['nonsense'] }), /no such case: nonsense \(there are list/)
+})
+
+test('the time of the list: over the goal is only said, too long or too many questions fails', async () => {
+  const fast = async more => {
+    const desk = desktop()
+    const engine = { call: async (cmd, args) => ({ ...(await desk.engine.call(cmd, args)), ...(cmd === 'elements' ? more : {}) }) }
+    return (await bench({ only: ['fast'] }, { ...desk, engine })).json.results[0]
+  }
+  const over = await fast({ ms: 165, calls: 35 })
+  assert.equal(over.ok, true, over.error)
+  assert.equal(over.figures['under the goal of 150 ms'], 'no')
+  assert.equal((await fast({ ms: 90, calls: 35 })).figures['under the goal of 150 ms'], 'yes')
+  assert.match((await fast({ ms: 210, calls: 35 })).error, /expected: a median under 200 ms/)
+  assert.match((await fast({ ms: 90, calls: 60 })).error, /expected: at most 40 questions; got 60/)
 })
 
 test('figures and texts: the median, and a summary that no text can break', () => {

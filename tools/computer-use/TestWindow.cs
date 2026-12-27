@@ -2,15 +2,17 @@
 // is hard to click: two buttons with one name, a dialog that opens late, a button that moves, a password field, a list
 // of 1000 rows, menus, a part that takes seconds to describe itself, and it can freeze.
 //
-//   TestWindow.exe [--title <text>] [--at x,y] [--log <file>] [--legacy]     the window
+//   TestWindow.exe [--title <text>] [--at x,y] [--log <file>] [--legacy] [--row]     the window
 //   TestWindow.exe --overlay                     a see-through window over the whole screen that lets every click through,
 //                                                with the same window styles as Void Code's gold frame
 //   TestWindow.exe --cover x,y,w,h               an ordinary window without a border at this place
 //
 // It tells what happens as one JSON object per line (on stdout and in the log): "ready" with the real places of its
 // parts, "mouse" for every press of a button with the part that got it, "click", "saved" and "done" for each command.
-// Commands come as lines on stdin: wander on|off, slow on|off, freeze <ms>, rename, rebuild, state, quit.
-// --legacy describes itself to Windows the way programs before .NET Framework 4.7.1 do.
+// Commands come as lines on stdin: wander on|off, slow on|off, freeze <ms>, lag <ms> (that long the window does nothing
+// after each Tab, before the keyboard moves), rename, rebuild, state, quit.
+// --legacy describes itself to Windows the way programs before .NET Framework 4.7.1 do. --row adds a row with a button in
+// it; it is not there otherwise, because Windows needs some 6 ms to ask each part of a window, and the list is timed.
 //   csc /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:TestWindow.exe TestWindow.cs
 using System;
 using System.Collections.Generic;
@@ -60,9 +62,11 @@ namespace VoidCode.ComputerUse.Test
     /// Sees every press of a mouse button in this program, also those that miss.
     class Presses : IMessageFilter
     {
+        public static volatile int Lag;
         public bool PreFilterMessage(ref Message m)
         {
-            if (m.Msg == 0x201 || m.Msg == 0x203 || m.Msg == 0x204 || m.Msg == 0x207)
+            if (m.Msg == 0x100 /* WM_KEYDOWN */ && m.WParam.ToInt64() == 9 /* Tab */ && Lag > 0) Thread.Sleep(Lag);
+            if (m.Msg == 0x201 || m.Msg == 0xA1 /* on a title bar */ || m.Msg == 0x203 || m.Msg == 0x204 || m.Msg == 0x207)
             {
                 var part = Control.FromChildHandle(m.HWnd);
                 Told.Tell("mouse", "button", m.Msg == 0x204 ? "right" : m.Msg == 0x207 ? "middle" : "left", "part", part == null ? "?" : part.Name.Length > 0 ? part.Name : part.GetType().Name,
@@ -108,7 +112,7 @@ namespace VoidCode.ComputerUse.Test
         readonly Label last;
         readonly System.Windows.Forms.Timer wander = new System.Windows.Forms.Timer { Interval = 15 };
 
-        public TestWindow(string title, Point at)
+        public TestWindow(string title, Point at, bool withRow)
         {
             Text = title;
             Name = "window";
@@ -162,10 +166,23 @@ namespace VoidCode.ComputerUse.Test
                 // Back to the start instead of turning round: it must never be where it was a moment ago.
                 moving.Left = moving.Right > 520 ? 20 : moving.Left + 4;
             };
+            if (withRow) AddRow();
+
             slow = new SlowPart { Name = "slow", AccessibleName = "Slow part", Bounds = new Rectangle(20, 380, 200, 40), BorderStyle = BorderStyle.FixedSingle };
             Controls.Add(slow);
             last = new Label { Name = "last", Text = "Nothing pressed yet", Bounds = new Rectangle(20, 520, 500, 24) };
             Controls.Add(last);
+        }
+
+        /// A row with a button of its own where a click at the row would go, as in mail apps and lists of files.
+        void AddRow()
+        {
+            var row = new Panel { Name = "row", AccessibleName = "Invoice 17", AccessibleRole = AccessibleRole.ListItem, Bounds = new Rectangle(240, 376, 280, 48), BorderStyle = BorderStyle.FixedSingle };
+            row.Click += (s, e) => Did("row");
+            var remove = new Button { Name = "row-remove", Text = "Remove", Bounds = new Rectangle(60, 6, 160, 34) };
+            remove.Click += (s, e) => Did("row-remove");
+            row.Controls.Add(remove);
+            Controls.Add(row);
         }
 
         Button AddSave() { return Press("save", "Save", 20, 40); }
@@ -206,19 +223,21 @@ namespace VoidCode.ComputerUse.Test
             Tell("ready");
         }
 
-        /// Where the parts really are, in pixels of the screen, and what is in the fields.
+        /// Where the parts really are, in pixels of the screen, and what is in the fields; of the password only how long it is.
         void Tell(string what)
         {
             var parts = new Dictionary<string, object>();
             var texts = new Dictionary<string, object>();
+            int secret = 0;
             foreach (Control part in Controls)
             {
                 if (part.Name.Length == 0) continue;
                 var place = part.RectangleToScreen(new Rectangle(Point.Empty, part.Size));
                 parts[part.Name] = new[] { place.X, place.Y, place.Width, place.Height };
                 if (part is TextBox && part.Name != "password") texts[part.Name] = part.Text;
+                if (part.Name == "password") secret = part.Text.Length;
             }
-            Told.Tell(what, "hwnd", Handle.ToInt64(), "pid", System.Diagnostics.Process.GetCurrentProcess().Id, "parts", parts, "texts", texts);
+            Told.Tell(what, "hwnd", Handle.ToInt64(), "pid", System.Diagnostics.Process.GetCurrentProcess().Id, "parts", parts, "texts", texts, "secret", secret);
         }
 
         void Obey(string command)
@@ -229,6 +248,7 @@ namespace VoidCode.ComputerUse.Test
             {
                 case "wander": wander.Enabled = on; break;
                 case "slow": slow.Slow = on; break;
+                case "lag": Presses.Lag = int.Parse(words[1]); break;
                 case "rename": save.Text = "Delete all"; break;
                 case "rebuild": Controls.Remove(save); save.Dispose(); save = AddSave(); break;
                 case "state": Tell("state"); return;
@@ -276,7 +296,7 @@ namespace VoidCode.ComputerUse.Test
             TopMost = true;
             BackColor = Color.Goldenrod;
             if (overlay) Opacity = 0.15;
-            Shown += (s, e) => Told.Tell("ready", "hwnd", Handle.ToInt64(), "place", new[] { Left, Top, Width, Height });
+            Shown += (s, e) => { Bounds = place; Told.Tell("ready", "hwnd", Handle.ToInt64(), "place", new[] { Left, Top, Width, Height }); };
         }
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams
@@ -287,6 +307,17 @@ namespace VoidCode.ComputerUse.Test
                 p.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
                 if (overlay) p.ExStyle |= 0x00080000 | 0x20; // WS_EX_LAYERED | WS_EX_TRANSPARENT
                 return p;
+            }
+        }
+        /// Windows makes every window as wide as one with a title bar has to be (136 pixels), so a small cover would hide
+        /// more than it was asked to.
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x24 /* WM_GETMINMAXINFO */)
+            {
+                Marshal.WriteInt32(m.LParam, 24, 1); // ptMinTrackSize
+                Marshal.WriteInt32(m.LParam, 28, 1);
             }
         }
     }
@@ -323,7 +354,7 @@ namespace VoidCode.ComputerUse.Test
                 string cover = Option(args, "--cover");
                 if (cover != null) { var c = Numbers(cover, 4); Application.Run(new Bare(new Rectangle(c[0], c[1], c[2], c[3]), false)); return 0; }
                 var at = Numbers(Option(args, "--at") ?? "60,40", 2);
-                var window = new TestWindow(Option(args, "--title") ?? "Void Code test window", new Point(at[0], at[1]));
+                var window = new TestWindow(Option(args, "--title") ?? "Void Code test window", new Point(at[0], at[1]), Array.IndexOf(args, "--row") >= 0);
                 window.Listen();
                 Application.Run(window);
                 return 0;

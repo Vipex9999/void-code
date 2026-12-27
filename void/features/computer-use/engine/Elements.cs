@@ -23,6 +23,7 @@ namespace VoidCode.ComputerUse
         public bool Enabled = true;
         public long Window;                // the window it is in (top level)
         public bool WindowEnabled = true;  // false while a dialog of the app blocks that window
+        public long Own = 0;               // the window it is itself, as classic buttons and fields are; 0 for most
         public object Handle;              // the app's element, for asking again
         public int Ref;                    // its number, 0 while it has none
 
@@ -40,6 +41,9 @@ namespace VoidCode.ComputerUse
         ElementInfo Refresh(ElementInfo element);
         /// What Windows says is at a point, null when it says nothing. Its Window is 0 when it is in none.
         ElementInfo At(Point point);
+        /// What the app itself names at a point when it is asked the old way (MSAA): only role, name and place. Null when it
+        /// says nothing.
+        ElementInfo Older(Point point);
         /// The element around it, null at the top.
         ElementInfo Parent(ElementInfo element);
         /// The window a click at this point goes to (top level), 0 when there is none.
@@ -82,6 +86,37 @@ namespace VoidCode.ComputerUse
         {
             if (Fields.Contains(e.Role)) return true;
             return e.Name.Length > 0 && (Used.Contains(e.Role) || e.Clickable);
+        }
+
+        /// A click anywhere in it presses it, whatever is drawn there. A row or a page can have other things to press inside.
+        public static bool Pressed(string role)
+        {
+            return role == "button" || role == "link" || role == "menuitem" || role == "checkbox" || role == "radio" || role == "tab" || role == "columnheader";
+        }
+
+        /// By the number the old way of describing an app has for it (MSAA).
+        public static string OfOlder(int role)
+        {
+            switch (role)
+            {
+                case 12: return "menuitem";
+                case 43: case 56: case 57: case 58: case 62: return "button";
+                case 44: return "checkbox";
+                case 45: return "radio";
+                case 42: return "textbox";
+                case 46: return "combobox";
+                case 30: return "link";
+                case 34: return "listitem";
+                case 36: return "treeitem";
+                case 37: return "tab";
+                case 28: return "row";
+                case 25: return "columnheader";
+                case 51: return "slider";
+                case 52: return "spinbutton";
+                case 41: return "text";
+                case 40: return "image";
+                default: return "custom";
+            }
         }
 
         public static bool Open(string role, string parentRole) { return !Closed.Contains(role) && !(role == "menubar" && parentRole == "titlebar"); }
@@ -185,7 +220,8 @@ namespace VoidCode.ComputerUse
         readonly object gate = new object();
         readonly List<Node> roots = new List<Node>();
         readonly HashSet<string> seen = new HashSet<string>();
-        readonly Queue<Node> visible = new Queue<Node>(), offscreen = new Queue<Node>();
+        // placeless: holders that name no place at all. They can have visible parts, so they come before what is out of sight.
+        readonly Queue<Node> visible = new Queue<Node>(), placeless = new Queue<Node>(), offscreen = new Queue<Node>();
         bool closed, complete, unread;
         int nodes, calls;
 
@@ -212,17 +248,16 @@ namespace VoidCode.ComputerUse
                 lock (gate)
                 {
                     if (closed) return;
-                    if (visible.Count > 0)
+                    var first = visible.Count > 0 ? visible : placeless;
+                    if (first.Count > 0)
                     {
                         if (clock() >= MaxMs || nodes >= MaxNodes) return;
-                        node = visible.Dequeue();
+                        node = first.Dequeue();
                     }
                     else
                     {
                         if (offscreen.Count == 0 || clock() >= OffscreenMs || nodes >= MaxNodes)
                         {
-                            // A holder that names no place at all can have visible parts: one that was not opened may hide some.
-                            foreach (var left in offscreen) unread |= left.Info.Frame.IsEmpty;
                             complete = !unread;
                             return;
                         }
@@ -247,7 +282,7 @@ namespace VoidCode.ComputerUse
                         var next = Add(node, child);
                         if (!Roles.Open(child.Role, node.Info.Role)) continue;
                         if (next.Depth >= MaxDepth) { unread = true; continue; }
-                        (child.Offscreen ? offscreen : visible).Enqueue(next);
+                        (!child.Offscreen ? visible : child.Frame.IsEmpty ? placeless : offscreen).Enqueue(next);
                     }
                 }
             }
@@ -542,13 +577,25 @@ namespace VoidCode.ComputerUse
                 if (around.Count == 0) return Hit.Unknown;
                 hit = around[0];
             }
+            if (hit.Id != null && Holds(around, target)) return Hit.Target;
+            // Many apps name only what holds the thing at the point: for the menus of Windows Forms that is the whole menu,
+            // which is not even around the entry. Asked the old way they look there and name the entry itself.
+            // That counts only against a holder: a button or field that Windows names there is what a click would press.
+            if (!Roles.Usable(hit) && Same(target, source.Older(point), point)) return Hit.Target;
             if (hit.Id == null || target.Id == null) return Hit.Unknown;
-            if (Holds(around, target)) return Hit.Target;
             // Only something around the target: the app does not say more.
             if (Holds(Around(target), hit)) return Hit.Unknown;
             by = hit;
             by.Window = window;
             return Hit.Other;
+        }
+
+        /// What the app names at the point is the target: the same name at the same place, not only something in it or around.
+        static bool Same(ElementInfo target, ElementInfo named, Point point)
+        {
+            if (named == null || named.Name.Length == 0 || !named.Frame.Contains(point) || Labels.Key(named.Name) != Labels.Key(target.Name)) return false;
+            return Math.Abs(named.Frame.Left - target.Frame.Left) <= 2 && Math.Abs(named.Frame.Top - target.Frame.Top) <= 2
+                && Math.Abs(named.Frame.Right - target.Frame.Right) <= 2 && Math.Abs(named.Frame.Bottom - target.Frame.Bottom) <= 2;
         }
 
         static long WindowOf(List<ElementInfo> chain)
@@ -574,8 +621,41 @@ namespace VoidCode.ComputerUse
             var hit = source.At(point);
             var around = hit != null ? Around(hit) : new List<ElementInfo>();
             if (window != 0 && WindowOf(around) != window) around = ByPlace(window, point);
+            // Only what holds it was named (a whole menu): asked the old way the app may know the entry. A button that is around
+            // the point stays what is pressed, whatever the app says about the picture or text on it.
+            var pressed = around.Find(Roles.Usable);
+            if (around.Count > 0 && around[0] != pressed && (pressed == null || !Roles.Pressed(pressed.Role)))
+            {
+                var older = source.Older(point);
+                if (older != null && older.Frame.Contains(point) && Roles.Usable(older)) around.Insert(0, older);
+            }
             foreach (var e in around) e.Window = window;
             return around.Find(Roles.Usable) ?? (around.Count > 0 ? around[0] : null);
+        }
+    }
+
+    /// The last look at a press, when Windows is about to hand it over: `free` is asked once, with the place where the press
+    /// would land, and one that would land elsewhere is taken back whole, with its letting go. What the user does with his
+    /// own mouse passes, and what other programs do with it (remote control, a mouse shared between computers).
+    class LastLook
+    {
+        readonly Func<Point, bool> free;
+        bool looked;
+        public bool Held { get; private set; }
+        public LastLook(Func<Point, bool> free) { this.free = free; }
+
+        /// Whether this event of the mouse is taken back. ours: the engine sent it.
+        public bool Takes(bool move, bool ours, Point at)
+        {
+            if (move || !ours) return false;
+            if (!looked)
+            {
+                looked = true;
+                // Without an answer nothing is pressed; and an error here would end the whole engine.
+                try { Held = !free(at); }
+                catch (Exception) { Held = true; }
+            }
+            return Held;
         }
     }
 

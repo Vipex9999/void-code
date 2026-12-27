@@ -50,8 +50,11 @@ const LOOKS = new Set(['auto', 'picture', 'elements', 'none'])
 const APPEARS_MS = 1000 // so long a batch looks for a name that its last action may have brought up
 const FOCUS_MS = 600 // so long a clicked field has to get the keyboard
 const LEAVES_MS = 250 // so long the keyboard has to leave a field after a tab or a line break; then it stayed there
+const ANSWERS_MS = 3000 // so long an app that is busy gets to say again what has the keyboard, before nothing is typed into it
 const READ_MS = 600 // so long an app has to show the last characters it was sent
-const LATE_MS = 600 // so long a browser needs to name what is in a page, once somebody asked
+const LATE_MS = 600 // so long a browser needs to name what is in a page, or an app what is in its first window, once somebody asked
+const LOADS_MS = 3000 // so long an app that names next to nothing yet may load what describes it (Explorer: 2 s)
+const FEW = 5 // elements: the frame of a window and little else
 const POLL_MS = 100
 const MOST_REFS = 2000 // elements the service remembers per thread, as many as the engine
 // Nothing was done, and what is on the screen now helps: the list goes along with these refusals.
@@ -853,6 +856,23 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return open.map(w => w.hwnd)
   }
 
+  /**
+   * Asks about the elements of the thread's windows. An app may first have to load what describes it, which takes longer than
+   * an answer may (Explorer): when a new window leaves a doubt, it is asked once more, and again while it names next to nothing.
+   */
+  async function askWindows(s, cmd, args, doubtful) {
+    const before = new Set(asked)
+    const hwnds = await ownWindowsOf(s)
+    let answer = await input(s, cmd, { ...args, hwnds })
+    if (hwnds.every(hwnd => before.has(hwnd))) return answer
+    for (const until = performance.now() + LOADS_MS; doubtful(answer); ) {
+      await pause(LATE_MS)
+      answer = await input(s, cmd, { ...args, hwnds })
+      if (!(answer.elements?.length < FEW) || performance.now() >= until) break
+    }
+    return answer
+  }
+
   /** element => where it is in a picture, [x, y]; null when it is not on it. */
   const placeIn = shot => e => {
     if (!shot || !Number.isFinite(e?.x) || !Number.isFinite(e?.w)) return null
@@ -871,8 +891,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     demandUnexposed()
     const known = changes ? s.list : null
     if (!find) s.list = null // until this one has reached the model (delivered)
-    const hwnds = await ownWindowsOf(s)
-    const answer = await input(s, 'elements', { hwnds, max: LIST.read, ...(find ? { find, labels: true } : {}) })
+    const answer = await askWindows(s, 'elements', { max: LIST.read, ...(find ? { find, labels: true } : {}) }, a => a.complete === false)
     const names = new Map((await windows()).map(w => [w.hwnd, label(w)]))
     const how = { place: placeIn(shot), windowName: hwnd => names.get(hwnd) ?? null }
     const news = changedList(known, answer, how)
@@ -882,21 +901,35 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return lines
   }
 
-  /** What has the keyboard, or null when the app does not say. */
-  async function focused(s) {
+  /** What has the keyboard, or null when the app does not say. silent: for an app that does not answer at all, too. */
+  async function focused(s, silent = null) {
     if (!engine.can.elements) return null
     try {
       const answer = await input(s, 'locate', { focused: true })
-      return answer.found === true ? answer : null
+      return answer.found === true ? answer : answer.reason === 'silent' ? silent : null
     } catch (error) {
       if (lostScreen(error)) throw error
       return null
     }
   }
 
+  /**
+   * The same before something is typed. An app that is busy keeps the keys for later and may have moved on to a password
+   * field by then: it is asked again, and as long as it does not answer nothing is typed (BUSY).
+   */
+  async function focusedNow(s) {
+    for (const until = performance.now() + ANSWERS_MS; ; await pause(POLL_MS)) {
+      const f = await focused(s, BUSY)
+      if (f !== BUSY || performance.now() >= until) return f
+    }
+  }
+  const BUSY = Object.freeze({ busy: true })
+  const NO_ANSWER = 'The app does not answer, so it is not known where the text would go. Wait until it does.'
+
   /** Before anything is typed: never into a password field. Returns what has the keyboard, null when that is unknown. */
   async function demandFocus(s, { presses = false } = {}) {
-    const f = await focused(s)
+    const f = await focusedNow(s)
+    if (f === BUSY) fail(NO_ANSWER, 'target')
     if (f && has(f, 'password')) fail('The keyboard is in a password field. Void Code never types there: ask the user to do this step.', 'password')
     if (presses && s.batch && f && policy.isSensitive(f)) refuseSensitive(f)
     return f
@@ -938,13 +971,24 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (target.ref && !known) refused({ reason: 'unknown' })
     const until = performance.now() + (s.batch?.acted ? APPEARS_MS : 0)
     for (;;) {
-      const answer = await input(s, 'locate', target.ref ? { ref: target.ref } : { name: target.name, ...(target.role ? { role: target.role } : {}), hwnds: await ownWindowsOf(s) })
+      const answer = target.ref
+        ? await input(s, 'locate', { ref: target.ref })
+        : await askWindows(s, 'locate', { name: target.name, ...(target.role ? { role: target.role } : {}) }, a => a.complete === false || a.silent?.length > 0)
       if (known && answer.role && !sameAs(known, answer)) refused({ ...answer, reason: 'changed' })
       const p = answer.found === true ? pointOf(answer) : null
       if (p) return { ...answer, p }
       if (!['missing', 'moving', 'disabled', 'gone'].includes(answer.reason) || (target.ref && answer.reason === 'gone') || performance.now() >= until) refused(answer.found === true ? {} : answer)
       await pause(POLL_MS)
     }
+  }
+
+  /** The same element again, by its number, which cannot mean another one; refused when it is not as it was. */
+  async function onceMore(s, target, e) {
+    const again = await input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] })
+    const p = pointOf(again)
+    if (!p || !sameAs(e, again)) fail(refusal(target, again.found === true ? { reason: 'changed' } : again, placeIn(s.shot)), 'target')
+    if (e.confirmed === true && again.confirmed !== true) fail(refusal(target, {}), 'target')
+    return { ...again, p }
   }
 
   /**
@@ -962,8 +1006,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     }
     if (!goal.target) {
       const p = toScreen(s, goal.coordinate)
+      let window = null
       const check = async look => {
-        await demandAt(p)
+        window = await demandAt(p)
         if (presses) await demandHarmless(s, p)
         if (sure && look) await unchanged(s, p)
       }
@@ -971,7 +1016,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await glide(p)
       // The cursor took its time to get there. Where pictures show it, it is in the way of another look.
       if (overlays.size) await check(!sharedNow)
-      return { p, said: `at [${goal.coordinate.join(', ')}]`, element: null }
+      return { p, said: `at [${goal.coordinate.join(', ')}]`, element: null, window }
     }
     const e = found ?? (await locate(s, goal.target))
     const inFront = w => {
@@ -984,16 +1029,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (e.confirmed !== true) await unchanged(s, e.p, true)
     if (overlays.size) {
       await glide(e.p)
-      // The cursor took its time to get there: once more, by the number, which cannot mean another one.
-      const again = await input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] })
-      const p = pointOf(again)
-      if (!p || !sameAs(e, again)) fail(refusal(goal.target, again.found === true ? { reason: 'changed' } : again, placeIn(s.shot)), 'target')
-      if (e.confirmed === true && again.confirmed !== true) fail(refusal(goal.target, {}), 'target')
+      // The cursor took its time to get there.
+      const { p } = await onceMore(s, goal.target, e)
       if (!near(p, e.p)) fail(refusal(goal.target, { reason: 'moving' }), 'target')
       inFront(await demandAt(p))
       if (e.confirmed !== true && !sharedNow) await unchanged(s, p, true)
     }
-    return { p: e.p, said: `on ${[e.ref, e.role, `"${plain(e.name)}"`].filter(Boolean).join(' ')}`, element: e }
+    return { p: e.p, window: e, said: `on ${[e.ref, e.role, `"${plain(e.name)}"`].filter(Boolean).join(' ')}`, element: e }
   }
 
   // Nothing else to press is inside of these.
@@ -1020,13 +1062,25 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   /** One checked click with the real mouse; also: what else has to be allowed there. */
   async function press(s, name, a, kind, { button, count, modifiers }, also = [], found = null) {
-    const spot = await aim(s, a, kind, { sure: true, presses: true, also, found, glide: p => show(name, p) })
-    const { p } = spot
-    await notePointer()
-    stillHolding(s)
-    await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers })
-    await afterPointer(p)
-    return spot
+    for (let tries = 1; ; tries++) {
+      const spot = await aim(s, a, kind, { sure: true, presses: true, also, found, glide: p => show(name, p) })
+      const { p } = spot
+      await notePointer()
+      stillHolding(s)
+      const { pressed, reason } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
+      await afterPointer(p)
+      if (pressed !== false) return spot
+      // The app was busy for a while and may have moved what is there: all of it is checked again.
+      if (reason === 'late' && tries < 3) found = spot.element && (await onceMore(s, aimOf(a).target, spot.element))
+      else fail(NOT_PRESSED[reason] ?? NOT_PRESSED.window, 'screen-changed')
+    }
+  }
+  const BUSY_CLICK = 'The app is busy and would take the click later, so nothing was pressed. Wait until it answers.'
+  const NOT_PRESSED = {
+    window: 'Another window came up at that spot, so nothing was pressed. Look again before clicking.',
+    busy: BUSY_CLICK,
+    late: BUSY_CLICK,
+    moved: 'The mouse was moved away while the click was made (the user uses it too), so nothing was pressed. Try it once more.',
   }
 
   /**
@@ -1044,9 +1098,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
         let now
         for (const until = performance.now() + LEAVES_MS; ; ) {
           await pause(30)
-          now = await focused(s)
+          now = await focusedNow(s)
           if (!now || now.ref !== at?.ref || performance.now() >= until) break
         }
+        if (now === BUSY) failAfter(`typed ${typed} of ${whole.length} characters`, NO_ANSWER, 'target')
         if (now && has(now, 'password')) failAfter(`typed ${typed} of ${whole.length} characters`, 'The keyboard moved to a password field, so the rest was not typed. Void Code never types there: ask the user to do this step.', 'password')
         // A space or a line break would press the button the tab led to.
         if (now && s.batch && /[\n ]/.test(part) && policy.isSensitive(now)) failAfter(`typed ${typed} of ${whole.length} characters`, `The keyboard moved to "${plain(now.name)}", which can delete, send, pay or publish something, so the rest was not typed.`, 'sensitive')

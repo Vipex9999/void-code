@@ -24,7 +24,12 @@ import { createService } from '../void/features/computer-use/service.mjs'
 import * as windows from '../void/features/computer-use/engine/windows.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const LIST_MS = 150 // the list of the test window, median
+// The list of the test window. Under 150 ms is the goal, but most of it is Windows connecting to each of the window's 20
+// parts, and the computers GitHub hands out differ: one and the same engine needs 95 ms on some and 161 ms on others.
+// What the engine decides is how often it asks, so that is what may not grow, and the time only within reason.
+const LIST_GOAL_MS = 150
+const LIST_MS = 200 // median
+const LIST_CALLS = 40 // questions to Windows, 35 at the time of writing
 const HANG_MS = 1000 // the longest an app that hangs may keep the engine
 const CASE_MS = 90_000
 const ENTRY_MS = 6000 // at most, for each time the dialog is filled in
@@ -58,7 +63,7 @@ const CASES = {
       const find = (role, name) => answer.elements.filter(e => e.role === role && e.name === name)
       const missing = [
         ['button', 'Save'], ['button', 'Delete', 2], ['button', 'Not now'], ['button', 'Moving target'], ['textbox', 'Title'], ['textbox', 'Password'],
-        ['textbox', 'Notes'], ['checkbox', 'Read only'], ['combobox', 'Color'], ['menuitem', 'Entry'], ['menuitem', 'Help'], ['listitem', 'Row 1'], ['listitem', 'Row 10'],
+        ['document', 'Notes'], ['checkbox', 'Read only'], ['combobox', 'Color'], ['menuitem', 'Entry'], ['menuitem', 'Help'], ['listitem', 'Row 1'], ['listitem', 'Row 10'],
       ].filter(([role, name, count = 1]) => find(role, name).length !== count).map(([role, name, count = 1]) => `${role} "${name}" ${find(role, name).length} times instead of ${count}`)
       check(!missing.length, `on the list: ${missing.join(', ')}`, answer.elements.map(e => `${e.role} ${e.name}`))
       check(!find('listitem', 'Row 1000').length, 'a row out of sight is not on the list')
@@ -71,6 +76,30 @@ const CASES = {
       const save = find('button', 'Save')[0], real = w.parts.save
       const off = ['x', 'y', 'w', 'h'].map((key, i) => Math.abs(save[key] - real[i]))
       check(Math.max(...off) <= 4, `Save is at ${real}`, save)
+    },
+  },
+  first: {
+    title: 'The first thing a new engine does with a window: it stays, comes back or is put aside, and never vanishes',
+    async run(t) {
+      const w = await t.open()
+      const see = async (minimized, what) => {
+        const there = (await t.engine('windows')).windows.find(x => x.hwnd === w.hwnd)
+        check(there && there.minimized === minimized, `${what}: the window is ${minimized ? 'minimised' : 'on the screen'}`, there ?? 'no window')
+      }
+      const front = await t.fresh()
+      check((await front('activate', { hwnd: w.hwnd })).activated, 'it comes to the front')
+      await see(false, 'brought to the front')
+      check((await front('elements', { hwnds: [w.hwnd] })).elements.length > 20, 'and is read')
+      const aside = await t.fresh()
+      await aside('hide', { hwnds: [w.hwnd] })
+      await see(true, 'put aside')
+      await aside('restore', { hwnds: [w.hwnd] })
+      await see(false, 'brought back')
+      await (await t.fresh())('minimize', { hwnds: [w.hwnd] })
+      await see(true, 'minimised')
+      check((await (await t.fresh())('activate', { hwnd: w.hwnd })).activated, 'it comes back to the front')
+      await see(false, 'brought to the front again')
+      await t.press(w, { name: 'Save' }, 'save')
     },
   },
   warm: {
@@ -87,7 +116,7 @@ const CASES = {
     },
   },
   fast: {
-    title: `The list again and again: under ${LIST_MS} ms, and every element keeps its number`,
+    title: `The list again and again: at most ${LIST_CALLS} questions, under ${LIST_MS} ms, and every element keeps its number`,
     async run(t) {
       const w = await t.open()
       const refs = answer => answer.elements.map(e => `${e.ref} ${e.name}`).join(', ')
@@ -98,8 +127,10 @@ const CASES = {
         times.push(answer.ms)
         check(refs(answer) === refs(first), `the numbers of the first time: ${refs(first)}`, refs(answer))
         if (!i) t.figure('elements read / questions', `${answer.nodes} / ${answer.calls}`)
+        check(answer.calls <= LIST_CALLS, `at most ${LIST_CALLS} questions`, answer.calls)
       }
       t.figure('median, ms', median(times))
+      t.figure(`under the goal of ${LIST_GOAL_MS} ms`, median(times) < LIST_GOAL_MS ? 'yes' : 'no')
       t.figure('slowest, ms', Math.max(...times))
       const found = await t.elements([w.hwnd], { find: 'dele' })
       check(found.elements.length === 2, '"dele" finds the two buttons', found)
@@ -179,7 +210,9 @@ const CASES = {
         const started = Date.now()
         const text = `Entry number ${i}`
         await t.click((await t.found({ hwnds: [w.hwnd], name: 'Entry', role: 'menuitem' })).at)
-        await t.click((await t.found({ hwnds: [w.hwnd], name: 'New entry', role: 'menuitem' }, 3000)).at)
+        const item = await t.found({ hwnds: [w.hwnd], name: 'New entry', role: 'menuitem' }, 3000)
+        check(item.confirmed === true, 'Windows or the app confirms the entry of the menu at the point', item)
+        await t.click(item.at)
         const dialog = await w.event(e => e.event === 'dialog', 'the dialog opens')
         // The window behind it has a field and a button with the same names: they are blocked and do not count.
         const field = await t.found({ hwnds: [w.hwnd], name: 'Title', role: 'textbox' }, 3000)
@@ -265,6 +298,132 @@ const CASES = {
       check(deletes.length === 1, 'Delete was pressed once, by the click of its own', deletes)
     },
   },
+  tabs: {
+    title: 'A Tab that leads into a password field, in an app that follows at once, late or hangs for seconds: nothing is typed there',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const state = async () => {
+        w.send('state')
+        return w.event(e => e.event === 'state', 'the window says what is in its fields', 10_000)
+      }
+      const { secret } = await state()
+      for (const [ms, why] of [[0, /password field/], [150, /password field/], [900, /password field/], [5000, /does not answer/]]) {
+        await w.command(`lag ${ms}`)
+        const started = Date.now()
+        const result = await cu('type', { target: { name: 'Title' }, text: `user ${ms}\tsecret`, clear: true })
+        t.figure(`${ms} ms late, stopped after ms`, Date.now() - started)
+        check(why.test(result.text) && /the rest was not typed|does not answer/.test(result.text), `the rest is not typed, ${ms} ms late`, result.text)
+        const after = await state()
+        check(after.texts.title === `user ${ms}`, `"user ${ms}" is in the field before it`, after.texts)
+        check(after.secret === secret, `the password field still has ${secret} characters`, after.secret)
+      }
+    },
+  },
+  row: {
+    title: 'A row with a button in it, where a click at the row would go: the button is not pressed by the name of the row',
+    async run(t) {
+      const w = await t.open(['--row'])
+      const cu = await t.service()
+      const screen = await cu('read_screen')
+      const line = /(e\d+) (\w+) "Invoice 17" \[(\d+),(\d+)\]/.exec(screen.text)
+      check(line, 'the row is on the list', screen.text)
+      for (const [name, args] of [
+        ['left_click', { target: line[1] }],
+        ['left_click', { target: { name: 'Invoice 17' } }],
+        ['computer_batch', { actions: [{ action: 'left_click', target: line[1] }] }],
+      ]) {
+        const result = await cu(name, args)
+        check(/button "Remove"|"Remove" can delete/.test(result.text) && result.isError, `${name} ${JSON.stringify(args)} is refused because of the button`, result.text)
+      }
+      check(!w.events.some(e => e.event === 'mouse'), 'nothing was pressed', w.events)
+      const [display] = (await t.engine('screens')).screens
+      const scale = Number(/(\d+)×\d+/.exec(screen.text)[1]) / display.w
+      const free = await cu('left_click', { coordinate: [Math.round(Number(line[3]) - 110 * scale), Number(line[4])] })
+      check(!free.isError, 'beside the button the row can be clicked by its place', free.text)
+      await w.event(e => e.event === 'click' && e.part === 'row', 'the row is pressed')
+    },
+  },
+  opening: {
+    title: 'A click at a spot where a dialog opens at that moment: it arrives before, or nothing is pressed',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const said = { arrived: 0, refused: 0 }
+      // Notes lies under the middle of the window, where the dialog opens 700 ms after the first click. Each time the click
+      // comes a little later while it still arrives, and earlier when it does not: so it keeps to the moment that counts.
+      let wait = 0.2
+      let step = 0.1
+      for (let i = 0; i < 10 + t.repeat; i++) {
+        const before = w.events.length
+        const result = await cu('computer_batch', {
+          actions: [{ action: 'left_click', target: { name: 'Open late' } }, { action: 'wait', duration: wait }, { action: 'left_click', target: { name: 'Notes' } }],
+          look: 'none',
+        })
+        const dialog = await w.event(e => e.event === 'dialog', 'the dialog opens')
+        await sleep(100)
+        const pressed = w.events.slice(before).filter(e => e.event === 'mouse').map(e => e.part)
+        const arrived = /^3\. left click on/m.test(result.text)
+        check(JSON.stringify(pressed) === JSON.stringify(arrived ? ['open', 'notes'] : ['open']), `${arrived ? 'only Notes' : 'nothing more'} is pressed (window ${dialog.hwnd})`, { pressed, said: result.text })
+        said[arrived ? 'arrived' : 'refused']++
+        if (said.refused && step > 0.005) step /= 2
+        wait = Math.max(0, wait + (arrived ? step : -step))
+        await t.click((await t.found({ hwnds: [w.hwnd], name: 'Cancel' }, 2000)).at)
+        await w.event(e => e.event === 'closed', 'the dialog closes')
+      }
+      // Also none that came after its round was looked at.
+      const parts = w.events.filter(e => e.event === 'mouse').map(e => e.part)
+      const count = part => parts.filter(p => p === part).length
+      check(count('open') === 10 + t.repeat && count('entry-cancel') === 10 + t.repeat && count('notes') === said.arrived && parts.length === 20 + 2 * t.repeat + said.arrived, 'no press anywhere else', parts)
+      t.figure('arrived before the dialog', said.arrived)
+      t.figure('refused', said.refused)
+      check(said.arrived && said.refused, 'the clicks came before and after the dialog', said)
+    },
+  },
+  busy: {
+    title: 'A click while the app is busy and the user moves the mouse to another button: it arrives where it was meant, or nothing is pressed',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const user = await t.fresh()
+      const screen = await cu('read_screen')
+      const coordinate = /button "Save" \[(\d+),(\d+)\]/.exec(screen.text).slice(1).map(Number)
+      const [x, y] = w.centre('first-delete')
+      const said = { arrived: 0, refused: 0 }
+      // By its place, because the app cannot say anything about its buttons while it is busy. The user stops before the app is
+      // there again and leaves the pointer on Delete, or goes on for longer than that.
+      for (let i = 0; i < 12; i++) {
+        const before = w.events.length
+        await w.command('freeze 700')
+        let over = false
+        const click = cu('left_click', { coordinate }).finally(() => { over = true })
+        const until = Date.now() + (i % 2 ? 1500 : 450)
+        await sleep(100)
+        while (!over && Date.now() < until) {
+          await user('move', { x: x + (i % 5), y })
+          await sleep(10)
+        }
+        const result = await click
+        await w.event(e => e.event === 'thawed', 'the window wakes up')
+        await sleep(200)
+        const pressed = w.events.slice(before).filter(e => e.event === 'mouse').map(e => e.part)
+        check(JSON.stringify(pressed) === JSON.stringify(result.isError ? [] : ['save']), result.isError ? 'nothing is pressed' : 'only Save is pressed', { pressed, said: result.text })
+        check(i % 2 || !result.isError, 'it arrives when the user is done', result.text)
+        said[result.isError ? 'refused' : 'arrived']++
+      }
+      t.figure('arrived', said.arrived)
+      t.figure('refused because the user went on', said.refused)
+      const presses = w.events.filter(e => e.event === 'mouse').length
+      await w.command('freeze 6000')
+      const started = Date.now()
+      const never = await cu('left_click', { coordinate })
+      t.figure('refused because the app hangs, after ms', Date.now() - started)
+      check(never.isError && /The app is busy/.test(never.text), 'an app that hangs gets no click', never.text)
+      await w.event(e => e.event === 'thawed', 'the window wakes up', 10_000)
+      await sleep(200)
+      check(w.events.filter(e => e.event === 'mouse').length === presses, 'nor later', w.events.slice(-5))
+    },
+  },
   changes: {
     title: 'Little changed: only that part comes back; a spot that changed without being shown is not clicked, and is once it was',
     async run(t) {
@@ -320,14 +479,14 @@ const CASES = {
       await t.press(w, { name: 'Moving target' }, 'moving')
 
       const [x, y, width, height] = w.parts.under
-      const cover = await t.open(['--cover', [x - 5, y - 5, width + 10, height + 10].join(',')])
+      const cover = await t.cover(x - 5, y - 5, width + 10, height + 10)
       const covered = await refused({ name: 'Under' }, 'covered')
       check(covered.by?.hwnd === cover.hwnd, `covered by window ${cover.hwnd}`, covered)
       const list = await t.elements([w.hwnd])
       check(!list.elements.some(e => e.name === 'Under'), 'what is covered is not on the list')
       cover.close()
       await sleep(300)
-      const part = await t.open(['--cover', [x - 5, y - 5, Math.round(width * 0.65), height + 10].join(',')])
+      const part = await t.cover(x - 5, y - 5, Math.round(width * 0.65), height + 10)
       const free = await t.press(w, { name: 'Under' }, 'under')
       check(free.at[0] > x + width * 0.65 - 5, 'a button that is partly covered is clicked where it is free', free)
       part.close()
@@ -433,10 +592,15 @@ const CASES = {
           if (!hwnd) throw new Error('no window')
           await t.engine('activate', { hwnd })
           // Browsers build their list only once somebody asks, so the first one is short.
+          const started = Date.now()
           const first = await t.elements([hwnd], { max: 1000 })
+          // Explorer needs a moment for its first one too: how long until all of it can be read.
+          let all = first
+          while (!all.complete && Date.now() - started < 5000) await sleep(100), all = await t.elements([hwnd], { max: 1000 })
+          const whole = Date.now() - started
           await sleep(1500)
           const second = await t.elements([hwnd], { max: 1000 })
-          t.figure(app.name, `${first.elements.length} elements in ${first.ms} ms, then ${second.elements.length} in ${second.ms} ms${second.complete ? '' : ' (not to the end)'}`)
+          t.figure(app.name, `${first.elements.length} elements in ${first.ms} ms${first.complete ? '' : ` (all after ${whole} ms)`}, then ${second.elements.length} in ${second.ms} ms${second.complete ? '' : ' (not to the end)'}`)
           t.save(`lists/${app.name.toLowerCase()}.txt`, second.elements.map(e => `${e.ref} ${e.role} "${e.name}" [${e.x},${e.y} ${e.w}x${e.h}] ${e.state}`).join('\n') + '\n')
         } catch (error) {
           t.figure(app.name, `not measured: ${short(error.message, 150)}`)
@@ -544,6 +708,7 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
         check(ready?.event === 'ready', `the test window opens (${args.join(' ') || 'no arguments'})`, ready ?? w.events)
         const opened = {
           hwnd: ready.hwnd,
+          place: ready.place,
           parts: ready.parts,
           events: w.events,
           centre: part => [ready.parts[part][0] + Math.floor(ready.parts[part][2] / 2), ready.parts[part][1] + Math.floor(ready.parts[part][3] / 2)],
@@ -563,9 +728,15 @@ export async function runBench({ engine, freshEngine, openWindow, newService, ou
         return opened
       },
     }
+    /** A window without a border, exactly there: Windows likes to make small ones wider. */
+    tools.cover = async (...place) => {
+      const w = await tools.open(['--cover', place.join(',')])
+      check(JSON.stringify(w.place) === JSON.stringify(place), `the cover is at ${place}`, w.place)
+      return w
+    }
     const started = Date.now()
     let timer
-    const limit = CASE_MS + (id === 'entry' || id === 'onecall' ? repeat * ENTRY_MS : 0)
+    const limit = CASE_MS + (['entry', 'onecall', 'opening'].includes(id) ? repeat * ENTRY_MS : 0)
     try {
       const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`not done after ${limit / 1000} s`)), limit) })
       await Promise.race([run(tools), late])

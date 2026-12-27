@@ -40,6 +40,7 @@ namespace VoidCode.ComputerUse
             public int Asked, OneByOne;
             public Action<ElementInfo> BeforeChildren = e => { };
             public Func<Point, ElementInfo> SaysAt;   // instead of what is there
+            public Func<Point, ElementInfo> SaysOlder = point => null;   // what the app says when it is asked the old way
             public Action Pause = () => { };
 
             public Part Window(long id, int x, int y, int w, int h)
@@ -84,6 +85,7 @@ namespace VoidCode.ComputerUse
                 }
                 return null;
             }
+            public ElementInfo Older(Point point) { return SaysOlder(point); }
             public ElementInfo Parent(ElementInfo e) { return Copy(Of(e).Around); }
             public long WindowAt(Point point)
             {
@@ -114,6 +116,25 @@ namespace VoidCode.ComputerUse
             return desk;
         }
         static Desk Plain() { Part window; return Plain(out window); }
+
+        /// An open menu of Windows Forms: a window of its own whose entries say that they are inside "File" of the menu bar, and
+        /// of which Windows names only the whole menu at a point. Asked the old way it names the entry.
+        static Desk Menu(out Part menu)
+        {
+            Part window;
+            var desk = Plain(out window);
+            var file = window.Add("menubar", "", 100, 130, 600, 20).Add("menuitem", "File", 100, 130, 50, 20);
+            menu = desk.Window(Dialog, 100, 150, 140, 70);
+            menu.Info.Role = "toolbar";
+            menu.Info.Name = "FileDropDown";
+            foreach (string name in new[] { "New...", "Delete" }) menu.Add("menuitem", name, 102, 152 + 22 * menu.Inside.Count, 136, 22).Around = file;
+            desk.Windows.Reverse();
+            var whole = menu;
+            desk.SaysAt = point => desk.Copy(whole);
+            desk.SaysOlder = point => { var entry = whole.Inside.Find(p => p.Info.Frame.Contains(point)); return entry == null ? null : Said("menuitem", entry.Info.Name, entry.Info.Frame); };
+            return desk;
+        }
+        static ElementInfo Said(string role, string name, Rectangle frame) { return new ElementInfo { Role = role, Name = name, Frame = frame }; }
 
         static void Is(bool condition, string what) { if (!condition) throw new Exception(what); }
         static string Names(List<ElementInfo> list) { return string.Join(", ", list.ConvertAll(e => e.Role + " " + e.Name)); }
@@ -374,8 +395,20 @@ namespace VoidCode.ComputerUse
                         window.Add("group", "", 0, 0, 0, 0).Add("button", "Save", 500, 400);
                         No(desk.Name("Save"), "several");
                         long time = 0;
-                        desk.BeforeChildren = e => time += 300;
+                        desk.BeforeChildren = e => time += 800;
                         No(desk.Look().Named(desk.Read(() => time), "Save", ""), "unsure");
+                    } },
+                { "a holder without a place comes before what is out of sight, however long that takes", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        for (int i = 0; i < 20; i++) window.Add("treeitem", "Folder " + i, 100, 900 + i * 20, 80, 20).Add("treeitem", "Inside", 100, 1900);
+                        window.Add("titlebar", "", 0, 0, 0, 0).Add("button", "Close", 660, 100, 40, 30);
+                        long time = 0;
+                        desk.BeforeChildren = e => time += 150;
+                        var tree = desk.Read(() => time);
+                        Is(tree.Complete && tree.Calls == 2, "complete " + tree.Complete + ", " + tree.Calls + " calls");
+                        Yes(desk.Name("Close"), 680, 115, false);
                     } },
 
                 // ---- never a wrong click ----
@@ -485,11 +518,99 @@ namespace VoidCode.ComputerUse
                         desk.SaysAt = point => new ElementInfo { Role = "custom", Window = App, Handle = new Part() };
                         Yes(desk.Name("Save"), 160, 410, false);
                     } },
+                { "a menu of which Windows names only the whole: the entry is confirmed when the app names it there itself", () =>
+                    {
+                        Part menu;
+                        var desk = Menu(out menu);
+                        var found = Yes(desk.Name("New", "menuitem"), 170, 163);
+                        Is(found.Element.Window == Dialog, "window " + found.Element.Window);
+                        // By its number too, when it is looked at once more.
+                        Yes(desk.Look().Known(found.Element), 170, 163);
+                    } },
+                { "and it is not when the app names something else there, a part of it, what is around it, or nothing", () =>
+                    {
+                        Part menu;
+                        var desk = Menu(out menu);
+                        var entry = menu.Inside[0].Info.Frame;
+                        foreach (var said in new[]
+                        {
+                            null, Said("menuitem", "Delete", entry), Said("menuitem", "", entry), Said("menuitem", "New...", Rectangle.Inflate(entry, -20, 0)),
+                            Said("menuitem", "New...", menu.Info.Frame), Said("menuitem", "New...", new Rectangle(entry.X, entry.Y + 22, entry.Width, entry.Height)),
+                        })
+                        {
+                            desk.SaysOlder = point => said;
+                            var result = desk.Name("New", "menuitem");
+                            No(result, "covered");
+                            Same(result.By.Name, "FileDropDown");
+                        }
+                        // A window over it counts whatever the app says.
+                        desk.SaysOlder = point => Said("menuitem", "New...", entry);
+                        desk.Windows.Insert(0, new Part { Info = Part.Make("window", "Over", new Rectangle(0, 0, 900, 700), 7) });
+                        No(desk.Name("New", "menuitem"), "covered");
+                    } },
+                { "another button that Windows names at the point covers it, whatever the app says when it is asked the old way", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        var over = window.Add("button", "Delete", 100, 380, 200, 60);
+                        desk.SaysAt = point => desk.Copy(over);
+                        desk.SaysOlder = point => Said("button", "Save", new Rectangle(120, 400, 80, 20));
+                        No(desk.Name("Save"), "covered");
+                    } },
+                { "what a click at a place would press: a button around the point stays it, whatever the app says about what is drawn on it", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        window.Add("button", "Delete", 300, 300, 100, 40).Add("image", "", 310, 305, 20, 20);
+                        desk.SaysOlder = point => Said("listitem", "Letter", new Rectangle(300, 300, 100, 40));
+                        Same(desk.Look().Under(new Point(315, 310)).Name, "Delete");
+                        // A row can have other things to press in it.
+                        window.Add("listitem", "Invoice", 300, 500, 300, 40).Add("group", "", 320, 505, 100, 30);
+                        desk.SaysOlder = point => Said("button", "Remove", new Rectangle(320, 505, 100, 30));
+                        Same(desk.Look().Under(new Point(350, 520)).Name, "Remove");
+                    } },
+                { "an app that names only the window at the point but knows its button when asked the old way: confirmed", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        desk.SaysAt = point => desk.Copy(window);
+                        desk.SaysOlder = point => Said("button", "&Save".Replace("&", ""), new Rectangle(121, 400, 80, 21));
+                        Yes(desk.Name("Save"), 160, 410);
+                    } },
+                { "what a click at a place in such a menu would press: the entry, so that Delete is noticed", () =>
+                    {
+                        Part menu;
+                        var desk = Menu(out menu);
+                        var under = desk.Look().Under(new Point(170, 185));
+                        Same(under.Role + " " + under.Name + " " + under.Window, "menuitem Delete " + Dialog);
+                        desk.SaysOlder = point => null;
+                        Same(desk.Look().Under(new Point(170, 185)).Name, "FileDropDown");
+                        Same(Roles.OfOlder(12) + " " + Roles.OfOlder(43) + " " + Roles.OfOlder(30) + " " + Roles.OfOlder(9999), "menuitem button link custom");
+                    } },
                 { "what a click at a place would press: the button around the text", () =>
                     {
                         var desk = Plain();
                         Same(Names(new List<ElementInfo> { desk.Look().Under(new Point(150, 410)), desk.Look().Under(new Point(600, 150)) }), "button Save, window Window 1");
                         Is(desk.Look().Under(new Point(5, 5)) == null, "nothing there");
+                    } },
+                { "the last look at a press: taken back whole when a dialog came up, let through otherwise, and never what the user does", () =>
+                    {
+                        foreach (bool free in new[] { true, false })
+                        {
+                            int asked = 0;
+                            bool now = free;
+                            var spot = new Point(10, 20);
+                            var look = new LastLook(at => { asked++; return now && at == spot; });
+                            Is(!look.Takes(true, true, spot) && !look.Takes(false, false, spot) && asked == 0 && !look.Held, "a move, the user or another program");
+                            Same(look.Takes(false, true, spot) + "", !free + "");
+                            now = !now; // what the press itself does changes nothing about its letting go
+                            Same(look.Takes(false, true, spot) + " " + asked + " " + look.Held, !free + " 1 " + !free);
+                            Is(!look.Takes(false, false, spot), "the user while it is held");
+                        }
+                        // The user moved the mouse meanwhile: the press would land where it is now.
+                        Is(new LastLook(at => at.X == 10).Takes(false, true, new Point(300, 20)), "moved away");
+                        // No answer is a no, and it must not end the engine.
+                        Is(new LastLook(at => { throw new Exception("broken"); }).Takes(false, true, new Point()), "an error");
                     } },
                 { "the points of an element: its middle first, all of them inside, also for tiny ones", () =>
                     {

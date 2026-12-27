@@ -449,6 +449,78 @@ test('rule: an app that follows a tab slowly: the password field is still notice
   })
 })
 
+test('rule: an app that is busy after a tab answers nothing for a while: nothing is typed until it does, and then not into a password field', async () => {
+  let busy = 0
+  const cu = await screen(FORM(), {
+    answers: {
+      type: r => void (r.text.endsWith('\t') && ((busy = 4), (cu.desk.focus = 'e2'))),
+      locate: r => (r.focused ? (busy-- > 0 ? { found: false, reason: 'silent' } : { ...FORM().find(e => e.ref === cu.desk.focus), found: true }) : { found: false, reason: 'missing' }),
+    },
+  })
+  await closing(cu, async () => {
+    cu.desk.focus = 'e1'
+    const result = await cu.run('type', { text: 'name\tsecret' })
+    assert.deepEqual(cu.calls.filter(c => c.cmd === 'type').map(c => c.text), ['name\t'])
+    assert.match(words(result), /typed 5 of 11 characters\nBut: The keyboard moved to a password field/)
+  })
+})
+
+test('rule: an app that never answers again gets no text: what has the keyboard by then is not known', async () => {
+  const silent = { answers: { locate: { found: false, reason: 'silent' } } }
+  await refused(FORM(), ['type', { text: 'x' }], /does not answer/, silent)
+  await refused(FORM(), ['key', { text: 'ctrl+v' }], /does not answer/, silent)
+})
+
+test('rule: another window came up at the spot between the last look and the click: nothing is pressed, and the model is told', async () => {
+  const cu = await screen([SAVE()], { answers: { click: r => ({ pressed: r.hwnd !== EDITOR.hwnd }) } })
+  await closing(cu, async () => {
+    for (const goal of [{ target: 'e1' }, { coordinate: [240, 110] }]) {
+      const result = await cu.run('left_click', goal)
+      assert.equal(result.isError, true)
+      assert.match(words(result), /Another window came up at that spot, so nothing was pressed/)
+      assert.equal(cu.calls.findLast(c => c.cmd === 'click').hwnd, EDITOR.hwnd, 'the engine is told which window is meant')
+    }
+    cu.answers.click = { pressed: false, reason: 'busy' }
+    const busy = await cu.run('left_click', { target: 'e1' })
+    assert.equal(busy.isError, true)
+    assert.match(words(busy), /The app is busy and would take the click later, so nothing was pressed/)
+  })
+})
+
+test('rule: an app that was busy when the click came: what is there is checked again before the next try, and by its number', async () => {
+  for (const goal of [{ target: 'e1' }, { target: { name: 'Save' } }, { coordinate: [240, 110] }]) {
+    let tries = 0
+    const cu = await screen([SAVE()], { answers: { click: () => ({ pressed: ++tries > 1, reason: 'late' }) } })
+    await closing(cu, async () => {
+      assert.equal((await cu.run('left_click', goal)).isError, undefined)
+      const asked = cu.commands().filter(c => ['locate', 'patch', 'at', 'click'].includes(c))
+      const again = asked.slice(asked.indexOf('click') + 1, asked.lastIndexOf('click'))
+      assert.ok(again.includes(goal.coordinate ? 'patch' : 'locate') && again.includes('at'), asked.join())
+      if (!goal.coordinate) assert.equal(cu.calls.filter(c => c.cmd === 'locate').at(-1).ref, 'e1')
+    })
+  }
+  // While the app was busy the button became another one, or went away.
+  for (const [change, why] of [[e => void (e.name = 'Delete'), /something else now/], [(e, desk) => void (desk.elements = []), /no longer there/]]) {
+    const cu = await screen([SAVE()], { answers: { click: () => { change(cu.desk.elements[0], cu.desk); return { pressed: false, reason: 'late' } } } })
+    await closing(cu, async () => {
+      const result = await cu.run(...click({ name: 'Save' }))
+      assert.equal(result.isError, true)
+      assert.match(words(result), why)
+      assert.equal(cu.calls.filter(c => c.cmd === 'click').length, 1)
+    })
+  }
+  // One that is never ready, and a user who keeps the mouse for himself.
+  for (const [reason, times, why] of [['late', 3, /The app is busy/], ['moved', 1, /The mouse was moved away/]]) {
+    const cu = await screen([SAVE()], { answers: { click: { pressed: false, reason } } })
+    await closing(cu, async () => {
+      const result = await cu.run(...click('e1'))
+      assert.equal(result.isError, true)
+      assert.match(words(result), why)
+      assert.equal(cu.calls.filter(c => c.cmd === 'click').length, times)
+    })
+  }
+})
+
 test('rule: Tab together with another key is refused: that key would go wherever Tab leads', async () => {
   await refused(FORM(), ['key', { text: 'Tab+a' }], /Press Tab on its own/, { before: cu => void (cu.desk.focus = 'e1') })
   await refused(FORM(), ['key', { text: 'Tab+Return' }], /Press Tab on its own/, { before: cu => void (cu.desk.focus = 'e1') })
@@ -737,6 +809,48 @@ test('browsers name what is in a page only after somebody asked: a new window is
   await closing(cu, async () => {
     await cu.run('read_screen')
     assert.deepEqual(asks, [1, targets.LIST.read, targets.LIST.read])
+  })
+})
+
+test('an app that is still loading what describes it: a new window is asked once more, one that was asked before is not', async () => {
+  let ready = false
+  const list = [el('e1', 'button', 'New', 200, 100)]
+  const cu = await screen(list, {
+    answers: {
+      elements: () => ({ elements: [], total: 0, complete: true, silent: [] }),
+    },
+  })
+  await closing(cu, async () => {
+    // Another window opens; its app needs a moment.
+    const fresh = { ...EDITOR, hwnd: 21 }
+    cu.desk.windows = [fresh]
+    cu.desk.elements = [el('e2', 'button', 'New', 200, 100, { hwnd: 21 })]
+    const locate = cu.answers.locate
+    cu.answers.locate = r => {
+      if (r.name && !ready) {
+        ready = true
+        return { found: false, reason: 'silent', silent: [21] }
+      }
+      return locate(r)
+    }
+    assert.equal((await cu.run(...click({ name: 'New' }))).isError, undefined)
+    ready = false
+    const again = await cu.run(...click({ name: 'New' }))
+    assert.equal(again.isError, true, 'an app that was there before and does not answer now')
+    assert.match(words(again), /does not answer/)
+
+    let asked = 0
+    cu.desk.windows = [{ ...EDITOR, hwnd: 22 }]
+    cu.answers.elements = r => (asked++ ? { elements: [el('e3', 'button', 'Sort', 200, 100, { hwnd: 22 })], total: 1, complete: true, silent: [] } : { elements: [], total: 0, complete: false, silent: r.hwnds })
+    assert.match(words(await cu.run('read_screen')), /e3 button "Sort"/)
+    assert.equal(asked, 2)
+
+    // Explorer names nothing, then the frame of its window, and only after two seconds what is in it.
+    asked = 0
+    cu.desk.windows = [{ ...EDITOR, hwnd: 23 }]
+    cu.answers.elements = r => (asked++ < 3 ? { elements: asked > 1 ? [el('e4', 'button', 'Close', 300, 100, { hwnd: 23 })] : [], total: 0, complete: false, silent: r.hwnds } : { elements: [el('e5', 'listitem', 'Letters', 200, 100, { hwnd: 23 })], total: 1, complete: true, silent: [] })
+    assert.match(words(await cu.run('read_screen')), /e5 listitem "Letters"/)
+    assert.equal(asked, 4)
   })
 })
 

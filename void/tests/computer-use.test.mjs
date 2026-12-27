@@ -450,7 +450,7 @@ test('Esc in the middle of typing, when the engine answers before its Esc event:
 test('the engine stops typing, held keys, drags, clicks and scrolling at their next step once Esc was pressed', () => {
   const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
   const body = name => {
-    const start = source.indexOf(`static void ${name}(`)
+    const start = source.search(new RegExp(`static (void|string) ${name}\\(`))
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
@@ -460,6 +460,32 @@ test('the engine stops typing, held keys, drags, clicks and scrolling at their n
   assert.match(body('KeyCombo'), /PauseUnlessStopped\(/)
   assert.match(source, /stopRequested = true;\s*\n\s*Emit\(new Dictionary<string, object> \{ \{ "event", "escape" \} \}\)/)
   assert.match(body('Arm'), /if \(on\) stopRequested = false;/)
+})
+
+test('a click meant for a window is pressed only through the last look, and that look has a thread of its own', () => {
+  const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
+  const body = name => {
+    const start = source.indexOf(name)
+    assert.ok(start >= 0, name)
+    return source.slice(start, source.indexOf('\n        }\n', start))
+  }
+  // A plain press only without a window that was meant, and for the second press of a double click, which what the first
+  // one opened does not get.
+  assert.match(body('static string Click('), /if \(i > 0 && meant != 0 && !InFront\(meant, x, y\)\) break;/)
+  assert.match(body('static string Click('), /if \(i > 0 \|\| meant == 0\) Send\([^\n]*\n\s*else if \(\(not = PressOn\(meant, x, y, f\)\) != null\) return not;/)
+  assert.match(body('static string PressOn('), /if \(!PointerAt\(x, y\)\)[\s\S]*InTheWay\([\s\S]*new LastLook\([^\n]*Near\(at, x, y\)[^\n]*Busy\.Now\(thread\)[^\n]*InFront\(hwnd, x, y\)[\s\S]*using \(new MouseHook\(look\)\)[\s\S]*Send\([\s\S]*if \(!look\.Held\) return null;/)
+  // On the thread that presses, Windows once let a press through without its answer (measured on GitHub).
+  assert.match(body('class MouseHook'), /new Thread\(Run\)[\s\S]*void Run\(\)[\s\S]*SetWindowsHookEx\([\s\S]*GetMessage\([\s\S]*UnhookWindowsHookEx\(hook\)/)
+})
+
+test('the engine never makes a window vanish: every change of how one is shown goes through the call that looks whether it is there', () => {
+  const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
+  // Windows answers the first ShowWindow of a program that was started without a window by hiding that window.
+  const start = source.indexOf('static void Show(')
+  const show = source.slice(start, source.indexOf('\n        }\n', start))
+  assert.match(show, /ShowWindow\(hwnd, how\);\s+if \(!Native\.IsWindowVisible\(hwnd\)\) Native\.ShowWindow\(hwnd, how\);/)
+  assert.doesNotMatch(source.replace(show, ''), /Native\.ShowWindow\(/)
+  assert.match(source, /if \(!Native\.IsWindowVisible\(hwnd\)\) Show\(hwnd, Native\.SW_SHOW\);/, 'one that is there is not shown again')
 })
 
 test('a takeover that cannot arm Esc leaves the screen free: other threads are not blocked, and the next try arms again', async () => {

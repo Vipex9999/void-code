@@ -90,6 +90,7 @@ namespace VoidCode.ComputerUse
             if (!frame.IsEmpty && Math.Abs(frame.X) < 1e6 && Math.Abs(frame.Y) < 1e6 && frame.Width < 1e6 && frame.Height < 1e6)
                 info.Frame = Rectangle.FromLTRB((int)Math.Round(frame.Left), (int)Math.Round(frame.Top), (int)Math.Round(frame.Right), (int)Math.Round(frame.Bottom));
             var hwnd = new IntPtr(Get(e, AutomationElement.NativeWindowHandleProperty, 0));
+            info.Own = hwnd.ToInt64();
             if (hwnd != IntPtr.Zero && hwnd != GetDesktopWindow()) info.Window = Native.GetAncestor(hwnd, Native.GA_ROOT).ToInt64();
 
             var state = new List<string>();
@@ -141,6 +142,8 @@ namespace VoidCode.ComputerUse
             Ask(old.Window);
             var hwnd = new IntPtr(old.Window);
             if (old.Window != 0 && (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd))) return null;
+            // Some apps go on describing a button that is gone.
+            if (old.Own != 0 && !Native.IsWindow(new IntPtr(old.Own))) return null;
             var now = Try(() => Read(((AutomationElement)old.Handle).GetUpdatedCache(basics)));
             if (now == null) return null;
             now.Window = old.Window;
@@ -155,6 +158,22 @@ namespace VoidCode.ComputerUse
         {
             Ask(WindowAt(point));
             return Try(() => { using (basics.Activate()) return Read(AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y))); });
+        }
+
+        /// Its own description of what is there, name by name: never a value.
+        public ElementInfo Older(Point point)
+        {
+            Ask(WindowAt(point));
+            return Try(() =>
+            {
+                Accessibility.IAccessible there;
+                object child;
+                if (AccessibleObjectFromPoint(new Native.POINT { X = point.X, Y = point.Y }, out there, out child) != 0 || there == null) return null;
+                int x, y, w, h;
+                there.accLocation(out x, out y, out w, out h, child);
+                var role = there.get_accRole(child);
+                return new ElementInfo { Role = role is int ? Roles.OfOlder((int)role) : "custom", Name = Labels.Clean(there.get_accName(child)), Frame = new Rectangle(x, y, w, h) };
+            });
         }
 
         public ElementInfo Focused()
@@ -184,8 +203,46 @@ namespace VoidCode.ComputerUse
             return text != null && text.Length > most ? text.Substring(0, most) : text;
         }
 
+        [DllImport("oleacc.dll")]
+        static extern int AccessibleObjectFromPoint(Native.POINT point, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible there, [MarshalAs(UnmanagedType.Struct)] out object child);
         [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
         [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+        public static bool Enabled(long hwnd) { return IsWindowEnabled(new IntPtr(hwnd)); }
+    }
+
+    /// Whether a thread does something right now, from Windows' list of all threads.
+    static class Busy
+    {
+        [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, IntPtr buffer, int size, out int needed);
+        static IntPtr buffer = IntPtr.Zero;
+        static int size = 1 << 20;
+
+        /// False also when it cannot be told.
+        public static bool Now(uint thread)
+        {
+            if (IntPtr.Size != 8) return false; // the places below are those of a 64-bit Windows
+            if (buffer == IntPtr.Zero) buffer = Marshal.AllocHGlobal(size);
+            int needed, status;
+            while ((status = NtQuerySystemInformation(5 /* processes and their threads */, buffer, size, out needed)) == unchecked((int)0xC0000004) /* too small */ && size < 1 << 26)
+            {
+                Marshal.FreeHGlobal(buffer);
+                buffer = Marshal.AllocHGlobal(size = Math.Max(size * 2, needed + 65536));
+            }
+            if (status != 0) return false;
+            for (long process = buffer.ToInt64(); ; )
+            {
+                int next = Marshal.ReadInt32(new IntPtr(process)), threads = Marshal.ReadInt32(new IntPtr(process + 4));
+                for (int i = 0; i < threads; i++)
+                {
+                    long at = process + 0x100 + i * 0x50;
+                    if (Marshal.ReadInt64(new IntPtr(at + 0x30)) != thread) continue;
+                    // 5: it waits, 13: for messages.
+                    return !(Marshal.ReadInt32(new IntPtr(at + 0x44)) == 5 && Marshal.ReadInt32(new IntPtr(at + 0x48)) == 13);
+                }
+                if (next == 0) return false;
+                process += next;
+            }
+        }
     }
 
     static partial class Program
@@ -224,6 +281,12 @@ namespace VoidCode.ComputerUse
                 Waiting.RemoveAll(look => look.Over);
                 if (Waiting.Exists(look => look.Thread == thread)) return false;
             }
+            return Listens(hwnd);
+        }
+
+        /// The app takes its messages: it is neither busy nor hanging.
+        static bool Listens(long hwnd)
+        {
             IntPtr result;
             return SendMessageTimeout(new IntPtr(hwnd), 0, IntPtr.Zero, IntPtr.Zero, 2 /* SMTO_ABORTIFHUNG */, AnswerMs, out result) != IntPtr.Zero;
         }

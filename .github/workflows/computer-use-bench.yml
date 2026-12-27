@@ -54,7 +54,8 @@ jobs:
         shell: bash
         env:
           VOID_BENCH_ONLY: ${{ inputs.only }}
-          VOID_BENCH_REPEAT: ${{ inputs.repeat }}
+          # A pushed branch has no form to say it in: it gets what a new engine has to pass before it ships.
+          VOID_BENCH_REPEAT: ${{ inputs.repeat || '50' }}
         run: node tools/computer-use-bench.mjs bench-out
       - uses: actions/upload-artifact@v7
         if: always()
