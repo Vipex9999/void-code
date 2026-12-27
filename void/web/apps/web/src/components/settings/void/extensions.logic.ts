@@ -61,7 +61,7 @@ export interface ExtensionView {
   readonly options?: readonly ExtensionOption[];
   /** Its own settings panel in the window (feature.json "panel", e.g. "telegram"). Older hosts leave it out. */
   readonly panel?: string | null;
-  /** One sentence on what it is for, for the overview (feature.json "summary"). Older hosts leave it out. */
+  /** One sentence on what it is for, below its name and next to its switch (feature.json "summary"). Older hosts leave it out. */
   readonly summary?: HostText | null;
   /** A Lucide symbol name (feature.json "icon"). Older hosts leave it out. */
   readonly icon?: string | null;

@@ -1,5 +1,5 @@
-// Void Code: the parts of an extension's settings page (ExtensionSettingsPage): the symbol, the switch, the status line,
-// the setup dialog and the rows of settings.
+// Void Code: the parts of a feature's settings page (ExtensionSettingsPage): the symbol, the switch, the rows of its
+// settings and of its setup, and the setup dialog.
 import { useGT, useLocale } from "gt-react";
 import {
   ExternalLinkIcon,
@@ -11,14 +11,15 @@ import {
 } from "lucide-react";
 import { type ComponentType, type ReactNode, useState } from "react";
 
-import { isElectron } from "~/env";
 import { ensureLocalApi } from "../../../localApi";
 import { Button } from "../../ui/button";
 import { Spinner } from "../../ui/spinner";
 import { Switch } from "../../ui/switch";
 import { toastManager } from "../../ui/toast";
+import { SettingsRow } from "../settingsLayout";
 import { ExtensionSetupDialog } from "./ExtensionSetupDialog";
 import {
+  blockingCheck,
   extensionBusy,
   extensionStatus,
   hostText,
@@ -36,6 +37,8 @@ export interface ExtensionPanel {
     extension: ExtensionView;
     handle: ExtensionsHandle;
     onOpenSetup: (kind?: string) => void;
+    /** The page's first section with the switch; the panel's own rows follow in it. */
+    main: (rows: ReactNode) => ReactNode;
   }>;
   readonly Setup: ComponentType<{
     extension: ExtensionView;
@@ -68,34 +71,18 @@ export function extensionIcon(extension: Pick<ExtensionView, "icon">): LucideIco
   return name && Object.hasOwn(ICONS, name) ? (ICONS[name] ?? PuzzleIcon) : PuzzleIcon;
 }
 
-/** Why the extensions cannot be managed here, or undefined when they can. */
-export function useExtensionsUnavailable(handle: ExtensionsHandle): string | undefined {
+/** Why the feature cannot be managed here, or undefined when it can. */
+export function useExtensionsUnavailable(
+  handle: ExtensionsHandle,
+  name: string,
+  desktop: boolean,
+): string | undefined {
   const gt = useGT();
-  return !isElectron
-    ? gt`Extensions run in the Void Code desktop app on this computer. Open the app to manage them.`
+  return !desktop
+    ? gt`${{ name }} runs only in the Void Code app on the PC. Open it there to change its settings.`
     : handle.unreachable
-      ? gt`Couldn't reach the extension service. Restart Void Code, then try again.`
+      ? gt`${{ name }} isn't answering right now. Restart Void Code, then try again.`
       : undefined;
-}
-
-export function useStatusLine(extension: ExtensionView): string | undefined {
-  const gt = useGT();
-  const locale = useLocale();
-  const status = extensionStatus(extension);
-  switch (status.kind) {
-    case "unavailable":
-      return gt`Couldn't load this extension: ${{ error: status.detail }}`;
-    case "working":
-      return hostText(status.detail, locale) || gt`Working…`;
-    case "failed":
-      return hostText(status.detail, locale) || gt`Setup failed. Try again.`;
-    case "setup":
-      return gt`Needs setup: ${{ step: hostText(status.check.title, locale) }}. ${{ detail: hostText(status.check.detail, locale) }}`.trim();
-    case "warning":
-      return gt`${{ step: hostText(status.check.title, locale) }}: ${{ detail: hostText(status.check.detail, locale) }}`;
-    case "ready":
-      return undefined;
-  }
 }
 
 /**
@@ -172,27 +159,80 @@ export function ExtensionSwitch({
   );
 }
 
-export function InnerRow({
-  title,
-  description,
-  control,
+/** What the feature needs on this computer: that all of it is there, or the first thing that is missing. */
+export function SetupRow({
+  extension,
+  onOpenSetup,
 }: {
-  title: ReactNode;
-  description?: ReactNode;
-  control?: ReactNode;
+  extension: ExtensionView;
+  onOpenSetup: () => void;
 }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const status = extensionStatus(extension);
+  const busy = extensionBusy(extension);
+  // A step with a row of its own (such as taking the feature out) says there how it went.
+  const ownRow = rowActions(extension).some((action) => action.id === extension.operation?.action);
+  const missing = blockingCheck(extension);
+  const step = missing ? hostText(missing.title, locale) : null;
+  const needsSetup =
+    status.kind === "setup" || status.kind === "failed" || (status.kind === "working" && !ownRow);
+
+  let detail: ReactNode;
+  if (status.kind === "failed" && !ownRow) {
+    detail = (
+      <span className="text-destructive">
+        {hostText(status.detail, locale) || gt`Setup failed. Try again.`}
+      </span>
+    );
+  } else if (status.kind === "warning") {
+    detail = gt`${{ step: hostText(status.check.title, locale) }}: ${{ detail: hostText(status.check.detail, locale) }}`;
+  } else if (status.kind !== "working" && missing) {
+    detail = hostText(missing.detail, locale) || undefined;
+  }
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-3 py-2.5">
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="font-medium text-foreground text-xs">{title}</div>
-        {description ? (
-          <div className="text-pretty text-muted-foreground text-xs leading-normal">
-            {description}
-          </div>
-        ) : null}
-      </div>
-      {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
-    </div>
+    <SettingsRow
+      title={
+        step !== null
+          ? gt`Still to set up: ${{ step }}`
+          : extension.ready
+            ? gt`Everything is in place`
+            : gt`What ${{ name: extension.name }} needs`
+      }
+      description={detail}
+      status={
+        status.kind === "working" ? (
+          <span className="flex items-center gap-1.5">
+            <Spinner size="xs" tone="muted" />
+            {hostText(status.detail, locale) || gt`Working…`}
+          </span>
+        ) : undefined
+      }
+      control={
+        <>
+          {needsSetup ? (
+            <Button
+              size="sm"
+              variant="outline"
+              data-void-open-setup={extension.id}
+              onClick={onOpenSetup}
+            >
+              {busy ? gt`Show progress` : gt`Set up`}
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            data-void-open-setup-details={extension.id}
+            onClick={onOpenSetup}
+          >
+            {gt`Details`}
+          </Button>
+        </>
+      }
+    />
   );
 }
 
@@ -209,7 +249,7 @@ export function OptionRow({
   const locale = useLocale();
   const [saving, setSaving] = useState(false);
   return (
-    <InnerRow
+    <SettingsRow
       title={hostText(option.label, locale)}
       description={option.description ? hostText(option.description, locale) : undefined}
       control={
@@ -237,6 +277,7 @@ export function OptionRow({
   );
 }
 
+/** A step the user starts from the page. A failure stands in its row until the next step runs. */
 export function ActionRow({
   extension,
   action,
@@ -247,20 +288,27 @@ export function ActionRow({
   handle: ExtensionsHandle;
 }) {
   const locale = useLocale();
-  const running =
-    extension.operation?.phase === "running" && extension.operation.action === action.id;
+  const operation = extension.operation?.action === action.id ? extension.operation : null;
+  const failed = operation?.phase === "failed" ? hostText(operation.message, locale) : "";
   return (
-    <InnerRow
+    <SettingsRow
       title={hostText(action.title ?? action.label, locale)}
       description={action.description ? hostText(action.description, locale) : undefined}
+      status={
+        failed ? (
+          <span role="alert" className="text-destructive [overflow-wrap:anywhere]">
+            {failed}
+          </span>
+        ) : undefined
+      }
       control={
         <Button
-          size="xs"
+          size="sm"
           variant="outline"
           disabled={extensionBusy(extension)}
           onClick={() => void runRowAction(extension, action, handle, locale)}
         >
-          {running ? <Spinner size="xs" /> : null}
+          {operation?.phase === "running" ? <Spinner size="xs" /> : null}
           {hostText(action.label, locale)}
         </Button>
       }
@@ -283,66 +331,29 @@ async function runRowAction(
   await handle.runAction(extension.id, action.id);
 }
 
-/**
- * Version, and for extensions by someone else who made it, under which license and where it comes from.
- * Built-in ones are part of Void Code, so there is no separate source. Plus the step that takes it out again.
- */
-export function AboutRow({
-  extension,
-  handle,
-}: {
-  extension: ExtensionView;
-  handle: ExtensionsHandle;
-}) {
+/** For a feature made by someone else: its version, who made it, under which license, and where it comes from. */
+export function AboutRow({ extension }: { extension: ExtensionView }) {
   const gt = useGT();
-  const locale = useLocale();
-  const danger = rowActions(extension).filter((action) => action.kind === "danger");
-  const builtIn = extension.builtIn === true;
+  const { author, homepage, license, version } = extension;
   const facts = [
-    extension.version ? gt`Version ${{ version: extension.version }}` : null,
-    builtIn ? gt`Part of Void Code` : null,
-    !builtIn && extension.author ? gt`By ${{ author: extension.author.name }}` : null,
-    !builtIn && extension.license ? gt`License: ${{ license: extension.license.name }}` : null,
+    version ? gt`Version ${{ version }}` : null,
+    author ? gt`By ${{ author: author.name }}` : null,
+    license ? gt`License: ${{ license: license.name }}` : null,
   ].filter((fact): fact is string => fact !== null);
-  const failed =
-    extension.operation?.phase === "failed" &&
-    danger.some((action) => action.id === extension.operation?.action)
-      ? hostText(extension.operation.message, locale)
-      : undefined;
   return (
-    <InnerRow
+    <SettingsRow
       title={gt`About ${{ name: extension.name }}`}
-      description={
-        <>
-          {facts.join(" · ")}
-          {failed ? <span className="block text-destructive">{failed}</span> : null}
-        </>
-      }
+      description={facts.join(" · ")}
       control={
-        danger.length || (!builtIn && extension.homepage) ? (
-          <>
-            {danger.map((action) => (
-              <Button
-                key={action.id}
-                size="xs"
-                variant="ghost-destructive"
-                disabled={extensionBusy(extension)}
-                onClick={() => void runRowAction(extension, action, handle, locale)}
-              >
-                {hostText(action.label, locale)}
-              </Button>
-            ))}
-            {!builtIn && extension.homepage ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => void ensureLocalApi().shell.openExternal(extension.homepage ?? "")}
-              >
-                {gt`Source`}
-                <ExternalLinkIcon />
-              </Button>
-            ) : null}
-          </>
+        homepage ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void ensureLocalApi().shell.openExternal(homepage)}
+          >
+            {gt`Source`}
+            <ExternalLinkIcon />
+          </Button>
         ) : undefined
       }
     />

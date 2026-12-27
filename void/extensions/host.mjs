@@ -220,7 +220,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       checks,
       operation: entry.operation,
       builtIn: meta.builtIn === true,
-      // feature.json "summary": one sentence on what it is for (the overview's row); "icon": a Lucide name the window
+      // feature.json "summary": one sentence on what it is for, next to its switch; "icon": a Lucide name the window
       // knows (an unknown one gets the puzzle piece). Only plain names pass.
       summary: textOf(meta.summary),
       icon: typeof meta.icon === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.icon) ? meta.icon : null,
