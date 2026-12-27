@@ -13,6 +13,7 @@ import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { isolatedEnv, assertPortsFree, realAppState, realAppChanges, saveLinks } from './lib/isolated-app.mjs'
+import { ask } from './lib/ask.mjs'
 
 const [exe, seed, outDir] = process.argv.slice(2, 5).map(p => path.resolve(p))
 const WIDTH = 1280
@@ -55,13 +56,13 @@ const until = async (what, fn, ms = 60_000) => {
   }
   throw new Error(`timeout while ${what}`)
 }
-const host = (p, body) => fetch(`http://127.0.0.1:${ports.extensions}${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json())
+const host = (p, body) => ask(`http://127.0.0.1:${ports.extensions}${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }, body === undefined ? 30_000 : 240_000).then(r => r.body)
 
 let ws
 let failed = null
 try {
   const port = await until('waiting for DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1])
-  const page = await until('waiting for the window', async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page' && !t.url.startsWith('devtools')))
+  const page = await until('waiting for the window', async () => (await ask(`http://127.0.0.1:${port}/json`, {}, 10_000)).body.find(t => t.type === 'page' && !t.url.startsWith('devtools')))
   ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
   let id = 0

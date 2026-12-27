@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
+import { ask } from './lib/ask.mjs'
 
 const [t3exe, voidExe, voidHome, voidPort, out] = process.argv.slice(2)
 fs.mkdirSync(out, { recursive: true })
@@ -26,13 +27,13 @@ const pairing = (exe, pre, base, e) => JSON.parse(execFileSync(exe, [...pre, 'au
 let cdp
 try {
   const server = run(t3exe, ['serve', '--base-dir', path.join(root, 't3'), '--port', String(port), '--host', '127.0.0.1'])
-  await until('official server', async () => (await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`)).ok).catch(e => { throw new Error(`${e.message}\n${server.log.slice(-800)}`) })
+  await until('official server', async () => (await ask(`http://127.0.0.1:${port}/.well-known/t3/environment`, {}, 10_000)).ok).catch(e => { throw new Error(`${e.message}\n${server.log.slice(-800)}`) })
   const own = pairing(t3exe, [], path.join(root, 't3'), env)
   const voidCode = pairing(voidExe, [path.join(path.dirname(voidExe), 'resources/server.asar/apps/server/dist/bin.mjs')], voidHome, { ...sandbox, VOIDCODE_HOME: path.resolve(voidHome), ELECTRON_RUN_AS_NODE: '1' })
   const ownToken = own.credential ?? own.token, voidToken = voidCode.credential ?? voidCode.token
   const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(p => fs.existsSync(p))
   run(edge, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${path.join(root, 'edge')}`, '--window-size=1300,900', '--no-first-run', `http://127.0.0.1:${port}/pair#token=${ownToken}`], clean)
-  const page = await until('browser', async () => (await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(t => t.type === 'page' && t.url.includes(String(port))))
+  const page = await until('browser', async () => (await ask(`http://127.0.0.1:${dbg}/json`, {}, 10_000)).body.find(t => t.type === 'page' && t.url.includes(String(port))))
   const ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
   let id = 0; const waiting = new Map()

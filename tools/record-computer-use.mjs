@@ -14,6 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
+import { ask } from './lib/ask.mjs'
 
 // It works in the build machine's own profile (Documents, Start menu) and moves the real mouse: never on a computer
 // someone uses, and never next to a Void Code of its own.
@@ -102,7 +103,7 @@ const until = async (what, fn, ms = 60_000) => {
   }
   throw new Error(`timeout while ${what}`)
 }
-const host = (p, body) => fetch(`http://127.0.0.1:24860${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json())
+const host = (p, body) => ask(`http://127.0.0.1:24860${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }, body === undefined ? 30_000 : 240_000).then(r => r.body)
 const powershell = script => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`$ProgressPreference = 'SilentlyContinue'
 ${script}`, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 
@@ -159,7 +160,7 @@ let ws
 let failed = null
 try {
   const port = await until('waiting for DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1])
-  const page = await until('waiting for the window', async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page' && !t.url.startsWith('devtools')))
+  const page = await until('waiting for the window', async () => (await ask(`http://127.0.0.1:${port}/json`, {}, 10_000)).body.find(t => t.type === 'page' && !t.url.startsWith('devtools')))
   ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
   let id = 0
