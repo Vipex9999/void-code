@@ -21,7 +21,7 @@ import {
   AS_UPDATER, OWN, appEnv, barService, connect, desktopShot, extensionHost, hasThread, onlyOnGitHub, places, processesIn, readJson, report,
   saveEvidence, setup, start, stop, stopVoid, until, wait,
 } from './lib/windows-app.mjs'
-import { bringToFront, clickTray, clipboardFiles, closeWindow, pickFromMenu, setClipboardText, trayIcon, watchPrograms, windowsOf } from './lib/windows-desk.mjs'
+import { bringToFront, clickTray, clipboardFiles, closeWindow, pickFromMenu, rightClick, setClipboardText, trayIcon, watchPrograms, windowsOf } from './lib/windows-desk.mjs'
 
 onlyOnGitHub()
 const [ours, seed, out] = process.argv.slice(2, 5).map(p => path.resolve(p))
@@ -126,18 +126,13 @@ try {
     front()
     const at = await until('the link in view', () => app.js(page.middleOf(link)), 15_000)
     const known = windowsOf(pid).filter(w => w.visible).map(w => w.handle)
-    for (const type of ['mousePressed', 'mouseReleased']) await app.cdp('Input.dispatchMouseEvent', { type, ...at, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 })
+    // The real mouse, as a user does it: a click made inside the page gets no menu while another one is still open.
+    const scale = await app.js('devicePixelRatio')
+    rightClick(window_().handle, at.x * scale, at.y * scale)
     const menu = pickFromMenu(pid, known, page.COPY_FILE[LANG])
     info(`the menu: ${JSON.stringify(menu)}`)
-    // Its window alone says that it opened: without this, an app whose menu is gone would only get the warning below.
-    check('a right click on the link of a file opens a menu', menu.open)
-    if (menu.items.length) check('the menu of a file has "Datei kopieren"', menu.clicked === page.COPY_FILE[LANG], menu.items.join(', '))
-    else {
-      // Windows did not tell what stands in the menu. What the entry does is asked for directly then.
-      console.log('::warning::The menu of the file could not be read, so "Datei kopieren" was not clicked but called.')
-      const input = { path: project.linked, url: 'http://127.0.0.1:9/none', name: path.basename(project.linked) }
-      info(`copyFile: ${await app.js(`window.desktopBridge.copyFile({ ...${JSON.stringify(input)}, environmentId: decodeURIComponent(location.hash.split('/')[1] ?? '') }).catch(e => String(e))`)}`)
-    }
+    if (!check('a right click on the link of a file opens a menu', menu.open)) desktopShot(path.join(out, 'no-menu.png'))
+    check('the menu of a file has "Datei kopieren", which is clicked', menu.clicked === page.COPY_FILE[LANG], menu.items.join(', ') || 'Windows did not tell its entries')
     const files = await until('a file on the clipboard', () => { const f = clipboardFiles(); return f.length ? f : null }, 15_000, 1000).catch(() => [])
     const problems = clipboardProblems(files, project.linked)
     check('"Datei kopieren" puts the file itself on Windows\' clipboard', problems.length === 0 && fs.existsSync(files[0]), list(problems) || files[0])
