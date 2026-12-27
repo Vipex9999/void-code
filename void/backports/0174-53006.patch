@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0912e87b2 100644
+index 6b722086f9489fd0261398073f921729041a8f9f..9720357dc52f92b1a4abdec06804f06c61ac8be2 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
 @@ -117,6 +117,7 @@ import * as SqlClient from "effect/sql/SqlClient";
@@ -10,16 +10,19 @@ index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0
  import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
  import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
  import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
-@@ -280,6 +281,8 @@ export type ProjectionSettlementCandidate = Pick<
+@@ -280,6 +281,11 @@ export type ProjectionSettlementCandidate = Pick<
    Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
      /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
      readonly latestResumingMessageAt: DateTime.Utc | null;
-+    /** The latest run is a completed scheduled task run with no reply. Not on the wire. */
++    /**
++     * The latest run is a completed scheduled task run with no reply, and nothing an earlier run
++     * said is still unread. Not on the wire.
++     */
 +    readonly latestRunQuiet?: boolean;
    };
  
  const epochMillis = (value: DateTime.Utc | null | undefined) =>
-@@ -1597,6 +1600,7 @@ type SettlementThreadRow = Pick<
+@@ -1597,6 +1603,7 @@ type SettlementThreadRow = Pick<
    | "latest_run_completed_at"
    | "latest_user_message_at"
  > & {
@@ -27,7 +30,7 @@ index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0
    readonly latest_resuming_message_at: string | null;
  };
  
-@@ -2448,6 +2452,28 @@ function isBackgroundWakeRunForShell(
+@@ -2448,6 +2455,28 @@ function isBackgroundWakeRunForShell(
    );
  }
  
@@ -56,7 +59,7 @@ index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0
  function isInterruptibleRunForShell(run: OrchestrationV2ThreadProjection["runs"][number]): boolean {
    return run.status === "preparing" || run.status === "starting" || run.status === "running";
  }
-@@ -10642,15 +10668,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -10642,15 +10671,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
            ),
          );
  
@@ -80,15 +83,17 @@ index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0
          AND coalesce(json_array_length(${payload}, '$.attachments'), 0) = 0
          AND (
            json_extract(${payload}, '$.idleCompaction') IS NOT NULL
-@@ -10727,6 +10756,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -10727,6 +10759,58 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
        )`;
      };
  
 +    // A scheduled task run that completed and said nothing: no text, attachment, steer, output,
 +    // sent message or rendered page. NULL when the run is not a quiet candidate, else a JSON array
-+    // of its possible tool replies, which quietRunFromToolsJson checks.
-+    const quietShellRunTools = (alias: string) => {
++    // of its possible tool replies, which quietRunFromToolsJson checks. NULL as well while an
++    // earlier run's reply is unread: settling would take that report out of sight.
++    const quietShellRunTools = (alias: string, threadAlias: string) => {
 +      const run = sql.literal(alias);
++      const thread = sql.literal(threadAlias);
 +      return sql`CASE
 +        WHEN NOT (
 +          ${run}.status = 'completed'
@@ -108,6 +113,17 @@ index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0
 +              OR coalesce(json_array_length(said.payload_json, '$.attachments'), 0) > 0
 +            )
 +        ) THEN NULL
++        WHEN EXISTS (
++          SELECT 1 FROM orchestration_v2_projection_messages report
++          JOIN orchestration_v2_projection_runs earlier ON earlier.run_id = report.run_id
++          WHERE report.thread_id = ${thread}.thread_id
++            AND report.run_id <> ${run}.run_id
++            AND report.role = 'assistant'
++            AND ${trimmedMessageText("report")} <> ''
++            AND earlier.completed_at IS NOT NULL
++            AND julianday(earlier.completed_at)
++              > coalesce(julianday(json_extract(${thread}.payload_json, '$.lastVisitedAt')), 0)
++        ) THEN NULL
 +        ELSE (
 +          SELECT json_group_array(json_object(
 +            'toolName', json_extract(shown.payload_json, '$.toolName'),
@@ -126,15 +142,15 @@ index 6b722086f9489fd0261398073f921729041a8f9f..dc805e3706af44d38f4301905ad4c0a0
      // Mirrors threadShellFromProjection: a provider-native subagent's live runless root turn.
      const runlessWorkShellColumn = (column: "status" | "started_at") => {
        const value = sql.literal(`n.${column}`);
-@@ -11263,6 +11331,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -11263,6 +11347,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                r.requested_at AS latest_run_requested_at,
                json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
                r.completed_at AS latest_run_completed_at,
-+              ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
++              ${quietShellRunTools("r", "t")} AS latest_run_quiet_tools_json,
                (
                  SELECT message.updated_at
                  FROM orchestration_v2_projection_messages message
-@@ -11403,6 +11472,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -11403,6 +11488,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                      row.latest_run_completed_at === null
                        ? null
                        : DateTime.makeUnsafe(row.latest_run_completed_at),
