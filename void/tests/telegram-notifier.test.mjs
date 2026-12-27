@@ -1875,6 +1875,88 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     assert.ok(rows.every(isLoud))
   })
 
+  // T3 goes on by itself after a limit; refused, it tries again after 2, 5 and 15 minutes, each time as a new run.
+  describe('a usage limit and the tries to go on after it', () => {
+    const HOUR = 3600_000
+    const limitRun = (id, of, at, ran = 3000) => ({ id, status: 'failed', requestedAt: iso(at - ran), startedAt: iso(at - ran), completedAt: iso(at), ...(of ? { usageLimitContinuationOfRunId: of } : {}) })
+    const runs = []
+    const limits = () => h.queued().filter(r => r.kind === 'done').map(textOf)
+    /** A run that ends at the limit `ran` ms after its start; `resetAt` is what the provider says, `retryAt` T3's own plan. */
+    async function limited(runId, { of = null, resetAt = null, retryAt = null, ran = 3000 } = {}) {
+      await startRun({ runId })
+      h.clock.advance(ran)
+      const at = h.clock.now()
+      runs.push(limitRun(runId, of, at, ran))
+      h.t3.setProjection('thread-1', { runs: [...runs] })
+      h.t3.emit(updated(sampleThread({
+        status: 'failed', latestRunId: runId, lastErrorClass: 'usage_limit', usageLimitResetAt: resetAt && iso(resetAt), latestRunCompletedAt: iso(at),
+        limitRecovery: retryAt ? { runId, resetAt: iso(retryAt), autoResume: true } : null,
+      })))
+      await h.watcher.idle()
+    }
+    beforeEach(async () => {
+      runs.length = 0
+      h.away()
+      await startWith(sampleThread())
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { follow: true })
+    })
+
+    it('brings one card, however often T3 is refused', async () => {
+      const reset = h.clock.now() + HOUR
+      await limited('r1', { resetAt: reset, retryAt: reset })
+      assert.equal(limits().length, 1)
+      h.clock.set(reset + 1000)
+      await limited('r2', { of: 'r1', resetAt: reset, retryAt: h.clock.now() + 2 * 60_000 })
+      h.clock.advance(2 * 60_000)
+      await limited('r3', { of: 'r2', resetAt: reset, retryAt: h.clock.now() + 5 * 60_000 })
+      h.clock.advance(5 * 60_000)
+      await limited('r4', { of: 'r3', resetAt: reset })
+      assert.equal(limits().length, 1, limits().join('\n---\n'))
+      const skipped = h.store.listEvents({ threadId: 'thread-1' }).filter(e => e.action === 'done_skipped')
+      assert.deepEqual(skipped.map(e => [e.detail.run, e.detail.reason]), [['r4', 'same_limit'], ['r3', 'same_limit'], ['r2', 'same_limit']])
+    })
+
+    it('brings a card for the next limit: a later reset, or a try that got to work', async () => {
+      const reset = h.clock.now() + HOUR
+      await limited('r1', { resetAt: reset, retryAt: reset })
+      h.clock.set(reset + 1000)
+      await limited('r2', { of: 'r1', resetAt: reset + 5 * HOUR })
+      assert.equal(limits().length, 2)
+      await limited('r3', { of: 'r2', ran: 20 * 60_000 })
+      assert.equal(limits().length, 3)
+      await limited('r4')
+      assert.equal(limits().length, 4, 'a run of its own, sent by the user')
+    })
+
+    it('tells of the limit once the user is away, when the first card was not sent', async () => {
+      await h.watcher.stop()
+      h.store.close()
+      h = harness({ settings: { mode: 'away' } })
+      h.store.setOwner(OWNER)
+      h.here()
+      await startWith(sampleThread())
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { follow: true })
+      const reset = h.clock.now() + HOUR
+      await limited('r1', { resetAt: reset, retryAt: reset })
+      assert.equal(limits().length, 0)
+      h.away()
+      h.clock.set(reset + 1000)
+      h.away()
+      const retry = h.clock.now() + 3000 + 2 * 60_000
+      await limited('r2', { of: 'r1', resetAt: reset, retryAt: retry })
+      assert.equal(limits().length, 1)
+      assert.ok(limits()[0].includes(new Date(retry).toISOString().slice(11, 16)), `names the next try, not the past reset: ${limits()[0]}`)
+    })
+
+    it('says no time that has passed', async () => {
+      await limited('r1', { resetAt: h.clock.now() - HOUR })
+      assert.equal(limits().length, 1)
+      assert.doesNotMatch(limits()[0], /Wieder frei/)
+    })
+  })
+
   it('without an owner nothing is queued, but requests are still tracked', async () => {
     h.store.clearOwner()
     h.away()

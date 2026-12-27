@@ -826,6 +826,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     if (s.mode === 'followed' && before?.follow !== true) return skip('not_followed')
     if (s.doneMode === 'none' && e.outcome === 'completed') return skip('done_off')
     if (!inv.involved && s.doneMode !== 'all') return skip('not_involved')
+    if (e.limit?.refused && limitTold(threadId, e.limit.refused, at)) return skip('same_limit')
 
     const link = ensureLink(threadId)
     const thread = threadRef(threadId, link)
@@ -912,6 +913,19 @@ export function createNotifier({ store, requests, watcher = null, clock = global
 
     function skip(reason) {
       event('done_skipped', threadId, { run: e.runId, outcome: e.outcome, reason })
+    }
+  }
+
+  /**
+   * Whether one of these runs already told of the limit. T3 tries again by itself, up to three times, and each refused
+   * try would bring the same card once more. Read from the store, so a restart in between changes nothing.
+   */
+  function limitTold(threadId, runIds, at) {
+    try {
+      return store.listEvents({ threadId, since: at - 7 * 24 * 60 * 60_000, limit: 1000 })
+        .some(({ action, detail }) => action === 'done' && detail?.outcome === 'limit' && runIds.includes(detail.run))
+    } catch {
+      return false // a card too many is better than none
     }
   }
 
