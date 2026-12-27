@@ -99,6 +99,7 @@ describe("the page", () => {
         "Garden plan",
         "Website",
         "# Good to know",
+        "When are threads synced?",
         "Continued the same thread on both PCs?",
         "Files of threads without a project",
         "What does the agent remember on the other PC?",
@@ -127,7 +128,7 @@ describe("the page", () => {
     // One direction is no choice while it runs.
     expect(rows()).not.toContain("Only one way");
     await button("Pause").click();
-    await expect.poll(() => words(status()!.querySelector("h3"))).toBe("Paused");
+    await expect.poll(() => words(status()!.querySelector("h3"))).toContain("Paused.");
     await button("Continue").click();
     await expect.poll(() => buttons(status())).toEqual(["Pause", "Stop"]);
     // The next button has the keyboard, not the one that is gone.
@@ -682,7 +683,7 @@ describe("in every window", () => {
       service.now.report = reportOf();
       {
         await using _screen = await open(locale);
-        await expect.poll(rows).toHaveLength(18);
+        await expect.poll(rows).toHaveLength(19);
         fits();
         service.set({ running: RUNNING });
         lookAgain();

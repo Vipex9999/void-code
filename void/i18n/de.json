@@ -446,6 +446,8 @@
   "Its threads go on here without the project.": "Seine Threads laufen hier ohne das Projekt weiter.",
   "Take {project} along": "{project} mitnehmen",
   "Good to know": "Gut zu wissen",
+  "When are threads synced?": "Wann wird abgeglichen?",
+  "Only when you press “Sync now”, not by themselves. What you write afterwards comes along the next time.": "Nur wenn du auf „Jetzt abgleichen“ klickst, nicht von selbst. Was du danach schreibst, kommt beim nächsten Mal mit.",
   "Claude goes on with its whole memory. Codex and the others catch up on the latest part of the conversation.": "Claude macht mit dem ganzen Gedächtnis weiter. Codex und die anderen lesen den neueren Teil der Unterhaltung nach.",
   "What does the agent remember on the other PC?": "Was weiß der Agent auf dem anderen PC noch?",
   "Continued the same thread on both PCs?": "Auf beiden PCs im selben Thread weitergeschrieben?",

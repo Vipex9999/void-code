@@ -23,7 +23,7 @@ export function showCloudError(error: CloudError, title: string, gt: GT) {
 
 /** What a run is doing, in a few words. */
 export function runningText({ kind, paused, phase }: CloudRunning, gt: GT): string {
-  if (paused) return gt`Paused`;
+  if (paused) return gt`Paused. “Continue” goes on where it stopped.`;
   if (kind === "connect" || kind === "look") return gt`Connecting to your cloud…`;
   if (kind === "disconnect") return gt`Disconnecting…`;
   switch (phase) {

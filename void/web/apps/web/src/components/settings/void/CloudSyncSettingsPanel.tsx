@@ -679,6 +679,10 @@ function GoodToKnow() {
   return (
     <VoidSection title={gt`Good to know`}>
       <SettingsRow
+        title={gt`When are threads synced?`}
+        description={gt`Only when you press “Sync now”, not by themselves. What you write afterwards comes along the next time.`}
+      />
+      <SettingsRow
         title={gt`Continued the same thread on both PCs?`}
         description={gt`Then both versions stay. The other one lies next to it as a thread of its own, with the name of the PC and the time.`}
       />
