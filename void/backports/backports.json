@@ -2094,6 +2094,182 @@
       "adapted": false,
       "testFiles": [],
       "tests": "own"
+    },
+    {
+      "id": "0152",
+      "pr": 59391,
+      "commit": "963647f24a49ca82327911e1b40e321989d3f84d",
+      "kind": "fix",
+      "title": "fix(web): an unsaved queued-message edit survives a reload or crash",
+      "why": "A change to a queued message that you have not saved yet survives a reload or a crash.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "adapted"
+    },
+    {
+      "id": "0153",
+      "pr": 59853,
+      "commit": "8fafa1d837001e474b6cc0e1ac5a65fd06a9e767",
+      "kind": "fix",
+      "title": "fix(web): Settings and Usage modals clear the native titlebar at lg width",
+      "why": "The settings and usage windows no longer reach under the window buttons.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0154",
+      "pr": 59922,
+      "commit": "5b5053fd88cbaadd205d6b868c53fdcea780b994",
+      "kind": "fix",
+      "title": "fix(web): show thread shortcuts after a missed Shift release",
+      "why": "The shortcut hints in the sidebar show again after the app missed the release of a Shift key.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0155",
+      "pr": 61030,
+      "commit": "eb54453b89f3068230f8195d07a68334fdbbe8a6",
+      "kind": "fix",
+      "title": "fix(web): drop stale saved file overlay when rereading a deleted file fails",
+      "why": "A file that was deleted no longer shows its old content after it was saved in the app.",
+      "needs": [
+        "0135"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0156",
+      "pr": 63549,
+      "commit": "10cc0880cf483cb0ec240cdc5473f121a076c121",
+      "kind": "fix",
+      "title": "fix(web): typing in the issue search no longer adds a history entry per character",
+      "why": "Back leaves the issue list at once, because typing in its search no longer adds a step per character.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0157",
+      "pr": 63603,
+      "commit": "f6642413ab2a27b60850110fd05b0f65b1b0c1f0",
+      "kind": "fix",
+      "title": "fix(web): T3 Connect sign-in loads when saved LAN hosts don't answer",
+      "why": "The sign-in to T3 Connect loads also when saved computers in the network do not answer.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0158",
+      "pr": 63432,
+      "commit": "465063fac04f43e3e275a0e258b406efd75673c2",
+      "kind": "fix",
+      "title": "perf(markdown): anchor math fence pre-check regex to avoid quadratic backtracking",
+      "why": "Very long rows of backticks or tildes no longer slow the chat down.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0159",
+      "pr": 63781,
+      "commit": "aaccfe0e4ba2532c80b9c3f56962fe350e716e2b",
+      "kind": "fix",
+      "title": "fix(web): Enter in a freshly opened model picker no longer switches models",
+      "why": "Enter right after opening the model picker no longer switches to another model.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0160",
+      "pr": 64136,
+      "commit": "df2832f0ef308a8d8b346aea87fde9508e45d60a",
+      "kind": "fix",
+      "title": "fix(shared): tell agents how to read older pages of an attached thread",
+      "why": "An agent given another thread as reference starts with its newest page and knows how to reach the older ones.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0161",
+      "pr": 65067,
+      "commit": "0568281ad981d5949e60c92cd679b47adfa6edff",
+      "kind": "fix",
+      "title": "perf(web): tall markdown tables no longer stall scrolling at some subpixel heights",
+      "why": "Scrolling past a tall table in the chat no longer stutters at some heights.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0162",
+      "pr": 64736,
+      "commit": "e64f19bac6bab2542efd849d70693f2da68fab92",
+      "kind": "fix",
+      "title": "fix(web): a failed commit keeps your message when you switch threads",
+      "why": "A commit message stays after a failed commit, also when you switched to another thread in between.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "adapted"
+    },
+    {
+      "id": "0163",
+      "pr": 65039,
+      "commit": "63778a4a5254a931c75c3021130f221a030b261c",
+      "kind": "fix",
+      "title": "fix(web): the Publish dialog starts on Private every time it opens",
+      "why": "The dialog for publishing a repository starts on Private every time.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0164",
+      "pr": 65054,
+      "commit": "860657497dc9c736e2790b23d7285916358d280a",
+      "kind": "fix",
+      "title": "fix(web): \"Edit from here\" keeps the response you were replying to",
+      "why": "\"Edit from here\" keeps the answer you were replying to, and the notes you made on a page.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/ChatView.logic.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0165",
+      "pr": 65163,
+      "commit": "157e7af1646b270c87e6e6239322951bd5a58d84",
+      "kind": "fix",
+      "title": "fix(web): a long request from a pull request reaches the agent whole",
+      "why": "A long request sent from a pull request reaches the agent whole instead of cut off after 1000 characters.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }

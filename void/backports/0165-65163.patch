@@ -1,0 +1,13 @@
+diff --git a/apps/web/src/components/pullRequest/pullRequestDetail.logic.ts b/apps/web/src/components/pullRequest/pullRequestDetail.logic.ts
+index 6c8c1b16a7f68dbd1ee9dc867f8a6c146a0547f5..018d096653c308d380dd74a09b5ca14154075859 100644
+--- a/apps/web/src/components/pullRequest/pullRequestDetail.logic.ts
++++ b/apps/web/src/components/pullRequest/pullRequestDetail.logic.ts
+@@ -1512,7 +1512,7 @@ export function buildAddSelectionToAgentHandoff(input: {
+   readonly request: string;
+ }): FixFindingsHandoff {
+   return {
+-    prompt: bounded(input.request),
++    prompt: input.request,
+     reviewComments: [
+       pullRequestContextComment(input, []),
+       {

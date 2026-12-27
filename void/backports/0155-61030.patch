@@ -1,0 +1,16 @@
+diff --git a/apps/web/src/components/files/projectFilesQueryState.ts b/apps/web/src/components/files/projectFilesQueryState.ts
+index 8c3e5fb2716aecf99fd44a78c9fcb29c06bac797..e67055f85d11b2193c4ece7a9e402ccf3e4462a4 100644
+--- a/apps/web/src/components/files/projectFilesQueryState.ts
++++ b/apps/web/src/components/files/projectFilesQueryState.ts
+@@ -271,7 +271,10 @@ export function useProjectFileQuery(
+   const optimisticResult = useAtomValue(
+     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
+   );
+-  const optimisticFile = relativePath === null ? null : optimisticResult;
++  const optimisticFile =
++    relativePath === null || (readError !== null && optimisticResult?.saved)
++      ? null
++      : optimisticResult;
+   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
+   const isNotFile = readError?.failure === "path_not_file";
+ 

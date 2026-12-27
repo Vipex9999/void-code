@@ -1,0 +1,147 @@
+diff --git a/apps/web/src/components/GitActionsControl.tsx b/apps/web/src/components/GitActionsControl.tsx
+index db86f20b3e9d5a6577b634a3c41ce7d155698a0a..d4b4e4f5107c6e430fc6877c44425fcc104b4545 100644
+--- a/apps/web/src/components/GitActionsControl.tsx
++++ b/apps/web/src/components/GitActionsControl.tsx
+@@ -203,6 +203,7 @@ interface RunGitActionWithToastInput {
+   statusOverride?: VcsStatusResult | null;
+   featureBranch?: boolean;
+   filePaths?: string[];
++  onFailed?: (createdBranch: string | undefined) => void;
+ }
+ 
+ interface InlineGitActionSuccess {
+@@ -990,6 +991,16 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
+   );
+ }
+ 
++interface FailedCommit {
++  readonly message: string;
++  readonly excludedFiles: ReadonlySet<string>;
++  readonly selectionBranch: string | null;
++  readonly createdBranch: string | undefined;
++}
++
++// Outlives the control, which unmounts when you open a thread in another folder.
++const failedCommits = new Map<string, FailedCommit>();
++
+ // Local state belongs to one checkout; a new key drops it when the target changes.
+ export const GitActionsControl = memo(function GitActionsControl(props: GitActionsControlProps) {
+   const checkoutKey = JSON.stringify([
+@@ -1034,6 +1045,7 @@ function CheckoutGitActionsControl({
+   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
+   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
+   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
++  const failedCommitKey = JSON.stringify([activeEnvironmentId, gitCwd]);
+   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
+     readonly createdBranch: string | null;
+   } | null>(null);
+@@ -1239,6 +1251,7 @@ function CheckoutGitActionsControl({
+     statusOverride,
+     featureBranch = false,
+     filePaths,
++    onFailed,
+   }: RunGitActionWithToastInput) {
+     if (
+       activeEnvironmentId === null ||
+@@ -1312,6 +1325,7 @@ function CheckoutGitActionsControl({
+     }
+ 
+     if (result._tag === "Failure") {
++      onFailed?.(submittedSelection ? createdBranch : undefined);
+       if (isAtomCommandInterrupted(result)) {
+         return false;
+       }
+@@ -1332,6 +1346,7 @@ function CheckoutGitActionsControl({
+ 
+     const actionResult = result.value;
+     if (actionResult.commit.status === "created") {
++      failedCommits.delete(failedCommitKey);
+       setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
+     }
+     const branchUpdate = resolveThreadBranchUpdate(actionResult);
+@@ -1376,6 +1391,7 @@ function CheckoutGitActionsControl({
+     if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
+     const commitMessage = dialogCommitMessage.trim();
+ 
++    failedCommits.delete(failedCommitKey);
+     setIsCommitDialogOpen(false);
+     setDialogCommitMessage("");
+     setIsEditingFiles(false);
+@@ -1388,6 +1404,14 @@ function CheckoutGitActionsControl({
+       statusOverride: commitFilesStatus,
+       featureBranch,
+       skipDefaultBranchPrompt: featureBranch,
++      onFailed: (createdBranch) => {
++        failedCommits.set(failedCommitKey, {
++          message: commitMessage,
++          excludedFiles,
++          selectionBranch,
++          createdBranch,
++        });
++      },
+     });
+     if (!committed && commitMessage) {
+       // Keep a typed message for the retry unless the user already started a new one.
+@@ -1395,6 +1419,14 @@ function CheckoutGitActionsControl({
+     }
+   };
+ 
++  const closeCommitDialog = () => {
++    failedCommits.delete(failedCommitKey);
++    setIsCommitDialogOpen(false);
++    setDialogCommitMessage("");
++    setExcludedFiles(new Set());
++    setIsEditingFiles(false);
++  };
++
+   const runQuickAction = () => {
+     if (quickAction.kind === "open_publish") {
+       setIsPublishDialogOpen(true);
+@@ -1462,6 +1494,15 @@ function CheckoutGitActionsControl({
+       void runGitActionWithToast({ action: "create_pr" });
+       return;
+     }
++    const saved = failedCommits.get(failedCommitKey);
++    if (saved && !dialogCommitMessage && excludedFiles.size === 0) {
++      setDialogCommitMessage(saved.message);
++      setExcludedFiles(saved.excludedFiles);
++      setSelectionBranch(saved.selectionBranch);
++      setFeatureCommitSelection(
++        saved.createdBranch ? { createdBranch: saved.createdBranch } : null,
++      );
++    }
+     setIsEditingFiles(false);
+     setIsCommitDialogOpen(true);
+   };
+@@ -1837,12 +1878,7 @@ function CheckoutGitActionsControl({
+       <Dialog
+         open={isCommitDialogOpen}
+         onOpenChange={(open) => {
+-          if (!open) {
+-            setIsCommitDialogOpen(false);
+-            setDialogCommitMessage("");
+-            setExcludedFiles(new Set());
+-            setIsEditingFiles(false);
+-          }
++          if (!open) closeCommitDialog();
+         }}
+       >
+         <DialogPopup>
+@@ -2036,16 +2072,7 @@ function CheckoutGitActionsControl({
+             </div>
+           </DialogPanel>
+           <DialogFooter variant="bare">
+-            <Button
+-              variant="outline"
+-              size="sm"
+-              onClick={() => {
+-                setIsCommitDialogOpen(false);
+-                setDialogCommitMessage("");
+-                setExcludedFiles(new Set());
+-                setIsEditingFiles(false);
+-              }}
+-            >
++            <Button variant="outline" size="sm" onClick={closeCommitDialog}>
+               <T>Cancel</T>
+             </Button>
+             <Button

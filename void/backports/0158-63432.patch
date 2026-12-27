@@ -1,0 +1,26 @@
+diff --git a/apps/web/src/markdown/wordsHast.ts b/apps/web/src/markdown/wordsHast.ts
+index 613f24dc0c3e4e65a62f4f842aad077f44ec5db9..d777a39bd3d1929e0068df7d7119471567fcbb00 100644
+--- a/apps/web/src/markdown/wordsHast.ts
++++ b/apps/web/src/markdown/wordsHast.ts
+@@ -1590,7 +1590,7 @@ export function markdownTree(
+ 
+ /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
+ export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
+-  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
++  if (!/[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/.test(text)) return [];
+   const ranges: Array<{ start: number; end: number }> = [];
+   const visit = (node: Root | Element) => {
+     for (const child of node.children) {
+diff --git a/packages/shared/src/markdownMath.ts b/packages/shared/src/markdownMath.ts
+index b5b3250227d8490c8f7b08051353fa1bdf9c8dc2..6f74c324bd7e25ba8fa58c4eacc000108a1856c5 100644
+--- a/packages/shared/src/markdownMath.ts
++++ b/packages/shared/src/markdownMath.ts
+@@ -64,7 +64,7 @@ export function mayContainMath(text: string): boolean {
+     mayContainDollarMath(text) ||
+     text.includes("\\(") ||
+     text.includes("\\[") ||
+-    /(?:`{3,}|~{3,})[ \t]*math\b/.test(text)
++    /(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/.test(text)
+   );
+ }
+ 

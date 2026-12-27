@@ -1,0 +1,12 @@
+diff --git a/apps/web/src/components/chat/ModelPickerContent.tsx b/apps/web/src/components/chat/ModelPickerContent.tsx
+index aa6c7458222f2667a6e399ad2c735b99e414fb27..a6dc6744c4ca576e5fd3b839749391657f0db482 100644
+--- a/apps/web/src/components/chat/ModelPickerContent.tsx
++++ b/apps/web/src/components/chat/ModelPickerContent.tsx
+@@ -1004,6 +1004,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+           inline
+           items={allItemKeys}
+           filteredItems={filteredItemKeys}
++          inputValue={searchQuery}
+           filter={null}
+           autoHighlight
+           open
