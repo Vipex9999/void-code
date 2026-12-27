@@ -100,6 +100,12 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     return stored
   }
 
+  /** Notes how the run stands that is begun, for whoever goes on with it after a restart. */
+  const mark = change => {
+    const run = state.begun('run')
+    if (run) state.begin('run', { ...run, ...change })
+  }
+
   // ---- one at a time ----
 
   async function alone(kind, work) {
@@ -158,7 +164,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       if (state.replaced && !state.get('told')) report.warn('state_replaced')
       state.set('told', true)
       run.host = await host()
-      if (marked) state.begin('run', { kind, threads: options.threads ?? null })
+      if (marked) state.begin('run', { kind, threads: options.threads ?? null, ...(options.withoutBackup ? { withoutBackup: true } : {}) })
       await fs.promises.rm(path.join(dir, STAGING), { recursive: true, force: true })
       await fs.promises.mkdir(run.staging, { recursive: true, mode: 0o700 })
       if (connected) await openCloud(run)
@@ -179,6 +185,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     if (marked && !(closing && report.end === 'cancelled')) {
       // One that failed on its way is still open: whoever has the connection back goes on with it.
       if (report.end !== 'failed') state.finish('run')
+      else mark({ failed: report.error, paused: undefined })
       state.set('report', report)
     }
     onEvent({ type: 'end', report })
@@ -730,11 +737,14 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         active.paused = Promise.withResolvers()
         const { paused } = active
         active.controller.signal.addEventListener('abort', () => paused.resolve(), { once: true })
+        mark({ paused: true })
       }
     },
     resume() {
-      active?.paused?.resolve()
-      if (active) active.paused = null
+      if (!active?.paused) return
+      active.paused.resolve()
+      active.paused = null
+      mark({ paused: undefined })
     },
     /** Ends the run. What is done stays, and nothing is half done. */
     async cancel() {
@@ -742,8 +752,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       mine?.controller.abort(new DOMException('stopped', 'AbortError'))
       await mine?.over.catch(() => {})
     },
-    /** A run that a restart or a lost connection cut off: { kind, threads }, for save(), fetch() or sync(). */
+    /**
+     * A run that a restart or a lost connection cut off: { kind, threads, withoutBackup?, paused?, failed? }, for save(),
+     * fetch() or sync(). paused: the user had stopped it for a while; failed: the code it ended with.
+     */
     unfinished: () => active ? null : state.begun('run'),
+    /** The user does not want it to go on. */
+    forgetUnfinished() {
+      if (!active) state.finish('run')
+    },
     /** For the end of Void Code or of the switch. A run stops where it is and stays open for unfinished(). */
     async close() {
       if (closing) return

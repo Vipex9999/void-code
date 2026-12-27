@@ -37,6 +37,8 @@ fs.mkdirSync(out, { recursive: true })
 fs.copyFileSync(path.join(HERE, 'host.mjs'), path.join(out, 'host.mjs'))
 fs.cpSync(path.join(HERE, 'extensions'), path.join(out, 'extensions'), { recursive: true })
 fs.cpSync(path.join(HERE, 'features'), path.join(out, 'features'), { recursive: true })
+// Cloud Sync changes the same folders in the same places as the move of the data folder, by the same rules.
+for (const name of ['move-paths.cjs', 'move-db.cjs']) fs.copyFileSync(path.join(HERE, 'desktop', name), path.join(out, 'features/cloud-sync/lib', name))
 for (const f of features.filter(f => f.build)) {
   const dir = path.join(out, 'features', f.id)
   const result = await (await import(pathToFileURL(path.join(dir, f.build)).href)).default(dir)

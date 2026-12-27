@@ -24,13 +24,15 @@ test('every extension describes itself for the README', () => {
 })
 
 test('a part that is not finished yet shows up nowhere', () => {
-  // "unreleased": true: its files are in the repository and its tests run, but the app does not start it (no
-  // "extension", no "desktop") and nothing names it. Its "name" goes into the settings search, so until the release
-  // that is only the app's own.
+  // "unreleased": true: its files are in the repository and its tests run, the app starts it with its switch off, and
+  // nothing lists it (extensions/host.mjs): no page ("panel"), no text about it. Its "name" goes into the settings
+  // search, so until the release that is only the app's own.
   const dir = path.join(ROOT, 'void/features')
   for (const id of fs.readdirSync(dir)) {
     const { unreleased, ...meta } = JSON.parse(fs.readFileSync(path.join(dir, id, 'feature.json'), 'utf8'))
-    if (unreleased) assert.deepEqual([Object.keys(meta).sort(), meta.name], [['license', 'name'], 'Void Code'], id)
+    if (!unreleased) continue
+    assert.deepEqual(Object.keys(meta).filter(key => !['extension', 'port'].includes(key)).sort(), ['license', 'name'], id)
+    assert.equal(meta.name, 'Void Code', id)
   }
 })
 

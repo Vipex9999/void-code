@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { after, describe, test } from 'node:test'
 import { DESKTOP, buildWorld, home, journal, json, shim, snapshot, startMove, windows, withEnv } from './fixtures/move-world.mjs'
 
@@ -368,6 +369,9 @@ test('the build brings every part along and decides before anything of the app r
   // Started from there each part finds the others.
   for (const name of ['home', 'move-steps', 'move-shortcuts']) execFileSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(electron, `void-${name}.cjs`))})`], { stdio: 'pipe' })
   assert.equal(typeof require(path.join(electron, 'void-registrations.cjs')).rewriteRegistrations, 'function')
+  // Cloud Sync's service with everything it loads, from where the app has it.
+  const features = path.join(checkout, 'apps', 'server', 'dist', 'void', 'features')
+  execFileSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(path.join(features, 'cloud-sync', 'extension.mjs')).href)})`], { stdio: 'pipe', env: { ...process.env, VOID_PORT_BASE: '30000' } })
   const boot = fs.readFileSync(path.join(electron, 'boot.cjs'), 'utf8')
   const order = ['void-home.cjs', 'void-ports.cjs', 'void-move.cjs', 'void-links.cjs', 'main.cjs'].map(name => boot.indexOf(`require("./${name}")`))
   assert.ok(order.every((at, i) => at > (order[i - 1] ?? -1)), boot)

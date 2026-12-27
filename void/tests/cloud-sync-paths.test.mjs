@@ -194,7 +194,7 @@ test('in the app the files of the move lie beside the extension', async () => {
   const from = path.join(VOID, 'features/cloud-sync/lib')
   put(lib, Object.fromEntries(fs.readdirSync(from).map(name => [name, text(from, name)])))
   await assert.rejects(import(pathToFileURL(path.join(lib, 'paths.mjs')).href), /move-paths/)
-  // What the line in void/apply-dist.mjs does.
+  // What void/apply-dist.mjs does; move-parts.test.mjs looks at the finished build.
   for (const name of ['move-paths', 'move-db']) fs.copyFileSync(path.join(VOID, 'desktop', `${name}.cjs`), path.join(lib, `${name}.cjs`))
   const built = await import(`${pathToFileURL(path.join(lib, 'paths.mjs')).href}?built`)
   assert.deepEqual(payload(built.createFolderMap(PC_B).toPackage(`${V2}threads`, row({ worktreePath: PC_B.folder }))), { worktreePath: `${T}/folder` })

@@ -15,7 +15,7 @@ const features = fs.readdirSync(path.join(VOID, 'features'), { withFileTypes: tr
   .map(entry => ({ id: entry.name, ...JSON.parse(read(path.join(VOID, 'features', entry.name, 'feature.json'))) }))
 
 test('every feature with a switch has exactly one page, found by its name', () => {
-  const switched = features.filter(feature => feature.extension)
+  const switched = features.filter(feature => feature.extension && !feature.unreleased)
   assert.ok(switched.length >= 3)
   for (const { id, name } of switched) {
     const pages = VOID_PAGES.filter(page => page.feature === id)

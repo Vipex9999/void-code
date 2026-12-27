@@ -1,4 +1,6 @@
 {
+  "extension": "extension.mjs",
+  "port": 24864,
   "unreleased": true,
   "name": "Void Code",
   "license": {
