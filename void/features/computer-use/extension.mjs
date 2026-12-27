@@ -362,7 +362,6 @@ export default {
 
   async start(ctx) {
     if (process.platform !== 'win32') return
-    copyMcpServer(ctx)
     service = createService({
       engineExe: () => engineExe(ctx),
       spawnEngine: windows.launch,
@@ -373,14 +372,31 @@ export default {
       dataDir: dataDir(ctx),
       t3Db: path.join(ctx.paths.base, 'userdata', 'statev2.sqlite'),
     })
-    // The server from before a restart may still hold the port for a moment; this one takes over after it.
-    waitForPort(service.listen(), PORT)
-    // After an update that brings a new engine, rebuild it right away instead of waiting for the user to open the
-    // setup again: computer use would otherwise stop working without a word.
-    if (windows.outdated(engineRoot(ctx)) && windows.compiler()) {
-      buildEngine(ctx).catch(error => console.error('[void] computer-use: engine rebuild failed:', error))
+    const server = service.listen()
+    // The server from before a restart may still hold the port for a moment; this one takes over after it. Until then
+    // the files the agents start belong to that server, and so does its engine, which a build would delete.
+    const takeOver = () => {
+      copyMcpServer(ctx)
+      // After an update that brings a new engine, rebuild it right away instead of waiting for the user to open the
+      // setup again: computer use would otherwise stop working without a word.
+      if (windows.outdated(engineRoot(ctx)) && windows.compiler()) {
+        buildEngine(ctx).catch(error => console.error('[void] computer-use: engine rebuild failed:', error))
+      }
     }
-    if (fs.existsSync(engineExe(ctx))) await service.restoreLeftovers()
+    // Usually the port is free: then all of it is done when this ends.
+    const settled = new Promise((resolve, reject) => {
+      server.once('listening', () => {
+        try {
+          resolve(takeOver())
+        } catch (error) {
+          console.error('[void] computer-use:', error)
+          reject(error)
+        }
+      })
+      server.once('error', resolve)
+    })
+    waitForPort(server, PORT)
+    await settled
   },
 
   defaultEnabled() {

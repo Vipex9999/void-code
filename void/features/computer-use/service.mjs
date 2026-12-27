@@ -218,7 +218,21 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   fs.mkdirSync(dataDir, { recursive: true })
   const token = crypto.randomBytes(24).toString('hex')
-  fs.writeFileSync(tokenFile, token, { mode: 0o600 })
+
+  /**
+   * Once, when this service has its port, and before it answers anybody. Until then the server from before a restart may
+   * still answer there and work: its token has to stay the one in the file, and what it put aside is its own.
+   */
+  function takeOver() {
+    try {
+      fs.writeFileSync(tokenFile, token, { mode: 0o600 })
+    } catch (error) {
+      console.error('[void] computer-use: the token could not be written:', error?.message ?? error)
+    }
+    takes = Math.max(takes, metrics.lastTake)
+    const exe = engineExe()
+    if (exe && fs.existsSync(exe)) void serial(restoreLeftovers)
+  }
 
   const saveHidden = () => {
     try {
@@ -1834,6 +1848,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return json(404, { ok: false })
   }
 
+  /** Asks for the port; "listening" comes when it is ours, later with waitForPort (extensions/ports.mjs) when it is taken. */
   function listen(port = PORT) {
     const server = http.createServer((req, res) => {
       if (!loopbackHost(req.headers.host)) return res.writeHead(403).end()
@@ -1924,6 +1939,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       })
     })
     server.on('error', () => {})
+    server.once('listening', takeOver)
     server.listen(port, '127.0.0.1')
     server.unref()
     return server
@@ -1962,7 +1978,6 @@ export function createService({ engineExe, building = () => null, enabled, compa
     resolveApps: names => serial(() => resolveApps(names)),
     grant: (thread, apps, flags) => grant(session(thread), apps, flags),
     release: reason => serial(() => release(reason)),
-    restoreLeftovers,
     selfTest,
     stopEngine: () => engine.stop(),
     metricsWritten: () => metrics.flush(),

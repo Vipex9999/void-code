@@ -40,7 +40,10 @@ export function createMetrics({ file, maxBytes = MAX_BYTES }) {
   }
 
   return {
-    lastTake: lastTake(file),
+    /** Read anew each time: another server may have written meanwhile. */
+    get lastTake() {
+      return lastTake(file)
+    },
     /** Returns at once; the line is written after the ones before it. */
     record(entry) {
       const line = JSON.stringify(entry)

@@ -621,10 +621,14 @@ export async function startExtensionHost(rootUrl) {
   host = createHost({ featuresDir: path.join(root, 'features'), features, whatsNew, voidSettings, skills })
   // Only the server that holds the port works on the skills; a second one must not take back what the first is doing.
   // When it takes over later, "listening" comes then, and once.
-  listen(host).once('listening', () => void skills.start())
-  await host.load()
-  // After the extensions put their current files in place, which the other programs are pointed at.
-  runtime.refreshRegistrations()
+  // Until then the other programs also stay pointed at that server's files; and it is done after the extensions put
+  // their current ones in place.
+  const loaded = host.load()
+  listen(host).once('listening', () => {
+    void skills.start()
+    loaded.then(() => runtime.refreshRegistrations(), () => {})
+  })
+  await loaded
   setTimeout(() => void host.warmUp(), WARM_UP_MS).unref()
   return host
 }
