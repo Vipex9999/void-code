@@ -1,7 +1,7 @@
 // Cloud Sync the way it goes wrong at home: two or three PCs with a folder that the program of a cloud carries from one
 // to the other late, in any order and in part. All set up at the same moment, clocks are years apart, the power goes,
 // somebody starts anew or disconnects in between. In the end everything that was said is on every PC.
-//   VOID_CLOUD_SYNC_SEEDS=100-400  plays more of them than the few of every build
+//   VOID_TEST_CLOUD_SYNC_SEEDS=100-400  plays more of them than the few of every build
 import { root } from './lib/isolate.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -142,7 +142,7 @@ async function play(seed) {
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 })
 }
 
-const [from, to] = (process.env.VOID_CLOUD_SYNC_SEEDS ?? '1-5').split('-').map(Number)
+const [from, to] = (process.env.VOID_TEST_CLOUD_SYNC_SEEDS ?? '1-5').split('-').map(Number)
 for (let seed = from; seed <= to; seed++) {
   test(`a cloud that carries late and in part, clocks years apart, power cuts and new starts (${seed}): nothing is lost`, { timeout: 120_000 }, () => play(seed))
 }

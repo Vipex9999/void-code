@@ -7,7 +7,8 @@
 // file and log; the other PC with a wrong and the right password, folders for the projects, fetching, going on with the
 // agent; there and back; both going on with the same thread; both syncing at the same moment, with a cloud that is late;
 // the power going while it saves and while it fetches; a cloud that is away, a thread at work, one that is open, one
-// that is deleted; disconnecting and starting anew after a forgotten password; a WebDAV server in place of the folder.
+// that is deleted; disconnecting and starting anew after a forgotten password, with another power cut; a WebDAV server
+// in place of the folder.
 // "large" instead measures 300 threads with 30,000 messages.
 // Only on a throwaway machine of GitHub Actions. The agent is a stand-in (lib/fake-agent.mjs), and the cloud is a folder
 // of this run: Cloud Sync itself refuses a test copy everything else (lib/bring.mjs has the rules for what must come out).
@@ -476,8 +477,14 @@ async function usual() {
     await one.agree()
     await enterPassword(one, { password: ANEW, isNew: true })
     await one.see('the last step', `Boolean(${one.button('Save threads', SETUP)})`, 120_000)
-    const said = await one.ended(await saveFirst(one))
-    check('PC 1 starts anew and saves everything', said.end === 'done', `${said.headline} ${said.seconds} s`)
+    const before = await saveFirst(one)
+    // This time in the middle of it, with whatever is just on its way.
+    await midway(one, 5)
+    await one.powerOff()
+    await one.open()
+    await one.toPage()
+    const said = await one.ended(before)
+    check('PC 1 starts anew and saves everything, also when the power goes meanwhile', said.end === 'done', `${said.headline} ${said.seconds} s`)
     good('what the forgotten password kept is gone from the cloud', old.filter(file => fs.existsSync(file)).map(file => path.relative(cloud, file)), `${old.length} files`)
     good('still nothing readable in the cloud', readableIn(filesIn(cloud), [...SECRETS, ...PASSWORDS]).map(({ word, file }) => `${word} in ${path.relative(cloud, file)}`))
     await two.toPage()
