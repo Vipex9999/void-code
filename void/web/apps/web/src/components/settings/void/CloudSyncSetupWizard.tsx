@@ -12,7 +12,7 @@ import {
   ServerIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../../localApi";
@@ -69,11 +69,13 @@ export function CloudSyncSetupWizard({
   const [created, setCreated] = useState<boolean | null>(null);
   const step = created !== null ? 2 : way ? 1 : 0;
 
-  const close = () => {
+  const close = async () => {
     onClose();
-    // Nothing goes on behind a closed window: a sign-in that waits, or a cloud that does not answer.
-    if (cloud.state?.login) void cloud.post("login/cancel");
-    if (cloud.state?.running?.kind === "look" || cloud.state?.running?.kind === "connect")
+    // Nothing goes on behind a closed window: a sign-in that waits, or a cloud that does not answer. Asked anew, as
+    // what this window last heard may be a second old, and the order to stop would also forget a run that waits.
+    const now = await cloud.refresh();
+    if (now?.login) void cloud.post("login/cancel");
+    if (now?.running?.kind === "look" || now?.running?.kind === "connect")
       void cloud.post("cancel");
   };
 
@@ -87,7 +89,7 @@ export function CloudSyncSetupWizard({
         ? way?.vault
           ? [
               gt`Enter the password`,
-              gt`Another PC saves to this cloud already. Enter the password you set there.`,
+              gt`Cloud Sync is set up in this cloud already. Enter the password you chose for it.`,
             ]
           : [
               gt`Set a password`,
@@ -101,7 +103,7 @@ export function CloudSyncSetupWizard({
             ];
 
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
+    <Dialog open onOpenChange={(open) => (open ? undefined : void close())}>
       <WizardPopup size={step === 2 && !created ? "wide" : "default"}>
         {/* The smoke test finds every setup window by this marker. */}
         <span hidden data-void-setup="cloud-sync" />
@@ -109,25 +111,25 @@ export function CloudSyncSetupWizard({
           <VoidStepDots steps={[gt`Cloud`, gt`Password`, gt`Threads`]} current={step} />
         </WizardHeader>
         {!extension.enabled ? (
-          <OffStep extension={extension} handle={handle} onLater={close} />
+          <OffStep extension={extension} handle={handle} onLater={() => void close()} />
         ) : cloud.state?.state !== "ready" ? (
           <>
             <WizardPanel>
               {cloud.unreachable || cloud.state?.error ? (
                 <Problem
                   error={cloud.state?.error ?? { code: "unreachable", text: "" }}
-                  onAgain={() => void cloud.refresh()}
+                  onAgain={() => void (cloud.state?.error ? cloud.post("retry") : cloud.refresh())}
                 />
               ) : (
                 <Waiting>{gt`Cloud Sync is starting…`}</Waiting>
               )}
             </WizardPanel>
             <WizardFooter>
-              <Button variant="outline" onClick={close}>{gt`Later`}</Button>
+              <Button variant="outline" onClick={() => void close()}>{gt`Later`}</Button>
             </WizardFooter>
           </>
         ) : created === null && way === null ? (
-          <CloudStep cloud={cloud} onLater={close} onNext={setWay} />
+          <CloudStep cloud={cloud} onLater={() => void close()} onNext={setWay} />
         ) : created === null && way !== null ? (
           <PasswordStep
             // A new start is another question.
@@ -253,6 +255,15 @@ function CloudStep({
   const { get } = cloud;
   const login = cloud.state?.login ?? null;
   const signingIn = loginUrl !== null;
+  const closing = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an answer that comes after the end must not open the browser
+  useEffect(() => {
+    closing.current = false;
+    return () => {
+      closing.current = true;
+    };
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the local service once, outside React
   useEffect(() => {
@@ -307,6 +318,7 @@ function CloudStep({
       localHttp: allowed,
       deviceName: cloud.state?.device.name,
     });
+    if (closing.current) return;
     if (answer.ok) {
       setLoginUrl(answer.body.url);
       openLink(answer.body.url, gt);
@@ -336,19 +348,19 @@ function CloudStep({
     if (loginState === "failed") refused();
   }, [loginState, granted, refused]);
 
-  const choose = async (next: string) => {
+  const choose = (next: string) => {
     setProblem(null);
     setClosed(null);
     setLocalHttp(false);
-    if (next !== PICKED) {
-      // The address of one is none for the other.
-      if (next !== choice) setAddress("");
-      return setChoice(next);
-    }
+    // The address of one is none for the other.
+    if (next !== choice) setAddress("");
+    setChoice(next);
+  };
+  /** The window for it opens with a button only: whoever goes through the choices with the arrow keys passes by here. */
+  const chooseFolder = async () => {
+    choose(PICKED);
     const folder = await pickFolder(gt, picked ?? undefined);
-    if (!folder) return;
-    setPicked(folder);
-    setChoice(PICKED);
+    if (folder) setPicked(folder);
   };
 
   const access: CloudAccess | null =
@@ -359,11 +371,13 @@ function CloudStep({
         : choice === SERVER && address.trim() && name.trim() && password
           ? { kind: "webdav", address: address.trim(), name: name.trim(), password }
           : null;
-  const possible = choice === NEXTCLOUD ? address.trim() !== "" : access !== null;
+  const possible =
+    choice === PICKED || (choice === NEXTCLOUD ? address.trim() !== "" : access !== null);
 
   const next = () => {
     if (!possible || busy) return;
-    if (choice === NEXTCLOUD) void signIn();
+    if (choice === PICKED && !picked) void chooseFolder();
+    else if (choice === NEXTCLOUD) void signIn();
     else if (access) void look(access);
   };
 
@@ -428,7 +442,7 @@ function CloudStep({
               value={choice}
               disabled={busy}
               aria-label={gt`Connect your cloud`}
-              onValueChange={(value) => void choose(String(value))}
+              onValueChange={(value) => choose(String(value))}
               className="gap-0"
               render={<SettingsGroup />}
             >
@@ -454,7 +468,7 @@ function CloudStep({
                     size="xs"
                     variant="outline"
                     disabled={busy}
-                    onClick={() => void choose(PICKED)}
+                    onClick={() => void chooseFolder()}
                   >
                     {gt`Choose…`}
                   </Button>
@@ -540,15 +554,16 @@ function Choice({
   readonly action?: ReactNode;
   readonly children?: ReactNode;
 }) {
+  const id = useId();
   return (
     <div className="px-3 py-2.5 sm:px-4">
       <div className="flex items-center gap-3">
         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-          <Radio value={value} aria-label={title} />
+          <Radio value={value} aria-label={title} aria-describedby={id} />
           <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1">
             <span className="block font-medium text-sm">{title}</span>
-            <span className="block text-muted-foreground text-xs [overflow-wrap:anywhere]">
+            <span id={id} className="block text-muted-foreground text-xs [overflow-wrap:anywhere]">
               {description}
             </span>
           </span>
@@ -575,6 +590,7 @@ function Field({
   readonly type?: "text" | "password";
   readonly placeholder?: string;
   readonly disabled?: boolean;
+  readonly readOnly?: boolean;
   readonly autoFocus?: boolean;
   readonly maxLength?: number;
   readonly onChange: (value: string) => void;
@@ -652,8 +668,7 @@ function PasswordStep({
   const wrong = isNew ? newPasswordProblem(password, repeated) : null;
   const possible =
     deviceName.trim() !== "" &&
-    password.length >= MIN_PASSWORD &&
-    (!isNew || password === repeated);
+    (isNew ? password.length >= MIN_PASSWORD && password === repeated : password !== "");
   // Said once the field was left, not while one is still typing.
   const [left, setLeft] = useState(false);
 
@@ -673,8 +688,14 @@ function PasswordStep({
   };
 
   const inField = problem !== null && isPasswordError(problem.code);
+  const form = useRef<HTMLFormElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the keyboard's place: the button just pressed was out of use meanwhile, and the next thing is to type the password again
+  useEffect(() => {
+    if (inField) form.current?.querySelector<HTMLInputElement>('input[type="password"]')?.focus();
+  }, [inField]);
   return (
     <form
+      ref={form}
       className="contents"
       onSubmit={(event) => {
         event.preventDefault();
@@ -695,7 +716,7 @@ function PasswordStep({
               label={isNew ? gt`New password` : gt`Your Cloud Sync password`}
               type="password"
               value={password}
-              disabled={busy}
+              readOnly={busy}
               autoFocus
               invalid={inField || (left && wrong === "short")}
               hint={
@@ -715,7 +736,7 @@ function PasswordStep({
                 label={gt`Once more`}
                 type="password"
                 value={repeated}
-                disabled={busy}
+                readOnly={busy}
                 invalid={wrong === "different"}
                 hint={wrong === "different" ? gt`The two are not the same yet.` : undefined}
                 onChange={setRepeated}
@@ -747,11 +768,16 @@ function PasswordStep({
           <Field
             label={gt`Name of this PC`}
             value={deviceName}
-            disabled={busy}
+            readOnly={busy}
             maxLength={60}
             hint={gt`Your other PCs show it, so that you know where a thread comes from.`}
             onChange={setDeviceName}
           />
+          {isNew && !way.anew ? (
+            <p className="text-pretty text-muted-foreground text-xs">
+              {gt`Do you use Cloud Sync on another PC already? Then go back and choose the same cloud as there. If it is the same one, wait until everything has arrived here.`}
+            </p>
+          ) : null}
         </div>
       </WizardPanel>
       <WizardFooter>
@@ -807,6 +833,8 @@ function SaveStep({
                   ? runningText(run, gt)
                   : gt`Looking through your threads…`}
             </Waiting>
+          ) : summary.count === 0 && summary.waiting > 0 ? (
+            <p>{gt`No thread can go along right now, for example because an agent is still working. Press “Sync now” on the page later.`}</p>
           ) : summary.count === 0 ? (
             <p>{gt`There is nothing to save yet. As soon as you have threads, “Sync now” on the page takes them along.`}</p>
           ) : (
@@ -817,6 +845,13 @@ function SaveStep({
                   : gt`${{ count: summary.count }} threads go to the cloud now, at most ${{ size: bytesText(summary.bytes, locale) }}.`}{" "}
                 {gt`The first time takes longest, you can go on working meanwhile.`}
               </p>
+              {summary.waiting > 0 ? (
+                <p>
+                  {summary.waiting === 1
+                    ? gt`1 more has to wait, for example because an agent is still working.`
+                    : gt`${{ count: summary.waiting }} more have to wait, for example because an agent is still working.`}
+                </p>
+              ) : null}
               <p className="text-muted-foreground text-xs">
                 {gt`Only the threads go along, not your project folders. If some projects are to stay out, choose “Later” and turn them off on the page.`}
               </p>

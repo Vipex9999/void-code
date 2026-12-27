@@ -111,6 +111,16 @@ export function CloudSyncRestore({
   }
 
   const groups = fetchGroups(preview.threads, projects, locale);
+  const notes =
+    preview.notes.length === 0 ? null : (
+      <SettingsGroup>
+        {preview.notes.map((note) => (
+          <VoidNotice key={note} placement="settings" tone="needs-you">
+            {note}
+          </VoidNotice>
+        ))}
+      </SettingsGroup>
+    );
   const places = new Map(
     groups.flatMap(({ project }) =>
       project
@@ -135,25 +145,48 @@ export function CloudSyncRestore({
 
   if (groups.length === 0) {
     const empty = preview.threads.length === 0;
+    const save = async () => {
+      setBusy(true);
+      const answer = await cloud.post("run", { kind: "save" });
+      setBusy(false);
+      if (answer.ok) onStarted();
+      else setProblem(cloudErrorText(answer.error, gt));
+    };
     return (
       <>
         <WizardPanel>
-          <p className="text-sm">
-            {empty
-              ? gt`There are no threads in the cloud yet. Save them on your other PC first, or begin with this one.`
-              : gt`Everything in the cloud is on this PC already.`}
-          </p>
+          <div className="space-y-3">
+            {problem === null ? null : (
+              <SettingsGroup>
+                <VoidNotice placement="settings" tone="needs-you">
+                  {problem}
+                </VoidNotice>
+              </SettingsGroup>
+            )}
+            {notes}
+            <p className="text-sm">
+              {preview.waits
+                ? gt`There is nothing to fetch right now.`
+                : empty
+                  ? gt`There are no threads in the cloud yet. Save them on your other PC first, or begin with this one.`
+                  : gt`Everything in the cloud is on this PC already.`}
+            </p>
+          </div>
         </WizardPanel>
         <WizardFooter>
-          {empty ? (
+          {preview.waits ? (
             <>
               <Button variant="ghost" onClick={onLater}>
                 {later}
               </Button>
-              <Button
-                variant="void-gold"
-                onClick={() => void cloud.post("run", { kind: "save" }).then(onStarted)}
-              >
+              <Button variant="void-gold" onClick={again}>{gt`Try again`}</Button>
+            </>
+          ) : empty ? (
+            <>
+              <Button variant="ghost" onClick={onLater}>
+                {later}
+              </Button>
+              <Button variant="void-gold" disabled={busy} onClick={() => void save()}>
                 {gt`Save this PC's threads`}
               </Button>
             </>
@@ -239,6 +272,7 @@ export function CloudSyncRestore({
               </VoidNotice>
             </SettingsGroup>
           )}
+          {notes}
           <p className="px-1 text-sm">
             {sources.length === 1
               ? all.length === 1

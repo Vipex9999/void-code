@@ -1,12 +1,14 @@
 // An invented service of Cloud Sync and the orders it got, for cloudSync.browser.test.tsx. The names, folders and
 // addresses are made up. A test sets how things stand and moves them on.
 import { stubGlobal } from "../../../../test/render";
-import { FRESH, IN_CLOUD, PROJECTS, RUNNING, TO_SAVE } from "./cloudSyncTestFixtures";
+import { FRESH, IN_CLOUD, PROJECTS, reportOf, RUNNING, TO_SAVE } from "./cloudSyncTestFixtures";
 import type { CloudPreview, CloudReport, CloudSyncState } from "./cloudSync.logic";
 import type { ExtensionView } from "./extensions.logic";
 import { cloudSyncUrl } from "./useCloudSync";
 import { extensionHostUrl } from "./useExtensions";
 import { FEATURES } from "./voidFeaturePages.fixtures";
+
+const LOOKED = { bytes: 0, notes: [], waits: false, error: null };
 
 type Refusal = { readonly refuse: string; readonly text: string };
 
@@ -29,6 +31,8 @@ export function fakeCloud(
     vault: false,
     fetch: IN_CLOUD,
     save: TO_SAVE,
+    /** What the look noticed about other PCs. */
+    notes: [] as readonly string[],
     /** The next answer to an order, by its path. */
     refuse: {} as Record<string, Refusal | undefined>,
   };
@@ -37,10 +41,20 @@ export function fakeCloud(
     now.state = { ...now.state, ...state };
   };
   const previews: Record<"save" | "fetch", () => CloudPreview<unknown>> = {
-    save: () => ({ kind: "save", at: Date.now(), threads: now.save, bytes: 0, error: null }),
-    fetch: () => ({ kind: "fetch", at: Date.now(), threads: now.fetch, bytes: 0, error: null }),
+    save: () => ({ ...LOOKED, kind: "save", at: Date.now(), threads: now.save }),
+    fetch: () => ({
+      ...LOOKED,
+      kind: "fetch",
+      at: Date.now(),
+      threads: now.fetch,
+      notes: now.notes,
+      waits: now.notes.length > 0,
+    }),
   };
   let preview: CloudPreview<unknown> | null = null;
+  /** An order whose answer waits, as when the cloud is slow. */
+  let held: { readonly path: string; readonly over: Promise<void>; release: () => void } | null =
+    null;
 
   const orders: Record<string, (body: Record<string, unknown>) => object | void> = {
     look: () => ({ vault: now.vault }),
@@ -99,7 +113,17 @@ export function fakeCloud(
           : { ...RUNNING, kind: now.state.unfinished?.kind ?? "sync" },
         unfinished: null,
       }),
-    cancel: () => set({ running: null, unfinished: null }),
+    cancel: () => {
+      const { running, unfinished } = now.state;
+      const kind = unfinished?.kind ?? running?.kind;
+      const stopped = kind === "save" || kind === "fetch" || kind === "sync";
+      set({
+        running: null,
+        unfinished: null,
+        ...(stopped ? { report: reportOf({ kind, end: "cancelled", endedAt: Date.now() }) } : {}),
+      });
+    },
+    retry: () => set({ state: "ready", error: null }),
   };
 
   const before = globalThis.fetch;
@@ -130,7 +154,9 @@ export function fakeCloud(
           { status: 409 },
         );
       }
-      return Response.json({ ok: true, ...orders[path]?.(body) });
+      const answer = orders[path]?.(body);
+      if (held?.path === path) await held.over;
+      return Response.json({ ok: true, ...answer });
     }
     const answers: Record<string, () => object> = {
       state: () => now.state,
@@ -147,6 +173,13 @@ export function fakeCloud(
     set,
     /** The last order of that kind, or undefined. */
     order: (path: string) => sent.findLast((entry) => entry.path === path)?.body,
+    /** Lets the answers to that order wait until release(). */
+    hold: (path: string) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = { path, over: promise, release: resolve };
+      return { [Symbol.dispose]: resolve };
+    },
+    release: () => held?.release(),
     /** Ends what runs with this report. */
     end: (report: CloudReport) => {
       now.report = report;

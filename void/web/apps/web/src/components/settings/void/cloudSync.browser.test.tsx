@@ -35,12 +35,16 @@ const open = (locale?: string) =>
 function system(answers: { readonly folder?: string | null; readonly agree?: boolean } = {}) {
   const asked: string[] = [];
   const opened: string[] = [];
+  let picked = 0;
   const real = ensureLocalApi();
   const spy = vi.mocked(ensureLocalApi).mockReturnValue({
     ...real,
     dialogs: {
       ...real.dialogs,
-      pickFolder: async () => answers.folder ?? null,
+      pickFolder: async () => {
+        picked += 1;
+        return answers.folder ?? null;
+      },
       confirm: async (text: string) => {
         asked.push(text);
         return answers.agree ?? true;
@@ -53,7 +57,7 @@ function system(answers: { readonly folder?: string | null; readonly agree?: boo
       },
     },
   });
-  return { asked, opened, [Symbol.dispose]: () => spy.mockRestore() };
+  return { asked, opened, picked: () => picked, [Symbol.dispose]: () => spy.mockRestore() };
 }
 
 /** The page asks how it stands when the window comes to the front. */
@@ -97,7 +101,8 @@ describe("the page", () => {
         "# Good to know",
         "Continued the same thread on both PCs?",
         "Files of threads without a project",
-        "Deleted a side chat?",
+        "What does the agent remember on the other PC?",
+        "Deleted a thread or a side chat?",
         "# Your cloud",
         "A folder in your cloud",
         "Disconnect",
@@ -125,8 +130,13 @@ describe("the page", () => {
     await expect.poll(() => words(status()!.querySelector("h3"))).toBe("Paused");
     await button("Continue").click();
     await expect.poll(() => buttons(status())).toEqual(["Pause", "Stop"]);
+    // The next button has the keyboard, not the one that is gone.
+    expect(words(document.activeElement)).toBe("Pause");
+    const live = status()!.querySelector('[role="status"]');
     await button("Stop").click();
-    await expect.poll(statusKind).toBe("never");
+    await expect.poll(statusKind).toBe("cancelled");
+    expect(words(live)).toBe("The last sync was stopped");
+    expect(status()!.querySelector('[role="status"]')).toBe(live);
     expect(service.sent.map(({ path }) => path)).toEqual(["run", "pause", "resume", "cancel"]);
   });
 
@@ -143,7 +153,7 @@ describe("the page", () => {
     );
     await using _screen = await open();
     await expect.poll(statusKind).toBe("interrupted");
-    expect(buttons(status())).toEqual(["Discard", "Continue"]);
+    expect(buttons(status())).toEqual(["Stop", "Continue"]);
     await button("Continue").click();
     await expect.poll(statusKind).toBe("running");
     expect(service.sent.at(-1)?.path).toBe("resume");
@@ -151,8 +161,8 @@ describe("the page", () => {
     service.set({ running: null, unfinished: { kind: "save", paused: true, failed: null } });
     lookAgain();
     await expect.poll(statusKind).toBe("paused");
-    await button("Discard").click();
-    await expect.poll(statusKind).toBe("never");
+    await button("Stop").click();
+    await expect.poll(statusKind).toBe("cancelled");
     expect(service.sent.at(-1)?.path).toBe("cancel");
   });
 
@@ -188,6 +198,15 @@ describe("the page", () => {
     await expect.poll(() => buttons(status())).toEqual(["Connect again"]);
     await button("Connect again").click();
     await expect.poll(() => words(dialog()?.querySelector("h2"))).toBe("Connect your cloud");
+  });
+
+  it("tries again when its notes could not be opened", async () => {
+    using service = fakeCloud({ state: "error", error: { code: "other", text: "It broke." } });
+    await using _screen = await open();
+    await expect.poll(statusKind).toBe("broken");
+    await button("Try again").click();
+    await expect.poll(statusKind).toBe("not_connected");
+    expect(service.sent.at(-1)?.path).toBe("retry");
   });
 
   it("says that the service does not answer only after a while", async () => {
@@ -319,6 +338,63 @@ describe("the setup on the first PC", () => {
       .toEqual({ access: { kind: "folder", folder: "\\\\nas\\ada" } });
   });
 
+  it("opens no window for whoever goes through the choices with the arrow keys", async () => {
+    using service = fakeCloud();
+    using own = system({ folder: "E:\\Sync" });
+    await using _screen = await open();
+    await openSetup();
+    await pick("Google Drive");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("radio", { name: "Another folder" })).toBeChecked();
+    expect(own.picked()).toBe(0);
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByLabelText("Address of your Nextcloud")).toBeVisible();
+    await userEvent.keyboard("{ArrowUp}");
+    await button("Next").click();
+    await expect.element(page.getByText("E:\\Sync")).toBeVisible();
+    expect(service.order("look")).toBeUndefined();
+    await button("Next").click();
+    await expect
+      .poll(() => service.order("look"))
+      .toEqual({ access: { kind: "folder", folder: "E:\\Sync" } });
+  });
+
+  it("says what waits when nothing can go along yet, and where the other PC may be", async () => {
+    using service = fakeCloud();
+    service.now.save = [{ id: "thread:b", selected: true, bytes: null, state: "busy" }];
+    await using _screen = await open();
+    await openSetup();
+    await pick("OneDrive");
+    await button("Next").click();
+    await expect
+      .element(page.getByText("Do you use Cloud Sync on another PC already?", { exact: false }))
+      .toBeVisible();
+    await page.getByLabelText("New password").fill(PASSWORD);
+    await page.getByLabelText("Once more").fill(PASSWORD);
+    await button("Connect").click();
+    await expect
+      .element(page.getByText("No thread can go along right now", { exact: false }))
+      .toBeVisible();
+  });
+
+  it("stops a sign-in that has just begun when the window closes, and opens no browser", async () => {
+    using service = fakeCloud();
+    using own = system();
+    await using _screen = await open();
+    await openSetup();
+    await pick("Nextcloud");
+    await page.getByLabelText("Address of your Nextcloud").fill("cloud.example.com");
+    using _held = service.hold("login");
+    await button("Sign in with the browser").click();
+    await expect.poll(() => service.order("login")).toBeDefined();
+    await button("Later").click();
+    await expect.poll(() => service.sent.at(-1)?.path).toBe("login/cancel");
+    service.release();
+    await openSetup();
+    await expect.element(page.getByText("C:\\Users\\ada\\OneDrive")).toBeVisible();
+    expect(own.opened).toEqual([]);
+  });
+
   it("signs in to a Nextcloud in the browser, which can be cancelled", async () => {
     using service = fakeCloud();
     using own = system();
@@ -445,6 +521,8 @@ describe("the setup on the second PC", () => {
     await button("Connect").click();
     await expect.element(page.getByText("The password does not fit.")).toBeVisible();
     await expect.element(button("Start anew…")).toBeVisible();
+    // Ready to be typed again.
+    await expect.element(password).toHaveFocus();
     await password.fill(PASSWORD);
     await expect.poll(() => words(dialog())).not.toContain("The password does not fit.");
     await button("Connect").click();
@@ -462,8 +540,13 @@ describe("the setup on the second PC", () => {
     await button("Next").click();
     await page.getByLabelText("Your Cloud Sync password").fill(PASSWORD);
     await button("Connect").click();
+    service.now.refuse.run = { refuse: "offline", text: "The cloud cannot be reached." };
+    await button("Save this PC's threads").click();
+    await expect.element(page.getByText("The cloud cannot be reached.")).toBeVisible();
+    service.sent.length = 0;
     await button("Save this PC's threads").click();
     await expect.poll(() => service.order("run")).toEqual({ kind: "save" });
+    await expect.poll(dialog).toBeNull();
   });
 });
 
@@ -558,6 +641,22 @@ describe("the choice of threads", () => {
   });
 });
 
+describe("what the look noticed", () => {
+  it("does not say that everything is here while a PC has not fully arrived", async () => {
+    using service = fakeCloud(connected());
+    service.now.notes = ["The newest state of “Office PC” has not fully arrived in the cloud yet."];
+    service.now.fetch = [];
+    await using _screen = await open();
+    await button("Only fetch…").click();
+    await expect.element(page.getByText("There is nothing to fetch right now.")).toBeVisible();
+    await expect.element(page.getByText("has not fully arrived", { exact: false })).toBeVisible();
+    service.now.notes = [];
+    service.now.fetch = IN_CLOUD;
+    await button("Try again").click();
+    await expect.element(page.getByText("16 threads from Office PC")).toBeVisible();
+  });
+});
+
 describe("in every window", () => {
   const SHORTEST = 320;
   /** Nothing sticks out to the side, and no button is cut off. */
@@ -583,7 +682,7 @@ describe("in every window", () => {
       service.now.report = reportOf();
       {
         await using _screen = await open(locale);
-        await expect.poll(rows).toHaveLength(17);
+        await expect.poll(rows).toHaveLength(18);
         fits();
         service.set({ running: RUNNING });
         lookAgain();

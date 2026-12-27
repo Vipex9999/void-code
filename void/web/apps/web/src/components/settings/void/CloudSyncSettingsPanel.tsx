@@ -11,7 +11,7 @@ import {
   PlayIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useNowSecond } from "../../../hooks/useNowSecond";
 import { ensureLocalApi } from "../../../localApi";
@@ -140,9 +140,9 @@ function useStatusText(status: CloudStatus): string {
     case "running":
       return runningText(status.run, gt);
     case "paused":
-      return gt`Paused. It goes on where it stopped.`;
+      return gt`Paused. “Continue” goes on where it stopped.`;
     case "interrupted":
-      return gt`The last sync was interrupted. It goes on where it stopped.`;
+      return gt`The last sync was interrupted. “Continue” goes on where it stopped.`;
     case "failed":
       return cloudErrorText(status.error, gt);
     case "never":
@@ -159,7 +159,7 @@ function useStatusText(status: CloudStatus): string {
       return status.run === "save"
         ? gt`Your threads are saved`
         : status.run === "fetch"
-          ? gt`The threads from the cloud are here`
+          ? gt`Threads fetched from the cloud`
           : gt`Everything is in sync`;
   }
 }
@@ -179,10 +179,22 @@ function StatusRow({
   const now = useNowSecond();
   const text = useStatusText(status);
   const [busy, setBusy] = useState(false);
+  const controls = useRef<HTMLDivElement>(null);
+  /** How many orders were given here. */
+  const [orders, setOrders] = useState(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the keyboard's place in the page: other buttons stand where the one just pressed was
+  useEffect(() => {
+    if (orders > 0 && document.activeElement === document.body)
+      controls.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [orders]);
 
   const order = async (path: string, body?: unknown) => {
     setBusy(true);
-    const answer = await cloud.post(path, body).finally(() => setBusy(false));
+    const answer = await cloud.post(path, body).finally(() => {
+      setBusy(false);
+      setOrders((count) => count + 1);
+    });
     if (!answer.ok) showCloudError(answer.error, gt`That didn't work`, gt);
   };
   const run = (kind: CloudRunKind, more = {}) => order("run", { kind, ...more });
@@ -200,7 +212,7 @@ function StatusRow({
   const syncNow = (quiet = false) => small(gt`Sync now`, () => void run("sync"), quiet);
   const resume = () => (
     <>
-      {small(gt`Discard`, () => void order("cancel"))}
+      {small(gt`Stop`, () => void order("cancel"))}
       {small(gt`Continue`, () => void order("resume"), false)}
     </>
   );
@@ -209,8 +221,10 @@ function StatusRow({
   let about: string | undefined;
   switch (status.kind) {
     case "unreachable":
-    case "broken":
       buttons = small(gt`Try again`, () => void cloud.refresh());
+      break;
+    case "broken":
+      buttons = small(gt`Try again`, () => void order("retry"));
       break;
     case "not_connected":
       about = gt`Choose your cloud and a password, that is all.`;
@@ -221,7 +235,8 @@ function StatusRow({
       );
       break;
     case "running":
-      return <RunningRow run={status.run} text={text} busy={busy} onOrder={order} />;
+      buttons = <RunButtons run={status.run} busy={busy} onOrder={order} />;
+      break;
     case "paused":
     case "interrupted":
       buttons = resume();
@@ -271,95 +286,92 @@ function StatusRow({
         </span>
       }
       description={
-        about ? <span className="first-letter:uppercase inline-block">{about}</span> : undefined
+        status.kind === "running" ? (
+          <RunFacts run={status.run} />
+        ) : about ? (
+          <span className="first-letter:uppercase inline-block">{about}</span>
+        ) : undefined
       }
-      control={<div className="flex min-w-0 flex-wrap items-center gap-2">{buttons}</div>}
-    />
+      control={
+        <div ref={controls} className="flex min-w-0 flex-wrap items-center gap-2">
+          {buttons}
+        </div>
+      }
+    >
+      {status.kind === "running" ? <RunBar run={status.run} label={text} /> : null}
+    </SettingsRow>
   );
 }
 
-/** A run with its bar, and the buttons to pause and to stop it. */
-function RunningRow({
-  run,
-  text,
-  busy,
-  onOrder,
-}: {
-  readonly run: CloudRunning;
-  readonly text: string;
-  readonly busy: boolean;
-  readonly onOrder: (path: string) => Promise<void>;
-}) {
+/** How far a run is, and what it is at. */
+function RunFacts({ run }: { readonly run: CloudRunning }) {
   const gt = useGT();
   const locale = useLocale();
-  const progress = progressOf(run);
   const counts = run.phase === "fetch" || run.phase === "save" || run.phase === "look";
   const facts = [
     counts && run.total > 0 ? gt`${{ done: run.done }} of ${{ total: run.total }} threads` : null,
     run.bytes > 0 ? bytesText(run.bytes, locale) : null,
     run.title || null,
   ].filter((fact) => fact !== null);
+  return (
+    <span className="block truncate tabular-nums">
+      {facts.length > 0 ? facts.join(" · ") : gt`You can go on working meanwhile.`}
+    </span>
+  );
+}
+
+function RunButtons({
+  run,
+  busy,
+  onOrder,
+}: {
+  readonly run: CloudRunning;
+  readonly busy: boolean;
+  readonly onOrder: (path: string) => Promise<void>;
+}) {
+  const gt = useGT();
+  // Giving back the access takes a moment, and there is nothing in it to stop.
+  if (run.kind === "disconnect") return null;
   const canPause = run.kind === "save" || run.kind === "fetch" || run.kind === "sync";
   return (
-    <SettingsRow
-      data-void-cloud-status="running"
-      title={
-        <span role="status" aria-live="polite" className="flex items-center gap-2">
-          <ShapeIcon shape={run.paused ? "pause" : "spinner"} />
-          <span className="min-w-0">{text}</span>
-        </span>
-      }
-      description={
-        <span className="block truncate tabular-nums">
-          {facts.length > 0 ? facts.join(" · ") : gt`You can go on working meanwhile.`}
-        </span>
-      }
-      control={
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {!canPause ? null : run.paused ? (
-            <Button size="sm" disabled={busy} onClick={() => void onOrder("resume")}>
-              <PlayIcon />
-              {gt`Continue`}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void onOrder("pause")}
-            >
-              <PauseIcon />
-              {gt`Pause`}
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void onOrder("cancel")}
-          >
-            {gt`Stop`}
-          </Button>
-        </div>
-      }
+    <>
+      {!canPause ? null : run.paused ? (
+        <Button size="sm" disabled={busy} onClick={() => void onOrder("resume")}>
+          <PlayIcon />
+          {gt`Continue`}
+        </Button>
+      ) : (
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void onOrder("pause")}>
+          <PauseIcon />
+          {gt`Pause`}
+        </Button>
+      )}
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void onOrder("cancel")}>
+        {gt`Stop`}
+      </Button>
+    </>
+  );
+}
+
+function RunBar({ run, label }: { readonly run: CloudRunning; readonly label: string }) {
+  const progress = progressOf(run);
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={progress === null ? undefined : Math.round(progress * 100)}
+      className="mt-3 mb-1 h-1.5 overflow-hidden rounded-full bg-muted"
     >
       <div
-        role="progressbar"
-        aria-label={text}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={progress === null ? undefined : Math.round(progress * 100)}
-        className="mt-3 mb-1 h-1.5 overflow-hidden rounded-full bg-muted"
-      >
-        <div
-          className={cn(
-            "h-full rounded-full bg-void-gold transition-[width] duration-300 ease-out motion-reduce:transition-none",
-            progress === null && "opacity-0",
-          )}
-          style={{ width: `${Math.round((progress ?? 0) * 100)}%` }}
-        />
-      </div>
-    </SettingsRow>
+        className={cn(
+          "h-full rounded-full bg-void-gold transition-[width] duration-300 ease-out motion-reduce:transition-none",
+          progress === null && "opacity-0",
+        )}
+        style={{ width: `${Math.round((progress ?? 0) * 100)}%` }}
+      />
+    </div>
   );
 }
 
@@ -675,8 +687,12 @@ function GoodToKnow() {
         description={gt`They go along. If only a file has changed, it follows with the next message in the thread.`}
       />
       <SettingsRow
-        title={gt`Deleted a side chat?`}
-        description={gt`It stays on the other PC until you delete it there too.`}
+        title={gt`What does the agent remember on the other PC?`}
+        description={gt`Claude goes on with its whole memory. Codex and the others catch up on the latest part of the conversation.`}
+      />
+      <SettingsRow
+        title={gt`Deleted a thread or a side chat?`}
+        description={gt`It stays on your other PCs until you delete it there too.`}
       />
     </VoidSection>
   );

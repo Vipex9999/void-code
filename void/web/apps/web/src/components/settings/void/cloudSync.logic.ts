@@ -129,6 +129,10 @@ export interface CloudPreview<T> {
   readonly at: number | null;
   readonly threads: readonly T[];
   readonly bytes: number;
+  /** Sentences about what the look noticed, such as a PC whose threads have not all arrived. */
+  readonly notes: readonly string[];
+  /** So there may be more than it lists. */
+  readonly waits: boolean;
   readonly error: CloudError | null;
 }
 
