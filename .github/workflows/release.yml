@@ -338,12 +338,13 @@ jobs:
           (cd apps/server && vp test run src/orchestration-v2/Adapters/AcpAdapterV2.test.ts -t '^(?!.*projects ACP v2 fidelity updates into first-class orchestration items)')
           (cd apps/server && vp test run src/orchestration-v2/Adapters/CodexAdapterV2.test.ts -t '^(?!.*refuses to open a session on a Codex version marked broken)')
           # Settings → Extensions and the Computer Use card follow T3 Code's own lint and format rules. Since T3 Code
-          # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows.
+          # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows. Never before
+          # the web tests above: they write the route table, without which links to our own pages count as wrong types.
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
-          $LINT apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
+          $LINT apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
           # The T3 Code files our anchors change (format stays T3 Code's: an inserted line may be longer than its width).
           $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/settings/settingsLayout.tsx apps/web/src/components/settings/AdvancedSettings.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/components/settings/WorktreesSettings.tsx
-          vp fmt --check apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
+          vp fmt --check apps/web/src/components/settings/void apps/web/src/components/void apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
       - name: Build
         working-directory: src
         run: |
@@ -533,6 +534,14 @@ jobs:
           path: smoke-out/screens
           retention-days: 90
           if-no-files-found: ignore
+      # Every row of every settings page: what a later change to the menu is held against (tools/compare-settings.mjs).
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: settings-rows-${{ matrix.lang }}
+          path: smoke-out/settings-rows.json
+          retention-days: 90
+          if-no-files-found: ignore
       # Information only: a picture that changed never fails the build.
       - name: Compare the pictures with the last release
         if: always()
@@ -564,7 +573,8 @@ jobs:
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: windows-2025
-    timeout-minutes: 20
+    # The skills' take-over cut off at every single step takes minutes on its own.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
