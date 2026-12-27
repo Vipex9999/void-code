@@ -208,9 +208,21 @@ export const makeVoidSyncRemap = Effect.fn("VoidSyncRemap.make")(function* (
   if (copy !== undefined) {
     const sessions = new Set(copy.sessions.map(({ nativeId }) => nativeId));
     const known = new Set([...copy.threadIds, ...sessions]);
-    for (const { table, key, fields } of VOID_SYNC_TABLES) {
+    const gone = new Set(
+      (rows.get(VOID_SYNC_THREADS) ?? []).flatMap((row) =>
+        row.deleted_at === null ? [] : [row.thread_id],
+      ),
+    );
+    for (const { table, thread, key, fields } of VOID_SYNC_TABLES) {
       if (fields === undefined) continue;
-      for (const row of rows.get(table) ?? []) known.add(String(row[key[0]!]));
+      for (const row of rows.get(table) ?? []) {
+        known.add(String(row[key[0]!]));
+        if (!gone.has(row[thread])) continue;
+        // T3 Code clears away the turns of a deleted thread, but not all that names them.
+        for (const column of ["run_id", "node_id", "root_node_id"]) {
+          if (typeof row[column] === "string") known.add(row[column]);
+        }
+      }
     }
     for (const row of rows.get(VOID_SYNC_PROVIDER_THREADS) ?? []) {
       const id = row.provider_session_id;

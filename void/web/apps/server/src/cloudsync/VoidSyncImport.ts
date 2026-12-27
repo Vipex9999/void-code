@@ -350,14 +350,24 @@ interface Merging {
   /** The last common state of the thread itself. Nothing is known of those below it. */
   readonly info: Readonly<Json> | undefined;
   readonly now: string;
+  /** Turns the package holds as taken back. */
+  readonly takenBack: ReadonlySet<string>;
 }
+
+/**
+ * Whether the snapshot this PC has under this name is the one of the turn the row is about. It is
+ * not when the turn was another one of the same number, and it is gone when that one was taken back.
+ */
+const hasSnapshot = (row: VoidSyncRow, known: VoidSyncRow, takenBack: ReadonlySet<string>) =>
+  (known.status !== "stale" || takenBack.has(String(row.run_id))) &&
+  (row.run_id === null || known.run_id === null || row.captured_at === known.captured_at);
 
 /** A row of the package with what belongs to this PC. `known` is the row as it is here. */
 const mergeRow = (
   { table, fields }: VoidSyncTable,
   row: VoidSyncRow,
   known: VoidSyncRow | undefined,
-  { threadId, projectId, moves, info, now }: Merging,
+  { threadId, projectId, moves, info, now, takenBack }: Merging,
 ): VoidSyncRow => {
   if (fields === undefined) return row;
   if (known === undefined && table !== VOID_SYNC_THREADS) return row;
@@ -378,7 +388,8 @@ const mergeRow = (
       fork_run_ids_json: row.fork_run_ids_json ?? known.fork_run_ids_json,
     };
   } else if (table === VOID_SYNC_CHECKPOINTS) {
-    columns = { status: known.status };
+    if (!hasSnapshot(row, known, takenBack)) next.status = "missing";
+    columns = { status: next.status };
   } else if (table === VOID_SYNC_TURN_ITEMS && isJson(next.failure) && isJson(own.failure)) {
     const { verificationUrl } = own.failure;
     if (verificationUrl !== undefined) next.failure = { ...next.failure, verificationUrl };
@@ -636,13 +647,23 @@ const compare = Effect.fn("VoidSyncImport.compare")(function* (
     let position = 0;
     const take = Effect.fnUntraced(function* (row: VoidSyncRow, known: VoidSyncRow | undefined) {
       const key = keyOf(entry, row);
-      const merged = yield* Effect.try({
-        try: () => mergeRow(entry, fromPackage(table, row, known), known, merging),
+      const { merged, equal, fits } = yield* Effect.try({
+        try: () => {
+          const merged = mergeRow(entry, fromPackage(table, row, known), known, merging);
+          if (known !== undefined && equalRows(columns, merged, known)) {
+            return { merged, equal: true, fits: true };
+          }
+          const decode = readable.get(table);
+          return {
+            merged,
+            equal: false,
+            fits: decode === undefined || Option.isSome(decode(parse(merged))),
+          };
+        },
         catch: (cause) => refuse("damaged", cause instanceof Error ? cause.message : String(cause)),
       });
-      if (known !== undefined && equalRows(columns, merged, known)) return;
-      const decode = readable.get(table);
-      if (decode !== undefined && Option.isNone(decode(parse(merged)))) {
+      if (equal) return;
+      if (!fits) {
         // The database is of the same kind, but the other Void Code wrote something new in it.
         return yield* refuse("too_new", table);
       }
@@ -1022,6 +1043,11 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
       moves,
       info: options.base?.info,
       now: DateTime.formatIso(now),
+      takenBack: new Set(
+        [...incoming.rows.get(VOID_SYNC_RUNS)!.values()].flatMap((row) =>
+          row.status === "rolled_back" ? [String(row.run_id)] : [],
+        ),
+      ),
     });
     if (yield* shownElsewhere(replaced, threadIds)) return yield* refuse("changed", "fork");
     const result = {

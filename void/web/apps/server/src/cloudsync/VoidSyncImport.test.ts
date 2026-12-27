@@ -4,6 +4,7 @@
  */
 import { assert, it } from "@effect/vitest";
 import { type RunId, ThreadId } from "@t3tools/contracts";
+import * as NodeFS from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -520,6 +521,81 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
               yield* sql`DROP TRIGGER full_disk`;
               assert.isTrue((yield* bringIn(pc, next, { base })).same);
               assert.isTrue(voidSyncIsMuted(mainThreadId, own));
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a PC that goes off in the middle of it has the old state or the new one",
+      () =>
+        Effect.gen(function* () {
+          const { next: theirs } = yield* goOn("off-b", "From PC B.");
+          const items = `${PROJECTION}turn_items`;
+          const model = theirs.package.get(items)!.find((row) => row.type === "assistant_message")!;
+          const more = Array.from({ length: 4_000 }, (_, index) => {
+            const id = `turn-item:off:${index}`;
+            const payload = {
+              ...json(model.payload_json),
+              id,
+              text: `Answer ${index} `.repeat(50),
+            };
+            return { ...model, turn_item_id: id, payload_json: JSON.stringify(payload) };
+          });
+          const next = repack(
+            theirs,
+            new Map(theirs.package).set(items, [...theirs.package.get(items)!, ...more]),
+          );
+          const { pc, base } = yield* makeOwner("off-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              yield* effectsDone;
+              const { dbPath } = pc.config;
+              // What the disk holds at a moment is what the next start finds after a hard end.
+              const copies: Array<string> = [];
+              const copy = () => {
+                const name = `${dbPath}.off-${copies.length}`;
+                NodeFS.copyFileSync(dbPath, name);
+                NodeFS.copyFileSync(`${dbPath}-wal`, `${name}-wal`);
+                copies.push(name);
+              };
+              copy();
+              let written = NodeFS.statSync(`${dbPath}-wal`).mtimeMs;
+              const timer = setInterval(() => {
+                const { mtimeMs } = NodeFS.statSync(`${dbPath}-wal`);
+                if (mtimeMs === written) return;
+                written = mtimeMs;
+                copy();
+              }, 1);
+              assert.isTrue(
+                (yield* bringIn(pc, next, { base }).pipe(
+                  Effect.ensuring(Effect.sync(() => clearInterval(timer))),
+                )).same,
+              );
+              copy();
+              const states = copies.map((name) => {
+                const database = new DatabaseSync(name);
+                try {
+                  const [check] = database.prepare("PRAGMA integrity_check").all();
+                  assert.deepEqual({ ...check }, { integrity_check: "ok" });
+                  return JSON.stringify(
+                    [...TABLES.map(([table]) => table), "orchestration_events"].map((table) =>
+                      database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
+                    ),
+                  );
+                } finally {
+                  database.close();
+                }
+              });
+              assert.isAbove(copies.length, 4);
+              assert.notEqual(states[0], states.at(-1));
+              const came = states.indexOf(states.at(-1)!);
+              assert.deepEqual(
+                states.map((state) => state === states[0]),
+                states.map((_, index) => index < came),
+              );
             }),
           );
         }),
@@ -1603,6 +1679,82 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
     );
 
     it.effect(
+      "a snapshot counts only for the turn it was taken of",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("snapshot-b", "From PC B.");
+          const { pc } = yield* makeOwner("snapshot-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const statusOf = (turn: number) =>
+                Effect.map(projectionOf(mainThreadId), ({ runs, checkpoints }) => {
+                  const { checkpointId } = runs.find(({ ordinal }) => ordinal === turn)!;
+                  return checkpoints.find(({ id }) => id === checkpointId)!;
+                });
+              yield* send(mainThreadId, "From PC A.");
+              const own = yield* statusOf(3);
+              assert.equal(own.status, "ready");
+              const before = yield* takeOut(pc);
+              // Another turn of the same number.
+              yield* bringIn(pc, next, { base: before });
+              assert.equal((yield* statusOf(3)).status, "missing");
+              yield* bringIn(pc, before, { base: next });
+              yield* send(mainThreadId, "One more.");
+              const four = yield* takeOut(pc);
+              const { scopeId, id } = yield* statusOf(3);
+              yield* run(mainThreadId, {
+                type: "checkpoint.rollback",
+                commandId: nextCommandId(),
+                threadId: mainThreadId,
+                scopeId,
+                checkpointId: id,
+                restoreFiles: false,
+              });
+              yield* effectsDone;
+              assert.equal((yield* statusOf(4)).status, "stale");
+              // Taking the turn back took its snapshot, and the other PC still has the turn.
+              yield* bringIn(pc, four, { base: yield* takeOut(pc) });
+              assert.equal((yield* statusOf(4)).status, "missing");
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a copy is also made of a thread with a side chat T3 Code has cleared away",
+      () =>
+        Effect.gen(function* () {
+          const { pc } = yield* makeOwner("cleared-copy");
+          const sideChat = ThreadId.make("thread:cloud-sync-cleared");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const { runs } = yield* projectionOf(mainThreadId);
+              yield* forkFrom(sideChat, runs[0]!.id, true);
+              yield* effectsDone;
+              yield* deleteThread(sideChat);
+              const own = yield* takeOut(pc);
+              const attempts = `${PROJECTION}run_attempts`;
+              const left = own.package.get(attempts)!.find((row) => row.thread_id === sideChat)!;
+              assert.isFalse(
+                own.package.get(`${PROJECTION}runs`)!.some((row) => row.run_id === left.run_id),
+              );
+              const { threadId } = yield* bringIn(pc, own, { copy: { title: "The copy" } });
+              const copy = yield* takeOut(pc, threadId);
+              assert.deepEqual(
+                copy.package.get(attempts)!.filter((row) => row.run_id === left.run_id),
+                [],
+              );
+              assert.equal((yield* takeOut(pc)).fingerprint, own.fingerprint);
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
       "20,000 rows are written in one go without holding up the server",
       () =>
         Effect.gen(function* () {
@@ -1680,7 +1832,7 @@ const maxSequence = Effect.flatMap(
   (sql) => sql<{ readonly last: number }>`SELECT MAX(sequence) AS last FROM orchestration_events`,
 ).pipe(Effect.map(([row]) => row!.last));
 
-const forkFrom = (threadId: ThreadId, runId: RunId) =>
+const forkFrom = (threadId: ThreadId, runId: RunId, sideChat = false) =>
   run(
     threadId,
     {
@@ -1692,6 +1844,7 @@ const forkFrom = (threadId: ThreadId, runId: RunId) =>
       targetThreadId: threadId,
       sourcePoint: { type: "run", runId },
       title: "A fork",
+      sideChat,
     },
     sendMessage(threadId, "In the fork."),
   );
