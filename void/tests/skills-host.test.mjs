@@ -180,7 +180,13 @@ test('a long text arrives letter by letter; one far too long is refused', async 
   const markdown = `x${'ä€'.repeat(80_000)}`
   assert.equal((await ask('/v1/skills/save', { id, markdown, baseHash: hash }))[0], 200)
   assert.equal(fs.readFileSync(path.join(places.claude, 'skills', 'routes', 'SKILL.md'), 'utf8'), markdown)
-  await assert.rejects(ask('/v1/skills/save', { id, markdown: 'x'.repeat(1_100_000), baseHash: hash }))
+  // Too long gets an answer the window has words for, and nothing is written.
+  assert.deepEqual(await ask('/v1/skills/save', { id, markdown: 'x'.repeat(1_100_000), baseHash: hash }), [413, fixtures['POST /v1/skills/save (too long, status 413)']])
+  // What would be short enough as letters but not as the request counts as too long as well.
+  assert.deepEqual((await ask('/v1/skills/save', { id, markdown: '\n'.repeat(600_000), baseHash: hash }))[0], 413)
+  assert.equal(fs.readFileSync(path.join(places.claude, 'skills', 'routes', 'SKILL.md'), 'utf8'), markdown)
+  // Nothing without an end is read.
+  await assert.rejects(ask('/v1/skills/save', 'x'.repeat(20_000_000)))
   // Everything else keeps the small limit.
   await assert.rejects(ask('/v1/extensions/x/enabled', { x: 'x'.repeat(70_000) }))
   assert.equal((await ask('/v1/skills'))[0], 200)

@@ -6,7 +6,8 @@
 // GET  /v1/skills/item?id=…     one skill with its text, files and history
 // POST /v1/skills/switch        { ids, on }: skills and plugins; one result each
 // POST /v1/skills/share         { id, on }: whether Claude and Antigravity get a skill of the library
-// POST /v1/skills/save          { id, markdown, baseHash }; 409 "changed" when the file is no longer the one that was read
+// POST /v1/skills/save          { id, markdown, baseHash }; 409 "changed" when the file is no longer the one that was read,
+//                               413 "too-long" for a request over 1 MB (host.mjs)
 // POST /v1/skills/undo          { changeId }
 // POST /v1/skills/archive       { id }
 // POST /v1/skills/open-folder   { id }

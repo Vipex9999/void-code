@@ -410,17 +410,26 @@ export function listen(host, port = PORT) {
     // Joined before it is read as text: a chunk can end in the middle of a letter.
     const chunks = []
     let size = 0
+    const limit = forSkills ? MAX_SKILL_BODY : MAX_BODY
     req.on('data', chunk => {
-      chunks.push(chunk)
       size += chunk.length
-      if (size > (forSkills ? MAX_SKILL_BODY : MAX_BODY)) req.destroy()
+      if (size <= limit) return chunks.push(chunk)
+      // A skill text that is too long is read to its end and thrown away, so that the window gets an answer it has
+      // words for; a connection that is cut reads there as a service that doesn't answer. Nothing endless is read.
+      chunks.length = 0
+      if (!forSkills || size > 16 * limit) req.destroy()
     })
     req.on('end', async () => {
       let status = 200
       let payload
       try {
-        const body = size > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
-        ;[status, payload] = await host.handle(req.method ?? 'GET', req.url ?? '/', body)
+        if (size > limit) {
+          status = 413
+          payload = { ok: false, error: 'too-long' }
+        } else {
+          const body = size > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
+          ;[status, payload] = await host.handle(req.method ?? 'GET', req.url ?? '/', body)
+        }
       } catch (error) {
         status = 500
         payload = { ok: false, error: String(error?.message ?? error) }

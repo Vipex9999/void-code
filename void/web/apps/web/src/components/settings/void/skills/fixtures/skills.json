@@ -677,6 +677,10 @@
     "ok": false,
     "error": "changed"
   },
+  "POST /v1/skills/save (too long, status 413)": {
+    "ok": false,
+    "error": "too-long"
+  },
   "POST /v1/skills/undo": {
     "ok": true,
     "id": "claude-own:bird-calls",

@@ -46,6 +46,7 @@ const ERROR_TEXTS: Readonly<Record<string, Text>> = {
   changed: msg`It was changed in the meantime, so nothing was overwritten.`,
   "not-text": msg`The file is not plain text, so it can't be edited here.`,
   empty: msg`A skill needs a text.`,
+  "too-long": msg`The text is too long to be saved: about 1 MB is the most. Shorten it and save again.`,
   "not-editable": msg`This skill can only be read here.`,
   "nothing-to-undo": msg`This can no longer be undone.`,
   "backup-missing": msg`The backup of it is no longer there.`,

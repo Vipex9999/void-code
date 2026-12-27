@@ -214,6 +214,22 @@ describe("the details of a skill", () => {
     expect(host.asks("POST save")).toHaveLength(1);
   });
 
+  it("says that a text is too long, and keeps it in the field", async () => {
+    using host = service({ "GET ": first, "GET item": item });
+    host.answers["POST save"] = fixtures["POST /v1/skills/save (too long, status 413)"];
+    await using _screen = await openSkill();
+    await button("Edit").click();
+    await field.fill("# Very long");
+    await button("Save").click();
+    await expect.element(text("too long to be saved")).toBeVisible();
+    await expect.element(field).toHaveValue("# Very long");
+    // Shortened, it can be saved right away.
+    host.answers["POST save"] = fixtures["POST /v1/skills/save"];
+    await field.fill("# Short");
+    await button("Save").click();
+    await expect.element(field).not.toBeInTheDocument();
+  });
+
   it("asks before it throws away an edited text", async () => {
     using _host = service({ "GET ": first, "GET item": item });
     await using _screen = await openSkill();

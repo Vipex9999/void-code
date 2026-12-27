@@ -528,6 +528,7 @@
   "It was changed in the meantime, so nothing was overwritten.": "Der Skill wurde inzwischen geändert. Es wurde nichts überschrieben.",
   "The file is not plain text, so it can't be edited here.": "Die Datei ist kein reiner Text und lässt sich hier nicht bearbeiten.",
   "A skill needs a text.": "Ein Skill braucht einen Text.",
+  "The text is too long to be saved: about 1 MB is the most. Shorten it and save again.": "Der Text ist zu lang zum Speichern, höchstens etwa 1 MB. Kürze ihn und speichere noch einmal.",
   "This skill can only be read here.": "Dieser Skill lässt sich hier nur lesen.",
   "This can no longer be undone.": "Das lässt sich nicht mehr rückgängig machen.",
   "The backup of it is no longer there.": "Die Sicherung davon ist nicht mehr da.",
