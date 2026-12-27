@@ -830,6 +830,8 @@ const missingSource = Effect.fn("VoidSyncImport.missingSource")(function* (incom
   if (thread !== undefined) return thread;
   const own = incoming.rows.get(VOID_SYNC_RUNS)!;
   for (const row of incoming.rows.get(VOID_SYNC_THREADS)!.values()) {
+    // Nobody sees what a deleted side chat showed, and its thread may have gone on without it.
+    if (row.deleted_at !== null) continue;
     const foreign = (shownRuns(row) ?? []).filter((id) => !own.has(id));
     if (foreign.length === 0) continue;
     const found = yield* sql<{ readonly id: string; readonly message: string | null }>`

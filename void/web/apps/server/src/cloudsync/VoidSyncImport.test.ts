@@ -1327,7 +1327,8 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
       () =>
         Effect.gen(function* () {
           const { next } = yield* goOn("side-turn-b", "From PC B.");
-          const { pc } = yield* makeOwner("side-turn-a");
+          const { pc, base } = yield* makeOwner("side-turn-a");
+          let left: Exported | undefined;
           const sideChat = ThreadId.make("thread:cloud-sync-side-turn");
           yield* onPc(
             pc,
@@ -1357,8 +1358,13 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
               yield* bringIn(pc, there, { base: yield* takeOut(pc) });
               const { runs: now } = yield* projectionOf(mainThreadId);
               assert.equal(now.at(-1)!.userMessageId, messageAt(next, 3));
+              // The other turn is gone, and the deleted side chat still names it.
+              yield* bringIn(pc, base, { base: yield* takeOut(pc) });
+              left = yield* takeOut(pc);
             }),
           );
+          const other = yield* makePc("side-turn-other");
+          yield* onPc(other, addProject(other).pipe(Effect.andThen(bringIn(other, left!))));
         }),
       60_000,
     );
