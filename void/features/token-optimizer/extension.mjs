@@ -688,7 +688,9 @@ export default {
     },
 
     'remove-plugin': {
-      label: { en: 'Remove from Claude', de: 'Aus Claude entfernen' },
+      label: { en: 'Remove', de: 'Entfernen' },
+      title: { en: 'Remove from Claude', de: 'Aus Claude entfernen' },
+      description: { en: 'Its history stays on this computer, and the bar keeps working.', de: 'Sein Verlauf bleibt auf diesem Computer, und die Leiste läuft weiter.' },
       kind: 'danger',
       confirm: {
         en: 'Remove Token Optimizer from Claude? Its history stays on this computer, and the bar keeps working.',

@@ -178,7 +178,7 @@ export type TelegramStatusKind =
   | "test_copy"
   | "secret_error";
 
-/** ring: grey circle · spinner: turning (an hourglass with reduced motion) · dot: gold · triangle · cross */
+/** ring: grey circle · spinner: turning (an hourglass with reduced motion) · dot: green · triangle · cross */
 export type TelegramStatusShape = "ring" | "spinner" | "dot" | "triangle" | "cross";
 
 export type TelegramStatusAction =
