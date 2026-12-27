@@ -21,10 +21,12 @@ const isPrivate = address => {
   const [ip] = address.split('%')
   return net.isIP(ip) !== 0 && PRIVATE.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4')
 }
-const LOCAL_NAME = /^[^.]+$|\.(local|lan|home|internal|localdomain|home\.arpa|fritz\.box)$/i
+const LOCAL_NAME = /^[^.]+$|(?:^|\.)(local|lan|home|internal|localdomain|home\.arpa|fritz\.box)$/i
 
 const MOVED = new Set([301, 302, 303, 307, 308])
-const PASSES = new Set([423, 429, 500, 502, 503, 504])
+/** 425: ownCloud Infinite Scale is still busy with a file that was just uploaded. */
+const PASSES = new Set([423, 425, 429, 500, 502, 503, 504])
+const AT_ONCE = 4
 /** The longest pause taken in here; a longer one is for the caller. */
 const PATIENCE_MS = 10_000
 
@@ -99,11 +101,29 @@ export function createHttp({ base, login, userAgent = 'Void Code', signal, timeo
   const secure = base.protocol === 'https:'
   // rejectUnauthorized is written out because NODE_TLS_REJECT_UNAUTHORIZED could otherwise turn the check off.
   const agentFor = authorities => secure
-    ? new https.Agent({ keepAlive: true, maxSockets: 4, rejectUnauthorized: true, ca: authorities })
-    : new http.Agent({ keepAlive: true, maxSockets: 4, lookup: privateLookup })
+    ? new https.Agent({ keepAlive: true, maxSockets: AT_ONCE, rejectUnauthorized: true, ca: authorities })
+    : new http.Agent({ keepAlive: true, maxSockets: AT_ONCE, lookup: privateLookup })
   let agent = agentFor(ca)
   let system = false
   let denied = false
+
+  // Taking turns is not left to the agent: it would go on sending all that waits, with a password just refused.
+  let running = 0
+  const queue = []
+  async function inTurn(work) {
+    if (running < AT_ONCE) running++
+    else await new Promise(resolve => queue.push(resolve))
+    try {
+      signal?.throwIfAborted()
+      // Nextcloud and others lock out who sends a wrong password again and again.
+      if (denied) throw refused(401)
+      return await work()
+    } finally {
+      // The place goes to the next one, or is free.
+      if (queue.length > 0) queue.shift()()
+      else running--
+    }
+  }
 
   const once = (url, { method, headers, body, length, most }) => new Promise((resolve, reject) => {
     const request = (secure ? https : http).request(url, {
@@ -143,11 +163,9 @@ export function createHttp({ base, login, userAgent = 'Void Code', signal, timeo
     for (let hops = 0; ; hops++) {
       const answer = await once(url, options)
       if (!MOVED.has(answer.status)) return { ...answer, url }
-      let target
-      try {
-        target = new URL(answer.headers.location, url)
-      } catch {}
-      if (!target || hops === 3) throw refused(answer.status, answer.headers, options.method)
+      const { location } = answer.headers
+      const target = location ? URL.parse(location, url) : null
+      if (!target || !/^https?:$/.test(target.protocol) || hops === 3) throw refused(answer.status, answer.headers, options.method)
       if (target.origin !== base.origin) throw cloudError('redirected', 'the server sends us to another address', { address: target.origin + target.pathname })
       url = target
     }
@@ -169,15 +187,15 @@ export function createHttp({ base, login, userAgent = 'Void Code', signal, timeo
       const url = new URL(place, base)
       if (url.origin !== base.origin) fail('invalid', 'a request to another server')
       for (let attempt = 0; ; attempt++) {
-        signal?.throwIfAborted()
-        // Nextcloud and others lock out who sends a wrong password again and again.
-        if (denied) throw refused(401)
-        const used = agent
-        let problem, passes = true
+        let used, problem, passes = true
         try {
-          const answer = await follow(url, { method, headers, body, length, most })
+          const answer = await inTurn(async () => {
+            used = agent
+            const answer = await follow(url, { method, headers, body, length, most })
+            if (answer.status === 401 && login) denied = true
+            return answer
+          })
           if (expect.includes(answer.status)) return answer
-          if (answer.status === 401 && login) denied = true
           problem = refused(answer.status, answer.headers, method)
           passes = PASSES.has(answer.status)
         } catch (error) {

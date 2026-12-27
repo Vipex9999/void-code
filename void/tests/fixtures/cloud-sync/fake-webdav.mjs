@@ -126,7 +126,7 @@ export async function startFakeWebdav({ prefix = '/remote.php/dav/files/ada/', u
         if (!bytes) return { status: bytes === null ? 405 : 404 }
         const range = !how.ignoreRange && /^bytes=0-(\d+)$/.exec(request.headers.range ?? '')
         if (!range) return { status: 200, body: bytes }
-        if (bytes.length === 0) return { status: 416 }
+        if (bytes.length === 0) return { status: 416, body: '<html>nothing to give a part of</html>' }
         const part = bytes.subarray(0, Number(range[1]) + 1)
         return { status: 206, headers: { 'content-range': `bytes 0-${part.length - 1}/${bytes.length}` }, body: part }
       }

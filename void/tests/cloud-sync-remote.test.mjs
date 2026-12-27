@@ -378,6 +378,36 @@ test('folder: files that do not come back never take more than two places, and t
   assert.equal(await remote.read('vault.json'), null, 'it goes on once they come back')
 })
 
+test('folder: the two places are the same for every remote, also after one was stopped', async () => {
+  const wake = [], folder = newFolder(), stop = new AbortController()
+  let hang = true
+  const patched = { ...fs.promises, async stat(file) {
+    if (hang) await new Promise(resolve => wake.push(resolve))
+    return fs.promises.stat(file)
+  } }
+  const again = more => createFolderRemote({ folder, fs: patched, timeoutMs: 200, sleep: async () => {}, ...more })
+  // One run is stopped while it waits, the next ones come with a remote of their own.
+  const stopped = [1, 2].map(() => assert.rejects(again({ signal: stop.signal }).read('vault.json'), /stopped/))
+  stop.abort(new Error('stopped'))
+  await Promise.all(stopped)
+  for (let run = 0; run < 4; run++) await assert.rejects(again().read('vault.json'), code('offline'))
+  assert.equal(wake.length, 2)
+  hang = false
+  for (const resolve of wake) resolve()
+  while (await again().read('vault.json').then(() => false, () => true)) await new Promise(resolve => setTimeout(resolve, 5))
+})
+
+test('folder: a long list may take its time as long as it moves', async () => {
+  const folder = newFolder(), inside = path.join(folder, ROOT_FOLDER)
+  fs.mkdirSync(inside)
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(inside, `${i}.txt`), 'x')
+  const slow = { ...fs.promises, async stat(file) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    return fs.promises.stat(file)
+  } }
+  assert.equal((await createFolderRemote({ folder, fs: slow, timeoutMs: 400 }).list()).length, 40)
+})
+
 test('folder: a write nobody waits for any more does not appear later', async () => {
   const folder = newFolder()
   const written = Promise.withResolvers(), finish = Promise.withResolvers(), cleaned = Promise.withResolvers()
@@ -419,7 +449,7 @@ test('folder: only a full path will do, and a file larger than ours is not read'
 // ---- only WebDAV ----
 
 test('WebDAV: each answer has its meaning', async () => {
-  const cases = [[403, 'forbidden'], [413, 'too_large'], [429, 'busy'], [423, 'busy'], [503, 'busy'], [507, 'full'], [500, 'unexpected'], [418, 'unexpected'], [200, null]]
+  const cases = [[403, 'forbidden'], [413, 'too_large'], [429, 'busy'], [423, 'busy'], [425, 'busy'], [503, 'busy'], [507, 'full'], [500, 'unexpected'], [418, 'unexpected'], [200, null]]
   for (const [status, expected] of cases) {
     const fake = await server(), remote = connect(fake)
     await remote.write('vault.json', Buffer.from('x'))
@@ -457,6 +487,11 @@ test('WebDAV: a refused password is sent once and never again', async () => {
   await assert.rejects(remote.list(), code('denied'))
   for (const work of [() => remote.list(), () => remote.read('vault.json'), () => remote.write('vault.json', Buffer.from('x'))]) await assert.rejects(work(), code('denied'))
   assert.equal(fake.calls.length, 1)
+  // Not even by those that were waiting for their turn.
+  fake.calls.length = 0
+  const crowd = connect(fake, { password: 'taken back' })
+  for (const { reason } of await Promise.allSettled(Array.from({ length: 40 }, () => crowd.read('vault.json')))) code('denied')(reason)
+  assert.ok(fake.calls.length <= 4, `sent ${fake.calls.length} times`)
 })
 
 test('WebDAV: a password never follows a redirect to another server', async () => {
@@ -475,10 +510,15 @@ test('WebDAV: a password never follows a redirect to another server', async () =
   await remote.write('vault.json', Buffer.from('moved'))
   assert.equal(String(fake.tree.get('Void Code/moved.json')), 'moved')
   // In a circle, or to nowhere.
-  fake.inject('GET', { status: 302, headers: { location: '?' } }, 20)
+  fake.inject('GET', { status: 302, headers: { location: '?' } }, 4)
   await assert.rejects(remote.read('vault.json'), code('unexpected'))
-  fake.inject(call => call.url.includes('other.json'), { status: 302 })
-  await assert.rejects(remote.read('other.json'), code('unexpected'))
+  for (const headers of [{}, { location: '' }, { location: 'http://' }, { location: 'javascript:alert(1)' }]) {
+    fake.inject('GET', { status: 302, headers })
+    await assert.rejects(remote.read('vault.json'), code('unexpected'), inspect(headers))
+    fake.inject('PUT', { status: 302, headers })
+    await assert.rejects(remote.write('vault.json', Buffer.from('lost')), code('unexpected'), inspect(headers))
+  }
+  assert.deepEqual([...fake.tree.keys()], ['', 'Void Code', 'Void Code/moved.json'])
 })
 
 test('WebDAV: name and password show up nowhere but in the header', async () => {
@@ -513,11 +553,11 @@ test('only https, http in the own network after asking, and a name that means so
   assert.equal(at(' cloud.example.com '), 'https://cloud.example.com/')
   assert.equal(at('https://example.com:8443/dav?x=1#y'), 'https://example.com:8443/dav/')
   assert.equal(at('localhost:8080'), 'https://localhost:8080/')
-  for (const local of ['http://192.168.1.5/dav', 'http://10.1.2.3', 'http://nas:5005/', 'http://nas.local', 'http://[::1]:80', 'http://[fd00::1]/', 'http://127.0.0.1/', 'http://172.31.0.1/', 'http://[fe80::1]/']) {
+  for (const local of ['http://192.168.1.5/dav', 'http://10.1.2.3', 'http://nas:5005/', 'http://nas.local', 'http://fritz.box/', 'http://nas.fritz.box/', 'http://[::ffff:192.168.1.5]/', 'http://[::1]:80', 'http://[fd00::1]/', 'http://127.0.0.1/', 'http://172.31.0.1/', 'http://[fe80::1]/']) {
     assert.throws(() => checkedAddress(local), code('insecure_local'), local)
     assert.ok(at(local, { localHttp: true }).startsWith('http://'), local)
   }
-  for (const far of ['http://example.com', 'http://8.8.8.8/', 'http://172.32.0.1/', 'http://[2001:db8::1]/', 'http://192.168.1.5.example.com/', 'http://3232235777.example/']) assert.throws(() => checkedAddress(far, { localHttp: true }), code('insecure'), far)
+  for (const far of ['http://example.com', 'http://8.8.8.8/', 'http://172.32.0.1/', 'http://[2001:db8::1]/', 'http://[::ffff:8.8.8.8]/', 'http://0.0.0.0/', 'http://notfritz.box/', 'http://192.168.1.5.example.com/', 'http://3232235777.example/']) assert.throws(() => checkedAddress(far, { localHttp: true }), code('insecure'), far)
   for (const bad of ['', 'ftp://example.com', 'file:///C:/x', 'https://', 'a b', undefined]) assert.throws(() => checkedAddress(bad, { localHttp: true }), code('invalid'), String(bad))
 
   const fake = await server()
@@ -584,6 +624,11 @@ test('WebDAV: a list or a file that is cut off is asked for again, and never tak
   assert.equal((await remote.read('blobs/ab/one.vcb')).length, 5000)
   fake.inject('GET', { cutAfter: 100 }, 2)
   await assert.rejects(remote.read('blobs/ab/one.vcb'), code('offline'))
+  // Another part than the one asked for, or only a part when all was asked for.
+  for (const [range, options] of [['bytes 5-9/5000', { length: 12 }], ['bytes 0-9/5000', {}], [undefined, { length: 12 }]]) {
+    fake.inject('GET', { status: 206, headers: range ? { 'content-range': range } : {}, body: 'some bytes' })
+    await assert.rejects(remote.read('blobs/ab/one.vcb', options), code('unexpected'), range)
+  }
   // Whole as an answer, but not as a list.
   fake.inject('PROPFIND', { status: 207, body: '<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x/</d:href>' })
   await assert.rejects(remote.list(), code('no_cloud'))
@@ -613,6 +658,25 @@ test('WebDAV: what is no WebDAV is called that, and a folder removed in between 
   assert.deepEqual(sorted(await remote.list()), ['blobs/ab/two.vcb 1'])
 })
 
+test('WebDAV: a list without the folder itself is read all the same, or refused, but never empty', async () => {
+  const fake = await server(), remote = connect(fake)
+  const listing = (...entries) => `<multistatus xmlns="DAV:">${entries.map(([href, folder]) => `<response><href>${href}</href><propstat><prop><resourcetype>${folder ? '<collection/>' : ''}</resourcetype><getcontentlength>5</getcontentlength></prop><status>HTTP/1.1 200 OK</status></propstat></response>`).join('')}</multistatus>`
+  const answers = (...entries) => fake.inject('PROPFIND', { status: 207, body: listing(...entries) })
+  const own = `${fake.prefix}Void%20Code/`
+  answers([`${own}vault.json`], [`${own}other.json`])
+  assert.deepEqual(sorted(await remote.list()), ['other.json 5', 'vault.json 5'])
+  // Below a path we do not know: files, folders, another folder, no address that can be read.
+  for (const strange of [[['/x/vault.json'], ['/x/other.json']], [['/x/blobs/', true]], [['/x/blobs/', true], ['/x/devices/', true]], [['%']], [['/x/Void%20Code']]]) {
+    answers(...strange)
+    await assert.rejects(remote.list(), code('unexpected'), inspect(strange))
+  }
+  answers(['/x/Void%20Code/', true], ['/x/Void%20Code/vault.json'], ['/y/Void%20Code/foreign.json'], ['/x/Void%20Code/deep/er.json'])
+  assert.deepEqual(sorted(await remote.list()), ['vault.json 5'])
+  // Names that would be a way out as a path.
+  answers([own, true], ...['..%2F..%2Fx.json', '..%5Cx.json', '%2e%2e/x.json', '%2Fetc', 'x%00.json', '%2e%2e'].map(name => [own + name]), [`${own}fine.json`])
+  assert.deepEqual(sorted(await remote.list()), ['fine.json 5'])
+})
+
 test('WebDAV: folders are made once, and no more than four requests are on the way', async () => {
   const fake = await server(), remote = connect(fake)
   let open = 0, most = 0
@@ -639,6 +703,8 @@ test('the answer of PROPFIND: cut off anywhere it counts as nothing, and strange
   for (const strange of ['', 'text', '<html></html>', '<a><multistatus></multistatus></a>', '<multistatus></response></multistatus>', '<multistatus><!-- </multistatus>', '<multistatus><![CDATA[</multistatus>']) assert.equal(readMultistatus(strange), null, strange)
   assert.deepEqual(readMultistatus('<!DOCTYPE x [<!ENTITY a "b">]><multistatus><response><href>&a;&#x110000;</href></response></multistatus>'), [{ href: '&a;&#x110000;', folder: false, size: null }], 'nothing is expanded')
   assert.deepEqual(readMultistatus('<multistatus/>'), null)
+  assert.deepEqual(readMultistatus('<multistatus><response><href>/x</href><propstat><prop><getcontentlength>5</getcontentlength><owner><href>/people/ada</href></owner></prop><status>HTTP/1.1 200 OK</status></propstat>' +
+    '<propstat><prop><getcontentlength>999</getcontentlength><resourcetype><collection/></resourcetype></prop><status>HTTP/1.1 404 Not Found</status></propstat></response></multistatus>'), [{ href: '/x', folder: false, size: 5 }], 'only what was found, and only the address of the entry')
   const start = performance.now()
   assert.equal(readMultistatus(`<multistatus>${'<a "'.repeat(500_000)}`), null)
   assert.ok(performance.now() - start < 2000)
@@ -733,4 +799,10 @@ test('Nextcloud: a password that comes and cannot be used is given back', async 
     await assert.rejects(login.wait(), error => error instanceof CloudSyncError && !inspect(error).includes(fake.password))
     assert.equal(fake.login.revoked, true)
   }
+  // Also when the user stops just after it has come.
+  const fake = await server(), stop = new AbortController(), login = await startLogin(fake.url, patient({ signal: stop.signal }))
+  fake.login.grant = {}
+  fake.inject(call => call.url.includes('cloud/user'), { before: () => stop.abort(new Error('stopped')) })
+  await assert.rejects(login.wait(), /stopped/)
+  assert.equal(fake.login.revoked, true)
 })

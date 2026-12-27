@@ -3,8 +3,9 @@
 //
 // Such a folder is slower and moodier than a disk: reading a file that is only in the cloud downloads it first, a sync
 // client holds files open, and a network drive may be gone. Every wait for it blocks one of the four threads that all of
-// Node's file work shares, and this runs inside the app's server. So never more than two of ours are on the way, one
-// that does not come back keeps its place, and with both places lost everything else is refused at once.
+// Node's file work shares, and this runs inside the app's server. So never more than two of ours are on the way, however
+// many remotes there are; one that does not come back keeps its place, also for the next run, and with both places lost
+// everything else is refused at once.
 import nodeFs from 'node:fs/promises'
 import crypto from 'node:crypto'
 import path from 'node:path'
@@ -23,6 +24,17 @@ const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES', 'ETXTBSY'])
 const GONE = new Set(['UNKNOWN', 'EIO', 'ENOTCONN', 'ETIMEDOUT', 'EHOSTDOWN', 'EHOSTUNREACH', 'ENETUNREACH', 'ENETDOWN', 'ENXIO', 'ENODEV', 'ESTALE', 'EAGAIN', 'ECONNRESET', 'ENOENT', 'ENOTDIR'])
 const PAUSES = [100, 200, 400, 800, 1500]
 
+let running = 0, stuck = 0
+const queue = []
+const silent = () => cloudError('offline', 'the cloud folder does not answer')
+function next() {
+  while (queue.length > 0 && (running < AT_ONCE || stuck === AT_ONCE)) {
+    const job = queue.shift()
+    if (stuck === AT_ONCE) job.end(silent())
+    else if (!job.over) job.run()
+  }
+}
+
 function translated(error) {
   if (error instanceof CloudSyncError) return error
   // Only the code: Node's text names the whole path, and with it the user.
@@ -38,7 +50,7 @@ function translated(error) {
  * @param {object} options
  * @param {string} options.folder     the folder the user chose; "Void Code" is made inside it
  * @param {AbortSignal} [options.signal]  ends everything, also what waits
- * @param {number} [options.timeoutMs]    for one file, also one that is downloaded first
+ * @param {number} [options.timeoutMs]    without anything moving; for one file, also one that is downloaded first
  * @param {typeof nodeFs} [options.fs]    for tests, as is sleep
  * @returns {import('./remote.mjs')}
  */
@@ -48,44 +60,41 @@ export function createFolderRemote({ folder: chosen, signal, timeoutMs = 120_000
   const root = path.join(folder, ROOT_FOLDER)
   const at = place => path.join(root, ...place.split('/'))
 
-  let running = 0, stuck = 0
-  const queue = []
-  const silent = () => cloudError('offline', 'the cloud folder does not answer')
-  function next() {
-    while (queue.length > 0 && (running < AT_ONCE || stuck === AT_ONCE)) {
-      const job = queue.shift()
-      if (stuck === AT_ONCE) job.end(silent())
-      else if (!job.over) job.run()
-    }
-  }
-  /** Runs work when it is its turn. `go()` in it stops one nobody waits for any more before it changes something. */
+  /**
+   * Runs work when it is its turn. `go()` in it says that something has moved, and stops one nobody waits for any more
+   * before it changes something.
+   */
   const inTurn = work => new Promise((resolve, reject) => {
-    let timer, late = false
     const stop = () => job.end(signal.reason)
     const job = {
       over: false,
       end(error, value) {
         if (job.over) return
         job.over = true
-        clearTimeout(timer)
         signal?.removeEventListener('abort', stop)
         if (error) reject(error)
         else resolve(value)
       },
       async run() {
         running++
-        timer = setTimeout(() => {
+        let late = false
+        // Goes on after a stop: a place that is lost has to be known, or whoever comes next would wait for ever.
+        const timer = setTimeout(() => {
           late = true
           stuck++
           job.end(silent())
           next()
         }, timeoutMs)
-        const go = () => job.over ? fail('offline', 'too late') : undefined
+        const go = () => {
+          if (job.over) fail('offline', 'too late')
+          timer.refresh()
+        }
         try {
           job.end(null, await work(go))
         } catch (error) {
           job.end(translated(error))
         }
+        clearTimeout(timer)
         running--
         if (late) stuck--
         next()

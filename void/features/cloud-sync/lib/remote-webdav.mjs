@@ -82,10 +82,16 @@ function childrenOf(entries, asked) {
   const listed = entries.map(entry => ({ ...entry, parts: pathOf(entry.href) })).filter(entry => entry.parts)
   const same = (a, b) => a.length === b.length && a.every((part, i) => part === b[i])
   const own = pathOf(asked.href)
-  // Behind a proxy the server may know the folder by another path: then it is the one all others lie in.
-  const self = listed.find(entry => same(entry.parts, own))?.parts ?? listed.map(entry => entry.parts).sort((a, b) => a.length - b.length)[0]
-  if (!self) fail('unexpected', 'the server lists a folder without addresses')
-  return listed.filter(({ parts }) => parts.length === self.length + 1 && same(parts.slice(0, -1), self))
+  const isIn = ({ parts }, folder) => same(parts.slice(0, -1), folder)
+  let self = own
+  if (!listed.some(entry => same(entry.parts, own) || isIn(entry, own))) {
+    // Behind a proxy the server may know the folder by another path. It is still a folder of that name, the one all
+    // others lie in; without it nobody can tell what is listed here, and that must not look like nothing.
+    const top = listed.sort((a, b) => a.parts.length - b.parts.length)[0]
+    if (!top?.folder || top.parts.at(-1).toLowerCase() !== own.at(-1).toLowerCase()) fail('unexpected', 'the server lists another folder than we asked for')
+    self = top.parts
+  }
+  return listed.filter(entry => isIn(entry, self))
     .map(({ parts, folder, size }) => ({ name: parts.at(-1), folder, size }))
     .filter(({ name }) => name !== '' && name !== '.' && name !== '..' && !/[/\\\0]/.test(name))
 }
