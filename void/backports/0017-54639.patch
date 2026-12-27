@@ -1,0 +1,112 @@
+diff --git a/apps/server/src/processRunner.ts b/apps/server/src/processRunner.ts
+index 4c7efd3cc9942d59543894d4d87a806f7fc83818..ff3221b4d123280e57d2603c7a840358530a3a70 100644
+--- a/apps/server/src/processRunner.ts
++++ b/apps/server/src/processRunner.ts
+@@ -19,6 +19,11 @@ import {
+ export interface ProcessRunInput {
+   readonly command: string;
+   readonly args: ReadonlyArray<string>;
++  /**
++   * `command` is a shell and `args` holds one command line for it. cmd.exe gets the line as
++   * written: argument quoting would turn its `"` into `\"`, which cmd.exe does not unescape.
++   */
++  readonly shell?: boolean | undefined;
+   readonly cwd?: string | undefined;
+   readonly spawnCwd?: string | undefined;
+   readonly timeout?: Duration.Input | undefined;
+@@ -288,23 +293,28 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
+       spawnCwd: input.spawnCwd,
+       resolvedCommand: spawnCommand.command,
+       resolvedArgumentCount: spawnCommand.args.length,
+-      shell: spawnCommand.shell,
++      shell: input.shell ?? spawnCommand.shell,
+       cause,
+     });
+ 
++  const options = {
++    ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
++    ...(input.env !== undefined
++      ? {
++          env: input.env,
++          extendEnv,
++        }
++      : {}),
++    forceKillAfter: FORCE_KILL_AFTER,
++  } satisfies ChildProcess.CommandOptions;
+   const spawn = spawner
+     .spawn(
+-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+-        ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
+-        ...(input.env !== undefined
+-          ? {
+-              env: input.env,
+-              extendEnv,
+-            }
+-          : {}),
+-        shell: spawnCommand.shell,
+-        forceKillAfter: FORCE_KILL_AFTER,
+-      }),
++      input.shell
++        ? ChildProcess.make(input.args.join(" "), [], { ...options, shell: spawnCommand.command })
++        : ChildProcess.make(spawnCommand.command, spawnCommand.args, {
++            ...options,
++            shell: spawnCommand.shell,
++          }),
+     )
+     .pipe(
+       Effect.mapError(toSpawnError),
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
+index 254ea1758dd71a8232571a13b45a272e8545689d..5f71f2beecead0bd70e8854d5cb5afab8307928b 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
+@@ -1153,12 +1153,12 @@ export const layer = Layer.effect(
+             : null;
+       const cwd = worktreePath ?? root;
+       if (cwd === undefined) return "Could not find the project folder for the gate script.";
+-      const shell = (yield* HostProcess.isWindows)
+-        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
+-        : { command: "/bin/sh", args: ["-c", script] };
++      const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
+       const runIn = (folder: string) =>
+         processRunner.value.run({
+-          ...shell,
++          command: shell,
++          args: [script],
++          shell: true,
+           cwd: folder,
+           timeout: GATE_TIMEOUT,
+           timeoutBehavior: "timedOutResult",
+diff --git a/apps/server/src/vcs/VcsProcess.ts b/apps/server/src/vcs/VcsProcess.ts
+index ca4ba21131b44af1698a90273b460a5f9f5443e7..e0e63b8d425279e023d3974af6b1d33dc8ff0192 100644
+--- a/apps/server/src/vcs/VcsProcess.ts
++++ b/apps/server/src/vcs/VcsProcess.ts
+@@ -29,6 +29,7 @@ export interface VcsProcessInput {
+   readonly operation: string;
+   readonly command: string;
+   readonly args: ReadonlyArray<string>;
++  readonly shell?: ProcessRunner.ProcessRunInput["shell"];
+   readonly cwd: string;
+   readonly spawnCwd?: string;
+   readonly stdin?: string;
+@@ -261,6 +262,7 @@ export const make = Effect.gen(function* () {
+       .run({
+         command: input.command,
+         args: input.args,
++        ...(input.shell !== undefined ? { shell: input.shell } : {}),
+         cwd: input.cwd,
+         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
+         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
+diff --git a/apps/server/src/workspace/TaskFolders.ts b/apps/server/src/workspace/TaskFolders.ts
+index c0fe95a565e5704ee4cecc747577950eabfeba85..0b83229bb6a9d362571e6558d78622ea56b8b022 100644
+--- a/apps/server/src/workspace/TaskFolders.ts
++++ b/apps/server/src/workspace/TaskFolders.ts
+@@ -590,7 +590,8 @@ const make = Effect.gen(function* () {
+           .run({
+             operation: "TaskFolders.worktreeLayout",
+             command: onWindows ? windowsSystem32Path(hostEnvironment, "cmd.exe") : "sh",
+-            args: onWindows ? ["/d", "/s", "/c", now.command.text] : ["-c", now.command.text],
++            args: [now.command.text],
++            shell: true,
+             cwd: taskFolder.projectRoot,
+             env: {
+               ...hostEnvironment,

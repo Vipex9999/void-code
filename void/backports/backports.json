@@ -188,6 +188,148 @@
         "apps/server/src/storageCleanup.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0014",
+      "pr": 54287,
+      "commit": "780715e38cec85f11de46c58ae475c37ede0c2ef",
+      "kind": "fix",
+      "title": "perf(server): route live thread events only to matching subscribers",
+      "why": "With many agents at work at once, each view only looks at the events of its own thread.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/FoundationPersistence.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0015",
+      "pr": 54312,
+      "commit": "e7d149165d146e3ac899ee950a1be3fc73423ca0",
+      "kind": "fix",
+      "title": "fix(server): worktree cleanup keeps files inside uninitialized gitlinks",
+      "why": "The cleanup keeps files that lie in submodule folders which were never set up.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/storageCleanup.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0016",
+      "pr": 54648,
+      "commit": "c744ba5ba2bd79f6453cff36aafc7770d2b39c0d",
+      "kind": "fix",
+      "title": "fix(web): keep tool diff paths relative with Windows line endings",
+      "why": "Diffs of files with Windows line ends show short relative paths.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/lib/toolCallDiff.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0017",
+      "pr": 54639,
+      "commit": "08e44ce7e948cb6d8d20d31a4246b0940b0ef90c",
+      "kind": "fix",
+      "title": "fix(server): quoted gate scripts and worktree layout commands run on Windows",
+      "why": "Check scripts of scheduled tasks that contain quotes run correctly on Windows.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/processRunner.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0018",
+      "pr": 54670,
+      "commit": "95b847df762b26c5ace533f8e76d2c779634db49",
+      "kind": "fix",
+      "title": "fix(server): carry unread steers into Codex restarts",
+      "why": "Messages sent to Codex while it works are not lost when its turn starts again.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/story/regressions/steering-and-stop.story.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0019",
+      "pr": 54053,
+      "commit": "25363696f060801ab3c0fab66f4c3caff34f1d8d",
+      "kind": "fix",
+      "title": "fix(server): a late steer failure no longer restarts a stopped thread",
+      "why": "After Stop the agent no longer starts again by itself because a message sent in between failed too late.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/story/specs/steering-completion.story.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0020",
+      "pr": 54073,
+      "commit": "586c0fcf580e60fa824dfd76b6ed5a0dc719246e",
+      "kind": "fix",
+      "title": "fix(server): Stop clears approvals when the provider turn ends",
+      "why": "After Stop no old approval requests stay open.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/EventSink.test.ts",
+        "apps/server/src/orchestration-v2/story/specs/provider-event-ingestor.story.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0021",
+      "pr": 54813,
+      "commit": "26a2b1b44a77ff44365856efb957f0f3eea8044b",
+      "kind": "fix",
+      "title": "fix(antigravity): subagent trees keep agy alive after an interim status message",
+      "why": "Antigravity's subagents are no longer ended early after a message in between.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/acp/AntigravityChildWork.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0022",
+      "pr": 54891,
+      "commit": "9734cba6cedc5bd9291a8b843dcd9d37db1b5290",
+      "kind": "fix",
+      "title": "fix(server): keep scheduled tasks on their weekday across DST",
+      "why": "Scheduled tasks keep to the right weekday around the change between summer and winter time.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/Schedule.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0023",
+      "pr": 54918,
+      "commit": "0d9865814604d9e7273f9b61ab5a65ca997872a5",
+      "kind": "fix",
+      "title": "fix(server): avoid counting late Codex usage twice",
+      "why": "Codex usage is no longer counted twice when its reports arrive late.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/TurnTokenUsage.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
