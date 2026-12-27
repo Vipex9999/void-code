@@ -155,7 +155,8 @@ test("T3 Code's tests start in the folder their settings are in", () => {
 
 test('the browser is fetched only for tests that drive a real page', () => {
   const folder = path.join(root, 'browser')
-  write(folder, { 'src/page.test.ts': 'const browser = await chromium.launch({ headless: true })\n', 'src/plain.test.ts': 'launch()\n' })
+  // apps/web has a folder named like the first word of the command.
+  write(folder, { 'test/a.ts': '', 'src/page.test.ts': 'const browser = await chromium.launch({ headless: true })\n', 'src/plain.test.ts': 'launch()\n' })
   assert.equal(drivesBrowser(folder, ['test', 'run', 'src/plain.test.ts', 'src/page.test.ts']), true)
   assert.equal(drivesBrowser(folder, ['test', 'run', 'src/plain.test.ts', 'src/gone.test.ts']), false)
 })

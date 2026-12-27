@@ -163,7 +163,7 @@ export function testRuns(files) {
  * out, so it is fetched before them, in the version this checkout's Playwright asks for.
  */
 export const BROWSER = ['exec', 'playwright-core', 'install', 'chromium-headless-shell']
-export const drivesBrowser = (folder, files) => files.some(file => fs.existsSync(path.join(folder, file)) && /\bchromium\s*\.launch\(/.test(fs.readFileSync(path.join(folder, file), 'utf8')))
+export const drivesBrowser = (folder, files) => files.some(file => fs.statSync(path.join(folder, file), { throwIfNoEntry: false })?.isFile() && /\bchromium\s*\.launch\(/.test(fs.readFileSync(path.join(folder, file), 'utf8')))
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2)
