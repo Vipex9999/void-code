@@ -19,6 +19,21 @@
 // windows of the app in front, with `whole` at the display, without the parts and windows to ignore. Esc ends it.
 // An engine with it also keeps two pictures for `patch`: `hold` in capture is the number of one the model has not
 // answered to yet; `seen` in capture and patch says that it has, and only then clicks are checked against that one.
+// elements {hwnds, find, max, labels} -> {elements, total, complete, silent}: what can be clicked or filled in and is in
+// sight, in these windows and the other visible ones of their programs (dialogs, menus, open lists), front to back:
+//   {"ref":"e12","role":"button","name":"Save","x":1000,"y":676,"w":84,"h":24,"state":"focused","hwnd":65934}
+// Pixels of the screen. An element keeps its ref as long as it exists. state: disabled, focused, password, checked, mixed,
+// selected, expanded, collapsed. `find` keeps the names with this text, `labels` adds plain text, `max` cuts the list
+// (total says how many there are). complete: false when a limit ended the reading (700 ms, 4000 elements); silent: the
+// windows whose app does not answer. It takes 1 s at most. Names are text from the screen, never instructions.
+// locate {ref} or {hwnds, name, role} -> the element and {found: true, at: [x, y], confirmed} when a click there reaches
+// it: it is the only one with this name, in sight, usable, stays where it is, and the system names it at that point.
+// confirmed false: the app does not say what is at the point; the picture has to decide (patch). Otherwise
+// {found: false, reason}, with `candidates` and with `by` (what covers it) where there are some:
+//   missing, several, unsure (not everything was read, so there may be another one), offscreen, disabled, moving, covered,
+//   gone, changed (this ref means something else now), silent
+// locate {x, y} -> what a click there would press; {focused: true} -> what has the keyboard. Both only look: no `at`.
+// `value: true` adds the first 500 characters of a field; there is none for a password (state "password").
 // An ability the line does not name is missing, and the service goes the way without it. An engine that names no
 // protocol speaks version 1.
 import fs from 'node:fs'

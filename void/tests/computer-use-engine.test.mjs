@@ -506,22 +506,40 @@ test('the measurements name the time spent waiting for a quiet screen', async ()
   }
 })
 
-test('when the screen is quiet: the arithmetic of the engine, without a screen (engine/Settle.cs)', { skip: compiler() ? false : 'needs the C# compiler of Windows' }, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-settle-'))
-  const run = (program, args) => new Promise(resolve => execFile(program, args, { windowsHide: true }, (error, stdout) => resolve({ code: error ? (error.code ?? 1) : 0, stdout })))
+// Runs a program of tests in C#, built from the engine's files and one of fixtures/. It prints "ok <name>" per case.
+async function runCSharp(fixture, { files, references, main }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-csharp-'))
+  const run = (program, args) => new Promise(resolve => execFile(program, args, { windowsHide: true, timeout: 90_000 }, (error, stdout) => resolve({ code: error ? (error.code ?? 1) : 0, stdout })))
   try {
-    const exe = path.join(dir, 'SettleTest.exe')
-    const build = await run(compiler(), ['/nologo', '/warnaserror', '/target:exe', '/r:System.Drawing.dll', `/out:${exe}`, path.join(ENGINE, 'Settle.cs'), path.join(import.meta.dirname, 'fixtures', 'SettleTest.cs')])
+    const exe = path.join(dir, fixture.replace('.cs', '.exe'))
+    const args = ['/nologo', '/warnaserror', '/target:exe', ...(main ? [`/main:${main}`] : []), ...references.map(r => `/r:${r}`), `/out:${exe}`]
+    const build = await run(compiler(), [...args, ...files.map(name => path.join(ENGINE, name)), path.join(import.meta.dirname, 'fixtures', fixture)])
     assert.equal(build.code, 0, build.stdout)
     const tests = await run(exe, [])
     assert.equal(tests.code, 0, tests.stdout)
-    assert.ok(tests.stdout.split('\n').filter(line => line.startsWith('ok ')).length >= 15, tests.stdout)
+    return tests.stdout.split('\n').filter(line => line.startsWith('ok ')).length
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
+}
+const needsCompiler = { skip: compiler() ? false : 'needs the C# compiler of Windows' }
+
+test('when the screen is quiet: the arithmetic of the engine, without a screen (engine/Settle.cs)', needsCompiler, async () => {
+  assert.ok((await runCSharp('SettleTest.cs', { files: ['Settle.cs'], references: ['System.Drawing.dll'] })) >= 15)
 })
 
-test('the Windows engine compiles with the compiler of Windows, all its files together; it is not started', { skip: compiler() ? false : 'needs the C# compiler of Windows' }, async () => {
+test('buttons and fields: what is on the list, what a name means and when a click is refused, without a screen (engine/Elements.cs)', needsCompiler, async () => {
+  assert.ok((await runCSharp('ElementsTest.cs', { files: ['Elements.cs'], references: ['System.Drawing.dll'] })) >= 25)
+})
+
+// Windows' own library reads elements that exist only inside the test program; no window, no screen, and the engine's
+// Main is never run.
+test('buttons and fields: asking through the UI Automation of Windows (engine/UiaElements.cs)', needsCompiler, async () => {
+  const { SOURCES, references } = await import('../features/computer-use/engine/windows.mjs')
+  assert.ok((await runCSharp('UiaElementsTest.cs', { files: SOURCES, references: references(compiler()), main: 'VoidCode.ComputerUse.UiaElementsTest' })) >= 10)
+})
+
+test('the Windows engine compiles with the compiler of Windows, all its files together; it is not started', needsCompiler, async () => {
   const windows = await import('../features/computer-use/engine/windows.mjs')
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-compile-'))
   const run = (program, args, { cwd }) => new Promise(resolve => execFile(program, args, { cwd, windowsHide: true }, (error, stdout) => resolve({ code: error ? (error.code ?? 1) : 0, stdout })))

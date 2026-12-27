@@ -9,8 +9,13 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const EXE = 'VoidComputer.exe'
-const SOURCES = ['VoidComputer.cs', 'Settle.cs']
-const REFERENCES = ['System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'Microsoft.CSharp.dll', 'System.Core.dll']
+export const SOURCES = ['VoidComputer.cs', 'Settle.cs', 'Elements.cs', 'UiaElements.cs']
+const LIBRARIES = ['System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'Microsoft.CSharp.dll', 'System.Core.dll']
+// UI Automation (the list of buttons and fields): part of the .NET Framework too, in a folder of its own next to the compiler.
+const UI_AUTOMATION = ['UIAutomationClient.dll', 'UIAutomationTypes.dll', 'UIAutomationProvider.dll', 'WindowsBase.dll']
+
+/** What the engine's files need to compile. */
+export const references = csc => [...LIBRARIES, ...UI_AUTOMATION.map(name => path.join(path.dirname(csc), 'WPF', name))]
 
 const userError = (en, de) => Object.assign(new Error(en), { userMessage: { en, de } })
 
@@ -56,7 +61,7 @@ export async function build(root, { run, log = () => {}, built = () => {} }) {
     fs.writeFileSync(file, text)
     return file
   })
-  const args = ['/nologo', '/target:exe', '/platform:anycpu', '/optimize+', ...REFERENCES.map(r => `/r:${r}`), `/out:${exe}`, ...files]
+  const args = ['/nologo', '/target:exe', '/platform:anycpu', '/optimize+', ...references(csc).map(r => `/r:${r}`), `/out:${exe}`, ...files]
   const r = await run(csc, args, { cwd: dir, timeoutMs: 120_000, onLine: log })
   if (r.code !== 0 || !fs.existsSync(exe)) throw userError(`The engine could not be built (csc exit ${r.code}).`, `Der Motor ließ sich nicht bauen (csc Code ${r.code}).`)
   built()

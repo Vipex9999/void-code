@@ -2,8 +2,8 @@
 //
 // Parts:
 //   engine/VoidComputer.cs  the native engine (screenshots, mouse, keyboard, windows; Settle.cs notices when the
-//                           screen is quiet), built on this PC with
-//                           the C# compiler that ships with Windows; nothing is downloaded
+//                           screen is quiet, Elements.cs and UiaElements.cs know the buttons and fields), built on this
+//                           PC with the C# compiler that ships with Windows; nothing is downloaded
 //   engine/windows.mjs      builds and starts it
 //   engine/client.mjs       talks to it; the contract every engine keeps
 //   service.mjs             the service inside Void Code's server that decides and acts (127.0.0.1:24862)

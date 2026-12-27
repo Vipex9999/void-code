@@ -8,7 +8,9 @@
 //
 // Built on the user's machine with the C# compiler that ships with Windows (.NET Framework 4, C# 5):
 //   csc /target:exe /platform:anycpu /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll
-//       /r:System.Drawing.dll /r:Microsoft.CSharp.dll /out:VoidComputer.exe VoidComputer.cs Settle.cs
+//       /r:System.Drawing.dll /r:Microsoft.CSharp.dll /lib:<.NET folder>\WPF /r:UIAutomationClient.dll
+//       /r:UIAutomationTypes.dll /r:UIAutomationProvider.dll /r:WindowsBase.dll /out:VoidComputer.exe
+//       VoidComputer.cs Settle.cs Elements.cs UiaElements.cs
 // (windows.mjs does it.)
 using System;
 using System.Collections.Generic;
@@ -148,7 +150,7 @@ namespace VoidCode.ComputerUse
         public int x, y, w, h; public bool minimized, maximized; public int z;
     }
 
-    static class Program
+    static partial class Program
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         static readonly object CaptureLock = new object();
@@ -175,7 +177,7 @@ namespace VoidCode.ComputerUse
             stdout.AutoFlush = true;
             // What this engine can do (contract: client.mjs).
             Emit(Obj("ready", true, "protocol", 2, "platform", "win32", "scope", "screen",
-                "can", Obj("elements", false, "settle", true, "hideOthers", true, "userInput", false, "clipboard", true, "background", false),
+                "can", Obj("elements", true, "settle", true, "hideOthers", true, "userInput", false, "clipboard", true, "background", false),
                 "pid", Process.GetCurrentProcess().Id, "elevated", selfElevated));
             string line;
             while ((line = stdin.ReadLine()) != null)
@@ -244,6 +246,7 @@ namespace VoidCode.ComputerUse
         static void Arm(bool on)
         {
             if (on) stopRequested = false;
+            if (on) WarmElements();
             if (on && hotkeyThread == null)
             {
                 var started = new ManualResetEvent(false);
@@ -359,6 +362,8 @@ namespace VoidCode.ComputerUse
                 case "zoom": return Zoom(r);
                 case "patch": return Patch(r);
                 case "settle": return Settle(r);
+                case "elements": return Elements(r);
+                case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
                 case "move": MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
                 case "click": Click(r); return Obj();
