@@ -611,6 +611,33 @@ test('a folder that catches up slowly: the manifest is there, its contents are n
   await w.close()
 })
 
+test('contents that disappear from the cloud go up again, also when nothing on the PC that has them is new', async () => {
+  const w = world()
+  try {
+    const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+    a.say('thread:1', 'Hallo')
+    await a.run('sync')
+    // Somebody tidies up in the cloud, or another PC started anew there a moment too early.
+    const blobs = path.join(w.cloud, 'Void Code', 'blobs')
+    fs.rmSync(blobs, { recursive: true })
+    assert.deepEqual(reasons(await b.run('sync')), ['waiting'])
+    assert.deepEqual(what(await a.run('sync')), ['saved'])
+    assert.deepEqual(what(await b.run('sync')), ['fetched'])
+    assert.deepEqual(b.shown('thread:1'), a.shown('thread:1'))
+    // Whoever has it can do it, not only the PC it comes from. What that one lists stays incomplete, and does no harm.
+    for (const pc of [b, a]) {
+      fs.rmSync(blobs, { recursive: true })
+      await pc.run('save')
+      const c = await w.pc(`Büro nach ${pc.name}`)
+      assert.deepEqual(reasons(await c.run('fetch')), [])
+      assert.deepEqual(c.shown('thread:1'), a.shown('thread:1'))
+    }
+    await assertSame(...w.pcs)
+  } finally {
+    await w.close()
+  }
+})
+
 test('a damaged content stays out, and a cloud that shows an older state is not believed', async () => {
   const w = world()
   const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')

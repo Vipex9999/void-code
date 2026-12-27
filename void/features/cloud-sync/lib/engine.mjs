@@ -491,9 +491,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }
 
     const open = () => ids.filter(id => !run.refused.has(id) && !state.thread(id).sent)
-    if (open().length > 0 || run.again) {
+    if (ids.length > 0) {
       run.have = new Map((await run.remote.list('blobs')).map(({ path: place, size }) => [place, size]))
-      // Contents that are gone from the cloud go up again, as long as this PC still has just that version.
+      // Contents that are gone from the cloud go up again, as long as this PC still has just that version. Every time,
+      // not only when something is new here: the others wait for them, and nobody else may have them.
       for (const id of ids) {
         const st = state.thread(id)
         if (st.sent && st.local === st.fingerprint && !isWholeIn(run, st.entry)) state.putThread(id, { sent: 0 })

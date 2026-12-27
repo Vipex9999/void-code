@@ -76,6 +76,27 @@ async function newPlace(run, info, key) {
   return { project, folder: claimed, former: [], own: true }
 }
 
+// ---- out of the cloud ----
+
+const INCOMPLETE = new Set(['truncated', 'altered', 'swapped', 'not_ours', 'other_vault'])
+/**
+ * The package of a version. Every PC packs the same content a little differently, and each lists its own files: when
+ * some of one PC are missing or damaged in the cloud, those of another will do.
+ */
+async function takeVersion(run, version, options) {
+  const others = (run.cloud.get(version.entry.id) ?? []).filter(({ fingerprint, info }) => fingerprint === version.fingerprint && !info.deleted === !version.info.deleted)
+  let first
+  for (const entry of new Set([version, ...others].map(({ entry }) => entry))) {
+    try {
+      return await takeIn(run, entry, options)
+    } catch (error) {
+      if (run.over() || !INCOMPLETE.has(error?.code)) throw error
+      first ??= error
+    }
+  }
+  throw first
+}
+
 // ---- into the server ----
 
 /** Hands a package to the server; a fork whose source is here only as a copy goes to that copy. */
@@ -164,7 +185,7 @@ async function bringCopy(run, version, { own = null } = {}) {
   const { state } = run
   const known = state.copy(version.fingerprint)
   if (known) return known.version
-  const pack = own ?? await takeIn(run, version.entry, { copy: true })
+  const pack = own ?? await takeVersion(run, version, { copy: true })
   if (own) pack.staged = await stageHere(run, own)
   const st = own && state.thread(own.id)
   const { names, missing, named } = accountsFor(run, version.info, st?.header.accounts)
@@ -290,7 +311,7 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
   const { names, missing, named } = accountsFor(run, version.info, known?.header.accounts)
   const { map } = foldersOf(run, place)
   const info = { ...version.info, ...heads, past, copied }
-  const next = { clock, fingerprint: version.fingerprint, info, entry: version.entry, sent: 1, lost: 0, deleted: pack.header.deleted ? 'shell' : null }
+  const next = { clock, fingerprint: version.fingerprint, info, entry: pack.entry, sent: 1, lost: 0, deleted: pack.header.deleted ? 'shell' : null }
   const hasRest = pack.staged.session.length > 0 || (place.own && pack.staged.file.length > 0)
   const header = { accounts: named, files: known?.header.files ?? {}, kept: [], place }
   state.begin(`import:${id}`, { ...next, header, runs: pack.runs, local: pack.header.fingerprint })
@@ -438,7 +459,7 @@ export async function settle(run, id, options = {}) {
         if (plan.changedHeads) await applyHeads(run, id, heads).catch(error => { if (run.over() || !reasonOf(error)) throw error })
         return plan
       }
-      const pack = await takeIn(run, winner.entry)
+      const pack = await takeVersion(run, winner)
       for (const loser of losers) if (!loser.own) await bringCopy(run, loser)
       const roomFor = async () => {
         await makeRoom(run, id, pack)
