@@ -10,7 +10,8 @@ const features = loadFeatures()
 
 test('every extension describes itself for the README', () => {
   const dir = path.join(ROOT, 'void/features')
-  const ids = fs.readdirSync(dir).filter(id => fs.existsSync(path.join(dir, id, 'feature.json')))
+  const meta = id => JSON.parse(fs.readFileSync(path.join(dir, id, 'feature.json'), 'utf8'))
+  const ids = fs.readdirSync(dir).filter(id => fs.existsSync(path.join(dir, id, 'feature.json')) && !meta(id).unreleased)
   assert.deepEqual(features.map(f => f.id).sort(), ids.sort(), 'an extension without a "readme" block in its feature.json')
   for (const { id, readme } of features) {
     assert.equal(typeof readme.text, 'string', id)
@@ -19,6 +20,17 @@ test('every extension describes itself for the README', () => {
       assert.ok(item.src && item.alt && item.caption, `${id}: readme.media needs src, alt and caption`)
       assert.ok(fs.existsSync(path.join(ROOT, item.src)), `${id}: ${item.src} is missing`)
     }
+  }
+})
+
+test('a part that is not finished yet shows up nowhere', () => {
+  // "unreleased": true: its files are in the repository and its tests run, but the app does not start it (no
+  // "extension", no "desktop") and nothing names it. Its "name" goes into the settings search, so until the release
+  // that is only the app's own.
+  const dir = path.join(ROOT, 'void/features')
+  for (const id of fs.readdirSync(dir)) {
+    const { unreleased, ...meta } = JSON.parse(fs.readFileSync(path.join(dir, id, 'feature.json'), 'utf8'))
+    if (unreleased) assert.deepEqual([Object.keys(meta).sort(), meta.name], [['license', 'name'], 'Void Code'], id)
   }
 })
 
