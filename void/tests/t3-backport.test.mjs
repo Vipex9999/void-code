@@ -32,9 +32,12 @@ const migration = t3.commit({
   [REGISTRY]: text => text.replace('\n\nconst', '\nimport Migration0137 from "./Migrations/137_Mode.ts";\n\nconst').replace('\n] as', '\n  [137, "Mode", Migration0137],\n] as'),
   'apps/server/src/persistence/Migrations/137_Mode.ts': 'sql`ALTER TABLE t ADD COLUMN mode TEXT`;\n',
 }, 'fix(server): a mode (#109)')
+const rewritten = t3.commit({ 'apps/server/src/persistence/Migrations/135_Last.ts': 'export default 2;\n' }, 'fix(server): the last migration again (#114)')
 const phone = t3.commit({ 'apps/mobile/src/phone.ts': lines('call') }, 'fix(mobile): calls (#110)')
 const foreign = t3.commit({ [RUN]: swap('run8 = later(1);', 'run8 = later(2);') }, 'fix(server): eight is called with two (#111)')
 t3.commit({ [RUN]: swap('run2 = 200;', 'run2 = 2;') }, 'revert(server): two follows (#102) (#112)')
+const helper = t3.commit({ [RUN]: swap('const run5', 'const holdsRuntime = 1;\nconst run5') }, 'refactor(server): a helper (#115)')
+const uses = t3.commit({ [RUN]: text => `${text}// holdsNothing\nconst last = holdsRuntime;\n` }, 'fix(server): asks the helper (#116)')
 run(t3.root, 'checkout', '-q', '-b', 'aside')
 const aside = t3.commit({ [RUN]: swap('run0 = 0;', 'run0 = 1;') }, 'fix: never merged (#113)')
 run(t3.root, 'checkout', '-q', 'main')
@@ -125,6 +128,17 @@ test('texts come in every language, also those T3 Code wrote for another place l
   const second = newList()
   take(elsewhere, options(second))
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(second, 'i18n/0001.json'), 'utf8'))['apps/web'].de, { night: 'de: Good night' })
+})
+
+test('a fix that fits but uses what T3 Code wrote after our version says so', () => {
+  const dir = newList(), o = options(dir)
+  take(uses, o)
+  assert.deepEqual(o.said.filter(line => /does not have/.test(line)), ['Look closely: apps/server/src/run.ts uses what our version of it does not have: holdsRuntime'])
+  // With the commit that brings it, there is nothing to say.
+  const both = newList(), after = options(both)
+  take(helper, options(both))
+  take(uses, after)
+  assert.ok(!after.said.some(line => /does not have/.test(line)))
 })
 
 test('a text without German is not taken over, and nothing is left behind', () => {
@@ -252,4 +266,8 @@ test('check: what fits, what needs a hand, what is not ours', async () => {
   assert.match(o.said.join('\n'), /in the list as 0001/)
   assert.match(o.said.join('\n'), /changes the database: 137_Mode\.ts/)
   assert.equal(results[2].tests, 'fits')
+  // A migration our version has already ran on every database: its change reaches nobody who has Void Code.
+  const again = options(dir)
+  await check([rewritten], again)
+  assert.match(again.said.join('\n'), /changes an older migration.*: 135_Last\.ts/)
 })

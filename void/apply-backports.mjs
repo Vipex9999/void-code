@@ -113,6 +113,9 @@ export function applyBackports(root, { dir = BACKPORTS, only, upto, say = () => 
   const folder = only?.replace(/\\/g, '/').replace(/\/+$/, '')
   const end = upto === undefined ? patches.length : patches.findIndex(p => p.id === upto) + 1
   if (upto !== undefined && end === 0) throw new Error(`no patch ${upto} in the list`)
+  // From a folder inside, git skips every file outside it and still reports success.
+  const inside = git(root, ['rev-parse', '--show-prefix']).stdout.trim()
+  if (inside) throw new Error(`${inside} is a folder inside a checkout; the patches need the whole one.`)
   const head = git(root, ['rev-parse', 'HEAD']).stdout.trim()
   if (head !== base.commit) throw new Error(`The checkout is at ${head}, the patches are for ${base.tag} (${base.commit}).`)
   const dirty = git(root, ['status', '--porcelain']).stdout.trimEnd()

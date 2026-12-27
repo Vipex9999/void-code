@@ -92,6 +92,13 @@ test('another version of T3 Code is refused', () => {
   assert.throws(() => applyBackports(src, { dir }), /the patches are for v0\.1\.16 \(b{40}\)/)
 })
 
+test('a folder inside the checkout is refused: git would leave out everything around it without a word', () => {
+  const { src, dir } = setup()
+  addEntry(dir, { id: '0001' }, { code: first })
+  assert.throws(() => applyBackports(path.join(src, 'apps/web'), { dir }), /apps\/web\/ is a folder inside a checkout/)
+  assert.equal(status(src), '')
+})
+
 test('--only applies nothing outside a folder, so a checkout of only that folder works', () => {
   const { src, dir } = setup()
   addEntry(dir, { id: '0001' }, { code: patchOf({ ...three, 'native/resource-monitor/src/main.rs': 'fn main() { loop {} }\n' }), texts: { 'apps/web': { de: { x: 'x' }, en: { x: 'x' } } } })

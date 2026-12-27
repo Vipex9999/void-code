@@ -239,10 +239,28 @@ function later(repo, main, hash, pr, files) {
 function notes(parts) {
   const names = parts.map(p => p.file)
   const heavy = names.filter(f => HEAVY.test(f))
+  const again = parts.filter(p => !p.added && MIGRATION.test(p.file)).map(p => path.basename(p.file))
   return [
     ...(migrationsOf(parts).length ? [`changes the database: ${migrationsOf(parts).map(m => path.basename(m.part.file)).join(', ')}`] : []),
+    ...(again.length ? [`changes an older migration, which does not run again where it has run already: ${again.join(', ')}`] : []),
     ...(heavy.length ? [`changes packages: ${heavy.join(', ')}`] : []),
   ]
+}
+
+/**
+ * Names the new lines use that stood in T3 Code's file before the commit but not in ours: T3 Code wrote them later, and a
+ * patch can fit around them and still break. Only a hint; T3 Code's tests and the type check of the build decide.
+ */
+function laterNames(repo, commit, folder, parts) {
+  const words = text => new Set(text.match(/[A-Za-z_$][\w$]{3,}/g))
+  return parts.filter(p => p.kind === 'code' && !p.added && /\.[cm]?[jt]sx?$/.test(p.file)).flatMap(p => {
+    const ours = read(path.join(folder, p.file))
+    if (ours === null) return []
+    const before = words(git(repo, ['show', `${commit}^:${p.file}`], { check: false }).stdout), known = words(ours)
+    const used = words(changed(p, '+').filter(l => !/^\s*(?:\/?\*|\/\/)/.test(l)).join('\n'))
+    const names = [...used].filter(w => before.has(w) && !known.has(w))
+    return names.length ? [`${p.file} uses what our version of it does not have: ${names.join(', ')}`] : []
+  })
 }
 
 export function take(hash, opts) {
@@ -276,6 +294,7 @@ export function take(hash, opts) {
   const folder = scratch(repo, dir)
   try {
     const head = out(folder, 'rev-parse', 'HEAD')
+    for (const line of laterNames(repo, commit, folder, all)) say(`Look closely: ${line}`)
     addTexts(folder, textsOfCommit(repo, commit, folder, all))
     const german = textProblems(folder, textsBetween(folder, head, stageAll(folder)))
     // T3 Code writes every language itself; without German the commit is not finished there.
