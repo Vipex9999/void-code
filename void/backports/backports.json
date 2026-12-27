@@ -2865,6 +2865,96 @@
       "adapted": true,
       "testFiles": [],
       "tests": "adapted"
+    },
+    {
+      "id": "0205",
+      "pr": 56752,
+      "commit": "b6fa79cec1ee4c66a5c8d4d132ae5c66d6f5dadd",
+      "kind": "feature",
+      "title": "feat(web): right panel resize handle is easier to grab with a mouse",
+      "why": "The edge of the right panel is easier to grab with the mouse.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0206",
+      "pr": 63559,
+      "commit": "1d52c927cab796be8fd6cd3fa48ea95da700b734",
+      "kind": "feature",
+      "title": "feat(web): double-click selects the whole inline code snippet",
+      "why": "A double-click on a short piece of code in an answer selects all of it, such as a path or a command.",
+      "needs": [
+        "0130"
+      ],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0207",
+      "pr": 55246,
+      "commit": "3d4851999c278bdf540f1c2aa8be886baf872436",
+      "kind": "feature",
+      "title": "feat(web): search archived threads in Settings",
+      "why": "Archived threads can be searched in Settings.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0208",
+      "pr": 55463,
+      "commit": "d678d9f2c06af627c32b615d3fcd2767f5c1c3e9",
+      "kind": "feature",
+      "title": "fix(web): archived thread search ignores the hidden single-environment name",
+      "why": "The search for archived threads no longer matches the name of a computer that is not shown.",
+      "needs": [
+        "0207"
+      ],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0209",
+      "pr": 55201,
+      "commit": "dd972e6322d7d86e8d2331b1e5c4a014f9aec789",
+      "kind": "feature",
+      "title": "feat(web): show the most urgent thread status on collapsed groups",
+      "why": "A collapsed thread group shows the most urgent status of its threads, such as an open question.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0210",
+      "pr": 57530,
+      "commit": "c64bfec2e82f403d2f53247860929a6504e31d0b",
+      "kind": "feature",
+      "title": "feat(web): make the terminal drawer easier to see and hide",
+      "why": "The terminal at the bottom stands out more and has a visible button that hides it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0211",
+      "pr": 52130,
+      "commit": "02669201107df8b79671b2f7a0c2adb2445402a3",
+      "kind": "feature",
+      "title": "feat(clients): add setting to disable image attachment resizing",
+      "why": "Images can be attached in full size, so small text in screenshots stays readable.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/lib/imageCompression.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }

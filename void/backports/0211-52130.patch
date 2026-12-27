@@ -1,0 +1,472 @@
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index b135015f473df50483979bf6b472bf2b71978bdc..74947d7610063e3b265050ae935cd6d30dd17740 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -165,6 +165,7 @@ import {
+   readComposerImageBytes,
+   clipboardImageNotReady,
+ } from "./composerAttachmentFiles";
++import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
+ import { prepareImageForAttachment } from "../../lib/imageCompression";
+ import {
+   releaseAttachmentUpload,
+@@ -1687,10 +1688,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
+   const saveComposerImageEdit = async (imageId: string, file: File) => {
+     if (questionAttachmentTarget && activePendingIsResponding) return null;
+-    const prepared = await prepareImageForAttachment(
+-      file,
+-      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+-    ).catch(() => null);
++    const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
++      resize: readResizeImageAttachments(),
++    }).catch(() => null);
+     if (!prepared?.ok) return null;
+     await readComposerImageBytes(prepared.file);
+     // The edited bytes replace the old ones under the same id, so its finished upload is stale.
+diff --git a/apps/web/src/components/chat/ComposerImageThumbnail.tsx b/apps/web/src/components/chat/ComposerImageThumbnail.tsx
+index 884500de35670696706e572889afb0544ff5d2ea..220416b15740f0db503ea87cf3358f25e0d7b085 100644
+--- a/apps/web/src/components/chat/ComposerImageThumbnail.tsx
++++ b/apps/web/src/components/chat/ComposerImageThumbnail.tsx
+@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useState, type ReactNode } from "react";
+ 
+ import { cn } from "~/lib/utils";
+ 
++import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
+ import {
+   createComposerImageThumbnail,
+   isHeicImageFile,
+@@ -38,21 +39,23 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
+       setPreview({ file, src: localUrl });
+     }
+     if (cached === undefined) {
+-      void createComposerImageThumbnail(file).then(async (thumbnail) => {
+-        if (disposed) return;
+-        if (!thumbnail) {
+-          if (!localUrl) setPreview({ file, src: null });
+-          return;
+-        }
+-        const image = new Image();
+-        image.src = thumbnail;
+-        try {
+-          await image.decode();
+-          if (!disposed) setPreview({ file, src: thumbnail });
+-        } catch {
+-          // Keep the local preview if the thumbnail cannot be decoded.
+-        }
+-      });
++      void createComposerImageThumbnail(file, { resize: readResizeImageAttachments() }).then(
++        async (thumbnail) => {
++          if (disposed) return;
++          if (!thumbnail) {
++            if (!localUrl) setPreview({ file, src: null });
++            return;
++          }
++          const image = new Image();
++          image.src = thumbnail;
++          try {
++            await image.decode();
++            if (!disposed) setPreview({ file, src: thumbnail });
++          } catch {
++            // Keep the local preview if the thumbnail cannot be decoded.
++          }
++        },
++      );
+     }
+     return () => {
+       disposed = true;
+diff --git a/apps/web/src/components/chat/useComposerAttachmentIntake.ts b/apps/web/src/components/chat/useComposerAttachmentIntake.ts
+index 7b0fc4a45a2a6479ac63ca8b648628742ac5950e..316a76b9847b5562a1be155fa23cd42f4a9a2bfc 100644
+--- a/apps/web/src/components/chat/useComposerAttachmentIntake.ts
++++ b/apps/web/src/components/chat/useComposerAttachmentIntake.ts
+@@ -47,6 +47,7 @@ import {
+   pastedTextDisposition,
+   wouldTextPasteExceedLimit,
+ } from "@t3tools/client-runtime/text-paste";
++import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
+ import {
+   inheritComposerImageThumbnail,
+   MAX_COMPRESSIBLE_SOURCE_BYTES,
+@@ -454,10 +455,9 @@ export function useComposerAttachmentIntake(input: {
+         continue;
+       // A rejection must still reach the cleanup below: a leaked
+       // placeholder would block sending from this draft for good.
+-      const result = await prepareImageForAttachment(
+-        file,
+-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+-      ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
++      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
++        resize: readResizeImageAttachments(),
++      }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+       if (!result.ok) {
+         compressionErrors.set(
+           id,
+diff --git a/apps/web/src/components/chat/useComposerStash.ts b/apps/web/src/components/chat/useComposerStash.ts
+index a0601d7f3d2ea83e2bb0a837be4c2fac921723e2..5af1da9edfab730351a68c77c3d954c0002a0be0 100644
+--- a/apps/web/src/components/chat/useComposerStash.ts
++++ b/apps/web/src/components/chat/useComposerStash.ts
+@@ -33,6 +33,7 @@ import { type ReviewCommentContext } from "../../reviewCommentContext";
+ import { collapseExpandedComposerCursor } from "../../composer-logic";
+ import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+ import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
++import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
+ import { compressImageForStash } from "../../lib/imageCompression";
+ import {
+   formatInlineContextReference,
+@@ -825,7 +826,9 @@ export function useComposerStash(input: {
+       const oversizedImageNames: string[] = [];
+       const unreadableImageNames: string[] = [];
+       for (const image of images) {
+-        const result = await compressImageForStash(image.file);
++        const result = await compressImageForStash(image.file, undefined, {
++          resize: readResizeImageAttachments(),
++        });
+         if (!result.ok) {
+           (result.reason === "too-large" ? oversizedImageNames : unreadableImageNames).push(
+             image.name,
+diff --git a/apps/web/src/components/desktop/SnapShotCoordinator.tsx b/apps/web/src/components/desktop/SnapShotCoordinator.tsx
+index 81065b6029d71a32cfea617516bd4fc3c935aad4..31c72f87d8a191d211be9d4e40633e99978896e3 100644
+--- a/apps/web/src/components/desktop/SnapShotCoordinator.tsx
++++ b/apps/web/src/components/desktop/SnapShotCoordinator.tsx
+@@ -26,6 +26,7 @@ import {
+ import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+ import { useLocalStorage } from "../../hooks/useLocalStorage";
+ import { useStableCallback } from "../../hooks/useStableCallback";
++import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
+ import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
+ import { readThreadShell } from "../../state/entities";
+ import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
+@@ -173,7 +174,9 @@ export async function deliverSnapShot(
+   const { compressImageToByteLimit, dataUrlToFile, readFileAsDataUrl } =
+     await import("../../lib/imageCompression");
+   const original = dataUrlToFile(capture.dataUrl, capture.name, capture.mimeType);
+-  const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
++  const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
++    resize: readResizeImageAttachments(),
++  });
+   if (!compressed.ok) {
+     finishSnapShotAnimation(item.id);
+     throw new Error(
+@@ -210,12 +213,14 @@ export async function deliverSnapShot(
+     if (!added) throw new Error(m(msg("Remove an attachment, then try this capture again.")));
+   }
+   const persisted: PersistedComposerImageAttachment = {
+-    id: capture.id,
+-    name: file.name,
+-    mimeType: file.type,
+-    sizeBytes: file.size,
+-    dataUrl,
+-    source,
++    id: image.id,
++    name: image.name,
++    mimeType: image.mimeType,
++    sizeBytes: image.sizeBytes,
++    dataUrl: image.previewUrl.startsWith("data:")
++      ? image.previewUrl
++      : await readFileAsDataUrl(image.file),
++    ...(image.source ? { source: image.source } : {}),
+   };
+   await store.appendPersistedAttachments(target, [image], [persisted]);
+   if (!store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id)) {
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index f6fa7382496c2198b297e319886bf4a08970eb92..e5ea661304213e9763cf8941f14071b665eb5138 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -4,6 +4,10 @@ import { useAtomValue } from "@effect/atom-react";
+ import { NotificationSettings } from "./NotificationSettings";
+ import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+ import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
++import {
++  DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
++  useResizeImageAttachments,
++} from "../../hooks/useResizeImageAttachments";
+ import { PRIVACY_POLICY_URL } from "../../legalLinks";
+ import { CheckIcon } from "lucide-react";
+ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+@@ -496,6 +500,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+   const messages = useMessages();
+   const gt = useGT();
+   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
++  const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
+   const {
+     theme,
+     setTheme,
+@@ -612,6 +617,9 @@ export function useSettingsRestore(onRestored?: () => void) {
+       ? [gt`Rich text composer`]
+       : []),
+     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
++    ...(resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
++      ? [gt`Resize image attachments`]
++      : []),
+     ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
+       ? [gt`Follow-up behavior`]
+       : []),
+@@ -811,6 +819,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
+     });
+     setHiddenNavigationEntries([]);
++    setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
+     onRestored?.();
+   };
+ 
+@@ -1301,6 +1310,7 @@ export function ChatSettingsPanel() {
+   ] as const;
+   const settings = useScopedSettings();
+   const updateSettings = useUpdateScopedSettings();
++  const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
+ 
+   return (
+     <SettingsPageContainer>
+@@ -1377,6 +1387,26 @@ export function ChatSettingsPanel() {
+             </Select>
+           }
+         />
++        <SettingsRow
++          {...setting("resize-image-attachments")}
++          devicePreference
++          description={gt`Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.`}
++          resetAction={
++            resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS ? (
++              <SettingResetButton
++                ariaLabel={gt`Reset image attachment resizing to default`}
++                onClick={() => setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS)}
++              />
++            ) : null
++          }
++          control={
++            <Switch
++              checked={resizeImageAttachments}
++              onCheckedChange={(checked) => setResizeImageAttachments(Boolean(checked))}
++              aria-label={gt`Resize image attachments`}
++            />
++          }
++        />
+         <AdvancedSettings targetIds={[setting("skills-in-slash-menu").id]}>
+           <SettingsRow
+             {...setting("skills-in-slash-menu")}
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index f0605f10dbdab288d760502ffee50ec20c82ed1d..f7335d6ad16f9b397ea3fde5490639fff6356382 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -921,6 +921,14 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/chat",
+     searchTerms: [msg("enter return command ctrl multiline prompt new line composer")],
+   },
++  {
++    id: "resize-image-attachments",
++    title: msg("Resize image attachments"),
++    to: "/settings/chat",
++    searchTerms: [
++      msg("downscale scale 2000px original full resolution photo screenshot upload composer"),
++    ],
++  },
+   {
+     id: "follow-up-behavior",
+     title: msg("Follow-up behavior"),
+diff --git a/apps/web/src/hooks/useResizeImageAttachments.ts b/apps/web/src/hooks/useResizeImageAttachments.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea30e47bf88e96676c05d94fa10b17f03df02654
+--- /dev/null
++++ b/apps/web/src/hooks/useResizeImageAttachments.ts
+@@ -0,0 +1,21 @@
++import * as Schema from "effect/Schema";
++import { readLocalStorageValue, useLocalStorage } from "./useLocalStorage";
++
++const RESIZE_IMAGE_ATTACHMENTS_KEY = "t3code.resizeImageAttachments";
++export const DEFAULT_RESIZE_IMAGE_ATTACHMENTS = true;
++
++export function readResizeImageAttachments(): boolean {
++  return readLocalStorageValue(
++    RESIZE_IMAGE_ATTACHMENTS_KEY,
++    DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
++    Schema.Boolean,
++  );
++}
++
++export function useResizeImageAttachments() {
++  return useLocalStorage(
++    RESIZE_IMAGE_ATTACHMENTS_KEY,
++    DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
++    Schema.Boolean,
++  );
++}
+diff --git a/apps/web/src/lib/imageCompression.ts b/apps/web/src/lib/imageCompression.ts
+index 56e417f692023c0961cb860b08b997181e3f8104..b4fe33fd7fb294149d72290ce1a058a84025a208 100644
+--- a/apps/web/src/lib/imageCompression.ts
++++ b/apps/web/src/lib/imageCompression.ts
+@@ -311,10 +311,13 @@ export function readComposerImageThumbnail(file: File): string | null | undefine
+   return settledComposerThumbnails.get(file);
+ }
+ 
+-export function createComposerImageThumbnail(file: File): Promise<string | null> {
++export function createComposerImageThumbnail(
++  file: File,
++  options?: { resize?: boolean },
++): Promise<string | null> {
+   return (
+     composerThumbnails.get(file) ??
+-    cacheComposerImageThumbnail(file, renderComposerImageThumbnail(file))
++    cacheComposerImageThumbnail(file, renderComposerImageThumbnail(file, options?.resize ?? true))
+   );
+ }
+ 
+@@ -335,8 +338,8 @@ export async function inheritComposerImageThumbnail(source: File, target: File):
+   if (src) settledComposerThumbnails.set(target, src);
+ }
+ 
+-async function renderComposerImageThumbnail(file: File): Promise<string | null> {
+-  if (isHeicImageFile(file)) return prepareHeicImage(file).thumbnail;
++async function renderComposerImageThumbnail(file: File, resize = true): Promise<string | null> {
++  if (isHeicImageFile(file)) return prepareHeicImage(file, resize).thumbnail;
+   // Placeholders thumbnail the uncompressed source, which can be big enough to OOM the decode.
+   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
+   try {
+@@ -405,6 +408,7 @@ async function reencodeWithinBudget(
+   file: File,
+   budgetChars: number,
+   preferredMimeType?: "image/jpeg",
++  resize = true,
+ ): Promise<ReencodeResult> {
+   if (!canRecompress()) {
+     return { ok: false, reason: "too-large" };
+@@ -421,10 +425,21 @@ async function reencodeWithinBudget(
+ 
+   try {
+     // Shrink the previous target; using MAX_DIMENSION leaves smaller images unchanged.
+-    const baseDimension = Math.min(MAX_DIMENSION, Math.max(bitmap.width, bitmap.height));
++    const originalDimension = Math.max(bitmap.width, bitmap.height);
++    const baseDimension = resize ? Math.min(MAX_DIMENSION, originalDimension) : originalDimension;
++    const targetDimensions = [1, ...FALLBACK_SCALE_STEPS].map((dimensionScale) =>
++      Math.max(1, Math.round(baseDimension * dimensionScale)),
++    );
++    if (!resize && originalDimension > MAX_DIMENSION) {
++      for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
++        const targetDimension = Math.max(1, Math.round(MAX_DIMENSION * dimensionScale));
++        if (targetDimension < (targetDimensions.at(-1) ?? Number.POSITIVE_INFINITY)) {
++          targetDimensions.push(targetDimension);
++        }
++      }
++    }
+     let encodeFailed = false;
+-    for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
+-      const targetDimension = Math.max(1, Math.round(baseDimension * dimensionScale));
++    for (const targetDimension of targetDimensions) {
+       let encoded: Awaited<ReturnType<typeof encodeWithinBudget>>;
+       try {
+         encoded = await encodeWithinBudget(
+@@ -457,6 +472,7 @@ async function reencodeWithinBudget(
+ export async function compressImageForStash(
+   file: File,
+   budgetChars: number = MAX_STASH_IMAGE_DATA_URL_CHARS,
++  options?: { resize?: boolean },
+ ): Promise<CompressStashImageResult> {
+   try {
+     if (dataUrlLength(file) <= budgetChars) {
+@@ -470,7 +486,12 @@ export async function compressImageForStash(
+         },
+       };
+     }
+-    const reencoded = await reencodeWithinBudget(file, budgetChars);
++    const reencoded = await reencodeWithinBudget(
++      file,
++      budgetChars,
++      undefined,
++      options?.resize ?? true,
++    );
+     if (!reencoded.ok) {
+       return reencoded;
+     }
+@@ -527,10 +548,11 @@ async function isDecodableImage(file: File): Promise<boolean> {
+ export async function compressImageToByteLimit(
+   file: File,
+   maxBytes: number,
+-  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
++  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number; resize?: boolean },
+ ): Promise<CompressImageFileResult> {
+   if (file.size === 0) return { ok: false, reason: "unreadable" };
+-  const fitted = await fitImageFileToMaxEdge(file);
++  const resize = options?.resize ?? true;
++  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
+   if (fitted && fitted.file.size <= maxBytes) {
+     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
+   }
+@@ -547,6 +569,7 @@ export async function compressImageToByteLimit(
+     fitted?.file ?? file,
+     budgetChars,
+     options?.preferredMimeType,
++    resize,
+   );
+   if (!reencoded.ok) {
+     return reencoded;
+@@ -565,26 +588,30 @@ export async function compressImageToByteLimit(
+ 
+ const heicPreparations = new WeakMap<
+   File,
+-  { image: Promise<CompressImageFileResult>; thumbnail: Promise<string | null> }
++  {
++    resize: boolean;
++    image: Promise<CompressImageFileResult>;
++    thumbnail: Promise<string | null>;
++  }
+ >();
+ // Preparing tiles share full-size decodes, so keep only one HEIC bitmap alive at a time.
+ let heicPreparationQueue = Promise.resolve();
+ 
+-function prepareHeicImage(file: File) {
++function prepareHeicImage(file: File, resize = true) {
+   const cached = heicPreparations.get(file);
+-  if (cached) return cached;
++  if (cached && cached.resize === resize) return cached;
+   let resolveThumbnail!: (src: string | null) => void;
+   const thumbnail = new Promise<string | null>((resolve) => {
+     resolveThumbnail = resolve;
+   });
+   const image = heicPreparationQueue
+-    .then(() => convertHeicImage(file, resolveThumbnail))
++    .then(() => convertHeicImage(file, resolveThumbnail, resize))
+     .finally(() => resolveThumbnail(null));
+   heicPreparationQueue = image.then(
+     () => undefined,
+     () => undefined,
+   );
+-  const preparation = { image, thumbnail };
++  const preparation = { resize, image, thumbnail };
+   heicPreparations.set(file, preparation);
+   return preparation;
+ }
+@@ -603,6 +630,7 @@ async function readPixelsAsDisplayP3(
+ async function convertHeicImage(
+   file: File,
+   onThumbnail: (src: string | null) => void,
++  resize = true,
+ ): Promise<CompressImageFileResult> {
+   if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
+     return { ok: false, reason: "too-large" };
+@@ -621,7 +649,7 @@ async function convertHeicImage(
+       const { heicTo } = await loadHeicDecoder();
+       bitmap = await heicTo({ blob: file, type: "bitmap" });
+     }
+-    const imageSize = fitImageAttachmentSize(bitmap) ?? {
++    const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
+       width: bitmap.width,
+       height: bitmap.height,
+     };
+@@ -660,13 +688,16 @@ async function convertHeicImage(
+ export async function prepareImageForAttachment(
+   file: File,
+   maxBytes: number,
++  options?: { resize?: boolean },
+ ): Promise<CompressImageFileResult> {
+-  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes);
+-  const prepared = await prepareHeicImage(file).image;
++  const resize = options?.resize ?? true;
++  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
++  const prepared = await prepareHeicImage(file, resize).image;
+   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
+   const result = await compressImageToByteLimit(prepared.file, maxBytes, {
+     preferredMimeType: "image/jpeg",
+     sourceSizeBytes: file.size,
++    resize,
+   });
+ 
+   return result.ok ? { ...result, recompressed: true } : result;
