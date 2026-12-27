@@ -42,7 +42,7 @@ const Spot = ({ t, spot, map }) => {
 }
 
 /** A magnifying glass: the part grows out of its place, the rest is dimmed. dx, dy: film pixels away from there. */
-const Lens = ({ t, lens, scene, size, view, stage, map }) => {
+const Lens = ({ t, lens, scene, size, view, stage, map, children }) => {
   const p = during(t, lens.from, lens.to, 0.55)
   if (p <= 0) return null
   const [x, y, w, h] = lens.rect
@@ -63,6 +63,7 @@ const Lens = ({ t, lens, scene, size, view, stage, map }) => {
         boxShadow: `0 0 0 3px ${GOLD}, 0 0 44px rgba(224,167,78,0.28), 0 40px 90px rgba(0,0,0,0.75)`,
       }}>
         <Sheet scene={scene} size={size} scale={scale} x={x} y={y} />
+        {children((px, py) => ({ x: (px - x) * scale, y: (py - y) * scale }))}
       </div>
     </>
   )
@@ -114,6 +115,13 @@ export const ClipScene = ({ scene, start }) => {
   const stops = (scene.pointer ?? []).map(s => ({ ...s, at: film(s.at) }))
   const marks = [...(scene.marks ?? []).map(m => ({ ...m, at: film(m.at) })), ...stops.filter(s => s.click)]
   const end = film(scene.to ?? scene.seconds)
+  // The pointer and its clicks, on the window and again in a lens over them.
+  const hand = map => (
+    <>
+      {marks.map((m, i) => <Wave key={i} t={t} at={m.at} {...map(m.x, m.y)} />)}
+      {stops.length > 0 && <Pointer t={t} stops={stops} end={end} map={map} />}
+    </>
+  )
   const box = { position: 'absolute', left: view.x, top: view.y, width: view.width, height: view.height, borderRadius: RADIUS }
   return (
     <>
@@ -122,12 +130,11 @@ export const ClipScene = ({ scene, start }) => {
       <div style={{ ...box, overflow: 'hidden' }}>
         <Sheet scene={scene} size={size} scale={view.scale} x={rect[0]} y={rect[1]} />
         {timed(scene.spots).map((spot, i) => <Spot key={i} t={t} spot={spot} map={map} />)}
-        {marks.map((m, i) => <Wave key={i} t={t} at={m.at} {...map(m.x, m.y)} />)}
-        {stops.length > 0 && <Pointer t={t} stops={stops} end={end} map={map} />}
+        {hand(map)}
       </div>
       {/* The edge catches light at its top and fades to the sides. */}
       <div style={{ ...box, boxShadow: 'inset 0 0 0 1.5px rgba(255,255,255,0.11), inset 0 1.5px 0 rgba(255,240,210,0.3)' }} />
-      {timed(scene.lenses).map((lens, i) => <Lens key={i} t={t} lens={lens} scene={scene} size={size} view={view} stage={stage} map={map} />)}
+      {timed(scene.lenses).map((lens, i) => <Lens key={i} t={t} lens={lens} scene={scene} size={size} view={view} stage={stage} map={map}>{hand}</Lens>)}
     </>
   )
 }

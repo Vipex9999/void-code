@@ -31,6 +31,12 @@ export const bringToFront = (pid, handle) => act('front', { pid, handle })
 export const rightClick = (handle, x, y) => act('right-click', { handle, x: Math.round(x), y: Math.round(y) })
 /** The program's icon in the notification area: { host, id }, id -1 when Explorer knows none, host null without any. */
 export const trayIcon = pid => run('tray', { pid })
+/** Where that icon stands on the screen, { left, top, right, bottom }, or null. */
+export const trayPlace = (pid, icon) => run('tray-place', { pid, ...icon })
+export const placeWindow = (handle, x, y, width, height) => act('place', { handle, x, y, width, height })
+/** The real mouse, at a place on the screen. */
+export const hover = (x, y) => act('hover', { x: Math.round(x), y: Math.round(y) })
+export const click = (x, y) => act('click', { x: Math.round(x), y: Math.round(y) })
 export const clickTray = (pid, icon, button) => act('tray-click', { pid, ...icon, button })
 /** Clicks an entry of the menu the program just opened: { open, items, clicked }. */
 export const pickFromMenu = (pid, known, pick, last = false) => act('menu', { pid, known, pick, last })

@@ -10,9 +10,11 @@ const Step = ({ n, size }) => (
 
 const Words = ({ item }) => {
   const frame = useCurrentFrame()
-  const show = smooth((frame - item.start - 10) / 26) * smooth((item.end - frame) / 14)
+  // Under the window the words wait until the picture coming up from below has left their row.
+  const come = smooth((frame - item.start - (item.beside ? 10 : 22)) / 26)
+  const show = come * smooth((item.end - frame) / 14)
   if (show <= 0) return null
-  const move = (1 - smooth((frame - item.start - 10) / 26)) * 16
+  const move = (1 - come) * 16
   if (item.beside) {
     return (
       <div style={{ position: 'absolute', left: 150, top: 0, width: 720, height: FILM.height, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28, opacity: show, transform: `translateY(${move}px)` }}>

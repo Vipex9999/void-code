@@ -12,7 +12,8 @@
 //                                                (1.2). The window shows exactly the rectangle, so end it where a panel
 //                                                ends and no text is cut. max: largest zoom (2.2)
 //   spots:  [{ from, to, rect, dim, pad }]       a gold line around a part, the rest dimmed
-//   lenses: [{ from, to, rect, zoom, dx, dy }]   a part enlarged, moved by dx, dy film pixels from its place
+//   lenses: [{ from, to, rect, zoom, dx, dy }]   a part enlarged, moved by dx, dy film pixels from its place;
+//                                                the pointer and its clicks are in it too
 //   pointer: [{ at, x, y, click }]               a drawn pointer that is there at `at`, and a wave where it clicks; for
 //                                                recordings without one. marks: [{ at, x, y }] = only the wave
 //   A clip that starts where the last one stopped (same src, to = from) goes on without a cut.

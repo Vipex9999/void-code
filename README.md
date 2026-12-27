@@ -35,7 +35,7 @@ or something you could not see. Each one has its own switch, and more are on the
 ## Features
 
 <p align="center">
-  <img src="assets/tour.webp" alt="A short tour of Void Code: what is new after an update, a Claude thread with the Token Optimizer bar, its place in the settings and the guided setup of Computer Use" width="100%" />
+  <img src="assets/tour.webp" alt="A short tour of Void Code: a thread with the Token Optimizer bar, the settings with their search, skills and plugins on one page, the guided setup of Computer Use, a finished run on Telegram, and agents that keep working after the window is closed" width="100%" />
 </p>
 
 <!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
@@ -242,14 +242,15 @@ A `readme` block in `feature.json` puts the extension into this README:
 ```
 
 Then run `node tools/readme-features.mjs`; the build checks that the list is up to date. The tour at the top of
-Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with the demo
-database; what it shows is written down in [`tools/record-tour.mjs`](tools/record-tour.mjs). `media` (optional) shows a GIF or
+Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with invented
+projects ([`tour-demo.mjs`](tools/lib/tour-demo.mjs)) and the real Claude Code, whose words come from a script; what it
+shows is written down in [`tools/record-tour.mjs`](tools/record-tour.mjs). `media` (optional) shows a GIF or
 animated WebP of the extension at work under its points; Computer Use's is filmed by the workflow **Computer Use
 demo** with a real Claude. The films are
 cut in [`tools/video`](tools/video) (Remotion): a list of scenes with times, camera moves, highlights and captions, see the
-top of [`Reel.jsx`](tools/video/src/Reel.jsx). `node render.mjs Tour <artifact> ../../assets/tour.webp` renders one and
+top of [`Reel.jsx`](tools/video/src/Reel.jsx). `node render.mjs Tour <artifact> ../../assets/tour.webp 1120 72` renders one and
 makes a small WebP of it. The Telegram film needs no recording: `telegram-cards.mjs` lets Telegram Remote's own code
-write the cards for made-up threads.
+write the cards for made-up threads; the tour shows one of them too.
 
 ## License
 
