@@ -43,6 +43,8 @@ public static class Desk {
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int how);
+  [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool draw);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
@@ -77,6 +79,17 @@ public static class Desk {
     }
     return -1;
   }
+  /** Where the icon stands on the screen, in the taskbar or in the overflow; null when Explorer shows it nowhere. */
+  public static RECT? TrayPlace(long host, int id) {
+    var wanted = new NOTIFYICONIDENTIFIER { hWnd = new IntPtr(host), uID = (uint)id };
+    wanted.cbSize = (uint)Marshal.SizeOf(wanted);
+    RECT rect;
+    return id >= 0 && Shell_NotifyIconGetRect(ref wanted, out rect) == 0 ? rect : (RECT?)null;
+  }
+  public static void Place(long handle, int x, int y, int width, int height) {
+    ShowWindow(new IntPtr(handle), 9); MoveWindow(new IntPtr(handle), x, y, width, height, true);
+  }
+  public static void Hover(int x, int y) { SetCursorPos(x - 2, y); Thread.Sleep(40); SetCursorPos(x, y); }
   /** Tells the program of a click on its icon the way Explorer does (WM_APP + 1 in Electron: the icon, the button). */
   public static void TrayClick(long host, int id, bool left, int pid) {
     LetForeground(pid);
@@ -182,6 +195,10 @@ switch ($Command) {
     $hidden = [Desk]::Windows($in.pid) | Where-Object { $_.kind -eq 'Electron_NotifyIconHostWindow' } | Select-Object -First 1
     if (-not $hidden) { Out-Json @{ host = $null; id = -1 } } else { Out-Json @{ host = $hidden.handle; id = [Desk]::TrayIcon($hidden.handle) } }
   }
+  'tray-place' { $r = [Desk]::TrayPlace($in.host, $in.id); if ($null -eq $r) { Out-Json $null } else { Out-Json @{ left = $r.left; top = $r.top; right = $r.right; bottom = $r.bottom } } }
+  'place' { [Desk]::Place($in.handle, $in.x, $in.y, $in.width, $in.height); Out-Json $true }
+  'hover' { [Desk]::Hover($in.x, $in.y); Out-Json $true }
+  'click' { [Desk]::Click($in.x, $in.y); Out-Json $true }
   'tray-click' { [Desk]::TrayClick($in.host, $in.id, ($in.button -eq 'left'), $in.pid); Out-Json $true }
   'menu' {
     # Reads the open menu and clicks the entry named in `pick`. Where Windows names no entry, `last` clicks the last one.

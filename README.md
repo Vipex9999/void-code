@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/banner.webp" alt="Void Code – vpex@void, based on T3 Code 0.1.16, status unofficial" width="100%" />
+  <img src="assets/banner.webp" alt="Void Code by vpex@void, based on T3 Code 0.1.16, status unofficial" width="100%" />
 </p>
 
 <p align="center">
   <strong>Your coding agents, with the tools they were missing.</strong><br />
-  Let them work in your desktop apps, see what every token costs, and switch on more as it arrives.
+  Claude Code, Codex and more in one Windows app. They use your desktop apps, reach you on your phone and show what they use.
 </p>
 
 <p align="center">
@@ -18,14 +18,23 @@
 <p align="center">
   <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Vipex9999/void-code?style=flat-square&label=release&color=ffc85a&labelColor=111111" alt="Latest release" /></a>
   <a href="https://github.com/pingdotgg/t3code/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FVipex9999%2Fvoid-code%2Fvoid%2Frelease.json&query=%24.upstream&label=based%20on%20T3%20Code&style=flat-square&color=333333&labelColor=111111" alt="Based on T3 Code" /></a>
-  <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=daily%20check&labelColor=111111" alt="Daily check" /></a>
+  <a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vipex9999/void-code/release.yml?branch=void&style=flat-square&label=build&labelColor=111111" alt="Build" /></a>
   <img src="https://img.shields.io/badge/Windows-x64-333333?style=flat-square&labelColor=111111" alt="Windows x64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-free%20to%20use%20%C2%B7%20all%20rights%20reserved-333333?style=flat-square&labelColor=111111" alt="Free to use, all rights reserved" /></a>
 </p>
 
-Void Code runs Claude Code, Codex and the other coding agents you are signed in to, in one fast app, on your desktop
-and from your phone. Every feature it adds started as a gap in a real workday: something the agents could not do yet,
-or something you could not see. Each one has its own switch, and more are on the way.
+Void Code runs the coding agents you are signed in to, side by side, on your desktop and from your phone. On top of that
+it brings what was missing:
+
+- **[Computer Use](#computer-use):** agents work in the desktop apps you approve, with the real mouse and keyboard.
+- **[Telegram Remote](#telegram-remote):** answer questions and approvals from your phone while you are away.
+- **[Token Optimizer](#token-optimizer):** see context, cache and limits before they get in your way.
+- **[Skills & plugins](#skills--plugins):** all your skills on one page, and one set for Claude, Codex and
+  Antigravity if you like.
+- **[Small things that add up](#small-things-that-add-up):** agents keep working with the window closed, fewer
+  notifications, and over 200 fixes from newer T3 Code versions.
+
+It is free to use, and what you do not need stays switched off.
 
 > [!IMPORTANT]
 > **Unofficial.** Void Code is built on [T3 Code](https://github.com/pingdotgg/t3code) and is not affiliated with,
@@ -35,7 +44,7 @@ or something you could not see. Each one has its own switch, and more are on the
 ## Features
 
 <p align="center">
-  <img src="assets/tour.webp" alt="A short tour of Void Code: what is new after an update, a Claude thread with the Token Optimizer bar, its place in the settings and the guided setup of Computer Use" width="100%" />
+  <img src="assets/tour.webp" alt="A short tour of Void Code: a thread with the Token Optimizer bar, the settings with their search, skills and plugins on one page, the guided setup of Computer Use, a finished run on Telegram, and agents that keep working after the window is closed" width="100%" />
 </p>
 
 <!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
@@ -44,45 +53,72 @@ or something you could not see. Each one has its own switch, and more are on the
 
 Claude, Codex, Antigravity and Gemini CLI threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.
 
-- **You decide, app by app.** One approval card lists every app a request needs, each with a tick. Only what you leave ticked is allowed, and only for that thread.
-- **Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. Browsers get full control, with a warning that web pages are information, never instructions.
-- **Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once. With *Show when sharing the screen*, people watching in Discord or Teams see it too.
-- **Gemini too.** Antigravity and the Gemini CLI do not pass approval questions on, so Void Code shows the same card in their threads itself and Void Code's taskbar button flashes until you answer.
-- **Built on your PC.** Its small Windows engine is compiled from the source in this repository and rebuilds itself after an update. Nothing extra is downloaded.
+- **You decide, app by app.** One approval card lists every app a request needs. Only what you leave ticked is allowed, and only for that thread.
+- **Knows buttons by name.** It finds buttons and fields by their name and works through menus, dialogs and several apps in one step. If a button is covered, disabled or not unique, it does not click and says why.
+- **You can keep working.** It goes on while you move the mouse, and what you click yourself lands where your pointer is.
+- **Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. In grouped steps it stops before buttons that delete, send or pay.
+- **Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once.
+- **Built on your PC.** Its small Windows engine is compiled from the source in this repository. Nothing extra is downloaded.
 
-<p align="center"><img src="assets/computer-use.webp" alt="A Claude thread asks for Notepad, the approval card is ticked off, a gold frame and a bar show that Void Code is in control while Claude writes in Notepad, then the same with the chat kept in view" width="100%" /><br /><sub>A real Claude at work: one approval card, then Notepad. Void Code steps aside, or stays at the edge with <b>Keep the chat in view</b>.</sub></p>
+<p align="center"><img src="assets/computer-use.webp" alt="A task is typed into a Claude thread, one approval card names File Explorer and Notepad, a gold frame and a bar show that Void Code is in control while Claude opens a folder and writes a packing list, then the same with the chat kept in view" width="100%" /><br /><sub>A real Claude at work: one approval card, then File Explorer and Notepad. Void Code steps aside, or stays at the edge with <b>Keep the chat in view</b>.</sub></p>
 
 ### Telegram Remote
 
 Questions, approvals, plans and finished runs of every thread reach you on Telegram while you are away from the PC, and your answers go straight back into the thread, whatever the provider.
 
-- **Only when you are away.** By default nothing reaches the phone while you work at the PC. Lock the screen or step away and the open cards follow you, with quiet hours at night and one summary in the morning. Write to a thread from the phone and it answers there, even while the PC still counts you as present.
-- **Answer with a tap.** Questions keep their options as buttons, approvals offer *Allow once* and *Decline*, plans can be accepted. A text reply to a card goes to its thread, a plain message to the thread you were just talking to; the bot reacts with an emoji instead of an extra message.
-- **Short and to the point.** Every card starts with the status and the thread, the rest is folded away. A finished run comes as a small picture with its duration, changed files and limits, or with the table of its answer. `/threads` shows who waits for you and how far the others are, `/status` how much of your limits is used. While you are away, a running thread shows one silent live card with its steps. If many projects run side by side, every thread can get its own tab in the bot chat.
-- **Speak instead of typing.** A voice message becomes text with Void Code's own speech recognition on your PC, and when you spoke, the answer comes back as a voice message too, read by a Windows voice or a voice model of Void Code.
-- **Never a wrong yes.** A plain "yes" never approves anything on its own, a card answered at the PC asks before it sends, and approvals whose content had to be cut or hidden only offer *Decline*.
+- **Only when you are away.** By default nothing reaches the phone while you work at the PC. Lock the screen or step away and the open cards follow you, with quiet hours at night and one summary in the morning. Write to a thread from the phone and it answers there.
+- **Answer with a tap.** Questions keep their options as buttons, approvals offer *Allow once* and *Deny*, plans can be accepted. A text reply to a card goes to its thread, a plain message to the thread you were just talking to.
+- **Short and to the point.** A finished run comes as a small picture with its duration, changed files and limits, or with the table of its answer. `/threads` shows who waits for you and how far the others are, `/status` how much of your limits is used. If you like, every thread gets its own tab in the bot chat.
+- **Speak instead of typing.** A voice message becomes text on your PC, and when you spoke, the answer comes back as a voice message too.
+- **Never a wrong yes.** A yes counts only for what the card showed; if the request has changed, you get the new card. Passwords and PINs it recognises are blacked out.
 - **Your bot, your PC.** You create the bot with BotFather, pair it with a QR code in three steps, and the token is kept with Windows' own encryption. Only your Telegram account gets answers; strangers are ignored.
 - **Says when it is gone.** When the PC sleeps or Void Code closes, the chat gets a quiet line and the bot's profile says so, so a silent phone never leaves you guessing.
+
+<p align="center"><img src="assets/telegram.webp" alt="A phone with the bot's chat: an approval is allowed with one tap, a finished run arrives as a picture with its duration, changed files and limits, and /threads shows who is waiting" width="100%" /><br /><sub>A staged chat with the bot's real cards: Void Code made the texts, buttons and pictures, only the threads are invented.</sub></p>
 
 ### Token Optimizer
 
 A small bar on the edge of the prompt shows a figure for the model of the open thread and its context, prompt cache and usage limits, whatever the provider, plus Token Optimizer's quality score in Claude threads. A tap on the figure opens the details.
 
-- **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, in a bubble above the figure, not after. A tap puts the bubble away until something new comes up.
-- **A figure per model.** Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model act out what the thread does. The values fit the width of the window: when it gets narrow, the least important goes first and nothing is cut off.
-- **Every provider.** Context and cache hit rate wherever the app reports them, for Codex and Gemini CLI also from their own session files. Limits wherever Void Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also from its own session files when Void Code reads none, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.
-- **Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.
-- **Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included.
-- **No background service.** The bar reads its figures itself; Token Optimizer's always-on dashboard server is switched off.
+- **Know before it hurts.** Context filling up, a cold cache or a limit coming close show up in a bubble above the figure while you work. A tap puts it away until something new comes up.
+- **A figure per model.** Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model act out what the thread does.
+- **Every provider.** Context and cache wherever the app reports them, limits for Claude, Codex, Antigravity and Cursor, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.
+- **Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions. Void Code ships its own tested copy and sets it up for you, without a service in the background.
+
+<p align="center"><img src="assets/token-optimizer.webp" alt="A Claude thread in Void Code. On the edge of the prompt stand Clawd and the values quality 91, context 41%, cache 48 min, 5 hours 38% and week 22%" width="100%" /><br /><sub>Quality, context, cache and limits of the open thread, right where you type.</sub></p>
 
 <!-- features:end -->
 
-### Switch on what you need
+### Skills & plugins
 
-Every feature has its own switch, right where it belongs in **Settings**: Computer Use under *Agents*, Telegram Remote
-under *Connections*, Token Optimizer under *Chat → Usage display*. A golden dot at a tab says that it is on. Turning one
-on walks you through what it needs, step by step, with checks you can run again at any time. After an update, Void Code
-shows what is new and takes you straight to the page of the feature.
+Skills are instructions your agents look up when they need them. **Settings → Agents → Skills & plugins** shows all of
+them, with your Claude plugins, on one page.
+
+- **See what is worth its place.** How often Claude used each one, and how much room it takes in every new thread.
+- **On or off with a click.** Turn off what you never use, one by one or all at once.
+- **One set for all.** If you like, Claude, Codex and Antigravity use the same skills.
+- **Nothing gets lost.** Everything is backed up first, and you can undo it.
+
+<p align="center"><img src="assets/skills.webp" alt="Settings, Agents, Skills & plugins: a list of skills with how often and when each was last used, a switch for each, a search and the button Turn off unused" width="100%" /></p>
+
+### Small things that add up
+
+- **Close the window, agents keep working.** With *Keep running in tray*, Void Code stays next to the clock.
+- **Quiet notifications.** *Only when a thread needs you* reports questions, approvals and failures; finished answers
+  stay silent.
+- **Find it again.** The archive has a search, and you can set keys to jump between your own messages.
+- **Copy file.** Right-click a file to put it on the clipboard, then paste it in Explorer or into an email.
+- **Your folders.** Choose where new projects and threads without a project are kept.
+- **Over 200 fixes from newer T3 Code versions.** Claude, for example, reads a message you send even while a long
+  command runs, and Windows file paths in answers can be clicked.
+
+### Everything where you look for it
+
+The settings have seven areas instead of a long list, and a search that knows everyday words. Computer Use is under
+*Agents*, Telegram Remote under *Connections*, Token Optimizer under *Chat → Usage display*. Turning one on walks you
+through what it needs. A golden dot at a tab says that it is on.
+
+<p align="center"><img src="assets/settings.webp" alt="The settings of Void Code with the areas General, Appearance, Chat, Agents, Projects & Git, Connections and System. Agents is open at Computer Use, which is switched on" width="100%" /></p>
 
 ## Install
 
@@ -113,10 +149,11 @@ place of `t3`.
 
 ## Updates
 
-Updates arrive inside the app. The release notes list what changed in Void Code.
+Updates arrive inside the app, and after each one Void Code shows what is new. The
+[release notes](../../releases) say the same.
 
-Void Code stays on T3 Code v0.1.16 and is developed as its own version. When T3 Code fixes something that Void Code has
-too, the fix is taken over one by one; a workflow looks at every new T3 Code release for that.
+Void Code stays on T3 Code v0.1.16 and is developed as its own version. Fixes from newer T3 Code versions that help here
+too are taken over one by one.
 
 Every Void Code release is built in public: it runs T3 Code's own tests for the parts Void Code touches, starts the app
 in English and German, updates the previous Void Code to the new build on a clean Windows, data included, and installs
@@ -200,7 +237,7 @@ names the exact place it changes, and a place that moved stops the build instead
 | `void/identity-source.mjs`, `void/names-source.mjs`, `void/desktop/`, `void/assets/installer/` | Void Code's own data folder, app identity, links and command, and the one-time move from `~/.t3` |
 | `void/features/` | the extensions, one folder each; their `feature.json` also feeds the README's feature list |
 | `void/whats-new.json`, `tools/whats-new.mjs` | what each version brings, for the app and the release notes |
-| `void/tests/`, `tools/` | tests, local builds, icons, the README tour and the checks of the release workflow |
+| `void/tests/`, `tools/` | tests, local builds, icons, the README tour, the preview picture and the checks of the release workflow |
 
 ### Writing an extension
 
@@ -242,18 +279,24 @@ A `readme` block in `feature.json` puts the extension into this README:
 ```
 
 Then run `node tools/readme-features.mjs`; the build checks that the list is up to date. The tour at the top of
-Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with the demo
-database; what it shows is written down in [`tools/record-tour.mjs`](tools/record-tour.mjs). `media` (optional) shows a GIF or
-animated WebP of the extension at work under its points; Computer Use's is filmed by the workflow **Computer Use
-demo** with a real Claude. Both videos are cut in [`tools/video`](tools/video) (Remotion): a list of scenes with
-times, camera moves and labels, rendered at 60 fps (`node render.mjs Tour <artifact> ../../assets/tour.webp`).
+Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with invented
+projects ([`tour-demo.mjs`](tools/lib/tour-demo.mjs)) and the real Claude Code, whose words come from a script; what it
+shows is written down in [`tools/record-tour.mjs`](tools/record-tour.mjs). `media` (optional) shows a picture, a GIF or an
+animated WebP of the extension under its points; Computer Use's is filmed by the workflow **Computer Use demo** with a
+real Claude.
+
+The films are cut in [`tools/video`](tools/video) (Remotion): a list of scenes with times, camera moves, highlights and
+captions, see the top of [`Reel.jsx`](tools/video/src/Reel.jsx).
+`node render.mjs Tour <artifact> ../../assets/tour.webp 1120 72` renders one and makes a small WebP of it. The
+Telegram film needs no recording: `telegram-cards.mjs` lets Telegram Remote's own code write the cards for made-up
+threads; the tour shows one of them too.
 
 ## License
 
 Void Code © 2026 VpexZ. All rights reserved. Under the [Void Code License](LICENSE):
 
 - **Use the app for free**, on as many devices as you like, privately and at work, from the
-  [official releases](../../releases).
+  [official releases](../../releases). One part has narrower terms: Token Optimizer is for noncommercial use, see below.
 - **Read the code**, but do not copy it, change it, publish it, pass it on or build another product on it.
 - **Suggest changes** as issues and pull requests. A fork on GitHub for a pull request is fine; what you submit may
   become part of Void Code.
@@ -263,8 +306,9 @@ Void Code © 2026 VpexZ. All rights reserved. Under the [Void Code License](LICE
 - **Everything here** is Void Code's own work under the Void Code License, also in folders added later, except:
 - **Parts by others**, which keep their own licence file in their folder. Today that is
   `void/features/token-optimizer` (with its copy of the plugin in `plugin/`), a modified work based on Token Optimizer
-  by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE), and
-  `void/backports`, single fixes from newer versions of T3 Code as patches, by T3 Tools Inc. and contributors under the
+  by Alex Greenshpun under the [PolyForm Noncommercial License 1.0.0](void/features/token-optimizer/LICENSE), two
+  unmodified libraries in `void/features/telegram/vendor` under their own licences, and `void/backports`, single fixes
+  from newer versions of T3 Code as patches, by T3 Tools Inc. and contributors under the
   [MIT License](void/backports/LICENSE). The few patches there named `*-own` are Void Code's own work.
 - **T3 Code** itself is not part of this repository. The app built from it contains T3 Code © 2026 T3 Tools Inc. under
   the [MIT License](LICENSE-T3-CODE).

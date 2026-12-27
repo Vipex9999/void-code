@@ -25,12 +25,17 @@
     "order": 20,
     "text": "A small bar on the edge of the prompt shows a figure for the model of the open thread and its context, prompt cache and usage limits, whatever the provider, plus Token Optimizer's quality score in Claude threads. A tap on the figure opens the details.",
     "points": [
-      "**Know before it hurts.** Context filling up, a cold cache or a limit coming close show up while you work, in a bubble above the figure, not after. A tap puts the bubble away until something new comes up.",
-      "**A figure per model.** Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model act out what the thread does. The values fit the width of the window: when it gets narrow, the least important goes first and nothing is cut off.",
-      "**Every provider.** Context and cache hit rate wherever the app reports them, for Codex and Gemini CLI also from their own session files. Limits wherever Void Code reads them (Claude, Antigravity's Gemini and Claude & GPT pools, Codex, Cursor), Codex's also from its own session files when Void Code reads none, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.",
-      "**Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions.",
-      "**Set up for you.** Void Code ships its own tested copy and installs it into Claude Code, Python included.",
-      "**No background service.** The bar reads its figures itself; Token Optimizer's always-on dashboard server is switched off."
+      "**Know before it hurts.** Context filling up, a cold cache or a limit coming close show up in a bubble above the figure while you work. A tap puts it away until something new comes up.",
+      "**A figure per model.** Clawd for Claude, Prompti for GPT and Codex, Funkel for Gemini and the Void figure for every other model act out what the thread does.",
+      "**Every provider.** Context and cache wherever the app reports them, limits for Claude, Codex, Antigravity and Cursor, and the Venice balance in OpenCode. Gemini CLI's own quota is not shown.",
+      "**Fewer tokens in Claude threads.** [Token Optimizer](https://github.com/alexgreensh/token-optimizer) saves tokens and keeps your work across compactions. Void Code ships its own tested copy and sets it up for you, without a service in the background."
+    ],
+    "media": [
+      {
+        "src": "assets/token-optimizer.webp",
+        "alt": "A Claude thread in Void Code. On the edge of the prompt stand Clawd and the values quality 91, context 41%, cache 48 min, 5 hours 38% and week 22%",
+        "caption": "Quality, context, cache and limits of the open thread, right where you type."
+      }
     ]
   }
 }
