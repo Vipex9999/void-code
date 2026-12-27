@@ -1,0 +1,67 @@
+diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
+index 651041da8b1fb36aad959b5b2398bb731a721d59..0e99ac29bb1a97cd067b884a629e3e454ed46a7a 100644
+--- a/packages/client-runtime/src/state/threadShell.test.ts
++++ b/packages/client-runtime/src/state/threadShell.test.ts
+@@ -383,7 +383,7 @@ describe("v2 thread shell lists", () => {
+     registry.dispose();
+   });
+ 
+-  it("flags the parent while a live subagent waits on a secret card", () => {
++  it("flags the parent while a subagent waits on a user-only card, even after its run ends", () => {
+     const { registry, threads, snapshotAtom } = makeHarness();
+     const root = v2ThreadShell;
+     const child = {
+@@ -410,6 +410,17 @@ describe("v2 thread shell lists", () => {
+       registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
+         ?.pendingSubagentRequest,
+     ).toBe("user_input");
++
++    // A link card outlives the run that posted it.
++    const finished = { ...child, status: "completed" as const, activityRunStatus: null };
++    registry.set(snapshotAtom(environmentId), {
++      ...v2ShellSnapshot,
++      threads: [root, finished],
++    });
++    expect(
++      registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
++        ?.pendingSubagentRequest,
++    ).toBe("user_input");
+     registry.dispose();
+   });
+ 
+diff --git a/packages/shared/src/agentAwareness.test.ts b/packages/shared/src/agentAwareness.test.ts
+index aaaf88586233801390d248d16a89cce6a9d4181f..c4d794e077ccbbf0adef731fd8b49c36b8332d5a 100644
+--- a/packages/shared/src/agentAwareness.test.ts
++++ b/packages/shared/src/agentAwareness.test.ts
+@@ -128,6 +128,31 @@ describe("projectThreadAwarenessV2", () => {
+     ).toBeNull();
+   });
+ 
++  it("keeps a subagent's link card waiting on the user after its run ends", () => {
++    const finishedChild = (userOnly: boolean) =>
++      subagentUserWait({
++        creationSource: "mcp",
++        ...v2Thread({
++          status: "completed",
++          activityRunStatus: null,
++          lineage: {
++            rootThreadId: "parent" as ThreadId,
++            parentThreadId: "parent" as ThreadId,
++            relationshipToParent: "subagent",
++          },
++          pendingRuntimeRequest: {
++            id: RuntimeRequestId.make("request-link-card"),
++            kind: "user_input",
++            createdAt: updatedAt,
++            userOnly,
++          },
++        }),
++      });
++    expect(finishedChild(true)).toEqual({ id: "request-link-card", waitsForInput: true });
++    // An ordinary question from a finished subagent still does not reach the user.
++    expect(finishedChild(false)).toBeNull();
++  });
++
+   it("still reports outcomes for threads stored with a null delegatedFrom", () => {
+     expect(
+       projectThreadAwarenessV2({

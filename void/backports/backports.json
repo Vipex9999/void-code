@@ -47,6 +47,147 @@
       "adapted": false,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0004",
+      "pr": 54345,
+      "commit": "9ba3fb30a1d9a610923abdfb4037441692d67121",
+      "kind": "fix",
+      "title": "fix(shared): keep the parent waiting while a subagent's link card is pending",
+      "why": "A thread says that it waits for you when a subagent shows a link card, also after its own run has ended.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/state/threadShell.test.ts",
+        "packages/shared/src/agentAwareness.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0005",
+      "pr": 54485,
+      "commit": "1aeee2d73bea54fbc15c2e31d7f5b6cb47174e5d",
+      "kind": "fix",
+      "title": "fix(desktop): agent clicks reach scaled cross-site frames at the right point",
+      "why": "Clicks of an agent in the browser preview hit the right spot in embedded pages that are shown scaled down.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/preview/GuestInput.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0006",
+      "pr": 54543,
+      "commit": "eab6ee05c3d533ee7292b143c525041ff03df1b0",
+      "kind": "fix",
+      "title": "fix(server): allow turn startup during git pushes",
+      "why": "A new answer can start in a folder while a longer Git push from it is still running.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/git/GitManager.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnStartWorkspace.test.ts",
+        "apps/server/src/storageCleanup.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0007",
+      "pr": 54250,
+      "commit": "5009efa3d70ce602361814574eb11f8ff375dd12",
+      "kind": "fix",
+      "title": "perf(server): open thread history faster with many subagents",
+      "why": "Threads with many subagents open their history faster.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0008",
+      "pr": 54249,
+      "commit": "b5e4247f4b90964d1e199cb67be01aa3d7806273",
+      "kind": "fix",
+      "title": "perf(server): skip settled history during startup recovery",
+      "why": "The app starts faster with a lot of history, because settled threads are no longer searched.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ProjectionRecovery.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0009",
+      "pr": 54260,
+      "commit": "41a9da3cef2377ce28283f5417bb8e51cf0c64a6",
+      "kind": "fix",
+      "title": "perf(client-runtime): switching threads no longer stalls on large subagent lists",
+      "why": "Switching between threads with many subagents no longer stutters.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/state/threadShell.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0010",
+      "pr": 54306,
+      "commit": "226f0959e9c9826955652eccd06b43d253f7368f",
+      "kind": "fix",
+      "title": "fix(server): slow chat titles no longer serialize turn starts",
+      "why": "A chat title that takes long to write no longer holds up the start of other answers.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/FoundationPersistence.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0011",
+      "pr": 54339,
+      "commit": "9d5b629c2b0cc6ea361c70ae2105a5957dbb7dde",
+      "kind": "fix",
+      "title": "fix(server): keep nested workspaces when restoring empty checkpoints",
+      "why": "Going back to an empty checkpoint keeps repositories that lie inside the project folder.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0012",
+      "pr": 54284,
+      "commit": "443f507501535be6f889626b5dbc987c4099d82c",
+      "kind": "fix",
+      "title": "fix(server): worktree cleanup keeps a paused merge’s autostash on a branch",
+      "why": "The cleanup keeps a worktree whose paused merge still has staged changes.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/storageCleanup.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0013",
+      "pr": 54304,
+      "commit": "076c668210f823744dfa8f08dd9306d0ac689973",
+      "kind": "fix",
+      "title": "fix(server): keep local files when worktree cleanup is blocked",
+      "why": "The cleanup of a worktree it cannot remove no longer deletes your untracked files in it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/storageCleanup.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }

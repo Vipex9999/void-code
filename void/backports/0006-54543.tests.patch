@@ -1,0 +1,123 @@
+diff --git a/apps/server/src/git/GitManager.test.ts b/apps/server/src/git/GitManager.test.ts
+index c2e93bc8affc199b8aa119c55f8960b756e47127..3e15476eff01daf1ed8de6feb2a647e2d33adbda 100644
+--- a/apps/server/src/git/GitManager.test.ts
++++ b/apps/server/src/git/GitManager.test.ts
+@@ -60,6 +60,11 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
+ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+ import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
+ import * as GitWorkflowService from "./GitWorkflowService.ts";
++import {
++  withGitCheckoutLease,
++  withWorkspaceLease,
++  withTurnStartLease,
++} from "../workspace/workspaceLease.ts";
+ import type {
+   SourceControlProvider,
+   SourceControlRefSelector,
+@@ -2616,6 +2621,62 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
+       }),
+   );
+ 
++  it.effect(
++    "allows worktree turn startup after checkout while push still excludes branch changes and cleanup",
++    () =>
++      Effect.gen(function* () {
++        const fs = yield* FileSystem.FileSystem;
++        const cwd = yield* fs.realPath(yield* makeTempDir("t3code-git-manager-"));
++        yield* initRepo(cwd);
++        yield* runGit(cwd, ["remote", "add", "origin", yield* createBareRemote()]);
++        yield* fs.writeFileString(NodePath.join(cwd, "feature.txt"), "feature\n");
++        const gate = {
++          matches: (args: ReadonlyArray<string>) => args.includes("push"),
++          reached: yield* Deferred.make<void>(),
++          release: yield* Deferred.make<void>(),
++        };
++        const { manager } = yield* makeManager({ gitSpawnGate: gate });
++        const workflow = yield* GitWorkflowService.make.pipe(
++          Effect.provideService(GitManager.GitManager, manager),
++          Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
++        );
++
++        const events: string[] = [];
++        const record = (name: string) => Effect.sync(() => events.push(name));
++        const action = yield* workflow
++          .runStackedAction(
++            { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
++            {
++              beforeCheckout: Effect.gen(function* () {
++                yield* withTurnStartLease(cwd, record("start")).pipe(
++                  Effect.forkChild({ startImmediately: true }),
++                );
++                events.push("checkout");
++              }),
++            },
++          )
++          .pipe(Effect.forkChild);
++        yield* Deferred.await(gate.reached);
++        const checkout = yield* withGitCheckoutLease(cwd, record("switch")).pipe(
++          Effect.forkChild({ startImmediately: true }),
++        );
++        const later = yield* withTurnStartLease(cwd, record("later")).pipe(
++          Effect.forkChild({ startImmediately: true }),
++        );
++        const cleanup = yield* withWorkspaceLease(cwd, record("cleanup")).pipe(
++          Effect.forkChild({ startImmediately: true }),
++        );
++        const duringPush = [...events];
++        yield* Deferred.succeed(gate.release, undefined);
++        expect((yield* Fiber.join(action)).push.status).toBe("pushed");
++        yield* Fiber.join(checkout);
++        yield* Fiber.join(later);
++        yield* Fiber.join(cleanup);
++        expect(duringPush).toEqual(["checkout", "start"]);
++        expect(events.indexOf("switch")).toBeLessThan(events.indexOf("later"));
++      }),
++  );
++
+   it.effect("pushes existing commits without committing dirty worktree changes", () =>
+     Effect.gen(function* () {
+       const repoDir = yield* makeTempDir("t3code-git-manager-");
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartWorkspace.test.ts b/apps/server/src/orchestration-v2/ProviderTurnStartWorkspace.test.ts
+index 65a2b0b9fdbe6eff4700afb4266a631b7814ee37..fa464ef70ad35e4f8eacedbae1fdd74bedf2d228 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartWorkspace.test.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartWorkspace.test.ts
+@@ -22,7 +22,7 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
+ import * as TaskFolders from "../workspace/TaskFolders.ts";
+ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
++import { withTurnStartLease } from "../workspace/workspaceLease.ts";
+ import * as ProjectStore from "./ProjectStore.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+ import { layerRealGit } from "./ProviderTurnStartService.testkit.ts";
+@@ -352,7 +352,7 @@ it.effect(
+     Effect.gen(function* () {
+       const { fs, path, worktreePath, restore, thread } = yield* fixture;
+       const entered = yield* Deferred.make<void>();
+-      const started = yield* withWorkspaceLease(
++      const started = yield* withTurnStartLease(
+         worktreePath,
+         Effect.gen(function* () {
+           const starting = yield* restore
+diff --git a/apps/server/src/storageCleanup.test.ts b/apps/server/src/storageCleanup.test.ts
+index a4832447243fd74d98965e5f0872167012e5d805..0fff90161db517143c8b09e70e7ca498818da053 100644
+--- a/apps/server/src/storageCleanup.test.ts
++++ b/apps/server/src/storageCleanup.test.ts
+@@ -42,7 +42,7 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
+ import * as TerminalManager from "./terminal/Manager.ts";
+ import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAdapterV2.ts";
+ import { ServerActivation } from "./serverActivation.ts";
+-import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
++import { withTurnStartLease } from "./workspace/workspaceLease.ts";
+ import { describe, expect, it } from "@effect/vitest";
+ import {
+   CheckpointScopeId,
+@@ -2725,7 +2725,7 @@ describe("storage cleanup reports and local file policies", () => {
+         const fixture = yield* pausedMeasurementFixture();
+         const cleanup = yield* fixture.service.runNow.pipe(Effect.forkChild);
+         yield* Deferred.await(fixture.measuring);
+-        yield* withWorkspaceLease(
++        yield* withTurnStartLease(
+           fixture.worktree,
+           Effect.sync(() => {
+             fixture.setThreads([
