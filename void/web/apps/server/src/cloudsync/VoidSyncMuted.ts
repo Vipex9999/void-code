@@ -7,10 +7,14 @@
  */
 const muted = new Map<string, ReadonlySet<string>>();
 
-/** Gives back what takes it back: both PCs name their next run the same, and one here is news. */
+/**
+ * Holds the runs of a thread that came now, and only those: both PCs name their next run the same,
+ * so one that was held before and is gone may be made here, and that is news. Gives back what takes
+ * it back.
+ */
 export const voidSyncMute = (threadId: string, runIds: Iterable<string>) => {
   const before = muted.get(threadId);
-  muted.set(threadId, new Set([...(before ?? []), ...runIds]));
+  muted.set(threadId, new Set(runIds));
   return () => {
     if (before === undefined) muted.delete(threadId);
     else muted.set(threadId, before);

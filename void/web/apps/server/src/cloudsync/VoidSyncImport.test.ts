@@ -485,49 +485,6 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
     );
 
     it.effect(
-      "a write that fails halfway leaves nothing behind",
-      () =>
-        Effect.gen(function* () {
-          // The silent runs belong to the process, and the other tests know this one by its id.
-          const own = "run:cloud-sync:halfway";
-          const { next: theirs } = yield* goOn("halfway-b", "From PC B.");
-          const run = theirs.package.get(`${PROJECTION}runs`)!.find((row) => row.ordinal === 3)!;
-          const next = repack(
-            theirs,
-            replaceIds(theirs.package, new Map([[String(run.run_id), own]])),
-          );
-          const { pc, base } = yield* makeOwner("halfway-a");
-          yield* onPc(
-            pc,
-            Effect.gen(function* () {
-              const sql = yield* SqlClient.SqlClient;
-              yield* sql`
-                CREATE TRIGGER full_disk BEFORE INSERT ON orchestration_v2_turn_item_positions
-                BEGIN SELECT RAISE(ABORT, 'full'); END
-              `;
-              const before = yield* allRows;
-              assert.isTrue(Exit.isFailure(yield* Effect.exit(bringIn(pc, next, { base }))));
-              assert.deepEqual(yield* allRows, before);
-              yield* sql`DROP TRIGGER full_disk`;
-              // The very last thing that is written. The run it brought has not come, so one that
-              // is made here gets the same id and is news for the phone.
-              yield* sql`
-                CREATE TRIGGER full_disk BEFORE INSERT ON orchestration_events
-                BEGIN SELECT RAISE(ABORT, 'full'); END
-              `;
-              assert.isTrue(Exit.isFailure(yield* Effect.exit(bringIn(pc, next, { base }))));
-              assert.deepEqual(yield* allRows, before);
-              assert.isFalse(voidSyncIsMuted(mainThreadId, own));
-              yield* sql`DROP TRIGGER full_disk`;
-              assert.isTrue((yield* bringIn(pc, next, { base })).same);
-              assert.isTrue(voidSyncIsMuted(mainThreadId, own));
-            }),
-          );
-        }),
-      60_000,
-    );
-
-    it.effect(
       "a PC that goes off in the middle of it has the old state or the new one",
       () =>
         Effect.gen(function* () {
@@ -1524,47 +1481,6 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
     );
 
     it.effect(
-      "a run from another PC is not told to the phone again, and the next one here is",
-      () =>
-        Effect.gen(function* () {
-          const { next } = yield* goOn("phone-b", "From PC B.");
-          const { pc: a, base } = yield* makeOwner("phone-a");
-          // The run ended while PC A was on.
-          const late = repack(
-            next,
-            changeRows(next.package, `${PROJECTION}runs`, (row) => row.ordinal === 3, {
-              columns: { completed_at: "2099-01-01T00:00:00.000Z" },
-              payload: { completedAt: "2099-01-01T00:00:00.000Z" },
-            }),
-          );
-          yield* onPc(
-            a,
-            Effect.gen(function* () {
-              const sent = yield* startRelay;
-              yield* bringIn(a, late, { base });
-              yield* Effect.sleep("6 seconds");
-              yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
-                orchestrator.dispatch({
-                  type: "thread.metadata.update",
-                  commandId: nextCommandId(),
-                  threadId: mainThreadId,
-                  title: "Renamed here",
-                }),
-              );
-              yield* Effect.sleep("6 seconds");
-              assert.deepEqual(sent, []);
-              yield* send(mainThreadId, "From PC A.");
-              yield* Effect.sleep("100 millis").pipe(
-                Effect.repeat({ until: () => sent.includes("main completed"), times: 250 }),
-              );
-              assert.include(sent, "main completed");
-            }),
-          );
-        }),
-      60_000,
-    );
-
-    it.effect(
       "a thread that hit the usage limit is not continued by the other PC, and here only as before",
       () =>
         Effect.gen(function* () {
@@ -1823,6 +1739,105 @@ it.layer(layerCloud, { concurrent: true, excludeTestServices: true, timeout: "60
           );
         }),
       60_000,
+    );
+  },
+);
+
+// The silent runs belong to the process, where the PCs of the tests above are all at once.
+it.layer(layerCloud, { excludeTestServices: true, timeout: "60 seconds" })(
+  "the phone after an import of Cloud Sync",
+  (it) => {
+    it.effect(
+      "a write that fails halfway leaves nothing behind",
+      () =>
+        Effect.gen(function* () {
+          // The one below knows this run by its id.
+          const own = "run:cloud-sync:halfway";
+          const { next: theirs } = yield* goOn("halfway-b", "From PC B.");
+          const run = theirs.package.get(`${PROJECTION}runs`)!.find((row) => row.ordinal === 3)!;
+          const next = repack(
+            theirs,
+            replaceIds(theirs.package, new Map([[String(run.run_id), own]])),
+          );
+          const { pc, base } = yield* makeOwner("halfway-a");
+          yield* onPc(
+            pc,
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`
+                CREATE TRIGGER full_disk BEFORE INSERT ON orchestration_v2_turn_item_positions
+                BEGIN SELECT RAISE(ABORT, 'full'); END
+              `;
+              const before = yield* allRows;
+              assert.isTrue(Exit.isFailure(yield* Effect.exit(bringIn(pc, next, { base }))));
+              assert.deepEqual(yield* allRows, before);
+              yield* sql`DROP TRIGGER full_disk`;
+              // The very last thing that is written. The run it brought has not come, so one that
+              // is made here gets the same id and is news for the phone.
+              yield* sql`
+                CREATE TRIGGER full_disk BEFORE INSERT ON orchestration_events
+                BEGIN SELECT RAISE(ABORT, 'full'); END
+              `;
+              assert.isTrue(Exit.isFailure(yield* Effect.exit(bringIn(pc, next, { base }))));
+              assert.deepEqual(yield* allRows, before);
+              assert.isFalse(voidSyncIsMuted(mainThreadId, own));
+              yield* sql`DROP TRIGGER full_disk`;
+              assert.isTrue((yield* bringIn(pc, next, { base })).same);
+              assert.isTrue(voidSyncIsMuted(mainThreadId, own));
+            }),
+          );
+        }),
+      60_000,
+    );
+
+    it.effect(
+      "a run from another PC is not told to the phone again, and the next one here is",
+      () =>
+        Effect.gen(function* () {
+          const { next } = yield* goOn("phone-b", "From PC B.");
+          const { pc: a, base } = yield* makeOwner("phone-a");
+          // The run ended while PC A was on.
+          const late = repack(
+            next,
+            changeRows(next.package, `${PROJECTION}runs`, (row) => row.ordinal === 3, {
+              columns: { completed_at: "2099-01-01T00:00:00.000Z" },
+              payload: { completedAt: "2099-01-01T00:00:00.000Z" },
+            }),
+          );
+          yield* onPc(
+            a,
+            Effect.gen(function* () {
+              const sent = yield* startRelay;
+              yield* bringIn(a, late, { base });
+              yield* Effect.sleep("6 seconds");
+              yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
+                orchestrator.dispatch({
+                  type: "thread.metadata.update",
+                  commandId: nextCommandId(),
+                  threadId: mainThreadId,
+                  title: "Renamed here",
+                }),
+              );
+              yield* Effect.sleep("6 seconds");
+              assert.deepEqual(sent, []);
+              yield* send(mainThreadId, "From PC A.");
+              yield* Effect.sleep("100 millis").pipe(
+                Effect.repeat({ until: () => sent.includes("main completed"), times: 250 }),
+              );
+              assert.include(sent, "main completed");
+              // Without the run from there the next one here has its number, and it is news as well.
+              yield* bringIn(a, base, { base: yield* takeOut(a) });
+              yield* Effect.sleep("6 seconds");
+              sent.length = 0;
+              yield* send(mainThreadId, "Also from PC A.");
+              yield* Effect.sleep("100 millis").pipe(
+                Effect.repeat({ until: () => sent.includes("main completed"), times: 250 }),
+              );
+              assert.include(sent, "main completed");
+            }),
+          );
+        }),
+      90_000,
     );
   },
 );
