@@ -751,6 +751,153 @@
       "adapted": false,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0054",
+      "pr": 56665,
+      "commit": "b4f39ce8dec177a912f37fe27881faa0f3134d47",
+      "kind": "fix",
+      "title": "fix(server): thread titles give up after 45 s when the title provider hangs",
+      "why": "When writing a chat title hangs, the loading animation on the thread ends after 45 seconds.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ThreadTitleRegenerationService.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0055",
+      "pr": 56831,
+      "commit": "b871d700829ec4c59e169ef9e9308277d7702a2f",
+      "kind": "fix",
+      "title": "fix(server): MCP app cards keep the images their tool returned",
+      "why": "MCP views show the images their tool has returned.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/toolOutputImageBytes.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0056",
+      "pr": 57025,
+      "commit": "46092346273ad0db89a1737e2f2123a0c35eb69d",
+      "kind": "fix",
+      "title": "fix(server): recurring interval tasks keep their cadence after a late run",
+      "why": "Tasks with a fixed interval keep their rhythm and no longer drift with every late run.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/Schedule.test.ts",
+        "apps/server/src/scheduledTasks/ScheduledTaskService.schedule.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0057",
+      "pr": 57129,
+      "commit": "4ce7afa14a71389aa5058f9dadda83401c08d6b2",
+      "kind": "fix",
+      "title": "fix(desktop): Ctrl+M no longer minimizes the window on Windows and Linux",
+      "why": "Ctrl+M no longer minimises the window and is free for a shortcut of your own.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/window/DesktopApplicationMenu.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0058",
+      "pr": 57121,
+      "commit": "1019012e50d385922e5ee283c3bf8611583d109c",
+      "kind": "fix",
+      "title": "fix(server): an interval task interrupted by a server restart keeps its cadence",
+      "why": "An interval task that a restart interrupted keeps its rhythm too.",
+      "needs": [
+        "0028",
+        "0056"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0059",
+      "pr": 57398,
+      "commit": "8ecb9ffb9cdce81e47ae4992723e0d3b44829ddd",
+      "kind": "fix",
+      "title": "fix(server): rewinding past a /clear no longer resumes its session or hides inherited context",
+      "why": "Rewinding to before a /clear brings back the right earlier context instead of the cleared session.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/mcpApps/McpAppModelContext.test.ts",
+        "apps/server/src/orchestration-v2/contextBoundary.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0060",
+      "pr": 57691,
+      "commit": "674692751810afd2fa76d332ac15f9a0b6003fc3",
+      "kind": "fix",
+      "title": "fix(server): resolve bare [] wildcards for top-level and nested arrays",
+      "why": "Webhook templates with [] also work when the data is a list itself or a list inside a list.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/webhookTemplate.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0061",
+      "pr": 57517,
+      "commit": "3b8c5a7b419015d0e9c18af6f3d2d95f4bfca994",
+      "kind": "fix",
+      "title": "fix(server): prevent duplicate MCP attachment sends on retry",
+      "why": "An attachment does not arrive twice when an agent repeats sending it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/mcp/toolkits/core.test.ts",
+        "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0062",
+      "pr": 57851,
+      "commit": "e38460d3932080dd9dacd5643f6369a64284afbd",
+      "kind": "fix",
+      "title": "fix(claude): files Claude creates show as new in their diff",
+      "why": "Files that Claude creates are shown as new in the changes.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0063",
+      "pr": 57898,
+      "commit": "3ca774db99def6bca051203a2b2ad339d8c9964a",
+      "kind": "fix",
+      "title": "fix(server): deleting a thread ends its running provider turn",
+      "why": "Deleting a thread also ends the agent work that is still running in it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ThreadDeletion.test.ts",
+        "apps/server/src/project/ProjectService.deletion.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }

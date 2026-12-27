@@ -1,0 +1,19 @@
+diff --git a/apps/desktop/src/window/DesktopApplicationMenu.ts b/apps/desktop/src/window/DesktopApplicationMenu.ts
+index 272211a026ef7e134f9d6aba36f09e918aaf8ec7..1a5cf0e0b801553ff42abc26039b68306a4c6342 100644
+--- a/apps/desktop/src/window/DesktopApplicationMenu.ts
++++ b/apps/desktop/src/window/DesktopApplicationMenu.ts
+@@ -426,7 +426,13 @@ export const make = Effect.gen(function* () {
+         role: "windowMenu",
+         label: m(msg({ context: "menu bar title" })`Window`),
+         submenu: [
+-          { role: "minimize", label: m(msg({ context: "Window menu item" })`Minimize`) },
++          // The minimize role registers Ctrl+M off macOS, taking it from user keybindings.
++          environment.platform === "darwin"
++            ? { role: "minimize", label: m(msg({ context: "Window menu item" })`Minimize`) }
++            : {
++                label: m(msg({ context: "Window menu item" })`Minimize`),
++                click: (_item, window) => window?.minimize(),
++              },
+           {
+             role: "zoom",
+             label: m(msg({ context: "Window menu item, resizes the window" })`Zoom`),

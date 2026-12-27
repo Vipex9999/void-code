@@ -1,0 +1,131 @@
+diff --git a/apps/server/src/scheduledTasks/Schedule.ts b/apps/server/src/scheduledTasks/Schedule.ts
+index 56b133ffcecbeb644d0285dea9962000ac31e57c..61f851a7f533c879e9c1635ab984aef3e1df1a06 100644
+--- a/apps/server/src/scheduledTasks/Schedule.ts
++++ b/apps/server/src/scheduledTasks/Schedule.ts
+@@ -17,6 +17,7 @@ function effectiveIntervalMs(everyMs: number): number {
+ export function nextScheduledRunAt(
+   schedule: ScheduledTaskSchedule,
+   from: DateTime.DateTime,
++  intervalDueAt?: DateTime.DateTime,
+ ): DateTime.DateTime | null {
+   if (schedule.type === "webhook") return null;
+   if (schedule.type === "once") {
+@@ -28,7 +29,13 @@ export function nextScheduledRunAt(
+   }
+   if (schedule.type === "interval") {
+     // Intervals advance elapsed time, including across daylight-saving changes.
+-    return DateTime.addDuration(from, effectiveIntervalMs(schedule.everyMs));
++    const interval = effectiveIntervalMs(schedule.everyMs);
++    if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
++    // Count from the slot that was due, so a late poll or a slow dispatch does not push
++    // every later occurrence back; slots that already passed are skipped.
++    const elapsed = DateTime.toEpochMillis(from) - DateTime.toEpochMillis(intervalDueAt);
++    if (elapsed < 0) return intervalDueAt;
++    return DateTime.addDuration(from, interval - (elapsed % interval));
+   }
+ 
+   const time = parseTimeOfDay(schedule.timeOfDay);
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
+index 9bffb1d4ac47560d0694a53a875b381810050b45..93f02d5943119ed101ee53147a75b853f6cf20ae 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
+@@ -360,11 +360,17 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
+ function nextRunAt(
+   task: Pick<ScheduledTask, "enabled" | "schedule">,
+   from: DateTime.DateTime,
++  intervalDueAt?: string | null,
+ ): string | null {
+   if (!task.enabled) return null;
+   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
+   try {
+-    const next = nextScheduledRunAt(task.schedule, from);
++    // An interval keeps the cadence of the slot that was due.
++    const dueAt =
++      task.schedule.type === "interval" && intervalDueAt != null
++        ? Option.getOrUndefined(DateTime.make(intervalDueAt))
++        : undefined;
++    const next = nextScheduledRunAt(task.schedule, from, dueAt);
+     return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
+   } catch {
+     return null;
+@@ -380,14 +386,16 @@ function nextRunAt(
+ function nextRunAfterRun(
+   task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
+   now: DateTime.Zoned,
++  intervalDueAt?: string | null,
+ ): string | null {
+   const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+-  if (Option.isNone(startedAt)) return nextRunAt(task, now);
++  if (Option.isNone(startedAt)) return nextRunAt(task, now, intervalDueAt);
+   return nextRunAt(
+     task,
+     task.schedule.type === "once"
+       ? startedAt.value
+       : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
++    intervalDueAt,
+   );
+ }
+ 
+@@ -914,6 +922,7 @@ export const layer = Layer.effect(
+         task: ScheduledTask,
+         startedAtIso: string,
+         message: string,
++        keepCadence: boolean,
+         pendingDeliveryId?: string,
+       ) {
+         const now = yield* localNow;
+@@ -924,7 +933,7 @@ export const layer = Layer.effect(
+           UPDATE scheduled_tasks
+           SET last_run_status = 'failed',
+               last_run_error = ${message},
+-              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now)},
++              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
+               updated_at = ${iso(now)},
+               run_count = run_count + CASE WHEN EXISTS (
+                 SELECT 1 FROM scheduled_task_webhook_pending
+@@ -934,7 +943,7 @@ export const layer = Layer.effect(
+         `;
+         yield* notifyChanged;
+       },
+-      (effect, task, _startedAtIso, _message, _pendingDeliveryId) =>
++      (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
+         effect.pipe(
+           Effect.catch((cause) =>
+             Effect.logWarning("Could not release stuck schedule task run", {
+@@ -1417,7 +1426,11 @@ export const layer = Layer.effect(
+             lastRunAt: startedAtIso,
+             nextRunAt: movedOff
+               ? null
+-              : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
++              : nextRunAfterRun(
++                  { ...scheduleSource, lastRunAt: startedAtIso },
++                  completedAt,
++                  trigger === "scheduled" ? scheduleSource.nextRunAt : null,
++                ),
+             lastRunStatus,
+             lastRunError,
+             runCount: scheduleSource.runCount + 1,
+@@ -1474,7 +1487,13 @@ export const layer = Layer.effect(
+         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
+       }).pipe(
+         Effect.onError((cause) =>
+-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
++          releaseStuckRun(
++            task,
++            startedAtIso,
++            errorMessage(cause),
++            trigger === "scheduled",
++            webhook?.deliveryId,
++          ),
+         ),
+       );
+ 
+@@ -1509,7 +1528,7 @@ export const layer = Layer.effect(
+       reason = "missed",
+       runError?: string,
+     ) {
+-      const next = nextRunAt(task, now);
++      const next = nextRunAt(task, now, task.nextRunAt);
+       yield* Effect.logInfo("Skipping schedule task run", {
+         taskId: task.id,
+         reason,

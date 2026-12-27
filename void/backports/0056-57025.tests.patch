@@ -1,0 +1,41 @@
+diff --git a/apps/server/src/scheduledTasks/Schedule.test.ts b/apps/server/src/scheduledTasks/Schedule.test.ts
+index 4a4d519d53b01cadb64f5529bd299da24f4aa8c2..ba4b462311481985a5ec893a52080970fa1acdcf 100644
+--- a/apps/server/src/scheduledTasks/Schedule.test.ts
++++ b/apps/server/src/scheduledTasks/Schedule.test.ts
+@@ -47,6 +47,21 @@ describe("scheduled task schedule calculation", () => {
+     expect(next ? DateTime.formatIso(next) : null).toBe(expected);
+   });
+ 
++  it("keeps an interval on the cadence of the slot that was due", () => {
++    const hourly = { type: "interval", everyMs: 3_600_000 } as const;
++    const dueAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
++    const at = (iso: string) =>
++      DateTime.formatIso(
++        nextScheduledRunAt(hourly, DateTime.makeUnsafe(iso), dueAt) ?? DateTime.makeUnsafe(0),
++      );
++    // A run that started late still leads to the next whole slot.
++    expect(at("2026-07-01T09:00:02.000Z")).toBe("2026-07-01T10:00:00.000Z");
++    // After a long delay, slots that already passed are skipped, not run back to back.
++    expect(at("2026-07-01T11:30:00.000Z")).toBe("2026-07-01T12:00:00.000Z");
++    // A slot still ahead, such as one saved by an edit during the run, is kept.
++    expect(at("2026-07-01T08:59:00.000Z")).toBe("2026-07-01T09:00:00.000Z");
++  });
++
+   it("compares schedules structurally", () => {
+     expect(
+       isSameSchedule(
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.schedule.test.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.schedule.test.ts
+index 2b69a852839949aef51eab83e62d08bfeb1a5ea6..4bfec1bdd4bdcf00cb3da869c8f9c4a9a3c6907a 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.schedule.test.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.schedule.test.ts
+@@ -137,6 +137,10 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
+       for (let interval = 0; interval < 3; interval++) {
+         yield* TestClock.adjust("61 seconds");
+         yield* Effect.flatten(Ref.get(runDueWork));
++        // Each late poll keeps the next occurrence on the task's minute cadence.
++        expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(
++          `2026-07-01T09:0${interval + 2}:00.000Z`,
++        );
+       }
+ 
+       const queuedOccurrencesOf = (taskId: typeof task.id) =>

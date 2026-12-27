@@ -1,0 +1,145 @@
+diff --git a/apps/server/src/mcp/toolkits/core.test.ts b/apps/server/src/mcp/toolkits/core.test.ts
+index 88fb24f2f4c4c0fac592071567b8fb7b84b6a500..e107e5fa2b5976c7395d0109e4c0c61e916c0495 100644
+--- a/apps/server/src/mcp/toolkits/core.test.ts
++++ b/apps/server/src/mcp/toolkits/core.test.ts
+@@ -21,6 +21,8 @@ import {
+ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+ import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+ import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
+ import * as TestClock from "effect/testing/TestClock";
+ import * as Layer from "effect/Layer";
+ import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
+@@ -456,11 +458,12 @@ it.effect("resolves reused attachment references from stored metadata", () =>
+ 
+ const clientScope = (
+   access: McpInvocationContext.McpClientCaller["access"],
++  sessionId = "session-1",
+ ): McpInvocationContext.McpInvocationScope => ({
+   environmentId: EnvironmentId.make("mcp-core-environment"),
+-  requestNamespace: "client:session-1",
++  requestNamespace: `client:${sessionId}`,
+   thread: undefined,
+-  client: { sessionId: "session-1", label: "Claude Code", access },
++  client: { sessionId, label: "Claude Code", access },
+   issuedAt: 0,
+   capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+ });
+@@ -1125,3 +1128,101 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
+     ),
+   ),
+ );
++
++it.effect("replays an attachment send after the client loses the reply", () => {
++  const sends: Array<ThreadManagement.ThreadManagementSendInput> = [];
++  const runOf = (input: ThreadManagement.ThreadManagementSendInput) => ({
++    id: RunId.make(`run:${input.messageId}`),
++    status: "queued",
++  });
++  const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
++    getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
++    hasReceipt: (commandId) =>
++      Effect.sync(() => sends.some((sent) => sent.commandId === commandId)),
++    getProjectThreadRecords: (input, _fields, filter) =>
++      Effect.sync(
++        () =>
++          ({
++            ...McpToolAccessTestkit.idleThreadProjection(
++              McpToolAccessTestkit.liveThreadShell(input.threadId),
++            ),
++            runs: sends.filter((sent) => sent.messageId === filter?.runForMessageId).map(runOf),
++          }) as never,
++      ),
++    sendToThread: (input) =>
++      Effect.sync(() => {
++        sends.push(input);
++        return { run: runOf(input), message: { attachments: input.attachments } } as never;
++      }),
++  });
++  return Effect.gen(function* () {
++    const server = yield* McpServer.McpServer;
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const config = yield* ServerConfig.ServerConfig;
++    const call = (
++      name: string,
++      args: Record<string, unknown>,
++      invocation = clientScope("full-access"),
++    ) =>
++      server
++        .callTool({ name, arguments: args })
++        .pipe(
++          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
++          Effect.provideService(McpSchema.McpServerClient, client),
++        );
++    const upload = { type: "image", name: "shot.png", mimeType: "image/png", sizeBytes: 4 };
++    const prepared = yield* call("t3_attachment_prepare_upload", { upload });
++    const { attachmentId } = prepared.structuredContent as { readonly attachmentId: string };
++    yield* fs.writeFile(path.join(config.attachmentsDir, `${attachmentId}.png`), new Uint8Array(4));
++    const input = {
++      threadId,
++      clientRequestId: "lost-reply",
++      message: "Check this",
++      attachments: [{ ...upload, id: attachmentId }],
++    };
++    const send = (args: Record<string, unknown>, caller = clientScope("full-access")) =>
++      call("t3_thread_send_attachments", args, caller);
++    const [original, concurrent] = yield* Effect.all([send(input), send(input)], {
++      concurrency: 2,
++    });
++    expect(original.isError).toBe(false);
++    expect(concurrent.structuredContent).toEqual(original.structuredContent);
++    expect((yield* call("t3_attachment_discard", { attachmentId })).isError).toBe(false);
++
++    const retry = yield* send(input);
++    expect(retry.structuredContent).toEqual(original.structuredContent);
++    expect(sends).toHaveLength(1);
++    expect(declaredFailure(yield* send(input, clientScope("approval-required")))).toMatchObject({
++      code: "runtime_mode_escalation_denied",
++    });
++    expect(declaredFailure(yield* send({ ...input, message: "Different" }))).toMatchObject({
++      code: "invalid_request",
++    });
++    expect(
++      declaredFailure(
++        yield* send({
++          ...input,
++          attachments: [{ ...upload, id: attachmentId, name: "other.png" }],
++        }),
++      ),
++    ).toMatchObject({ code: "invalid_request" });
++    expect(sends).toHaveLength(1);
++  }).pipe(
++    Effect.provide(
++      McpHttpServer.layerAttachmentToolkit.pipe(
++        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
++        Layer.provide(threads),
++        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
++        Layer.provideMerge(
++          ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-retry-" }),
++        ),
++        Layer.provideMerge(
++          DocumentText.layer.pipe(
++            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
++          ),
++        ),
++      ),
++    ),
++  );
++});
+diff --git a/apps/server/src/orchestration-v2/ThreadLaunchService.test.ts b/apps/server/src/orchestration-v2/ThreadLaunchService.test.ts
+index 8071f3408bf41da823dd1875afbafb82f8ccb485..d17cb677f5184eaccd11027b9f0f3eb135cbc293 100644
+--- a/apps/server/src/orchestration-v2/ThreadLaunchService.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadLaunchService.test.ts
+@@ -2456,7 +2456,9 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch
+     assert.equal(rejectedEdit._tag, "OrchestratorCommandRejectedError");
+     assert.equal((yield* claimedFiles).length, beforeRejectedEdit);
+     assert.deepEqual(yield* fs.readFile(filePath), new Uint8Array([5, 6, 7, 8]));
+-    const send = ThreadMessageIntake.sendToThread({
++    const sendAttachments = yield* ThreadMessageIntake.makeAttachmentSender;
++    const send = sendAttachments({
++      retryable: false,
+       commandId: CommandId.make("intake-send"),
+       projectId,
+       threadId: input.threadId,
