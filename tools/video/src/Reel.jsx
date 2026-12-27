@@ -17,7 +17,7 @@
 //                                                recordings without one. marks: [{ at, x, y }] = only the wave
 //   A clip that starts where the last one stopped (same src, to = from) goes on without a cut.
 //
-// { type: 'phone', seconds, clock, near, chat, step, caption, text }    see Phone.jsx; phones in a row stay one phone
+// { type: 'phone', seconds, clock, near, down, chat, step, caption, text }    see Phone.jsx; phones in a row stay one phone
 //
 // A reel is { scenes }, or { data, cut }: cut(json) makes the scenes, and the json's `cards` go to the phone.
 import { AbsoluteFill } from 'remotion'

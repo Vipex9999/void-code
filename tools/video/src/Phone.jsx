@@ -1,12 +1,14 @@
 // A phone with the bot's chat, for the Telegram film. The cards come from telegram-cards.mjs: text, buttons and pictures
-// as Telegram Remote sends them. chat: [{ at, card }, { at, me: '/threads' }]; a card may carry tap { at, button: [row,
-// column] }, a finger on one of its buttons, and becomes { at, card } once it is answered. at: seconds of the scene.
+// as Telegram Remote sends them. chat: [{ at, card }, { at, me: '/threads' }], gap: points above it (10). A card may
+// carry tap { at, button: [row, column] }, a finger on one of its buttons, and becomes { at, card } once it is answered.
+// near: the camera moves in, down: it leaves the phone's head for a tall card. All times are seconds of the scene.
 import { Img, staticFile, useCurrentFrame } from 'remotion'
 import { FILM, clamp, smooth } from './camera.js'
 import { FPS } from './timing.js'
 import { Icon, icon } from './look.jsx'
 
-const W = 390, H = 844 // the phone's own points
+const W = 390, H = 844, HEAD = 112 // the phone's own points
+const WHOLE = 1.16, CLOSE = 2.2
 const LINK = '#7fb2ec'
 
 // The signs of a card in the films' own line style, with the colour that carries their meaning.
@@ -33,7 +35,7 @@ const FILL = { success: 'rgba(68,160,104,0.62)', danger: 'rgba(190,78,78,0.6)', 
 const Button = ({ button, press }) => (
   <div style={{ position: 'relative', flex: 1, height: 42, borderRadius: 10, background: FILL[button.style] ?? 'rgba(120,130,150,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 500, whiteSpace: 'nowrap' }}>
     <span dangerouslySetInnerHTML={{ __html: signs(button.text).replaceAll('#7ddc9f', '#fff').replaceAll('#f08a8a', '#fff') }} />
-    {press && <Finger t={press} />}
+    {press != null && <Finger t={press} />}
   </div>
 )
 
@@ -75,7 +77,7 @@ const Message = ({ item, t, cards }) => {
   const p = smooth((t - item.at) / 0.5)
   if (p <= 0) return null
   if (item.me) {
-    return <Grow p={p} align="end"><div style={{ marginTop: 10, padding: '8px 14px', borderRadius: 16, background: '#8a6225', fontSize: 16 }}>{item.me}</div></Grow>
+    return <Grow p={p} align="end"><div style={{ marginTop: item.gap ?? 10, padding: '8px 14px', borderRadius: 16, background: '#8a6225', fontSize: 16 }}>{item.me}</div></Grow>
   }
   const card = name => {
     if (!cards?.[name]) throw new Error(`telegram-cards.mjs made no card "${name}"`)
@@ -84,7 +86,7 @@ const Message = ({ item, t, cards }) => {
   const turned = item.becomes ? smooth((t - item.becomes.at) / 0.5) : 0
   return (
     <Grow p={p} align="start">
-      <div style={{ paddingTop: 10 }}>
+      <div style={{ paddingTop: item.gap ?? 10 }}>
         <Grow p={1 - turned} seen={1 - turned / 0.55} align="start"><Card card={card(item.card)} tap={item.tap && { ...item.tap, t: t - item.tap.at }} /></Grow>
         {item.becomes && <Grow p={turned} seen={(turned - 0.25) / 0.6} align="start"><Card card={card(item.becomes.card)} /></Grow>}
       </div>
@@ -96,11 +98,14 @@ const Bar = ({ children, style }) => <div style={{ position: 'absolute', left: 0
 
 export const PhoneScene = ({ scene, cards }) => {
   const t = useCurrentFrame() / FPS
-  // Whole at first, then the camera moves in on the chat: large enough to read, its lower end out of the picture.
+  // Whole at first, then the camera moves in on the chat: the small print of a picture is still read in the README,
+  // where the film is 830 pixels wide. The phone's lower end is out of the picture.
   const near = scene.near === false ? 0 : scene.near === true ? 1 : smooth((t - (scene.near ?? 0.7)) / 1.3)
-  const scale = 1.16 * (1.74 / 1.16) ** near
+  const scale = WHOLE * (CLOSE / WHOLE) ** near
   const left = 1400 - (W * scale) / 2
-  const top = 50 + 14 * near
+  // down: for a card taller than the rest of the chat the phone slides up until its head is out of the picture.
+  const down = scene.down == null ? 0 : smooth((t - scene.down) / 0.9)
+  const top = 50 + 14 * near - down * (64 + HEAD * scale)
   // The chat ends above the input line, or where the film ends.
   const bottom = Math.max(74, H - (FILM.height - 56 - top) / scale)
   return (
@@ -108,10 +113,10 @@ export const PhoneScene = ({ scene, cards }) => {
       <style>{CSS}</style>
       <div style={{ position: 'absolute', inset: -11, borderRadius: 62, background: 'linear-gradient(145deg, #4a4843 0%, #1d1d1f 22%, #131315 70%, #3a3732 100%)', boxShadow: '0 0 0 1px rgba(255,240,210,0.16), 0 30px 70px rgba(0,0,0,0.6)' }} />
       <div style={{ position: 'absolute', inset: 0, borderRadius: 52, overflow: 'hidden', background: '#0f1013' }}>
-        <div style={{ position: 'absolute', left: 32, right: 32, bottom, top: 112, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+        <div style={{ position: 'absolute', left: 32, right: 32, bottom, top: HEAD, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
           {scene.chat.map((item, i) => <Message key={i} item={item} t={t} cards={cards} />)}
         </div>
-        <Bar style={{ top: 0, height: 112, background: 'linear-gradient(#17181c 84%, rgba(23,24,28,0))' }} />
+        <Bar style={{ top: 0, height: HEAD, background: 'linear-gradient(#17181c 84%, rgba(23,24,28,0))' }} />
         <Bar style={{ top: 15, padding: '0 30px', justifyContent: 'space-between', fontSize: 16, fontWeight: 600 }}>
           <span>{scene.clock ?? '14:33'}</span>
           <span style={{ width: 25, height: 12, borderRadius: 4, border: '1.5px solid rgba(255,255,255,0.5)', padding: 1.5, display: 'flex' }}><span style={{ width: '72%', borderRadius: 1.5, background: '#f2f1ee' }} /></span>
