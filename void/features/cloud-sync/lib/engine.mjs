@@ -24,7 +24,7 @@ import { backUp, tidyBackups } from './backups.mjs'
 import { blobPath } from './blobs.mjs'
 import { decide, deleteAgain, finishRest, reasonOf, settle, settleRest, settleWithSources } from './bring.mjs'
 import { CloudSyncError, deriveKeys, fail } from './crypto.mjs'
-import { advance, isHere, isKnown, lookAtAll, markSeen, note } from './look.mjs'
+import { advance, forgetCloud, isHere, isKnown, lookAtAll, markSeen, note } from './look.mjs'
 import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPath, parseManifestPath, sealManifest } from './manifest.mjs'
 import { cloudProject, collect, sizeOf, takeOut, upload } from './pack.mjs'
 import { samePath } from './paths.mjs'
@@ -687,11 +687,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           vault = created ? made : await openVault(placed.file, password)
         }
         const next = { access, vault: { id: vault.id, dataKey: vault.dataKey.toString('base64'), revision: vault.revision }, name: String(deviceName ?? '').trim().slice(0, 60) || 'PC' }
-        // What was agreed with another cloud means nothing in this one. The folders of the projects still do. Before the
-        // access, so that these notes never meet the new cloud, wherever the power goes.
+        // What was agreed with another cloud means nothing in this one. The folders of the projects still do, and what each
+        // thread was before. Before the access, so that these notes never meet the new cloud, wherever the power goes.
         if (state.get('vault') !== vault.id) state.atomically(() => {
           const selection = state.get('selection', { all: true }), backup = state.get('backup')
-          state.forget()
+          forgetCloud(state)
           state.set('selection', selection)
           state.set('backup', backup)
         })

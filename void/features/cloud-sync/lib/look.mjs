@@ -61,6 +61,31 @@ function finishImport(run, out, st) {
   return state.putThread(id, { ...arrived, header: headerOf(out, arrived.header), sent: 1, deleted: null, lost: 0 })
 }
 
+/**
+ * Another cloud, or a new start in the same one: what was agreed there counts no more, but which older versions a thread
+ * holds is as true as before. Without that every thread one PC went on with would be a conflict for the others.
+ */
+export function forgetCloud(state) {
+  const before = new Map(state.allBegun().filter(({ name }) => name.startsWith('before:')).map(({ name, value }) => [name, value]))
+  for (const st of state.threads()) {
+    if (isKnown(st) && !st.deleted) before.set(`before:${st.id}`, { fingerprint: st.fingerprint, local: st.local, revision: st.revision, header: st.header, info: st.info })
+  }
+  state.forget()
+  for (const [name, value] of before) state.begin(name, value)
+}
+/** What of it still holds for the thread as it is now. */
+function historyOf(run, out) {
+  const { state } = run
+  const name = `before:${out.header.threadId}`, now = out.header.fingerprint
+  const before = state.begun(name)
+  state.finish(name)
+  const rests = before && (now === before.local || now === before.fingerprint || (before.local === null && before.revision === out.header.revision))
+  // Set back meanwhile: it holds nothing of what it was.
+  if (!before || (!rests && !goesOn(before.header, out))) return { stamps: {}, past: [], copied: [] }
+  const { past, copied } = before.info
+  return { stamps: stampHeads(before.info, publicInfo(out.header.info), run.now()), copied: copied ?? [], past: rests ? past ?? [] : remember(past, ...[before.fingerprint, before.local].filter(old => old && old !== now)) }
+}
+
 /** Writes down what a thread is now. `come`: it was just brought in, so nothing of it is a change made here. */
 export function note(run, out, { come = false } = {}) {
   const { state, device } = run
@@ -74,7 +99,7 @@ export function note(run, out, { come = false } = {}) {
     const common = { local: now, revision: header.revision, deleted: null, header: headerOf(out, isKnown(st) ? st.header : null) }
     const told = { ...fields, project: out.project, accounts: out.accounts, awaits: header.awaits }
     if (!isKnown(st)) {
-      return state.putThread(id, { ...common, clock: { [device.id]: 1 }, highest: 1, fingerprint: now, info: { ...told, by: me, stamps: {}, past: [], copied: [] }, entry: null, sent: 0, lost: 0 })
+      return state.putThread(id, { ...common, clock: { [device.id]: 1 }, highest: 1, fingerprint: now, info: { ...told, by: me, ...historyOf(run, out) }, entry: null, sent: 0, lost: 0 })
     }
     const info = { ...st.info, ...told, stamps: stampHeads(st.info, fields, run.now()) }
     const room = state.begun(`room:${id}`)
@@ -142,7 +167,7 @@ export async function lookAtAll(run) {
     await run.pace()
     const st = state.thread(listed.threadId)
     if (listed.deleted) {
-      state.finish(`import:${listed.threadId}`)
+      for (const name of ['import', 'before']) state.finish(`${name}:${listed.threadId}`)
       // It was here and the user threw it away, also when this PC never had it in the cloud: it stays away.
       if (!st) state.putThread(listed.threadId, { clock: {}, fingerprint: '', info: {}, header: {}, deleted: 'user' })
       else if (!st.deleted) state.putThread(listed.threadId, { deleted: 'user' })
