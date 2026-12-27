@@ -22,6 +22,8 @@ const eventually = async (what, ok, ms = 15_000) => {
 // before that is set.
 const before = http.createServer((req, res) => res.end('old')).listen(0, '127.0.0.1')
 await listening(before)
+// Only the test for Windows closes it; elsewhere it must not keep this file running for ever.
+before.unref()
 const ownPort = before.address().port
 process.env.VOID_PORT_BASE = String(ownPort - 2)
 const { setup } = await import('./lib/computer-engine.mjs')
