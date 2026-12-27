@@ -50,6 +50,9 @@ describe('when a run gets a picture', () => {
     assert.ok(run({ minutes: 1, source: `Hier:\n\n${TABLE}` }).spec.table)
     assert.equal(run({ minutes: 1, source: `${TABLE}\n\nund\n\n${TABLE}` }).spec, undefined, 'two tables')
     assert.equal(run({ minutes: 1, source: TABLE, drawable: () => false }).spec, undefined, 'no font on this PC')
+    const broken = run({ source: TABLE, drawable: () => { throw new Error('font file cut short') } })
+    assert.equal(broken.spec, undefined)
+    assert.match(broken.text, /Nordbox \| 9 €/, 'the message goes out all the same')
   })
 
   test('never with text that stays on the PC, a question back, pictures off, or nothing but the duration to show', () => {
@@ -187,7 +190,7 @@ describe('reading the numbers of a run', () => {
     plans: [{ kind: 'todo_list', runId: 'r1', status: 'active', steps: [{ id: '1', text: 'Bauen', status: 'completed' }, { id: '2', text: 'Passwort: hunter2', status: 'pending' }, { id: '3', text: '**Testen**', status: 'running' }] }],
     thread: { activeProviderThreadId: 'p' }, providerThreads: [{ id: 'p', contextUsage: { usedTokens: 41, maxTokens: 100 } }],
   })
-  const limits = async o => (assert.deepEqual(o, { instanceId: 'claudeAgent', model: 'm' }), [{ windows: [limit('hours', 62)] }])
+  const limits = async o => (assert.deepEqual(o, { instanceId: 'claudeAgent', model: 'm' }), [{ checkedAt: 0, windows: [limit('hours', 62)] }])
   const start = (clock, deps) => readFacts({ threadId: 't', runId: 'r1', provider: 'claudeAgent', model: 'm' }, { clock, limits, ...deps })
 
   test('the files are looked for at 0, 1, 2 and 4 seconds; found, nothing waits any longer', async () => {
@@ -219,6 +222,25 @@ describe('reading the numbers of a run', () => {
     await clock.to(20_000)
     await fails.done
     assert.deepEqual(fails.known, NO_FACTS)
+  })
+
+  test('no limit is guessed: no account, two groups of models, or a reading from hours ago', async () => {
+    const H = 60 * MIN
+    const read = async () => projection(true)
+    const known = async (account, run = {}) => {
+      const clock = clockAt(5 * H)
+      const job = readFacts({ threadId: 't', runId: 'r1', provider: 'claudeAgent', model: 'm', ...run }, { clock, read, limits: async () => account && [account] })
+      await clock.to(5 * H + 10_000)
+      assert.equal(job.settled, true)
+      return job.known.limits.length
+    }
+    const windows = [limit('hours', 62)]
+    assert.equal(await known({ checkedAt: 4 * H, windows }), 1)
+    assert.equal(await known({ checkedAt: 4 * H, windows }, { provider: null }), 0, 'the first account of the list may be another one')
+    assert.equal(await known({ checkedAt: 4 * H - 1, windows }), 0)
+    assert.equal(await known({ checkedAt: null, windows }), 0)
+    assert.equal(await known({ checkedAt: 5 * H, windows: [{ ...windows[0], group: 'Gemini' }, { ...windows[0], group: 'Claude and GPT' }] }), 0)
+    assert.equal(await known(undefined), 0)
   })
 
   test('stopped: what is known stays as it is, late answers are not taken', async () => {

@@ -6,7 +6,7 @@
 //
 // readFacts() collects what T3 knows about a run; the list of changed files comes a moment after the run's end.
 import { cardSvg } from './cardimage.mjs'
-import { CAPTION_LIMIT, captionLength, doneCard, meterLevel } from './render.mjs'
+import { CAPTION_LIMIT, captionLength, doneCard, LIMITS_OLD_MS, meterLevel } from './render.mjs'
 import { CONTEXT_FIELDS, contextOf, FILE_FIELDS, filesOfRun, filesReady, openTask, STEP_FIELDS, stepsOfRun, tableOf } from './runfacts.mjs'
 import { withoutTables } from './tables.mjs'
 
@@ -40,6 +40,14 @@ function metersOf(facts, now) {
  * @returns {{ msg: object, image: { spec: object, caption: object }|null }}
  */
 export function composeDone(o, drawable = spec => cardSvg(spec) !== null) {
+  // A font file that cannot be read costs the picture, never the message.
+  const canDraw = spec => {
+    try {
+      return drawable(spec)
+    } catch {
+      return false
+    }
+  }
   const durationMs = Number.isFinite(o.durationMs) ? o.durationMs : undefined
   const base = { lang: o.lang, thread: o.thread, asksBack: o.asksBack, detail: o.detail, view: o.view, loud: o.loud, now: o.now, timeZone: o.timeZone }
   // Text that stays on the PC has no picture and no facts either. Neither has a question back: its card is edited once
@@ -55,7 +63,7 @@ export function composeDone(o, drawable = spec => cardSvg(spec) !== null) {
   // Only a table the picture can show whole, and none with something hidden in or around it.
   const table = tableOf(o.source ?? o.text) && tableOf(o.text)
   const withTable = table && !JSON.stringify(table).includes('••••') ? { ...common, table } : null
-  const showsTable = withTable !== null && drawable(withTable)
+  const showsTable = withTable !== null && canDraw(withTable)
   const due = showsTable || durationMs >= PICTURE_FROM_MS || files?.count >= PICTURE_FROM_FILES
 
   const msg = doneCard({
@@ -73,7 +81,7 @@ export function composeDone(o, drawable = spec => cardSvg(spec) !== null) {
   }
   // How long it took alone is no picture; the text's last line says that as well.
   if (!showsTable && !files && !facts.open && !meters.length) return { msg, image: null }
-  if (!showsTable && !drawable(spec)) return { msg, image: null }
+  if (!showsTable && !canDraw(spec)) return { msg, image: null }
   const caption = doneCard({
     ...base, caption: true,
     ...(showsTable ? { markdown: withoutTables(o.text), files, open: facts.open } : { markdown: o.text }),
@@ -142,8 +150,12 @@ export function readFacts({ threadId, runId, provider = null, model = null }, { 
     know({ context: contextOf(await read(threadId, [...CONTEXT_FIELDS]))?.percent ?? null })
   }
   const ofAccount = async () => {
+    // Which account the run used has to be known; the first one of the list would be a guess.
+    if (!provider) return
     const [account] = (await limits?.({ instanceId: provider, model })) ?? []
-    know({ limits: account?.windows ?? [] })
+    // Nor one of two groups, and no reading from hours ago: the card does not say how old it is.
+    if (!account || !(clock.now() - account.checkedAt <= LIMITS_OLD_MS) || new Set(account.windows.map(w => w.group ?? null)).size > 1) return
+    know({ limits: account.windows })
   }
   after(T.factsMaxMs, job.stop)
   void Promise.allSettled([ofThread(), ofAccount()]).then(job.stop)

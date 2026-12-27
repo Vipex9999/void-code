@@ -991,7 +991,7 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
   })
 
   describe('C1: a finished run waits a few seconds for its numbers', () => {
-    const LIMITS = async () => [{ windows: [{ kind: 'hours', hours: 5, percent: 62, resetsAt: T0 + 9 * 60 * MIN }] }]
+    const LIMITS = async () => [{ checkedAt: T0, windows: [{ kind: 'hours', hours: 5, percent: 62, resetsAt: T0 + 9 * 60 * MIN }] }]
     const counted = (runId, more = {}) => ({
       runs: [{ id: runId, ordinal: 1, checkpointId: 'cp' }],
       checkpoints: [{ id: 'cp', scopeId: 's', runId, ordinalWithinScope: 1, status: 'ready', files: ['a.ts', 'b.ts', 'c.ts'].map(path => ({ path, additions: 4, deletions: 1 })) }],
