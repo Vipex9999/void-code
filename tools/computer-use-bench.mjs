@@ -2,10 +2,11 @@
 //   node tools/computer-use-bench.mjs <out dir>
 // Builds the engine from this checkout the way Void Code does, builds tools/computer-use/TestWindow.cs, and goes through
 // the cases below: the list of buttons and fields, clicks that have to arrive, clicks that have to be refused, apps that
-// hang, waiting for a quiet screen. No Void Code, no agent, no model takes part.
+// hang, waiting for a quiet screen; and through Computer Use's service, as an agent would call it, whole tasks in one call.
+// No Void Code, no agent, no model takes part.
 //
 // VOID_BENCH_ONLY   only these cases (ids, comma separated)
-// VOID_BENCH_REPEAT how often the case "entry" fills in the dialog (10)
+// VOID_BENCH_REPEAT how often the cases "entry" and "onecall" fill in the dialog (10)
 //
 // The out dir gets results.json (every case with its figures and, when it failed, what was expected and the engine's
 // last answers), summary.md, engine.jsonl (everything the engine was asked and said, pictures left out), a picture of the
@@ -19,12 +20,14 @@ import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Engine } from '../void/features/computer-use/engine/client.mjs'
+import { createService } from '../void/features/computer-use/service.mjs'
 import * as windows from '../void/features/computer-use/engine/windows.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const LIST_MS = 150 // the list of the test window, median
 const HANG_MS = 1000 // the longest an app that hangs may keep the engine
 const CASE_MS = 90_000
+const ENTRY_MS = 6000 // at most, for each time the dialog is filled in
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 export const median = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
@@ -199,6 +202,68 @@ const CASES = {
       check(!wrong.length, 'no press anywhere else', wrong)
     },
   },
+  onecall: {
+    title: 'The same as ONE call of the service: menu, wait for the dialog, fill in the field, save',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const times = []
+      for (let i = 1; i <= t.repeat; i++) {
+        const text = `Entry number ${i}`
+        const started = Date.now()
+        const result = await cu('computer_batch', {
+          actions: [
+            { action: 'left_click', target: { name: 'Entry', role: 'menuitem' } },
+            { action: 'left_click', target: { name: 'New entry', role: 'menuitem' } },
+            // The window behind the dialog has a field "Title" too, but none called "Code".
+            { action: 'wait_for', name: 'Code', role: 'textbox' },
+            { action: 'type', target: { name: 'Title', role: 'textbox' }, text },
+            { action: 'left_click', target: { name: 'Save', role: 'button' } },
+          ],
+        })
+        times.push(Date.now() - started)
+        check(!result.isError && /^5\. left click on e\d+ button "Save"$/m.test(result.text), 'all five steps ran', result.text)
+        check(result.images === 1 && /button "Delete" \[\d+,\d+\]/.test(result.text), 'the result shows the picture and the list of the window', result.text)
+        const saved = await w.event(e => e.event === 'saved', 'it is saved')
+        check(saved.title === text, `saved as "${text}"`, saved)
+        await w.event(e => e.event === 'closed', 'the dialog closes')
+      }
+      t.figure('times in a row', t.repeat)
+      t.figure('median of one call, ms (700 of it the dialog)', median(times))
+      const wrong = w.events.filter(e => e.event === 'mouse' && !/^(menu|entry-title|entry-save)$|DropDown/.test(e.part))
+      check(!wrong.length, 'no press anywhere else', wrong)
+    },
+  },
+  guards: {
+    title: 'Through the service: a batch stops before "Delete", by name and by place; nothing is typed into a password field',
+    async run(t) {
+      const w = await t.open()
+      const cu = await t.service()
+      const screen = await cu('read_screen')
+      const place = /button "Delete" \[(\d+),(\d+)\]/.exec(screen.text)
+      check(place && !/not to be read/.test(screen.text), 'the list has Delete with its place, and no password', screen.text)
+      const ref = /(e\d+) button "Delete"/.exec(screen.text)[1]
+      for (const goal of [{ target: ref }, { coordinate: [Number(place[1]), Number(place[2])] }]) {
+        const result = await cu('computer_batch', { actions: [{ action: 'left_click', target: { name: 'Save' } }, { action: 'left_click', ...goal }] })
+        check(/stops before it/.test(result.text), `the batch stops before ${JSON.stringify(goal)}`, result.text)
+        await w.event(e => e.event === 'click' && e.part === 'save', 'the step before it was done')
+      }
+      const typed = await cu('type', { target: { name: 'Password' }, text: 'x' })
+      check(typed.isError && /password field/.test(typed.text), 'typing into the password field is refused', typed.text)
+      await cu('left_click', { target: { name: 'Password' } })
+      const focused = await cu('type', { text: 'x' })
+      check(focused.isError && /password field/.test(focused.text), 'also when it has the keyboard', focused.text)
+      const title = await cu('type', { target: { name: 'Title' }, text: 'first' })
+      check(/the field says so/.test(title.text), 'the text is read back', title.text)
+      const again = await cu('type', { target: { name: 'Title' }, text: 'second', clear: true })
+      check(/cleared the field, typed 6 characters; the field says so/.test(again.text), 'clear empties the field first', again.text)
+      // On its own the click is made.
+      await cu('left_click', { target: ref })
+      await w.event(e => e.event === 'click' && e.part === 'first-delete', 'alone, Delete is pressed')
+      const deletes = w.events.filter(e => e.event === 'mouse' && /delete/.test(e.part))
+      check(deletes.length === 1, 'Delete was pressed once, by the click of its own', deletes)
+    },
+  },
   refused: {
     title: 'No click: disabled, moving, covered, renamed, gone, no such name',
     async run(t) {
@@ -350,10 +415,11 @@ export const caseIds = Object.keys(CASES)
 
 /**
  * Runs the cases and writes the results. engine: { call(cmd, args) }; freshEngine: () => a second one; openWindow: args => the running test window with
- * events, send(line), kill() and next(predicate, ms); from outside, so a test can go through all of it without a screen
+ * events, send(line), kill() and next(predicate, ms); newService: () => { run(name, args), close() }, Computer Use's service
+ * with an engine of its own that may use the test window; from outside, so a test can go through all of it without a screen
  * (void/tests/computer-use-bench.test.mjs).
  */
-export async function runBench({ engine, freshEngine, openWindow, out, only = [], repeat = 10, apps = [], about = {}, log = console.log }) {
+export async function runBench({ engine, freshEngine, openWindow, newService, out, only = [], repeat = 10, apps = [], about = {}, log = console.log }) {
   fs.mkdirSync(path.join(out, 'lists'), { recursive: true })
   const unknown = only.filter(id => !CASES[id])
   if (unknown.length) throw new Error(`no such case: ${unknown.join(', ')} (there are ${caseIds.join(', ')})`)
@@ -379,7 +445,7 @@ export async function runBench({ engine, freshEngine, openWindow, out, only = []
   const results = []
   for (const [id, { title, run }] of Object.entries(CASES)) {
     if (only.length && !only.includes(id)) continue
-    const open = [], others = []
+    const open = [], others = [], services = []
     const result = { id, title, ok: false, ms: 0, figures: {} }
     recent = []
     fs.appendFileSync(trace, JSON.stringify({ case: id }) + '\n')
@@ -391,6 +457,20 @@ export async function runBench({ engine, freshEngine, openWindow, out, only = []
         const other = await freshEngine()
         others.push(other)
         return (cmd, args = {}) => other.call(cmd, args)
+      },
+      /** Calls a tool as an agent does: { isError, text, images }. */
+      service: async () => {
+        const service = await newService()
+        services.push(service)
+        return async (name, args = {}) => {
+          const started = performance.now()
+          const { isError = false, content } = await service.run(name, args)
+          const result = { isError, text: content.filter(c => c.type === 'text').map(c => c.text).join('\n'), images: content.filter(c => c.type === 'image').length }
+          const line = { service: name, args, took: Math.round(performance.now() - started), answer: result }
+          recent = [...recent, line].slice(-6)
+          fs.appendFileSync(trace, JSON.stringify(line) + '\n')
+          return result
+        }
       },
       figure: (name, value) => { result.figures[name] = value },
       save: (name, text) => fs.writeFileSync(path.join(out, name), text),
@@ -445,8 +525,9 @@ export async function runBench({ engine, freshEngine, openWindow, out, only = []
     }
     const started = Date.now()
     let timer
+    const limit = CASE_MS + (id === 'entry' || id === 'onecall' ? repeat * ENTRY_MS : 0)
     try {
-      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`not done after ${CASE_MS / 1000} s`)), CASE_MS) })
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`not done after ${limit / 1000} s`)), limit) })
       await Promise.race([run(tools), late])
       result.ok = true
     } catch (error) {
@@ -458,6 +539,7 @@ export async function runBench({ engine, freshEngine, openWindow, out, only = []
     } finally {
       clearTimeout(timer)
       result.ms = Date.now() - started
+      for (const service of services) await service.close()
       for (const w of open) w.kill()
       for (const other of others) other.stop()
       await sleep(100)
@@ -603,7 +685,18 @@ async function main() {
       commit: process.env.GITHUB_SHA ?? '?',
     }
     if (!ready.can.elements) throw new Error(`the engine does not name "elements": ${JSON.stringify(ready)}`)
-    const results = await runBench({ engine, freshEngine: newEngine, openWindow: args => startWindow(testWindow, args), out, only, repeat, apps: realApps(work), about })
+    const newService = () => {
+      const service = createService({ engineExe: () => windows.engineExe(root), spawnEngine: windows.launch, enabled: () => true, dataDir: fs.mkdtempSync(path.join(work, 'service-')), t3Db: null, sameAnswerMs: 0 })
+      service.grant('bench', [{ found: true, name: 'Test window', exes: ['testwindow.exe'], tier: 'full' }], {})
+      return {
+        run: (name, args) => service.runTool('bench', name, args),
+        close: async () => {
+          await service.release('bench')
+          service.stopEngine()
+        },
+      }
+    }
+    const results = await runBench({ engine, freshEngine: newEngine, newService, openWindow: args => startWindow(testWindow, args), out, only, repeat, apps: realApps(work), about })
     const wrong = results.filter(r => !r.ok)
     for (const r of wrong) console.log(`::error title=Computer Use bench: ${r.id}::${short(r.error, 1500).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`)
     process.exitCode = wrong.length ? 1 : 0

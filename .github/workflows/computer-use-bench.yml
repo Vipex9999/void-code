@@ -36,7 +36,7 @@ jobs:
         with: { node-version: 24 }
       # What needs no screen, first: with the compiler and the UI Automation of this Windows.
       - name: Rules of the engine
-        run: node --test void/tests/computer-use-engine.test.mjs void/tests/computer-use-bench.test.mjs
+        run: node --test void/tests/computer-use-engine.test.mjs void/tests/computer-use-targets.test.mjs void/tests/computer-use-bench.test.mjs
       - name: A calm desktop
         if: ${{ !cancelled() }}
         continue-on-error: true

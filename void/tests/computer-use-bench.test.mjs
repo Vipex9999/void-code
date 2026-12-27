@@ -6,8 +6,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import readline from 'node:readline'
 import { execFile } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { compiler } from '../features/computer-use/engine/windows.mjs'
+import { createService } from '../features/computer-use/service.mjs'
 import { caseIds, median, runBench, summary, takeNext } from '../../tools/computer-use-bench.mjs'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
@@ -80,14 +84,23 @@ function desktop({ misses = false } = {}) {
   }
 
   const moves = () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 })
+  const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form' }
   const answers = {
     ping: () => ({ pong: true }),
     arm: a => ({ armed: a.on }),
     activate: () => ({ activated: true }),
-    capture: () => ({ data: Buffer.from('picture').toString('base64') }),
+    capture: a => ({ data: Buffer.from('picture').toString('base64'), x: 0, y: 0, screenWidth: 1920, screenHeight: 1080, width: a.width, height: a.height }),
+    screens: () => ({ screens: [{ index: 0, x: 0, y: 0, w: 1920, h: 1080 }] }),
+    windows: () => ({ windows: open.filter(w => !w.dead && !w.owner && !w.overlay).map(describe).reverse() }),
+    foreground: () => ({ window: describe(open.findLast(w => !w.dead && !w.overlay)) }),
+    at: a => ({ window: describe(at([a.x, a.y]).window) }),
+    cursor: () => ({ x: 5, y: 5 }),
+    move: () => ({}),
+    patch: () => ({ known: true, same: true }),
     click: a => (press([a.x, a.y]), {}),
     type: a => ((focus.text += a.text), {}),
     key: a => {
+      if (a.combo === 'ctrl+a') { focus.text = ''; return {} }
       const w = open.find(x => x.parts.some(p => p.role === 'listitem') && !x.dead)
       if (a.combo === 'End') { rows(w, 981); tell(w, 'click', { part: 'row-1000' }) }
       return {}
@@ -107,6 +120,7 @@ function desktop({ misses = false } = {}) {
     },
     locate(a) {
       const known = a.ref && all().find(p => `e${p.ref}` === a.ref)
+      if (a.focused && !focus) return { found: false, reason: 'missing' }
       const answer = p => ({ ...line(p), ...(a.value && !/password|code/.test(p.id) ? { value: p.text } : {}), found: true })
       if (a.focused) return answer(focus)
       if (a.x !== undefined) return answer(at([a.x, a.y]).part)
@@ -152,7 +166,35 @@ function desktop({ misses = false } = {}) {
     return { events: w.events, send, kill: () => { w.dead = true }, next: takeNext(w.events, () => taken, n => { taken = n }) }
   }
   const engine = { call: async (cmd, args = {}) => { if (!answers[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...answers[cmd](args) } } }
-  return { engine, openWindow, freshEngine: () => ({ ...engine, stop() {} }) }
+  // Computer Use's own service in front of the same desktop: its engine's program is a stand-in that asks `engine`.
+  const newService = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-bench-service-'))
+    const exe = path.join(dir, 'engine')
+    fs.writeFileSync(exe, '')
+    const spawnEngine = () => {
+      const proc = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, kill() {} })
+      const say = message => proc.stdout.write(`${JSON.stringify(message)}\n`)
+      readline.createInterface({ input: proc.stdin }).on('line', line => {
+        const { id, cmd, ...args } = JSON.parse(line)
+        engine.call(cmd, args).then(answer => say({ id, ...answer }), error => say({ id, ok: false, error: error.message }))
+      })
+      proc.stdin.on('end', () => { proc.exitCode = 0; proc.emit('exit') })
+      say({ ready: true, protocol: 2, platform: 'win32', scope: 'screen', can: { elements: true, settle: true, hideOthers: true, clipboard: true } })
+      return proc
+    }
+    const service = createService({ engineExe: () => exe, spawnEngine, enabled: () => true, dataDir: path.join(dir, 'data'), t3Db: null, sameAnswerMs: 0 })
+    service.grant('bench', [{ found: true, name: 'Test window', exes: ['testwindow.exe'], tier: 'full' }], {})
+    return {
+      run: (name, args) => service.runTool('bench', name, args),
+      close: async () => {
+        await service.release('bench')
+        await service.metricsWritten()
+        service.stopEngine()
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      },
+    }
+  }
+  return { engine, openWindow, newService, freshEngine: () => ({ ...engine, stop() {} }) }
 }
 
 async function bench(options, desk = desktop()) {
@@ -173,8 +215,7 @@ test('every case of the bench passes on a desktop where everything works', async
   assert.deepEqual(r.results.filter(c => !c.ok).map(c => `${c.id}: ${c.error}`), [])
   assert.deepEqual(r.results.map(c => c.id), caseIds)
   assert.match(r.summary, new RegExp(`all ${caseIds.length} cases passed`))
-  const entry = r.json.results.find(c => c.id === 'entry')
-  assert.equal(entry.figures['times in a row'], 3)
+  for (const id of ['entry', 'onecall']) assert.equal(r.json.results.find(c => c.id === id).figures['times in a row'], 3)
   assert.match(r.json.results.find(c => c.id === 'apps').figures.Edge, /not measured: Edge is not here/)
 })
 
@@ -189,6 +230,14 @@ test('a click that goes elsewhere: the case fails and says what was expected, wh
   assert.match(r.summary, /1 of 2 cases failed[\s\S]*\*\*clicks\*\*: expected/)
   assert.match(r.log, /FAILED clicks/)
   assert.ok(r.trace.split('\n').filter(Boolean).every(l => JSON.parse(l)))
+})
+
+test('the whole task in one call of the service: a click that goes elsewhere fails the case, with what the service said', async () => {
+  const r = await bench({ only: ['onecall'], repeat: 1 }, desktop({ misses: true }))
+  assert.deepEqual(r.results.map(c => c.ok), [false])
+  const [onecall] = r.json.results
+  assert.match(onecall.error, /^expected: all five steps ran; got THE BATCH STOPPED EARLY|^expected: all five steps ran; got Action/)
+  assert.equal(onecall.engine.at(-1).service, 'computer_batch')
 })
 
 test('an engine that breaks: every case is tried and reported, the results are there', async () => {
