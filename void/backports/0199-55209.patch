@@ -94,7 +94,7 @@ index 16161d5b8ef79c22141290406aa39e91df57ed10..191ca35dbdd2207e6f6e5f393f2b4254
                  return (
                    <a
 diff --git a/packages/client-runtime/src/work-log/userInput.ts b/packages/client-runtime/src/work-log/userInput.ts
-index 561cccd4f937a3755c44b38c6e914e5d53d41f2d..bf1d58604c5dfd6518f3ac2f533734b66061df61 100644
+index 561cccd4f937a3755c44b38c6e914e5d53d41f2d..08ed7e6b288a5eb72c90df5cadc067118dd85dbc 100644
 --- a/packages/client-runtime/src/work-log/userInput.ts
 +++ b/packages/client-runtime/src/work-log/userInput.ts
 @@ -4,6 +4,7 @@ import {
@@ -116,7 +116,7 @@ index 561cccd4f937a3755c44b38c6e914e5d53d41f2d..bf1d58604c5dfd6518f3ac2f533734b6
    return item?.type === "user_input_request" ? item.questions : undefined;
  }
  
-@@ -39,42 +38,41 @@ export function getQuestionAnswerText(
+@@ -39,6 +38,38 @@ export function getQuestionAnswerText(
    return nested ? getQuestionAnswerText(nested.answers, question) : "";
  }
  
@@ -155,39 +155,3 @@ index 561cccd4f937a3755c44b38c6e914e5d53d41f2d..bf1d58604c5dfd6518f3ac2f533734b6
  export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {
    return Object.values(answer.questionTextById ?? {})
      .map((text) => text.replace(/\s+/g, " ").trim())
-     .filter(Boolean)
-     .join(" · ");
- }
--
--export function getQuestionAnswerPreview(
--  answer: UserInputAttachmentAnswerPayload,
--  questions?: ReadonlyArray<AnsweredQuestion>,
--): string {
--  const answers = Object.entries(answer.answers)
--    .map(([questionId, value]) =>
--      getQuestionAnswerText(
--        value,
--        questions?.find((question) => question.id === questionId),
--      ),
--    )
--    .filter(Boolean);
--  const attachments = Object.values(answer.attachmentsByQuestionId)
--    .flat()
--    .map((attachment) => attachment.name);
--  return (
--    answers.length > 0
--      ? answers.join(" · ")
--      : attachments.length > 0
--        ? attachments.join(", ")
--        : Object.values(answer.questionTextById ?? {}).join(" · ")
--  )
--    .replace(/\s+/g, " ")
--    .trim();
--}
--
--export function hasQuestionAnswer(answer: UserInputAttachmentAnswerPayload): boolean {
--  return (
--    Object.values(answer.answers).some((value) => getQuestionAnswerText(value)) ||
--    Object.values(answer.attachmentsByQuestionId).some((attachments) => attachments.length > 0)
--  );
--}
