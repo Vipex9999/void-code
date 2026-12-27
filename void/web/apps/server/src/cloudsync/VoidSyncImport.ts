@@ -838,7 +838,7 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
   /** Whether the thread here may be replaced, and up to which of its events that is certain. */
   const check = Effect.fn("VoidSyncImport.check")(function* (here: Here) {
     const revision = yield* readRevision(JSON.stringify(lockedIds));
-    const viewed = [...threadIds, ...(here?.ids ?? [])].find((id) => viewers.isViewed(id));
+    const viewed = lockedIds.find((id) => viewers.isViewed(id));
     if (viewed !== undefined) return yield* refuse("viewed", viewed);
     if (here === null) return revision;
     const open = yield* unfinished(JSON.stringify(here.ids));
