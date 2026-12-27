@@ -58,6 +58,9 @@ const TERMINAL = new Set(TERMINAL_STATUSES)
 const RATE_LIMIT_CODE = /rate.?limit|usage.?limit|quota|too.?many.?requests|\b429\b/i
 // T3 continues a limited thread by itself; a try that ends this soon at the limit was only refused, it did not work.
 const REFUSED_WITHIN_MS = 2 * 60_000
+// T3 tries a refused continuation again 2, 5 and 15 minutes later; refused the fourth time in a row, it stops
+// (REFUSED_CONTINUATION_BACKOFF_MINUTES, backport 0203).
+const REFUSALS_UNTIL_GIVEN_UP = 4
 
 // ---- small pure helpers ----
 
@@ -153,19 +156,48 @@ export function classifyOutcome(status, shell = null) {
   return { outcome: 'unknown' }
 }
 
+const runsById = projection => new Map(arr(projection?.runs).filter(Boolean).map(r => [String(r.id), r]))
+
+/** The ids of the runs this one continued after a usage limit, newest first. */
+function continuedRuns(runs, runId) {
+  const chain = []
+  for (let id = str(runs.get(runId)?.usageLimitContinuationOfRunId); id && id !== runId && !chain.includes(id) && chain.length < 10; id = str(runs.get(id)?.usageLimitContinuationOfRunId)) chain.push(id)
+  return chain
+}
+
 /**
  * The runs this one only tried to continue, newest first: after a usage limit T3 goes on by itself, and when the
  * provider still refuses, it tries again up to three times, each time as a new run that ends at the same limit. Empty
  * for a run that is no such try, that worked for a while, or that ran into a limit with a later reset: a new limit.
  */
 function refusedRuns(projection, runId, shell, end) {
-  const runs = new Map(arr(projection?.runs).filter(Boolean).map(r => [String(r.id), r]))
+  const runs = runsById(projection)
   const run = runs.get(runId)
   const began = toMs(run?.startedAt) ?? toMs(run?.requestedAt)
   if (!run?.usageLimitContinuationOfRunId || (toMs(shell?.usageLimitResetAt) ?? 0) > end || (began != null && end - began > REFUSED_WITHIN_MS)) return []
-  const chain = []
-  for (let id = str(run.usageLimitContinuationOfRunId); id && !chain.includes(id) && chain.length < 10; id = str(runs.get(id)?.usageLimitContinuationOfRunId)) chain.push(id)
-  return chain
+  return continuedRuns(runs, runId)
+}
+
+/** A run T3 counts as a refused try: a continuation that ended at a usage limit with no later reset. */
+function refusedTry(projection, run) {
+  if (!run?.usageLimitContinuationOfRunId || run.status !== 'failed') return false
+  const failure = arr(projection?.turnItems)
+    .filter(i => i && i.type === 'error' && i.status === 'failed' && String(i.runId) === String(run.id) && (run.rootNodeId == null || i.nodeId === run.rootNodeId))
+    .sort((a, b) => (toMs(a.updatedAt) ?? 0) - (toMs(b.updatedAt) ?? 0) || Number(a.ordinal ?? 0) - Number(b.ordinal ?? 0))
+    .at(-1)?.failure
+  return failure?.class === 'usage_limit' && !((toMs(failure.resetAt) ?? 0) > (toMs(run.completedAt) ?? toMs(run.requestedAt) ?? 0))
+}
+
+/**
+ * The runs before this one, newest first, when T3 has given up going on by itself: this run and the three before it
+ * were all refused tries, so no further one is planned (T3: usageLimitRecoveryResetAt). Null otherwise, also when
+ * the projection lacks what it takes to know.
+ */
+function givenUpAfter(projection, runId) {
+  const runs = runsById(projection)
+  const chain = continuedRuns(runs, runId)
+  const tries = [runId, ...chain].slice(0, REFUSALS_UNTIL_GIVEN_UP)
+  return tries.length === REFUSALS_UNTIL_GIVEN_UP && tries.every(id => refusedTry(projection, runs.get(id))) ? chain : null
 }
 
 function normalizeQuestion(q) {
@@ -425,7 +457,7 @@ export function createKvMemory(store, key = 'watch.runs') {
  *
  * run.finished: { runId, status, outcome: 'completed'|'failed'|'limit'|'interrupted'|'cancelled'|'rolled_back'|'unknown',
  *   startedAt, completedAt, durationMs, stopRequested, text (last answer, null when unknown), textKnown,
- *   error?: {errorClass, message, code}, limit?: {resetAt, autoResume, refused?: string[]}, late (finished while we were not watching) }
+ *   error?: {errorClass, message, code}, limit?: {resetAt, autoResume, refused?: string[], gaveUp?: string[]}, late (finished while we were not watching) }
  */
 
 /**
@@ -763,8 +795,11 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     const fields = new Set()
     if (wantsRequests) for (const f of REQUEST_FIELDS) fields.add(f)
     if (finishes.some(f => f.status === 'completed' || f.vanished)) fields.add('messages')
-    // A run at its limit: `runs` says whether it only continued one that had stopped at the same limit.
-    if (finishes.some(f => f.vanished || (f.runId === info.runId && classifyOutcome(f.status, shell).outcome === 'limit'))) fields.add('runs')
+    // A run at its limit: `runs` says whether it only continued one that had stopped at the same limit, and with the
+    // errors in `turnItems` whether T3 gave up going on.
+    const atLimit = finishes.some(f => f.runId === info.runId && classifyOutcome(f.status, shell).outcome === 'limit')
+    if (atLimit || finishes.some(f => f.vanished)) fields.add('runs')
+    if (atLimit) fields.add('turnItems')
     return { shell, info, shellEvents, wantsRequests, fields, ...runStep, finishes, pendingChecked: pendingStep.checked, pendingSkipped: pendingStep.skipped, pendingDueSeen: st.pendingDue }
   }
 
@@ -1040,6 +1075,7 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
     const { outcome, error, limit } = classifyOutcome(status ?? 'unknown', same ? shell : null)
     const end = completedAt ?? at
     const refused = limit ? refusedRuns(projection, f.runId, shell, end) : []
+    const gaveUp = limit ? givenUpAfter(projection, f.runId) : null
     // Late finishes (we were not running) and pending ones whose end we only learn now that are old news are
     // remembered, not reported.
     if ((f.late || f.pending) && at - end > T.staleFinishMs) return null
@@ -1057,7 +1093,7 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       text: outcome === 'completed' && textKnown ? lastAssistantText(projection, f.runId) : null,
       textKnown,
       ...(error ? { error } : {}),
-      ...(limit ? { limit: refused.length ? { ...limit, refused } : limit } : {}),
+      ...(limit ? { limit: { ...limit, ...(refused.length ? { refused } : {}), ...(gaveUp ? { gaveUp } : {}) } } : {}),
       late: f.late === true,
       at,
     }
