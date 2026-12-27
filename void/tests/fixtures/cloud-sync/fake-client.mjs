@@ -6,6 +6,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const hash = bytes => bytes ? crypto.createHash('sha256').update(bytes).digest('hex') : null
+// Cloud Sync works at the same moment: what was listed may be gone.
+const unlessGone = work => {
+  try {
+    return work()
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
 const below = folder => fs.readdirSync(folder, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? below(path.join(folder, entry.name)) : [path.join(folder, entry.name)])
 
 /**
@@ -23,7 +31,7 @@ export function createClient({ name, folder, server, random }) {
     folder, conflicts: 0,
     /** Carries up to `most` files; without a limit all of them, and each whole. */
     carry(most = Infinity) {
-      const here = new Map(below(folder).filter(file => !path.basename(file).startsWith('~')).map(file => [path.relative(folder, file).replaceAll('\\', '/'), fs.readFileSync(file)]))
+      const here = new Map(below(folder).filter(file => !path.basename(file).startsWith('~')).map(file => [path.relative(folder, file).replaceAll('\\', '/'), unlessGone(() => fs.readFileSync(file))]))
       const places = [...new Set([...here.keys(), ...server.keys(), ...agreed.keys()])].map(place => [random(), place]).sort(([a], [b]) => a - b)
       for (const [, place] of places) {
         const [own, theirs] = [here.get(place), server.get(place)], [ownHash, theirHash] = [hash(own), hash(theirs)]
@@ -52,7 +60,7 @@ export function createClient({ name, folder, server, random }) {
         } else {
           if (own) {
             const { dir, name: base, ext } = path.parse(file)
-            fs.renameSync(file, path.join(dir, `${base}-${name}${ext}`))
+            unlessGone(() => fs.renameSync(file, path.join(dir, `${base}-${name}${ext}`)))
             client.conflicts++
           }
           bring()
