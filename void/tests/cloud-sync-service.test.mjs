@@ -479,6 +479,27 @@ test('the login of a Nextcloud: the browser, cancelling it, connecting, and taki
   for (const secret of [fake.password, fake.login.token, fake.address, fake.url, PASSWORD]) assert.ok(!said.includes(secret), secret)
 })
 
+test('connecting and a login whose server does not answer can be cancelled', async () => {
+  const fake = await startFakeWebdav()
+  fakes.push(fake)
+  const pc = pcOf(world(), 'Laptop')
+  pc.life.start()
+  const app = start(pc)
+  await app.turn()
+  await app.ready()
+  fake.inject(() => true, { hang: true }, 1000)
+  const connecting = app.refused('connect', { access: { kind: 'webdav', address: fake.address, name: fake.user, password: fake.password, localHttp: true }, password: PASSWORD })
+  await until(async () => (await app.get('state')).running?.kind === 'connect')
+  await app.post('cancel')
+  assert.deepEqual(await connecting, [409, 'cancelled', 'string'])
+  const login = app.refused('login', { address: fake.url, localHttp: true })
+  await until(async () => (await app.get('state')).login)
+  await app.post('login/cancel')
+  assert.deepEqual(await login, [409, 'cancelled', 'string'])
+  const { connected, running, login: left } = await app.get('state')
+  assert.deepEqual([connected, running, left], [false, null, null])
+})
+
 test('a test copy of the app only reaches a cloud that was made for the test', async () => {
   const env = { VOID_PORT_BASE: '30000' }
   const usual = { kind: 'folder', folder: path.join(path.parse(root).root, 'Nextcloud') }

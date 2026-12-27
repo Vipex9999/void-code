@@ -212,6 +212,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     login = null
     if (!old) return
     clearTimeout(old.timer)
+    old.stop.abort(new CloudSyncError('cancelled', 'the login was cancelled'))
     old.flow?.cancel()
     giveBack(old)
   }
@@ -220,17 +221,14 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     ready()
     dropLogin()
     allow({ kind: 'webdav', address })
-    const mine = login = { state: 'waiting', error: null, granted: null, localHttp: localHttp === true, flow: null, timer: null }
+    const mine = login = { state: 'waiting', error: null, granted: null, localHttp: localHttp === true, stop: new AbortController(), flow: null, timer: null }
     try {
-      mine.flow = await startLogin(address, { ...loginOptions, device: typeof deviceName === 'string' ? deviceName : undefined, localHttp: mine.localHttp })
+      mine.flow = await startLogin(address, { ...loginOptions, device: typeof deviceName === 'string' ? deviceName : undefined, localHttp: mine.localHttp, signal: mine.stop.signal })
     } catch (error) {
       if (login === mine) login = null
       throw error
     }
-    if (login !== mine) {
-      mine.flow.cancel()
-      fail('cancelled', 'the login was cancelled')
-    }
+    if (login !== mine) fail('cancelled', 'the login was cancelled')
     mine.flow.wait().then(granted => {
       mine.granted = granted
       if (login !== mine) return giveBack(mine)
