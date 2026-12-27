@@ -669,6 +669,8 @@ export function createTelegramService(deps) {
       log,
       memory: createKvMemory(store),
       seed: id => engine.requests.openKeys(id),
+      // The bridge of Cloud Sync in T3's server (cloudsync/VoidSyncBridge.ts), which runs in this process.
+      isMuted: deps.isMuted ?? ((threadId, runId) => globalThis[Symbol.for('void.cloud-sync.v1')]?.isMuted(threadId, runId) === true),
       timing: libTiming.watcher,
     })
     // One listener for the watcher's whole life. The watcher reports a request once (its first snapshot is the

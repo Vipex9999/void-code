@@ -96,10 +96,10 @@ function fakeT3() {
 const snapshot = threads => ({ kind: 'snapshot', snapshot: { schemaVersion: 1, snapshotSequence: 1, threads, archivedThreads: [], projects: [sampleProject()] } })
 const updated = thread => ({ kind: 'thread.updated', sequence: 2, location: 'active', thread })
 
-function harness({ timing = {}, clock = fakeClock(), store = openStore(':memory:', { clock }) } = {}) {
+function harness({ timing = {}, clock = fakeClock(), store = openStore(':memory:', { clock }), isMuted } = {}) {
   const t3 = fakeT3()
   const memory = createKvMemory(store)
-  const watcher = createWatcher({ t3, clock, memory, timing: { detailsDelayMs: 0, ...timing } })
+  const watcher = createWatcher({ t3, clock, memory, isMuted, timing: { detailsDelayMs: 0, ...timing } })
   const events = []
   watcher.on(e => events.push(e))
   watcher.start()
@@ -461,5 +461,46 @@ describe('watcher: the answer on a done card', { timeout: 15_000 }, () => {
       await h.watcher.stop()
       h.store.close()
     }
+  })
+})
+
+describe('watcher: a run that Cloud Sync brought from another PC', { timeout: 15_000 }, () => {
+  const ended = (runId, extra = {}) => sampleThread({ status: 'completed', latestRunId: runId, activeRunId: null, latestRunRequestedAt: iso(T0 - MIN), latestRunCompletedAt: iso(T0), ...extra })
+
+  it('is known and not reported, and the next one that ends here is', async () => {
+    const muted = new Set(['thread-1 run-laptop'])
+    const h = harness({ isMuted: (threadId, runId) => muted.has(`${threadId} ${runId}`) })
+    h.t3.emit(snapshot([ended('run-before')]))
+    await h.watcher.idle()
+    h.t3.emit(updated(ended('run-laptop')))
+    // Whatever happens to the thread later shows the same run again.
+    muted.clear()
+    h.t3.emit(updated(ended('run-laptop', { title: 'Umbenannt' })))
+    await h.watcher.idle()
+    assert.deepEqual(h.finished(), [])
+    assert.equal(h.kv().runId, 'run-laptop')
+
+    h.t3.emit(updated(ended('run-here')))
+    await h.watcher.idle()
+    assert.deepEqual(h.finished().map(e => e.runId), ['run-here'])
+    await h.watcher.stop()
+    h.store.close()
+  })
+
+  it('is not reported after a restart either, when the server no longer knows where it came from', async () => {
+    const clock = fakeClock()
+    const store = openStore(':memory:', { clock })
+    const restart = async thread => {
+      const h = harness({ clock, store })
+      h.t3.emit(snapshot([thread]))
+      await h.watcher.idle()
+      await h.watcher.stop()
+      return h.finished().map(e => [e.runId, e.late])
+    }
+    await restart(ended('run-before'))
+    assert.deepEqual(await restart(ended('run-laptop', { lastVisitedAt: iso(T0) })), [])
+    // One that nobody has seen is news.
+    assert.deepEqual(await restart(ended('run-here', { lastVisitedAt: iso(T0 - MIN) })), [['run-here', true]])
+    store.close()
   })
 })
