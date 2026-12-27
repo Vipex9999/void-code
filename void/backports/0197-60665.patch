@@ -1,0 +1,12 @@
+diff --git a/packages/client-runtime/src/state/revisionedQuery.ts b/packages/client-runtime/src/state/revisionedQuery.ts
+index 3141380151eb896f7f808f0722ac22713e5daf35..1dc2fba3ff84efbb4d5fe960f5b18290ba24515f 100644
+--- a/packages/client-runtime/src/state/revisionedQuery.ts
++++ b/packages/client-runtime/src/state/revisionedQuery.ts
+@@ -119,6 +119,7 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
+   status
+     ? JSON.stringify([
+         status.refName,
++        status.headSha,
+         status.workingTree.insertions,
+         status.workingTree.deletions,
+         status.workingTree.filesOmitted === true

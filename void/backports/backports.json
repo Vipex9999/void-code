@@ -2650,6 +2650,113 @@
         "apps/server/src/orchestration-v2/TurnStartReads.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0191",
+      "pr": 62367,
+      "commit": "802adc2e7fca767cfa1953b39c87ae3d49565168",
+      "kind": "fix",
+      "title": "perf(web): opening a pull request that rewrites a large file no longer freezes the app",
+      "why": "A diff with a large file that was almost completely rewritten no longer freezes the app.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/lib/diffRendering.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0192",
+      "pr": 56406,
+      "commit": "e575d0165d2d8022dea36a7fd3605460b1224d5c",
+      "kind": "fix",
+      "title": "fix(web): a reload during an attachment upload no longer loses the sent message",
+      "why": "A message you sent is no longer lost when the app reloads while its attachments are still uploading.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0193",
+      "pr": 57014,
+      "commit": "21d3e60d4613571060f766d161c1efb970a6a331",
+      "kind": "fix",
+      "title": "fix(web): a new draft reloaded mid-upload stays in the sidebar",
+      "why": "A new draft that is reloaded while its attachments upload stays in the sidebar.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/composerDraftStore.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0194",
+      "pr": 56835,
+      "commit": "d1fdac1c233c157475310854694ef67a639e08f1",
+      "kind": "fix",
+      "title": "fix(web): keep the first draft image when another tab edits the prompt",
+      "why": "The first picture attached to a draft in one window stays when another window changes the draft's text.",
+      "needs": [
+        "0123",
+        "0183",
+        "0192"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/composerDraftStore.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0195",
+      "pr": 65463,
+      "commit": "a97b76c0a4176425009f1855ba012bcd7b9473f8",
+      "kind": "fix",
+      "title": "fix(web): typing no longer stutters while unsent drafts hold screenshots",
+      "why": "Typing no longer stutters while unsent drafts hold screenshots.",
+      "needs": [
+        "0123",
+        "0183",
+        "0192",
+        "0194"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/composerDraftStore.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0196",
+      "pr": 56167,
+      "commit": "18abbaf5f6d2c617dc6c21055f8d945c9d9f83ff",
+      "kind": "fix",
+      "title": "fix(web,server): open files follow the checked-out commit, not just the branch",
+      "why": "An open file follows the checked-out commit too, not just the branch.",
+      "needs": [
+        "0133"
+      ],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0197",
+      "pr": 60665,
+      "commit": "7ada8de34e8e978edda278f60ea671947d77120e",
+      "kind": "fix",
+      "title": "fix(client-runtime): refresh diff previews when HEAD moves with unchanged totals",
+      "why": "The diff view updates after a commit even when the line counts stay the same.",
+      "needs": [
+        "0196"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/state/revisionedQuery.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
