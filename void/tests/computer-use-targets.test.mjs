@@ -530,7 +530,7 @@ test('rule: an app that was busy when the click came: what is there is checked a
 
 test("a hand on the mouse during a click: the pointer goes on from where that hand has got to, and stays the user's", async () => {
   let user = null
-  const cu = await screen([SAVE()], { answers: { click: () => ({ pressed: true, reason: null, heldMs: 20, user }) } })
+  const cu = await screen([SAVE()], { answers: { click: () => (Object.assign(cu.pointer, user), { pressed: true, reason: null, heldMs: 20, user }) } })
   const { pointer } = cu
   const click = async () => {
     assert.equal((await cu.run('left_click', { target: 'e1' })).isError, undefined)
@@ -539,22 +539,15 @@ test("a hand on the mouse during a click: the pointer goes on from where that ha
   await closing(cu, async () => {
     assert.deepEqual(await click(), [240, 110], 'nobody else moves it: it stays, so that menus stay open')
     user = { x: 77, y: 88 }
+    const moves = () => cu.calls.filter(c => c.cmd === 'move').length
+    const before = moves()
     assert.deepEqual(await click(), [77, 88])
+    assert.equal(moves(), before, 'the engine puts it back itself: by now that hand is somewhere else, or drags something')
     // Later clicks bring it back there as well, also when the hand rests.
     user = null
     assert.deepEqual(await click(), [77, 88])
     await cu.svc.release('test')
     assert.deepEqual([pointer.x, pointer.y], [77, 88])
-  })
-})
-
-test('a user who drags something keeps the pointer: nothing moves it before the next try', async () => {
-  let tries = 0
-  const cu = await screen([SAVE()], { answers: { click: () => (++tries < 3 ? { pressed: false, reason: 'user', userHolds: tries === 1, user: { x: 77, y: 88 } } : { pressed: true, reason: null }) } })
-  await closing(cu, async () => {
-    assert.equal((await cu.run('left_click', { target: 'e1' })).isError, undefined)
-    const calls = cu.calls.filter(c => c.cmd === 'click' || c.cmd === 'move').map(c => c.cmd)
-    assert.deepEqual(calls, ['click', 'click', 'move', 'click', 'move'])
   })
 })
 

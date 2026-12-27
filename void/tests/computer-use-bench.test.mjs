@@ -187,8 +187,9 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
         await new Promise(resolve => setTimeout(resolve, clings ? 200 : 12))
         holding = null
         const said = { heldMs: clings ? 200 : 12, user: { x: from[0] + mine.moved, y: from[1] } }
+        if (!mine.theirs) press(pointer)
+        pointer = [said.user.x, said.user.y]
         if (mine.theirs) return { pressed: false, reason: 'user', ...said }
-        press(pointer)
         return { pressed: true, reason: null, ...said }
       }
       const meant = a.hwnd && open.find(w => w.hwnd === a.hwnd)

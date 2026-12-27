@@ -688,21 +688,28 @@ namespace VoidCode.ComputerUse
         /// Nothing was pressed: "window" when another one than the one that was meant (hwnd) is at the point now, "busy" when
         /// its app does not take the click, "late" when it does again after a while (what is at the point may have changed since
         /// it was checked), "user" when the user pressed a button of the mouse just then, "moved" when something keeps taking
-        /// the pointer away. No reason when it was pressed. user: where the pointer belongs, when the user moved it meanwhile.
+        /// the pointer away. No reason when it was pressed. user: where the pointer is again, when the user moved it meanwhile:
+        /// put back here and not by the service, because the hand goes on moving until its answer has come.
         static Dictionary<string, object> Click(Dictionary<string, object> r)
         {
             var user = new UserPointer(Pointer());
             string not = ClickFor(user, r);
             // Also when keys were held with the click: they are up again by now, and the user's click goes on without them.
             if (not == "user") UntilLetGo();
-            bool holds = UserHolds();
-            if (holds) user.Stay(Pointer());
-            else user.Saw(Pointer());
-            var at = user.At;
-            var screen = Screen.GetBounds(at);
-            return Obj("pressed", not == null, "reason", not, "heldMs", user.HeldMs, "userHolds", holds, "user", user.Moved
-                ? Obj("x", Math.Max(screen.Left, Math.Min(screen.Right - 1, at.X)), "y", Math.Max(screen.Top, Math.Min(screen.Bottom - 1, at.Y))) : null);
+            user.Saw(Pointer());
+            // An app may still ask where the pointer is when it gets the press.
+            if (not == null && user.Moved) Thread.Sleep(10);
+            if (UserHolds()) user.Stay(Pointer());
+            else
+            {
+                user.Saw(Pointer());
+                if (user.Moved) ToUser(user.Back());
+            }
+            return Obj("pressed", not == null, "reason", not, "heldMs", user.HeldMs, "user", user.Moved ? Obj("x", user.At.X, "y", user.At.Y) : null);
         }
+
+        /// Windows keeps the pointer on the screens by itself.
+        static void ToUser(Point at) { Native.SetCursorPos(at.X, at.Y); }
 
         static string ClickFor(UserPointer user, Dictionary<string, object> r)
         {
@@ -823,7 +830,7 @@ namespace VoidCode.ComputerUse
         static LastLook Press(UserPointer user, int x, int y, uint[] button, Func<Point, bool> free, bool again = false)
         {
             var clock = Stopwatch.StartNew();
-            var look = new LastLook(free, user, () => clock.ElapsedMilliseconds, at => Native.SetCursorPos(at.X, at.Y));
+            var look = new LastLook(free, user, () => clock.ElapsedMilliseconds, ToUser);
             using (new MouseHook(look))
             {
                 // From here on the hook sees every button; this one went down before.

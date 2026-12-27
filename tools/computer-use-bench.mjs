@@ -506,6 +506,8 @@ const CASES = {
       t.figure('times ours gave way', gaveWay())
       t.figure('held at a time as the hand saw it, ms', longest)
       check(pressed.length === presses + arrived, `every press of the user (${presses}) and ours (${arrived}) arrives, and no other`, { total: pressed.length, save: count('save'), deletes: count('first-delete') + count('second-delete') })
+      // A press just before the pointer is held goes where the pointer is seen by then; those are few.
+      check(median(beside) <= 5 && beside.filter(n => n > 40).length <= presses / 10, 'the presses of the user arrive where the hand is', beside)
       check(count('save') >= arrived, 'ours are on Save', { save: count('save'), arrived })
       check(gaveWay() > 0, 'the user pressed at the very moment at least once', cu.clicks.map(c => c.reason))
       check(arrived >= refused * 5, 'nearly all of ours are made', { arrived, refused })
