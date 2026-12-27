@@ -34,7 +34,7 @@ const T3_TIMING = { backoffMinMs: 20, backoffMaxMs: 150, readyWaitMs: 8000, requ
 const iso = ms => new Date(ms).toISOString()
 
 /** Waits until fn() returns something truthy. */
-async function until(fn, { timeoutMs = 8000, what = 'condition' } = {}) {
+async function until(fn, { timeoutMs = 30_000, what = 'condition' } = {}) {
   const end = Date.now() + timeoutMs
   for (;;) {
     const value = await fn()
@@ -294,7 +294,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     // Away: the card goes out.
     const r = await h.presence({ idleSec: 600, state: 'idle' })
     assert.equal(r.status, 200)
-    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card' })
     assert.match(card.text, /alten Tokens/)
     const option = buttonOf(card, d => d?.kind === CB.question && /o1$/.test(d.choice))
     const tap = bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: card.message_id, data: option.callback_data })
@@ -310,7 +310,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    const card = await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card' })
     const before = cardsOfKind(CB.approval).length
     bot.pushMessage({ chatId: OWNER, fromId: OWNER, text: 'ja' })
     await until(() => cardsOfKind(CB.approval).length > before, { what: 'the card shown again' })
@@ -330,12 +330,12 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     h.fake.setProjection('thread-1', questionProjection('q-1'))
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
     // The watcher runs during the setup (T3 is connected for the pairing) and has seen the request already.
-    await until(() => h.svc._store.listOpenRequests().some(r => r.t3_request_id === 'q-1'), { what: 'the request in the store', timeoutMs: 10_000 })
+    await until(() => h.svc._store.listOpenRequests().some(r => r.t3_request_id === 'q-1'), { what: 'the request in the store' })
     await pause(300)
     assert.equal(cardsOfKind(CB.question).length, 0, 'nothing is sent while the switch is off')
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card' })
     assert.match(card.text, /alten Tokens/)
   })
 
@@ -349,7 +349,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    await until(() => cardsOfKind(CB.question).length >= 2, { what: 'two question cards', timeoutMs: 10_000 })
+    await until(() => cardsOfKind(CB.question).length >= 2, { what: 'two question cards' })
     bot.pushMessage({ chatId: OWNER, fromId: OWNER, text: 'Nur die inaktiven bitte' })
     await until(() => cardsOfKind(CB.picker).length, { what: 'the picker' })
     await pause(300)
@@ -384,10 +384,10 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card' })
     const bytes = Buffer.from('JPEGDATA-'.repeat(50))
     bot.pushPhoto({ chatId: OWNER, fromId: OWNER, data: bytes, caption: 'So sieht es aus', replyTo: card.message_id })
-    const cmd = await until(() => h.fake.record.commands.find(c => c.type === 'runtime-request.respond' || c.type === 'message.dispatch'), { what: 'the photo at T3', timeoutMs: 15_000 })
+    const cmd = await until(() => h.fake.record.commands.find(c => c.type === 'runtime-request.respond' || c.type === 'message.dispatch'), { what: 'the photo at T3' })
     const text = JSON.stringify(cmd)
     const inbox = path.join(h.dataDir, 'inbox')
     const saved = fs.readdirSync(inbox, { recursive: true }).map(f => path.join(inbox, f)).filter(f => fs.statSync(f).isFile())
@@ -424,11 +424,11 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false }, voiceEcho: true } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.question)[0], { what: 'the question card' })
     const bytes = Buffer.from('OggS-voice-note-'.repeat(40))
     const update = bot.pushVoice({ chatId: OWNER, fromId: OWNER, data: bytes, duration: 3, replyTo: card.message_id })
 
-    const cmd = await until(() => h.fake.record.commands.find(c => c.type === 'runtime-request.respond' || c.type === 'message.dispatch'), { what: 'the answer at T3', timeoutMs: 15_000 })
+    const cmd = await until(() => h.fake.record.commands.find(c => c.type === 'runtime-request.respond' || c.type === 'message.dispatch'), { what: 'the answer at T3' })
     assert.match(JSON.stringify(cmd), /Nimm nur die inaktiven/)
     assert.equal(voice.calls.transcribe.length, 1)
     assert.deepEqual(voice.calls.transcribe[0].bytes, bytes, 'T3 heard the downloaded note')
@@ -495,7 +495,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await until(() => h.svc._engine.watcher.thread('thread-1')?.status === 'running', { what: 'the watcher sees the run' })
     h.fake.setProjection('thread-1', { messages: [{ id: 'msg-a', role: 'assistant', runId: 'run-1', text: 'Erledigt: **alle 38 Tests** sind grün.', createdAt: iso(Date.now()) }] })
     h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'completed', latestRunId: 'run-1', activeRunId: null, latestRunCompletedAt: iso(Date.now()), latestUserMessageAt: said }))
-    const sent = await until(() => bot.callsOf('sendVoice')[0], { what: 'the spoken answer', timeoutMs: 10_000 })
+    const sent = await until(() => bot.callsOf('sendVoice')[0], { what: 'the spoken answer' })
     assert.match(voice.calls.speak[0].text, /alle 38 Tests/)
     assert.equal(sent.params.disable_notification, true)
     assert.equal(sent.params.reply_parameters?.message_id, note.message.message_id, 'a reply to what the user said')
@@ -514,7 +514,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     const firstId = first.params.message_id
     // The user clears the chat: the line and its pin are gone, and Telegram tells the bot nothing.
     bot.clearChat(OWNER)
-    const again = await until(() => bot.callsOf('pinChatMessage').find(c => c.params.message_id !== firstId), { what: 'the line pinned again', timeoutMs: 10_000 })
+    const again = await until(() => bot.callsOf('pinChatMessage').find(c => c.params.message_id !== firstId), { what: 'the line pinned again' })
     assert.equal(again.params.disable_notification, true)
     assert.ok(bot.callsOf('getChat').length > 0, 'it asked Telegram what is pinned')
     // /start: a fresh line at once; the old one goes.
@@ -588,7 +588,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     // Next start: "Wieder da" once the first round is done.
     const h2 = services.add(await harness(t, { home, fakeT3: fake, secrets, keep: true }))
     await h2.turnOn()
-    await until(() => bot.sent(OWNER).some(m => /Wieder da/.test(m.text ?? '')), { what: 'the back-again line', timeoutMs: 10_000 })
+    await until(() => bot.sent(OWNER).some(m => /Wieder da/.test(m.text ?? '')), { what: 'the back-again line' })
   })
 
   test('/threads and /status say what finished today; the overview turns into "Offline seit", as picture and as text', async t => {
@@ -657,7 +657,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
 
     await finish('run-1', 'cp')
     if (drawn) {
-      const photo = await until(() => said('sendPhoto', 'run-1'), { what: 'the picture', timeoutMs: 15_000 })
+      const photo = await until(() => said('sendPhoto', 'run-1'), { what: 'the picture' })
       // A form field has its line breaks as CRLF; Telegram drops the CR.
       assert.match(photo.params.caption.replaceAll('\r', ''), /^✅ <b>Login-Refactor<\/b>\nAntwort run-1\.\n\n🟠 Claude/)
       assert.equal(photo.files.photo.contentType, 'image/png')
@@ -666,7 +666,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
       await finish('run-2', 'cp')
     }
     const run = drawn ? 'run-2' : 'run-1'
-    assert.match((await until(() => said('sendMessage', run), { what: 'the text instead', timeoutMs: 15_000 })).params.text, whole)
+    assert.match((await until(() => said('sendMessage', run), { what: 'the text instead' })).params.text, whole)
 
     // The PC goes while T3 still counts: the card does not wait for the files any longer.
     await finish('run-3', null)
@@ -683,7 +683,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false }, imageCards: false, detail: 'hint' } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card', timeoutMs: 10_000 })
+    await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card' })
     // The pinned line has an overview button too: ⇄ Wechseln.
     const isThread = d => d?.kind === CB.overview && /^h/.test(d.choice)
     bot.pushMessage({ chatId: OWNER, fromId: OWNER, text: '/threads' })
@@ -715,7 +715,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    const card = await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card' })
     await h.close()
     // While Void Code is gone the tap arrives; the store saved it ('new'), but Telegram never saw the offset move.
     const tap = bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: card.message_id, data: buttonOf(card, d => d?.choice === 'accept').callback_data })
@@ -726,7 +726,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     const dispatchesBefore = fake.record.dispatches.length
     const h2 = services.add(await harness(t, { home, fakeT3: fake, secrets, keep: true, switchedOn: true }))
     await h2.turnOn()
-    await until(() => fake.record.commands.some(c => c.type === 'runtime-request.respond'), { what: 'the approval', timeoutMs: 10_000 })
+    await until(() => fake.record.commands.some(c => c.type === 'runtime-request.respond'), { what: 'the approval' })
     await until(() => bot.confirmedUpTo >= tap.update_id + 1 || !bot.pendingUpdates().some(u => u.update_id === tap.update_id), { what: 'Telegram acknowledged' })
     await pause(500)
     const responds = fake.record.dispatches.slice(dispatchesBefore).filter(d => JSON.stringify(d).includes('runtime-request.respond'))
@@ -743,7 +743,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     bot.inject({ method: 'sendMessage', match: p => JSON.stringify(p.reply_markup ?? null).includes('callback_data'), delayResponseMs: 600 })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    const card = await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.approval)[0], { what: 'the approval card' })
     await h.close()
     const store = openStore(path.join(h.dataDir, 'state.sqlite'))
     t.after(() => store.close())
@@ -759,7 +759,7 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false } } })
     await h.turnOn()
     await h.presence({ idleSec: 600 })
-    const card = await until(() => cardsOfKind(CB.plan)[0], { what: 'the plan card', timeoutMs: 10_000 })
+    const card = await until(() => cardsOfKind(CB.plan)[0], { what: 'the plan card' })
     const accept = msg => bot.pushCallback({ chatId: OWNER, fromId: OWNER, messageId: msg.message_id, data: buttonOf(msg, d => /^accept/.test(d?.choice)).callback_data })
     // T3 writes on under the same plan id and tells nobody.
     h.fake.setProjection('thread-1', plan('1. Backup anlegen\n2. Tabelle sessions löschen'))

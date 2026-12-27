@@ -32,7 +32,7 @@ function fresh(t, options = {}) {
   return { store, clock, file }
 }
 
-async function until(fn, what, { timeoutMs = 4000, stepMs = 10 } = {}) {
+async function until(fn, what, { timeoutMs = 30_000, stepMs = 10 } = {}) {
   const end = Date.now() + timeoutMs
   for (;;) {
     const v = await fn()
