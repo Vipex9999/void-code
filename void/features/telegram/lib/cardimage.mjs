@@ -5,7 +5,10 @@
 // A text that the font cannot draw (a title in Chinese, say) makes the builder return null: the card then goes out
 // as the text card it always was. Emoji are dropped, the text card keeps them.
 
-import { agentInfo, formatDuration, formatTime, projectName, titleText, validHandle } from './render.mjs'
+import {
+  agentInfo, countText, formatDuration, formatTime, limitName, linesText, meterLevel, percentText, projectName, rangeText, resetText, titleText,
+  validHandle,
+} from './render.mjs'
 import { resolveLang, t, tn } from './texts.mjs'
 import { textEm } from './width.mjs'
 
@@ -20,7 +23,7 @@ const C = {
   mut: '#a3a5ac',
   dim: '#8e9098',
   green: '#7ddc9f',
-  greenBg: '#4ac17a',
+  red: '#f08a8a',
 }
 const AGENT_COLORS = { '🟠': '#fb6f5f', '🔵': '#6fb9f0', '🟣': '#cb86db', '🟢': '#5fcf8a', '⚪': '#a3a5ac' }
 const LEFT = 32
@@ -205,17 +208,6 @@ export function fitText(text, max, size, weight, fonts, spacing = 0) {
   return lo ? `${chars.slice(0, lo).join('').trimEnd()}…` : '…'
 }
 
-/** A model id as people say it: 'claude-opus-5-5' → 'Opus 5.5', 'gpt-5.1-codex' → 'GPT-5.1 Codex'. */
-export function modelName(model) {
-  const m = String(model ?? '').trim()
-  if (!m) return ''
-  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,8})?(?:\[.*\])?$/i.exec(m)
-  if (claude) return `${claude[1][0].toUpperCase()}${claude[1].slice(1).toLowerCase()} ${claude[2]}${claude[3] ? `.${claude[3]}` : ''}`
-  const gpt = /^gpt-([\d.]+)(?:-(.+))?$/i.exec(m)
-  if (gpt) return `GPT-${gpt[1]}${gpt[2] ? ` ${gpt[2].split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' ')}` : ''}`
-  return m
-}
-
 function agentColor(thread) {
   return AGENT_COLORS[agentInfo(thread?.provider, thread?.agent).dot] ?? C.mut
 }
@@ -233,51 +225,178 @@ function textEl(x, y, size, fill, text, { weight = 400, anchor = 'start', spacin
   return `<text x="${x}" y="${y}" font-size="${size}"${weight !== 400 ? ` font-weight="${weight}"` : ''}${anchor !== 'start' ? ` text-anchor="${anchor}"` : ''}${spacing ? ` letter-spacing="${spacing}"` : ''} fill="${fill}">${escapeXml(text)}</text>`
 }
 
+const rectEl = (x, y, width, height, rx, fill, opacity) =>
+  `<rect x="${round(x)}" y="${round(y)}" width="${round(width)}" height="${height}" rx="${rx}" fill="${fill}"${opacity ? ` fill-opacity="${opacity}"` : ''}/>`
+const ruleEl = y => `<line x1="${LEFT}" y1="${y}" x2="${RIGHT}" y2="${y}" stroke="#fff" stroke-opacity=".08" stroke-width="2"/>`
+
+/** A run's duration as the picture's first figure: '12 min', '1 Std. 48 min'. */
+function workedFor(ms, lang) {
+  const min = Math.floor(ms / 60_000)
+  if (min < 60) return formatDuration(ms, lang)
+  return t(lang, min % 60 ? 'img.hoursMin' : 'img.hours', { h: Math.floor(min / 60), m: min % 60 })
+}
+
+/** Bars with their percent, a line each: calm ones quiet, one near its end in bold and colour, with when it starts anew. */
+function meterRows(parts, top, meters, o, lang, fonts) {
+  const rows = meters.map(m => ({
+    ...m,
+    name: limitName(lang, m),
+    color: { high: C.gold, full: C.red }[meterLevel(m)] ?? null,
+    reset: meterLevel(m) && m.resetsAt ? resetText(m.resetsAt, o.now, { lang, timeZone: o.timeZone }) : '',
+  }))
+  // The bars start behind the longest name; other fonts than Segoe UI are wider.
+  const nameMax = 240
+  const barX = Math.max(232, LEFT + 14 + Math.min(nameMax, Math.max(0, ...rows.map(r => fonts.measure(r.name, 24, r.color ? 600 : 400)))))
+  const resetW = Math.max(0, ...rows.map(r => (r.reset ? fonts.measure(r.reset, 22) + 20 : 0)))
+  const percentX = resetW ? Math.min(412, RIGHT - resetW) : RIGHT
+  const barW = percentX - 76 - barX
+  let y = top
+  for (const r of rows) {
+    const weight = r.color ? 600 : 400
+    parts.push(textEl(LEFT, y + 22, 24, r.color ? C.ink : C.soft, fitText(r.name, nameMax, 24, weight, fonts), { weight }))
+    parts.push(rectEl(barX, y + 6, barW, 16, 8, '#fff', '.12'))
+    if (r.percent > 0) parts.push(rectEl(barX, y + 6, Math.max(16, (barW * r.percent) / 100), 16, 8, r.color ?? C.soft))
+    parts.push(textEl(round(percentX), y + 22, 24, r.color ?? C.ink, percentText(lang, r.percent), { weight: 600, anchor: 'end' }))
+    if (r.reset) parts.push(textEl(RIGHT, y + 22, 22, C.mut, r.reset, { anchor: 'end' }))
+    y += 42
+  }
+  return y
+}
+
+const TABLE_GAP = 24
+
 /**
- * C1: a finished run. "✓ Fertig  nach 12 min", the thread's title, agent and project, then files and model.
- * @param {{ lang?: string, thread?: object, durationMs?: number, files?: number }} o
+ * The table as the picture sets it, or null when it cannot show every cell whole: too wide, or with a sign the font
+ * has not (an emoji would vanish). Then the table stays in the text.
+ */
+function tableLayout(table, fonts) {
+  const whole = cell => {
+    const text = String(cell ?? '').normalize('NFC').replace(/\s+/g, ' ').trim()
+    return imageText(text, fonts) === text ? text : null
+  }
+  const header = table.header.map(whole)
+  const rows = table.rows.map(row => row.map(whole))
+  if ([header, ...rows].flat().includes(null)) return null
+  for (const size of [25, 22]) {
+    const widths = header.map((h, i) => Math.max(fonts.measure(h, 22), ...rows.map(r => fonts.measure(r[i], size, i ? 400 : 600))))
+    // What is left of the line widens the gaps, so the last column does not stand alone.
+    const spare = RIGHT - LEFT - widths.reduce((a, b) => a + b, 0) - TABLE_GAP * (widths.length - 1)
+    if (spare < 0) continue
+    let x = LEFT
+    const columns = widths.map(w => {
+      const at = x
+      x += w + TABLE_GAP + Math.min(spare / widths.length, 60)
+      return round(at)
+    })
+    return { size, header, rows, columns }
+  }
+  return null
+}
+
+/** The table on top, below it one small line with the rest; only a limit near its end gets a bar there. */
+function tablePicture(o, meters, lang, fonts) {
+  const table = tableLayout(o.table, fonts)
+  if (!table) return null
+  const parts = []
+  let y = 24
+  table.header.forEach((cell, i) => parts.push(textEl(table.columns[i], y + 20, 22, C.mut, cell)))
+  y += 36
+  for (const row of table.rows) {
+    parts.push(ruleEl(y))
+    row.forEach((cell, i) => parts.push(textEl(table.columns[i], y + 33, table.size, i ? C.soft : C.ink, cell, { weight: i ? 400 : 600 })))
+    y += 50
+  }
+  const calm = meters.filter(m => !meterLevel(m)).map(m => `${limitName(lang, m, { short: true })} ${percentText(lang, m.percent)}`)
+  const line = [Number.isFinite(o.durationMs) ? workedFor(o.durationMs, lang) : '', ...calm].filter(Boolean).join(' · ')
+  const near = meters.filter(meterLevel)
+  if (line || near.length) {
+    parts.push(ruleEl(y))
+    y += 14
+  }
+  if (line) {
+    parts.push(textEl(LEFT, y + 22, 22, C.mut, fitText(line, RIGHT - LEFT, 22, 400, fonts)))
+    y += 36
+  }
+  if (near.length) y = meterRows(parts, y + 4, near, o, lang, fonts)
+  return { parts, y }
+}
+
+/** Two short tiles, how long and how many files; below them what stayed open and the meters. */
+function tilesPicture(o, meters, lang, fonts) {
+  const files = o.files?.count > 0 ? o.files : null
+  const time = Number.isFinite(o.durationMs) ? workedFor(o.durationMs, lang) : ''
+  if (!files && !time) return null
+  const parts = []
+  let y = 24
+  const count = files ? tn(lang, 'd.files', files.count, { n: countText(lang, files.count) }) : ''
+  const big = (text, size) => fonts.measure(text, size, 600)
+  const gap = time && count ? 44 : 0
+  const size = [40, 36, 32].find(s => big(time, s) + gap + big(count, s) <= RIGHT - LEFT) ?? 28
+  let x = LEFT
+  if (time) {
+    parts.push(textEl(LEFT, y + 40, size, C.ink, time, { weight: 600, spacing: -0.6 }))
+    const range = rangeText(lang, o.range, { timeZone: o.timeZone })
+    if (range) parts.push(textEl(LEFT, y + 76, 22, C.mut, range))
+    x = Math.max(270, LEFT + big(time, size) + gap, LEFT + fonts.measure(range, 22) + gap)
+  }
+  if (count) {
+    if (time) parts.push(`<line x1="${round(x - 22)}" y1="${y + 4}" x2="${round(x - 22)}" y2="${y + 84}" stroke="#fff" stroke-opacity=".1" stroke-width="2"/>`)
+    parts.push(textEl(round(x), y + 40, size, C.ink, count, { weight: 600, spacing: -0.6 }))
+    // The signs say it as well: red and green alone look alike to some.
+    linesText(lang, files).forEach((text, i) => {
+      if (!text) return
+      parts.push(textEl(round(x), y + 76, 24, i ? C.red : C.green, text, { weight: 600 }))
+      x += big(text, 24) + 12
+    })
+    const { additions, deletions } = files
+    const bar = RIGHT - (x + 6)
+    if (additions + deletions > 0 && bar >= 40) {
+      const both = additions > 0 && deletions > 0
+      const green = both ? Math.min(bar - 7, Math.max(4, ((bar - 3) * additions) / (additions + deletions))) : additions > 0 ? bar : 0
+      if (green) parts.push(rectEl(x + 6, y + 61, green, 14, 4, C.green))
+      if (deletions > 0) parts.push(rectEl(x + 6 + (both ? green + 3 : 0), y + 61, both ? bar - green - 3 : bar, 14, 4, C.red))
+    }
+  }
+  y += 104
+  if (o.open?.text) {
+    const task = imageText(o.open.text, fonts)
+    if (task === null) return null
+    if (task) {
+      parts.push(`<circle cx="${LEFT + 12}" cy="${y + 14}" r="10" fill="none" stroke="${C.gold}" stroke-width="2.4"/>`)
+      parts.push(textEl(LEFT + 36, y + 22, 24, C.soft, fitText(t(lang, 'img.open', { task }), RIGHT - LEFT - 36, 24, 400, fonts)))
+      y += 40
+    }
+  }
+  if (meters.length) {
+    parts.push(ruleEl(y))
+    y = meterRows(parts, y + 16, meters, o, lang, fonts)
+  }
+  return { parts, y }
+}
+
+/**
+ * C1: a finished run in numbers. How long it worked and what it changed, a task it left open, how full the context
+ * window and the limits are; or, when the answer holds one, its table. What is not known has no line. Null when there
+ * is nothing to show or something of it cannot be drawn: then the text says it all.
+ *
+ * @param {{ lang?: string, durationMs?: number, range?: { from: number, to: number }|null, timeZone?: string, now?: number,
+ *   files?: { count: number, additions: number, deletions: number }|null, open?: { text: string }|null,
+ *   meters?: import('./render.mjs').Meter[], table?: { header: string[], rows: string[][] }|null }} o
+ *   now: when it is drawn; a limit that has started anew since then is left out
  * @param {FontSet} [fonts]
  * @returns {{ svg: string, width: number, height: number }|null}
  */
 export function doneImage(o, fonts = approxFonts) {
-  const lang = resolveLang(o?.lang)
-  const thread = o?.thread ?? {}
-  const handle = validHandle(thread.handle)
-  const rawTitle = imageText(titleText(thread), fonts)
-  const agent = imageText(agentInfo(thread.provider, thread.agent).name, fonts)
-  const project = imageText(projectName(thread.project), fonts)
-  const model = imageText(modelName(thread.model), fonts)
-  if ([rawTitle, agent, project, model].includes(null)) return null
-  const title = rawTitle || (handle ? `#${handle}` : agent)
-  const parts = []
-  const pill = t(lang, 'img.done')
-  const pillW = 61 + fonts.measure(pill, 20, 600)
-  parts.push(`<rect x="${LEFT}" y="26" width="${pillW.toFixed(1)}" height="36" rx="18" fill="${C.greenBg}" fill-opacity=".16"/>`)
-  parts.push(`<path d="M50 44.5l6 6 11-12" stroke="${C.green}" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`)
-  parts.push(textEl(75, 51.5, 20, C.green, pill, { weight: 600 }))
-  if (Number.isFinite(o?.durationMs)) {
-    const after = t(lang, 'img.after', { time: formatDuration(o.durationMs, lang) })
-    const x = LEFT + pillW + 14
-    parts.push(textEl(round(x), 51.5, 21, C.dim, fitText(after, RIGHT - x, 21, 400, fonts)))
-  }
-  const titleSize = fonts.measure(title, 46, 600, -0.8) <= RIGHT - LEFT ? 46 : 38
-  parts.push(textEl(LEFT, 122, titleSize, C.ink, fitText(title, RIGHT - LEFT, titleSize, 600, fonts, -0.8), { weight: 600, spacing: -0.8 }))
-  parts.push(`<circle cx="39" cy="153" r="7" fill="${agentColor(thread)}"/>`)
-  parts.push(textEl(54, 161, 23, C.mut, fitText([agent, project].filter(Boolean).join(' · '), RIGHT - 54, 23, 400, fonts)))
-  const stats = []
-  const files = Math.trunc(Number(o?.files) || 0)
-  if (files > 0) stats.push({ value: String(files), label: tn(lang, 'img.files', files) })
-  if (model) stats.push({ value: model, label: t(lang, 'img.model') })
-  if (!stats.length) return { svg: svgDoc(200, fonts.family, parts), width: IMAGE_WIDTH, height: 200 }
-  parts.push(`<line x1="${LEFT}" y1="190" x2="${RIGHT}" y2="190" stroke="#fff" stroke-opacity=".08" stroke-width="2"/>`)
-  // Columns of 180 px; the last one takes what is left of the line.
-  stats.forEach((s, i) => {
-    const x = LEFT + i * 180
-    const max = (i === stats.length - 1 ? RIGHT - x : 170)
-    parts.push(textEl(x, 234, 28, C.ink, fitText(s.value, max, 28, 600, fonts), { weight: 600 }))
-    parts.push(textEl(x, 264, 21, C.dim, fitText(s.label, max, 21, 400, fonts)))
-  })
-  return { svg: svgDoc(290, fonts.family, parts), width: IMAGE_WIDTH, height: 290 }
+  // A card that an older version put into the queue: its text knows more than this picture would.
+  if (!o || typeof o.files === 'number') return null
+  const lang = resolveLang(o.lang)
+  const now = o.now ?? Date.now()
+  const meters = (o.meters ?? []).filter(m => !m.resetsAt || m.resetsAt > now)
+  if (meters.some(m => imageText(limitName(lang, m), fonts) === null)) return null
+  const picture = (o.table ? tablePicture : tilesPicture)({ ...o, now }, meters, lang, fonts)
+  if (!picture) return null
+  const height = Math.round(picture.y + 12)
+  return { svg: svgDoc(height, fonts.family, picture.parts), width: IMAGE_WIDTH, height }
 }
 
 /**

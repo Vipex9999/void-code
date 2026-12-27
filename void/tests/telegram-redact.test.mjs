@@ -334,7 +334,6 @@ describe('every card, button, picture and tab', () => {
           away: render.awayLine({ lang, running: [thread] }),
           morning: render.morningSummary({ lang, open: list, done: [{ thread }] }),
           tab: topicName(thread),
-          donePicture: cardSvg({ kind: 'done', lang, thread, durationMs: 1 }).svg,
           overviewPicture: cardSvg({ kind: 'overview', lang, now: T0, waiting: list, workingThreads: [thread] }).svg,
         }
         for (const [name, card] of Object.entries(cards)) clean(card, `${name} ${lang} ${view}`)

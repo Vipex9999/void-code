@@ -24,6 +24,7 @@
 
 import { format, pluralKey, quote, resolveLang, t, template, tn } from './texts.mjs'
 import { fitLine } from './width.mjs'
+import { tableLines, tablesOf } from './tables.mjs'
 import { publicText, safeRedact } from './redact.mjs'
 
 export const TEXT_LIMIT = 4096
@@ -52,6 +53,8 @@ const REST_MAX = 3000 // the folded rest of an answer; longer answers also get "
 const FULL_BODY_MAX = 3000
 const LIVE_BAR = 5 // segments of the live card's progress bar
 const LIVE_STEPS = 8 // task lines on a live card
+const FILE_NAME_MAX = 32
+const OPEN_TASK_MAX = 80
 const CAPTION_REST_MAX = 560 // the folded rest under an image card; status, lead and meta line take the remainder
 const SUMMARY_SOURCE_MAX = 20_000 // summaries look at the start of a text only
 const PICKER_MAX = 6
@@ -207,13 +210,20 @@ const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 
 /**
- * Agent Markdown as plain text: for summaries, documents' captions and the "Zusammenfassung" detail level.
+ * Agent Markdown as plain text (a table row as `Seebox | 12 € | 50 GB`): for summaries, documents' captions and the "Zusammenfassung" detail level.
  * @param {unknown} md
  */
 export function stripMarkdown(md) {
   const out = []
   let fence = null
-  for (const line of cleanText(md).split('\n')) {
+  const lines = cleanText(md).split('\n')
+  const tables = tableLines(lines)
+  for (const [i, line] of lines.entries()) {
+    const row = tables.get(i)
+    if (row !== undefined) {
+      if (row !== null) out.push(stripInline(row))
+      continue
+    }
     const f = FENCE.exec(line)
     if (fence) {
       if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2]) fence = null
@@ -263,12 +273,13 @@ function inlineHtml(line) {
 
 /**
  * Agent Markdown as Telegram HTML: code blocks → <pre><code class="language-x">, `code`, **bold**, *italic*,
- * ~~strike~~, [links](https://…) (http and https only), headings bold, > quotes, list bullets. Everything else is
- * escaped text. The result is always balanced HTML.
+ * ~~strike~~, [links](https://…) (http and https only), headings bold, > quotes, list bullets, tables without their
+ * frame. Everything else is escaped text. The result is always balanced HTML.
  * @param {unknown} md
  */
 export function markdownToHtml(md) {
   const lines = cleanText(md).split('\n')
+  const tables = tableLines(lines)
   const out = []
   let quoteLines = null
   const flushQuote = () => {
@@ -277,6 +288,12 @@ export function markdownToHtml(md) {
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
+    const row = tables.get(i)
+    if (row !== undefined) {
+      flushQuote()
+      if (row !== null) out.push(inlineHtml(row))
+      continue
+    }
     const f = FENCE.exec(line)
     if (f) {
       flushQuote()
@@ -535,12 +552,55 @@ export function agentInfo(provider, name) {
 }
 
 /**
- * What a usage limit is called, by what it covers: "5-Stunden-Limit", "Wochenlimit", "Monatslimit" (Codex' free plan).
- * @param {string} lang
- * @param {import('./limits.mjs').Window} window
+ * @typedef {object} Meter  something that fills up, as a card shows it: the context window or a usage limit
+ * @property {'context'|'hours'|'day'|'week'|'month'|'other'} kind
+ * @property {number|null} [hours]
+ * @property {string|null} [label]
+ * @property {number} percent
+ * @property {number|null} [resetsAt]
  */
-export function limitName(lang, window) {
-  return t(resolveLang(lang), `limit.${window.kind}`, { n: window.hours, name: window.label })
+
+/**
+ * What a meter is called, by what it covers: "Kontextfenster", "5-Stunden-Limit", "Wochenlimit", "Monatslimit"
+ * (Codex' free plan). short: "Kontext", "5 Std.", for a line that holds several.
+ * @param {string} lang
+ * @param {Meter} meter
+ * @param {{ short?: boolean }} [o]
+ */
+export function limitName(lang, meter, { short = false } = {}) {
+  const key = short && ['context', 'hours', 'day'].includes(meter.kind) ? 'limit.short' : 'limit'
+  return t(resolveLang(lang), `${key}.${meter.kind}`, { n: meter.hours, name: meter.label })
+}
+
+/** How close a meter is to its end: null, 'high' from 80 %, 'full' from 95 %. */
+export function meterLevel(meter) {
+  return meter.percent >= 95 ? 'full' : meter.percent >= 80 ? 'high' : null
+}
+
+/** Number and percent sign: '84 %', '84%' in English. */
+export const percentText = (lang, percent) => t(resolveLang(lang), 'limit.percent', { n: percent })
+
+/** A count with its thousands apart: '12.904', '12,904' in English. */
+export const countText = (lang, n) => new Intl.NumberFormat(resolveLang(lang) === 'en' ? 'en-US' : 'de-DE', { useGrouping: 'always' }).format(n)
+
+/** The lines a run changed: ['+197', '−87']; a side with none is left out. */
+export function linesText(lang, { additions = 0, deletions = 0 }) {
+  return [additions > 0 ? `+${countText(lang, additions)}` : '', deletions > 0 ? `−${countText(lang, deletions)}` : '']
+}
+
+/** When a limit starts anew: 'neu 23:40' today, 'neu Mi 09:00' within the week, else 'neu 09.01. 09:00'. */
+export function resetText(at, now, { lang, timeZone } = {}) {
+  const d = toDate(at)
+  if (!d) return ''
+  const l = resolveLang(lang)
+  const day = x => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(x)
+  const locale = l === 'en' ? 'en-US' : 'de-DE'
+  // A week from now is the same weekday as today: that needs the date.
+  const days = Math.round((Date.parse(day(d)) - Date.parse(day(now))) / 86_400_000)
+  const date = days === 0 ? '' : days > 0 && days < 7
+    ? new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }).format(d).replace(/\.$/, '')
+    : new Intl.DateTimeFormat(locale, { day: l === 'en' ? 'numeric' : '2-digit', month: l === 'en' ? 'short' : '2-digit', timeZone }).format(d)
+  return t(l, 'limit.reset', { time: [date, formatTime(d, { timeZone })].filter(Boolean).join(' ') })
 }
 
 /**
@@ -605,19 +665,18 @@ export function footerLine(thread, { view = 'flat', isCard = false } = {}) {
 
 /**
  * The last line of a card: who it is. `🟠 Claude · Webshop · #K7` (flat) or `🟠 Claude · Opus · #K7` (topic view,
- * #K7 only on cards). A finished run adds how long it took and how many files it changed. Too long for one line:
- * the files go first, then the duration, then the project.
+ * #K7 only on cards). A finished run adds how long it took. Too long for one line: the project gives way.
  * @param {ThreadRef} [thread]
- * @param {{ view?: 'flat'|'topic', isCard?: boolean, duration?: string, files?: string }} [opts] duration and files
- *   are plain texts, shown in the flat view only
+ * @param {{ view?: 'flat'|'topic', isCard?: boolean, duration?: string }} [opts] duration: plain text, shown in the
+ *   flat view only
  */
-export function metaLine(thread = {}, { view = 'flat', isCard = false, duration = '', files = '' } = {}) {
+export function metaLine(thread = {}, { view = 'flat', isCard = false, duration = '' } = {}) {
   const { name, dot } = agentInfo(thread?.provider, thread?.agent)
   const topic = view === 'topic'
   const where = topic ? truncate(thread?.model, 32) : truncate(projectName(thread?.project), 28)
   const tail = footerLine(thread, { view, isCard })
   const extras = [{ text: where, drop: 1, min: 8 }]
-  if (!topic) extras.push({ text: duration, drop: 2 }, { text: files, drop: 3 })
+  if (!topic) extras.push({ text: duration })
   const fitted = fitLine({ icon: dot, title: name, extras, tail })
   return [`${dot} ${escapeHtml(fitted.title)}`, ...fitted.extras.map(escapeHtml), tail].filter(Boolean).join(' · ')
 }
@@ -878,6 +937,21 @@ export function splitLead(plain) {
   return { lead: text.slice(0, cut).trim(), rest }
 }
 
+/** splitLead() for Markdown that never ends the lead inside a table: the table goes into the rest as a whole. */
+function leadAndRest(md) {
+  const plain = stripMarkdown(md)
+  const split = splitLead(plain)
+  if (!split.rest) return split
+  const lines = md.split('\n')
+  const [table] = tablesOf(lines)
+  if (!table) return split
+  const before = stripMarkdown(lines.slice(0, table.start).join('\n'))
+  // An answer that starts with its table has no lead.
+  if (!before) return { lead: '', rest: plain }
+  const { lead, rest } = splitLead(before)
+  return { lead, rest: [rest, stripMarkdown(lines.slice(table.start).join('\n'))].filter(Boolean).join('\n\n') }
+}
+
 /**
  * Body text from agent Markdown at a detail level: a lead of one or two sentences, the rest folded into an
  * expandable quote in the same message. 'full' shows the formatted text when it fits. Returns the HTML and whether
@@ -892,10 +966,9 @@ function detailBody(markdown, detail, { fullMax = FULL_BODY_MAX, restMax = REST_
     const full = md.length <= fullMax * 3 ? markdownToHtml(md) : ''
     if (full && full.length <= fullMax) return { html: full, clipped: false }
   }
-  const plain = stripMarkdown(md.slice(0, SUMMARY_SOURCE_MAX))
-  const { lead, rest } = splitLead(plain)
+  const { lead, rest } = leadAndRest(md.slice(0, SUMMARY_SOURCE_MAX))
   let clipped = md.length > SUMMARY_SOURCE_MAX
-  const parts = [escapeHtml(lead)]
+  const parts = lead ? [escapeHtml(lead)] : []
   if (rest) {
     // Plain text inside the quote on purpose: Telegram does not allow every entity inside a blockquote.
     const r = escapeClip(rest, restMax)
@@ -1347,23 +1420,76 @@ export function reminderCard({ lang: l, thread, what = 'approval', loud = true }
 // ---- cards: results -----------------------------------------------------------------------------------------------
 
 /**
+ * What a finished run changed: "README.md geändert (+4 −2)", "login.ts und session.ts geändert (…)", from three files
+ * on "7 Dateien geändert (+197 −87)". Plain text; '' without files.
+ * @param {string} lang
+ * @param {{ count: number, additions: number, deletions: number, files?: { name: string }[], shared?: boolean }|null} [files]
+ *   shared: another thread works in the same folder, so the changes may be its own
+ */
+export function filesLine(lang, files) {
+  if (!(files?.count > 0)) return ''
+  const names = (files.files ?? []).map(f => clipName(cleanLabel(f?.name), FILE_NAME_MAX)).filter(Boolean)
+  const what = files.count <= 2 && names.length === files.count
+    ? names.join(` ${t(lang, 'd.and')} `)
+    : tn(lang, 'd.files', files.count, { n: countText(lang, files.count) })
+  const sums = linesText(lang, files).filter(Boolean).join(' ')
+  return t(lang, files.shared ? 'd.changedInFolder' : 'd.changed', { what }) + (sums ? ` (${sums})` : '')
+}
+
+/** A file name cut in the middle, so its beginning and its ending stay readable. */
+function clipName(name, max) {
+  const chars = graphemes(name)
+  if (chars.length <= max) return name
+  const tail = Math.floor(max / 3)
+  return `${chars.slice(0, max - tail - 1).join('')}…${chars.slice(-tail).join('')}`
+}
+
+/** "Noch offen: Anleitung ergänzen und 2 weitere". Plain text; '' when nothing is open. */
+export function openLine(lang, open) {
+  const text = truncate(open?.text, OPEN_TASK_MAX)
+  if (!text) return ''
+  return t(lang, open.more > 0 ? 'd.openMore' : 'd.open', { task: text, n: open.more })
+}
+
+/**
+ * The meters in words: the calm ones together in one line ("Kontext 41 % · 5 Std. 62 %"), each one near its end on its
+ * own ("Wochenlimit 84 %, neu Mi 09:00"). Plain texts. `before` stands at the start of the first line.
+ */
+export function meterLines(lang, meters = [], { now, timeZone, before = '' } = {}) {
+  const calm = meters.filter(m => !meterLevel(m)).map(m => `${limitName(lang, m, { short: true })} ${percentText(lang, m.percent)}`)
+  const near = meters.filter(meterLevel).map(m => [`${limitName(lang, m)} ${percentText(lang, m.percent)}`, m.resetsAt ? resetText(m.resetsAt, now, { lang, timeZone }) : ''].filter(Boolean).join(', '))
+  return [[before, ...calm].filter(Boolean).join(' · '), ...near].filter(Boolean)
+}
+
+/** From when to when a run worked: "21:53 bis 22:05"; within one minute only that one. */
+export function rangeText(lang, range, { timeZone } = {}) {
+  const from = formatTime(range?.from, { timeZone })
+  const to = formatTime(range?.to, { timeZone })
+  return from && to && from !== to ? t(lang, 'd.range', { from, to }) : to || from
+}
+
+/**
  * A finished run: "✅ <b>Login-Refactor</b>" (" · fragt nach" for a soft question), the answer at the detail level:
  * 'summary' (default, ~300 characters without Markdown), 'full' (formatted, cut at ~3000) or 'hint' (no text, then
- * the word "Fertig"), and how long it took and how many files changed in the footer. Buttons: 💬 Antworten, and
- * 📄 Ganze Antwort when text was left out. Silent by default; the notifier decides when it rings (plan K9).
- * @param {{ lang?: string, thread: ThreadRef, cardId?: string, markdown?: string, durationMs?: number, files?: number,
- *   asksBack?: boolean, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic', loud?: boolean, caption?: boolean }} o
- *   caption: the text under an image card (C1), which folds in less of the rest and leaves duration and files to the
- *   picture
+ * the word "Fertig"), a line each for the changed files, the open task and the meters, and how long it took in the
+ * footer (in the topic view after "Fertig"). Buttons: 📄 Ganze Antwort when text was left out. Silent by default; the
+ * notifier decides when it rings (plan K9).
+ *
+ * The card shows what it is given: what stands in a picture is left out by the caller (donecard.mjs).
+ * @param {{ lang?: string, thread: ThreadRef, cardId?: string, markdown?: string, durationMs?: number,
+ *   files?: object|null, open?: { text: string, more: number }|null, meters?: Meter[], range?: { from: number, to: number }|null,
+ *   now?: number, timeZone?: string, asksBack?: boolean, detail?: 'full'|'summary'|'hint', view?: 'flat'|'topic',
+ *   loud?: boolean, caption?: boolean }} o
+ *   caption: the text goes under a picture, where Telegram takes 1024 characters
  */
 export function doneCard(o) {
   const lang = resolveLang(o.lang)
   const asks = o.asksBack ? t(lang, 'sx.asks') : ''
   const short = [t(lang, 'intent.done'), o.asksBack ? t(lang, 'intent.doneAsks') : ''].filter(Boolean).join(' · ')
   const duration = Number.isFinite(o.durationMs) ? formatDuration(o.durationMs, lang) : ''
-  const files = Number(o.files) > 0 ? tn(lang, 'd.files', Math.trunc(Number(o.files))) : ''
-  const head = headLine(o.thread, o.view ?? 'flat', '✅', { add: [asks], short, topicAdd: [duration, files] })
-  return resultCard(o, lang, head, { word: t(lang, 'intent.done'), ...(o.caption ? {} : { duration, files }) })
+  const head = headLine(o.thread, o.view ?? 'flat', '✅', { add: [asks], short, topicAdd: [duration] })
+  const notes = [filesLine(lang, o.files), openLine(lang, o.open), ...meterLines(lang, o.meters, { now: o.now, timeZone: o.timeZone, before: rangeText(lang, o.range, o) })]
+  return resultCard(o, lang, head, { word: t(lang, 'intent.done'), duration, notes: notes.filter(Boolean) })
 }
 
 /**
@@ -1386,11 +1512,12 @@ export function messageCard(o) {
 }
 
 /** `word` says what the card is when there is no text to show and line 1 is only the thread's title. */
-function resultCard(o, lang, first, { word, duration, files }) {
+function resultCard(o, lang, first, { word, duration, notes = [] }) {
   const view = o.view ?? 'flat'
   const id = o.cardId ?? (validHandle(o.thread?.handle) || 'x')
   // Under a picture the caption has 1024 characters, so less of the rest is folded in.
-  const { html: text, clipped } = detailBody(o.markdown, o.detail ?? 'summary', o.caption ? { fullMax: CAPTION_REST_MAX, restMax: CAPTION_REST_MAX } : {})
+  const room = CAPTION_REST_MAX - notes.join('\n').length
+  const { html: text, clipped } = detailBody(o.markdown, o.detail ?? 'summary', o.caption ? { fullMax: room, restMax: room } : {})
   // Replying needs no button: whatever the user writes next goes to the thread that spoke last (or a swipe on the
   // card). Only an answer that did not fit gets one.
   const row = []
@@ -1400,7 +1527,8 @@ function resultCard(o, lang, first, { word, duration, files }) {
   return assemble({
     head: [first],
     body: text ? [text] : view === 'topic' ? [] : [escapeHtml(word)],
-    foot: [metaLine(o.thread, { view, isCard: false, duration, files })],
+    notes: notes.map(escapeHtml),
+    foot: [metaLine(o.thread, { view, isCard: false, duration })],
     rows,
     loud: o.loud ?? false,
   })

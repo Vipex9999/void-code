@@ -658,9 +658,9 @@ test('plan card: step count, steps visible, the rest expandable, implement and r
 
 test('done card: status first, one or two sentences, the rest folded away, full answer only when something was cut', () => {
   const thread = { provider: 'gemini', project: 'Doku-Site', title: 'Suche reparieren', handle: 'M3' }
-  const msg = r.doneCard({ thread, durationMs: 12 * 60_000, files: 4, markdown: 'Die Suche indexiert jetzt auch **Unterseiten**; alle 38 Tests grün.' })
+  const msg = r.doneCard({ thread, durationMs: 12 * 60_000, markdown: 'Die Suche indexiert jetzt auch **Unterseiten**; alle 38 Tests grün.' })
   assertMessage(msg, 'done')
-  assert.equal(msg.text, '✅ <b>Suche reparieren</b>\nDie Suche indexiert jetzt auch Unterseiten; alle 38 Tests grün.\n\n🟣 Gemini · Doku-Site · #M3', 'too long for one line: files and duration give way')
+  assert.equal(msg.text, '✅ <b>Suche reparieren</b>\nDie Suche indexiert jetzt auch Unterseiten; alle 38 Tests grün.\n\n🟣 Gemini · 12 min · #M3', 'too long for one line: the project gives way')
   assert.equal(msg.disable_notification, true, 'silent unless the notifier says otherwise')
   assert.deepEqual(choicesOf(msg), [], 'replying needs no button: the next message goes to the thread that spoke last')
   const withReply = r.doneCard({ thread, markdown: 'x', replyButton: true })
@@ -1059,7 +1059,7 @@ test('every card: thread on top, content, a blank line, agent, project and tag a
 test('the thread\'s tag is the last one in a card, whatever the title and the text hold', () => {
   const thread = { provider: 'codex', project: '#AB', title: 'Fix #CD', handle: 'Q4' }
   const cards = [
-    r.doneCard({ thread, markdown: 'Siehe #EF.', durationMs: 60_000, files: 2 }),
+    r.doneCard({ thread, markdown: 'Siehe #EF.', durationMs: 60_000, files: { count: 2, additions: 1, deletions: 1, files: [{ name: '#XY' }, { name: '#ZW' }] } }),
     r.approvalCard({ thread, cardId: 'c', command: 'echo "#GH"', reason: '#JK' }),
     r.closedCard({ thread, state: 'answered', answer: '#MN' }),
   ]
@@ -1068,12 +1068,46 @@ test('the thread\'s tag is the last one in a card, whatever the title and the te
   for (const send of long) assert.equal(findFooterHandle(visible(send.params.text ?? send.params.caption)), 'Q4')
 })
 
-test('done card: how long and how many files stand in the footer, not under a picture that shows them', () => {
+test('done card: a line for the files, the open task and the meters, how long it took in the footer', () => {
   const thread = { provider: 'claudeAgent', title: 'Login', handle: 'K7' }
-  const full = r.doneCard({ thread, markdown: 'ok', durationMs: 180_000, files: 4 })
-  assert.equal(full.text, '✅ <b>Login</b>\nok\n\n🟠 Claude · 3 min · 4 Dateien · #K7')
-  assert.equal(r.doneCard({ thread, markdown: 'ok', durationMs: 180_000, files: 4, caption: true }).text, '✅ <b>Login</b>\nok\n\n🟠 Claude · #K7')
-  assert.equal(r.doneCard({ lang: 'en', thread, detail: 'hint', files: 1 }).text, '✅ <b>Login</b>\nDone\n\n🟠 Claude · 1 file · #K7')
+  const now = Date.UTC(2026, 11, 28, 21, 5)
+  const body = o => r.doneCard({ thread, markdown: 'ok', now, timeZone: 'UTC', ...o }).text.split('\n').slice(2).join('\n')
+  const files = (names, additions, deletions, count = names.length) => ({ files: { count, additions, deletions, files: names.map(name => ({ name })) } })
+  assert.equal(body({ durationMs: 180_000 }), '\n🟠 Claude · 3 min · #K7')
+  assert.equal(body({ view: 'topic', durationMs: 180_000 }), '\n🟠 Claude', 'in a tab the first line says it')
+  assert.equal(body(files(['README.md'], 4, 2)), 'README.md geändert (+4 −2)\n\n🟠 Claude · #K7')
+  assert.equal(body(files(['login.ts', 'session.ts'], 9, 0)), 'login.ts und session.ts geändert (+9)\n\n🟠 Claude · #K7')
+  assert.equal(body(files(['a.ts', 'b.ts', 'c.ts'], 1970, 87)), '3 Dateien geändert (+1.970 −87)\n\n🟠 Claude · #K7')
+  assert.equal(body(files(['a.ts'], 1, 1, 2)), '2 Dateien geändert (+1 −1)\n\n🟠 Claude · #K7', 'a name left out: the number, not half the truth')
+  assert.equal(body(files([], 0, 0, 1)), '1 Datei geändert\n\n🟠 Claude · #K7')
+  assert.equal(body({ files: { ...files(['a.ts'], 1, 0).files, shared: true } }), 'a.ts im Ordner geändert (+1)\n\n🟠 Claude · #K7')
+  assert.equal(body({ lang: 'en', ...files(['a.ts'], 1200, 0) }), 'a.ts changed (+1,200)\n\n🟠 Claude · #K7')
+  assert.match(body(files([`${'lang'.repeat(20)}.config.mjs`], 1, 0)), /^lang[a-z]+….*config\.mjs geändert/, 'cut in the middle')
+  assert.equal(body({ open: { text: 'Anleitung ergänzen', more: 0 } }), 'Noch offen: Anleitung ergänzen\n\n🟠 Claude · #K7')
+  assert.equal(body({ open: { text: 'Anleitung ergänzen', more: 2 } }), 'Noch offen: Anleitung ergänzen und 2 weitere\n\n🟠 Claude · #K7')
+  const meters = [{ kind: 'context', percent: 41 }, { kind: 'hours', hours: 5, percent: 62, resetsAt: now + 1e6 }, { kind: 'week', percent: 84, resetsAt: Date.UTC(2026, 11, 30, 9) }]
+  assert.equal(body({ meters, range: { from: now - 12 * 60_000, to: now } }), '20:53 bis 21:05 · Kontext 41 % · 5 Std. 62 %\nWochenlimit 84 %, neu Mi 09:00\n\n🟠 Claude · #K7')
+  assert.equal(body({ lang: 'en', meters }), 'Context 41% · 5 h 62%\nWeekly limit 84%, resets Wed 09:00\n\n🟠 Claude · #K7')
+  assert.match(body({ thread: { ...thread, project: 'Ein sehr langer Projektname' }, durationMs: 3 * 3_600_000 }), /🟠 Claude · Ein.*… · 3 h · #K7$/, 'the project gives way, not the duration')
+})
+
+test('when a limit starts anew: the time today, the weekday this week, else the date', () => {
+  const now = Date.UTC(2026, 11, 28, 12)
+  const at = (days, lang) => r.resetText(now + days * 86_400_000, now, { lang, timeZone: 'UTC' })
+  assert.deepEqual([at(0), at(1), at(6), at(7), at(12, 'en')], ['neu 12:00', 'neu Di 12:00', 'neu So 12:00', 'neu 04.01. 12:00', 'resets Jan 9 12:00'])
+})
+
+test('a table in a text has no frame, and the lead never ends inside it', () => {
+  const table = '| # | Preis | Speicher |\n|---|:-:|--:|\n| **Seebox** | 12 € | 50 GB |\n| a \\| b |  | `x` |'
+  assert.equal(r.stripMarkdown(`Vorher\n${table}\nNachher`), 'Vorher\n# | Preis | Speicher\nSeebox | 12 € | 50 GB\na | b |  | x\nNachher')
+  assert.equal(r.markdownToHtml(`${table}\n\nEnde`), '# | Preis | Speicher\n<b>Seebox</b> | 12 € | 50 GB\na | b |  | <code>x</code>\n\nEnde')
+  assert.equal(r.stripMarkdown('```\n| a | b |\n|---|---|\n```'), '| a | b |\n|---|---|', 'a code block stays as it is')
+  const thread = { provider: 'codex', title: 'T', handle: 'Q4' }
+  const words = 'Danach kommt noch mehr dazu. '.repeat(12)
+  const after = r.doneCard({ thread, markdown: `Drei Anbieter verglichen:\n\n${table}\n\n${words}` }).text
+  assert.match(after, /^✅ <b>T<\/b>\nDrei Anbieter verglichen:\n<blockquote expandable># \| Preis \| Speicher\nSeebox/)
+  const first = r.doneCard({ thread, markdown: `${table}\n\n${words}` }).text
+  assert.match(first, /^✅ <b>T<\/b>\n<blockquote expandable># \| Preis/)
 })
 
 test('lists name one thread per line, cut to the width of a phone', () => {
@@ -1101,7 +1135,7 @@ test('every card stays valid and within limits with hostile, huge input in both 
       question: r.questionCard({ lang, thread, cardId: 'c', questions: [{ question: evil, header: evil, multiSelect: true, options: Array.from({ length: 20 }, () => ({ label: evil, description: evil })) }, { question: evil }], answers: [evil], selected: [1] }),
       approval: r.approvalCard({ lang, thread, cardId: 'c', requestKind: 'command', command: evil, cwd: evil, reason: evil, prompt: evil, files: [{ path: evil }], appName: evil }),
       plan: r.planCard({ lang, thread, cardId: 'c', markdown: `1. ${evil}\n${evil}` }),
-      done: r.doneCard({ lang, thread, markdown: evil, detail: 'full', durationMs: 1e7, files: 3 }),
+      done: r.doneCard({ lang, thread, markdown: evil, detail: 'full', durationMs: 1e7, files: { count: 1, additions: 3, deletions: 1, files: [{ name: evil }] }, open: { text: evil, more: 2 }, meters: [{ kind: 'context', percent: 99 }, { kind: 'other', label: evil, percent: 12 }], now }),
       message: r.messageCard({ lang, thread, markdown: evil }),
       error: r.errorCard({ lang, thread, message: evil, errorClass: 'provider_error' }),
       limit: r.limitCard({ lang, thread, resetAt: now + 1e8, now }),

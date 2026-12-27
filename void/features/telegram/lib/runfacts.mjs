@@ -4,6 +4,7 @@
 // What cannot be known is null, never a guess: its line is then missing on the picture.
 import { safeLabel, safeRedact } from './redact.mjs'
 import { stripMarkdown } from './render.mjs'
+import { tablesOf } from './tables.mjs'
 
 /** The slices (t3client.mjs PROJECTION_FIELDS) each part reads. */
 export const FILE_FIELDS = Object.freeze(['runs', 'checkpoints'])
@@ -106,25 +107,21 @@ export function stepsOfRun(projection, runId) {
   return steps.length ? steps.map(s => ({ text: String(s.text ?? ''), status: STEP_STATES.has(s.status) ? s.status : 'pending' })) : null
 }
 
+/**
+ * What a run left undone, for a card: the first open task that may be shown, and how many more there are. A task that
+ * holds a secret is not named, but it counts. null when nothing is open or nothing of it can be named.
+ * @param {ReturnType<typeof stepsOfRun>} steps
+ * @returns {{ text: string, more: number } | null}
+ */
+export function openTask(steps) {
+  const open = list(steps).filter(s => s.status !== 'completed')
+  const text = open.map(s => safeLabel(stripMarkdown(s.text))).find(Boolean)
+  return text ? { text, more: open.length - 1 } : null
+}
+
 // ---- the table of an answer --------------------------------------------------------------------------------------
 
 const TABLE_SOURCE_MAX = 200_000
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
-const DIVIDER = /^:?-+:?$/
-
-/** The cells of one table row; `\|` is a bar inside a cell. */
-function cellsOf(line) {
-  const cells = ['']
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === '\\' && line[i + 1] === '|') cells[cells.length - 1] += line[++i]
-    else if (line[i] === '|') cells.push('')
-    else cells[cells.length - 1] += line[i]
-  }
-  const trimmed = cells.map(c => c.trim())
-  if (trimmed.length > 1 && trimmed[0] === '') trimmed.shift()
-  if (trimmed.length > 1 && trimmed.at(-1) === '') trimmed.pop()
-  return trimmed
-}
 
 /**
  * The one table of an answer, when it has exactly one (outside code blocks), it fits a picture and no cell holds a
@@ -137,39 +134,14 @@ export function tableOf(markdown, { minColumns = 2, maxColumns = 4, maxRows = 8 
   const text = String(markdown ?? '')
   if (!text.includes('|') || text.length > TABLE_SOURCE_MAX) return null
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  let fence = null
-  let found = null
-  for (let i = 0; i < lines.length; i++) {
-    const f = FENCE.exec(lines[i])
-    if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null
-      continue
-    }
-    if (f) {
-      fence = f[1]
-      continue
-    }
-    const next = lines[i + 1]
-    if (next === undefined || !lines[i].includes('|') || !next.includes('-') || /^(?: {4}|\t| *>)/.test(lines[i])) continue
-    const header = cellsOf(lines[i].trim())
-    const divider = cellsOf(next.trim())
-    if (divider.length !== header.length || !divider.every(c => DIVIDER.test(c)) || (header.length === 1 && !next.includes('|'))) continue
-    if (found) return null
-    let end = i + 2
-    while (end < lines.length && lines[end].trim() && lines[end].includes('|') && !FENCE.test(lines[end])) end++
-    found = { header, body: lines.slice(i + 2, end), source: lines.slice(i, end).join('\n') }
-    i = end - 1
-  }
-  if (!found) return null
+  const [found, ...others] = tablesOf(lines)
+  if (!found || others.length) return null
   const width = found.header.length
-  if (width < minColumns || width > maxColumns || found.body.length < 1 || found.body.length > maxRows) return null
+  if (width < minColumns || width > maxColumns || found.rows.length < 1 || found.rows.length > maxRows) return null
   // As a whole: a value is a password because of the column it stands in.
-  if (safeRedact(found.source).redacted) return null
+  if (safeRedact(lines.slice(found.start, found.end).join('\n')).redacted) return null
   const plain = cell => stripMarkdown(cell).replace(/\s+/g, ' ').trim()
-  const rows = found.body.map(line => {
-    const cells = cellsOf(line.trim()).map(plain)
-    return Array.from({ length: width }, (_, c) => cells[c] ?? '')
-  })
+  const rows = found.rows.map(cells => Array.from({ length: width }, (_, c) => plain(cells[c] ?? '')))
   const header = found.header.map(plain)
   // Once more without the marks, which can part a name from its value.
   if (safeRedact([header, header.map(() => '---'), ...rows].map(r => `| ${r.join(' | ')} |`).join('\n')).redacted) return null

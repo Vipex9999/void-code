@@ -39,6 +39,7 @@
 //   kind 'info'  away line, batch summary, morning summary
 // When a 'card' row is delivered, the outbox must call notifier.onCardSent(request_id, message_id).
 import { PRIORITY } from './store.mjs'
+import { composeDone, readFacts } from './donecard.mjs'
 import { createLiveCards } from './livecards.mjs'
 import { classifySoftQuestion } from './router.mjs'
 import { classOf, createRequests, DEFAULT_DECISIONS } from './requests.mjs'
@@ -46,12 +47,9 @@ import { redactSecrets, shownAnswer } from './redact.mjs'
 import {
   approvalCard,
   awayLine,
-  CAPTION_LIMIT,
-  captionLength,
   closedCard,
   decodeCallback,
   doneBatch,
-  doneCard,
   errorCard,
   excerpt,
   limitCard,
@@ -77,6 +75,7 @@ export const DEFAULT_NOTIFIER_TIMING = Object.freeze({
   batchSettleMs: 30 * SECOND, // a background finish waits this long for others ...
   batchWindowMs: 2 * MINUTE, // ... but never longer than this after the first one (K9: "innerhalb von 2 min")
   nudgeAfterMs: 20 * MINUTE, // K20
+  factsHoldMs: 6 * SECOND, // a finished run's text waits this long in the queue for its numbers (donecard.mjs reads for 5 s)
   rateCap: 10, // result messages per thread ...
   rateCapAlways: 30, // ... in mode 'always', where every finish of a thread the user works in at the PC counts
   rateWindowMs: HOUR, // ... and hour
@@ -416,12 +415,16 @@ function offersAllow(msg) {
  * @param {object|(() => object)} [deps.settings]  see DEFAULT_SETTINGS
  * @param {Partial<typeof DEFAULT_NOTIFIER_TIMING>} [deps.timing]
  * @param {(row: object) => unknown} [deps.enqueue]  default store.enqueue
+ * @param {(threadId: string, fields: string[]) => Promise<object>} [deps.read]  slices of a thread's projection, for the
+ *   numbers of a finished run; without it the card has its text alone
+ * @param {(o: { instanceId?: string|null, model?: string|null }) => Promise<import('./limits.mjs').Account[]>} [deps.limits]
+ * @param {(spec: object) => boolean} [deps.drawable]  whether a picture can be drawn with the fonts of this PC
  * @param {(threadId: string) => Promise<object>} [deps.plans]  a thread's plans and runs, for the live card's tasks
  * @param {Partial<import('./livecards.mjs').LIVE_TIMING>} [deps.liveTiming]
  * @param {(o: { threadId: string, runId: string, text: string, replyTo: number|null, notBefore: number|null, lang: string }) => unknown} [deps.speak]
  *   the answer as a voice message (service: lib/voice.mjs, then sendVoice); called after the text card is queued
  */
-export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null, plans = null, liveTiming = {}, speak = null } = {}) {
+export function createNotifier({ store, requests, watcher = null, clock = globalThis, log, settings = {}, timing = {}, enqueue = null, plans = null, liveTiming = {}, speak = null, read = null, limits = null, drawable = undefined } = {}) {
   if (!store) throw new TypeError('notifier: store required')
   const T = { ...DEFAULT_NOTIFIER_TIMING, ...timing }
   const now = () => (typeof clock.now === 'function' ? clock.now() : Date.now())
@@ -445,6 +448,9 @@ export function createNotifier({ store, requests, watcher = null, clock = global
   // cards above, these are pulled forward when the user leaves or the PC sleeps or quits, so a result is not stuck
   // in the outbox until the next start.
   const graceDone = new Map()
+  // dedupe key → { item, loud, notBefore, heldUntil } of a result whose numbers are still being read. Its text lies in the
+  // queue already, so a crash loses nothing; the finished card replaces it there.
+  const waiting = new Map()
   const sends = new Map() // threadId → send times in the rate window
   let batch = null // { items, firstAt, lastAt }
   let timer = null
@@ -682,6 +688,12 @@ export function createNotifier({ store, requests, watcher = null, clock = global
   function releaseGraceDone(at = now()) {
     for (const [key, row] of graceDone) {
       graceDone.delete(key)
+      const job = waiting.get(key)
+      if (job) {
+        // Its numbers come within seconds; then it goes without the grace.
+        job.notBefore = null
+        continue
+      }
       // A row already due may be in flight or sent; putting it again would send it twice.
       if (!(row.not_before > at)) continue
       try {
@@ -807,9 +819,9 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     const detail = validDetail(link.detail) ?? s.detail
     live.retire(threadId)
     let msg
+    let compose = null
     let softQuestion = null
     let preview = ''
-    let image = null
     let spoken = null
     if (e.outcome === 'completed') {
       let text = ''
@@ -823,21 +835,16 @@ export function createNotifier({ store, requests, watcher = null, clock = global
         const c = classifySoftQuestion(e.text)
         if (c.soft) softQuestion = c.question
       }
-      const card = { lang: s.lang, thread, markdown: text, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined, asksBack: Boolean(softQuestion), detail: level, view: s.view, loud: inv.involved }
-      msg = doneCard(card)
       spoken = { text, level }
       preview = level === 'hint' ? '' : excerpt(stripMarkdown(text), 120)
-      // C1: a picture with the text as its caption. Not for a soft question: its card is edited when answered,
-      // and a picture's text cannot become a text message. The outbox sends the text card if no picture comes.
-      if (s.imageCards && !softQuestion) {
-        const caption = doneCard({ ...card, caption: true })
-        if (captionLength(caption.text) <= CAPTION_LIMIT) {
-          image = {
-            spec: { kind: 'done', lang: s.lang, thread: { provider: thread.provider, title: thread.title, project: thread.project, handle: thread.handle, model: thread.model }, durationMs: e.durationMs ?? undefined, files: e.files ?? undefined },
-            caption,
-          }
-        }
+      const card = {
+        lang: s.lang, thread, view: s.view, loud: inv.involved, timeZone: s.timeZone,
+        source: e.text ?? '', text, detail: level, asksBack: Boolean(softQuestion),
+        durationMs: e.durationMs, startedAt: e.startedAt, completedAt: e.completedAt,
+        // The files are counted in the folder: someone else's work there is among them.
+        shared: Boolean(info?.cwd) && (watcher?.threads?.() ?? []).some(t => t.id !== threadId && t.live && !t.subagent && t.cwd === info.cwd),
       }
+      compose = (facts, pictures) => composeDone({ ...card, facts, pictures, now: now() }, drawable)
     } else if (e.outcome === 'failed') {
       let message = ''
       try {
@@ -849,8 +856,9 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     }
     // The answer to a message from Telegram quotes that message, so one sees at once what it answers.
     const quoted = inv.reasons.includes('telegram') ? link.last_in_mid : null
+    // The words first; finishItem() adds the numbers and the picture once they are known.
+    if (compose) msg = compose(undefined, false).msg
     msg = quoting(msg, quoted)
-    if (image) image.caption = quoting(image.caption, quoted)
 
     // A soft question only exists while its card is in the chat (router level 7 needs it to be a loud bot message).
     const soft = softQuestion ? req.openSoft({ threadId, runId: e.runId, question: softQuestion }) : null
@@ -861,7 +869,12 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       runId: e.runId,
       durationMs: e.durationMs,
       msg,
-      image,
+      image: null,
+      compose,
+      quoted,
+      // Nothing is read for a text that stays on the PC or a question back: their card would not show it.
+      facts: compose && read && !softQuestion && spoken.level !== 'hint' ? readFacts({ threadId, runId: e.runId, provider: info?.provider, model: info?.model }, { read, limits, clock: { now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }, timing }) : null,
+      then: null,
       link,
       record: { kind: 'card', thread_id: threadId, request_id: soft?.id ?? null, excerpt: preview, loud: false },
       notBefore: !away && s.mode !== 'away' ? at + T.graceMs : null,
@@ -879,9 +892,10 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       event('done_batched', threadId, { run: e.runId })
       return
     }
-    sendResult(item, loud, at)
+    // The voice comes after the card, so it waits with it.
+    if (spoken) item.then = () => speakAnswer(item, spoken, { info, quoted })
     event('done', threadId, { run: e.runId, outcome: e.outcome, loud, reasons: inv.reasons })
-    if (spoken) speakAnswer(item, spoken, { info, quoted })
+    sendResult(item, loud, at)
 
     function skip(reason) {
       event('done_skipped', threadId, { run: e.runId, outcome: e.outcome, reason })
@@ -906,9 +920,17 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     }
   }
 
+  /** The card as it goes out, from what is known now. Without `picture` its text says everything. */
+  function finishItem(item, picture = true) {
+    if (!item.compose) return
+    const { msg, image } = item.compose(item.facts?.known, picture && cfg().imageCards)
+    item.compose = null
+    item.msg = quoting(msg, item.quoted)
+    item.image = image && { ...image, caption: quoting(image.caption, item.quoted) }
+  }
+
   function sendResult(item, loud, at) {
-    const o = owner()
-    if (!o) return
+    if (!owner()) return
     const window = rateWindow(item.threadId, at)
     let dedupeKey = `done:${item.threadId}:${item.runId}`
     let notBefore = item.notBefore
@@ -919,19 +941,79 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       notBefore = Math.max(notBefore ?? 0, window[0] + T.rateWindowMs)
       event('rate_capped', item.threadId, { run: item.runId })
     } else countSend(item.threadId, at)
+    const job = { item, loud, dedupeKey, notBefore, heldUntil: null }
+    waiting.delete(dedupeKey) // an older result under this key is replaced, its numbers are no longer wanted
+    if (item.facts && !item.facts.settled) {
+      job.heldUntil = Math.max(notBefore ?? 0, at + T.factsHoldMs)
+      waiting.set(dedupeKey, job)
+      queueResult(job, job.heldUntil)
+      item.facts.done.then(() => settleResult(job))
+    } else {
+      finishItem(item)
+      queueResult(job, notBefore)
+      item.then?.()
+    }
+    if (loud) store.updateThreadLink(item.threadId, { last_loud_out_at: at })
+  }
+
+  function queueResult({ item, loud, dedupeKey, notBefore: due }, notBefore) {
+    const o = owner()
+    if (!o) return
     let row = outboxRow({ chatId: o.chat_id, kind: 'done', params: item.msg, record: { ...item.record, loud }, loud, priority: PRIORITY.done, dedupeKey, threadId: item.threadId, notBefore, topicId: item.link?.topic_id ?? null })
     if (item.image) row = photoRow(row, item.image)
     put(row)
     // Only a grace delay is pulled forward on leaving; a capped row keeps waiting for its hour.
-    if (notBefore && notBefore === item.notBefore) graceDone.set(dedupeKey, row)
-    if (loud) store.updateThreadLink(item.threadId, { last_loud_out_at: at })
+    if (due && due === item.notBefore) graceDone.set(dedupeKey, row)
+    else graceDone.delete(dedupeKey)
+  }
+
+  /**
+   * The numbers of a waiting result are in (or will not come): the finished card takes the place of its text. `picture`
+   * false: right now and without one, because the PC is about to be gone.
+   */
+  function settleResult(job, { picture = true, keepGrace = true } = {}) {
+    if (waiting.get(job.dedupeKey) !== job) return
+    waiting.delete(job.dedupeKey)
+    const { item } = job
+    try {
+      const at = now()
+      const grace = job.notBefore !== null && job.notBefore === item.notBefore
+      if (grace && !keepGrace) job.notBefore = null
+      // A row already due may be in flight or sent; putting it again would send it twice.
+      if (job.heldUntil > at) {
+        finishItem(item, picture)
+        queueResult(job, job.notBefore > at ? job.notBefore : null)
+      }
+      event('done_facts', item.threadId, { run: item.runId, waitedMs: item.facts.waitedMs, files: item.facts.known.files !== null, picture: Boolean(item.image) })
+      item.then?.()
+    } catch (err) {
+      logger('error', `notifier: finishing a result failed, its text goes out: ${err?.message ?? err}`)
+    }
+  }
+
+  /** What waits in memory goes into the queue now, as far as it is known: the PC sleeps or Void Code closes. */
+  function flushResults(at, { keepGrace = false } = {}) {
+    flushBatch(at, true)
+    for (const job of [...waiting.values()]) {
+      job.item.facts.stop()
+      settleResult(job, { picture: false, keepGrace })
+    }
   }
 
   function flushBatch(at, force = false) {
     if (!batch) return
     if (!force && at - batch.lastAt < T.batchSettleMs && at - batch.firstAt < T.batchWindowMs) return
+    // The summary is the newest message: it waits until every card is ready to go before it.
+    if (!force && batch.items.some(it => it.facts && !it.facts.settled)) return
     const { items } = batch
     batch = null
+    if (force) {
+      for (const it of items) {
+        if (!it.facts || it.facts.settled) continue
+        it.facts.stop()
+        finishItem(it, false)
+      }
+    }
     const s = cfg()
     if (items.length === 1) {
       sendResult(items[0], finalLoud(true, s, items[0].link, at), at)
@@ -1083,15 +1165,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
           default:
             break
         }
-        // The PC sleeps or Void Code closes: what waits in memory (a batch) goes into the outbox now, so the
-        // service's last send before going offline can still take it.
-        if (['suspend', 'quit', 'session-end'].includes(r.event)) {
-          try {
-            flushBatch(at, true)
-          } catch (err) {
-            logger('error', `notifier: batch before sleep failed: ${err?.message ?? err}`)
-          }
-        }
+        // The PC sleeps or Void Code closes: the service's last send before going offline can still take it.
+        if (['suspend', 'quit', 'session-end'].includes(r.event)) api.flush()
         if (!pres.gone) pres.lastReportAt = at
       } else {
         const idle = Number.isFinite(Number(r.idleMs)) ? Number(r.idleMs) : Number(r.idleSec) * SECOND
@@ -1113,9 +1188,18 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       return presenceState(pres, at, T, startedAt)
     },
 
-    /** Whether results wait in memory (a batch): the service keeps the PC awake until they are in the outbox. */
+    /** Whether results are not ready to go yet (a batch, numbers being read): the service keeps the PC awake for them. */
     pending() {
-      return batch !== null
+      return batch !== null || waiting.size > 0
+    },
+
+    /** The PC sleeps, Void Code closes or the bot is switched off: every result goes into the outbox as it is now. */
+    flush() {
+      try {
+        flushResults(now())
+      } catch (err) {
+        logger('error', `notifier: results before going offline failed: ${err?.message ?? err}`)
+      }
     },
 
     /**
@@ -1225,15 +1309,15 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       timer?.unref?.()
     },
 
-    /** Stops the timer. A pending batch is sent now rather than lost. */
+    /** Stops the timer. What still waits is sent now rather than lost. */
     stop() {
       running = false
       if (timer) clock.clearTimeout(timer)
       timer = null
       try {
-        flushBatch(now(), true)
+        flushResults(now(), { keepGrace: true })
       } catch (err) {
-        logger('error', `notifier: final batch failed: ${err?.message ?? err}`)
+        logger('error', `notifier: final results failed: ${err?.message ?? err}`)
       }
     },
   }

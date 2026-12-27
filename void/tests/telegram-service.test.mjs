@@ -18,6 +18,7 @@ import {
 import { openStore } from '../features/telegram/lib/store.mjs'
 import { createT3Client } from '../features/telegram/lib/t3client.mjs'
 import { decodeCallback, CB } from '../features/telegram/lib/render.mjs'
+import { createImageRenderer } from '../features/telegram/lib/imagecards.mjs'
 import { createPairing } from '../features/telegram/lib/pairing.mjs'
 import { startFakeBotApi } from './fixtures/telegram/fake-bot-api.mjs'
 import { createFakeT3, sampleThread, sampleProject } from './fixtures/telegram/fake-t3.mjs'
@@ -619,6 +620,55 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
       assert.equal(off.reply_markup, null)
       await h.close()
     }
+  })
+
+  test('a finished run: its numbers from T3 as a picture; refused by Telegram or on quitting, all of it as a text', async t => {
+    const h = await harness(t, { paired: true, threads: [sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'idle' })] })
+    await h.api('POST', '/v1/telegram/settings', { body: { quiet: { enabled: false }, mode: 'always' } })
+    const checkedAt = iso(Date.now())
+    h.fake.setConfig({ providers: [{ instanceId: 'claudeAgent', driver: 'claudeAgent', enabled: true, installed: true, models: [], usageLimits: { checkedAt, windows: [
+      { id: 'five_hour', kind: 'session', label: 'Session', usedPercent: 62, windowDurationMins: 300, resetsAt: iso(Date.now() + 3_600_000) },
+      { id: 'seven_day', kind: 'weekly', label: 'Weekly', usedPercent: 84, windowDurationMins: 10_080, resetsAt: iso(Date.now() + 2 * 86_400_000) },
+    ] } }] })
+    await h.turnOn()
+    await h.presence({ idleSec: 600 })
+    await until(() => h.svc._engine.watcher?.thread('thread-1'), { what: 'the watcher knows the thread' })
+    const finish = async (runId, checkpointId) => {
+      const from = Date.now() - 12 * 60_000
+      h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'running', latestRunId: runId, activeRunId: runId, activityRunStartedAt: iso(from) }))
+      await until(() => h.svc._engine.watcher.thread('thread-1')?.runId === runId, { what: 'the run' })
+      h.fake.setProjection('thread-1', {
+        thread: { id: 'thread-1', activeProviderThreadId: 'p' }, providerThreads: [{ id: 'p', contextUsage: { usedTokens: 82_000, maxTokens: 200_000 } }],
+        runs: [{ id: runId, ordinal: 1, status: 'completed', checkpointId }],
+        checkpoints: [{ id: 'cp', scopeId: 's', runId, ordinalWithinScope: 1, status: 'ready', files: ['a.ts', 'b.ts', 'c.ts'].map(p => ({ path: p, additions: 4, deletions: 1 })) }],
+        messages: [{ id: `msg-${runId}`, role: 'assistant', runId, text: `Antwort ${runId}.`, createdAt: iso(Date.now()) }],
+      })
+      h.fake.updateThread(sampleThread({ id: 'thread-1', title: 'Login-Refactor', status: 'completed', latestRunId: runId, activeRunId: null, latestRunCompletedAt: iso(Date.now()) }))
+    }
+    const said = (method, runId) => bot.callsOf(method).find(c => (c.params.text ?? c.params.caption ?? '').includes(`Antwort ${runId}`))
+    const whole = /^✅ <b>Login-Refactor<\/b>\nAntwort run-\d\.\n3 Dateien geändert \(\+12 −3\)\n\d\d:\d\d bis \d\d:\d\d · Kontext 41 % · 5 Std\. 62 %\nWochenlimit 84 %, neu \S+ \d\d:\d\d\n\n🟠 Claude/
+    const drawn = createImageRenderer().available()
+
+    await finish('run-1', 'cp')
+    if (drawn) {
+      const photo = await until(() => said('sendPhoto', 'run-1'), { what: 'the picture', timeoutMs: 15_000 })
+      // A form field has its line breaks as CRLF; Telegram drops the CR.
+      assert.match(photo.params.caption.replaceAll('\r', ''), /^✅ <b>Login-Refactor<\/b>\nAntwort run-1\.\n\n🟠 Claude/)
+      assert.equal(photo.files.photo.contentType, 'image/png')
+      assert.equal(said('sendMessage', 'run-1'), undefined)
+      bot.failNext('sendPhoto', 400, 'Bad Request: IMAGE_PROCESS_FAILED')
+      await finish('run-2', 'cp')
+    }
+    const run = drawn ? 'run-2' : 'run-1'
+    assert.match((await until(() => said('sendMessage', run), { what: 'the text instead', timeoutMs: 15_000 })).params.text, whole)
+
+    // The PC goes while T3 still counts: the card does not wait for the files any longer.
+    await finish('run-3', null)
+    await until(() => h.svc._engine.notifier.pending(), { what: 'the card waiting for its files' })
+    assert.equal(said('sendMessage', 'run-3'), undefined)
+    await h.presence({ event: 'quit' })
+    const last = await until(() => said('sendMessage', 'run-3'), { what: 'the card on quitting', timeoutMs: 1_500 })
+    assert.doesNotMatch(last.params.text, /Datei/)
   })
 
   test('text that stays on the PC also stays there when /threads shows the card again, and "Ganze Antwort" follows it too', async t => {

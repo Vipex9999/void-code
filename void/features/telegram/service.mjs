@@ -584,6 +584,8 @@ export function createTelegramService(deps) {
     else stopNotifying()
   }
 
+  const images = () => (engine.images ??= createImageRenderer({ log }))
+
   async function startPolling() {
     const token = secret.botToken
     if (engine.poller && engine.apiToken === token) return
@@ -601,7 +603,7 @@ export function createTelegramService(deps) {
       log,
       timing: libTiming.outbox,
       // Image cards (C1, C2) are drawn when they are sent; the worker starts on the first and ends when idle.
-      renderImage: spec => (engine.images ??= createImageRenderer({ log })).render(spec),
+      renderImage: spec => images().render(spec),
       // The tab view (E1): a thread's messages go to its forum topic, created with its first message.
       resolveTopic: row => topicFor(row),
       hooks: {
@@ -721,6 +723,10 @@ export function createTelegramService(deps) {
       liveTiming: libTiming.live,
       // The live card's task list: Claude's tasks, Codex' plan (T3 keeps both as todo lists).
       plans: threadId => engine.t3.getThreadProjection(threadId, ['plans', 'runs']),
+      // The numbers of a finished run (lib/donecard.mjs).
+      read: (threadId, fields) => engine.t3.getThreadProjection(threadId, fields),
+      limits: o => engine.t3.getUsageLimits(o),
+      drawable: spec => images().svg(spec) !== null,
       speak: o => void speakAnswer(o),
       // The notifier writes rows straight into the store; the outbox has to be told to look.
       enqueue: row => {
@@ -1668,6 +1674,8 @@ export function createTelegramService(deps) {
     if (!o || !outbox || engine.offlineSent) return false
     engine.offlineSent = true
     engine.offlineAt = now()
+    // Results still waiting for their numbers go now, as they are; nobody would send them later.
+    safe(() => engine.notifier?.flush())
     safe(() => store.kvSet(KV_OFFLINE, { at: now(), reason }))
     const card = offlineLine({ lang: lang(), reason })
     safe(() => outbox.enqueue({ chatId: o.chat_id, kind: 'info', priority: PRIORITY.callback, payload: card, dedupeKey: 'offline-line' }))

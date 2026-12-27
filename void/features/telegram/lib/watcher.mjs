@@ -327,16 +327,6 @@ function sortByTime(list) {
     .map(e => e.x)
 }
 
-/** Distinct files a run changed (file_change turn items), or null when turnItems were not read. */
-export function countChangedFiles(projection, runId) {
-  if (!projection || !Array.isArray(projection.turnItems) || projection.__fields?.includes('turnItems') === false) return null
-  const names = new Set()
-  for (const it of projection.turnItems) {
-    if (it?.type === 'file_change' && String(it.runId) === String(runId) && it.fileName) names.add(String(it.fileName))
-  }
-  return names.size
-}
-
 function fingerprint(d) {
   const { createdAt, complete, seeded, ...rest } = d
   return JSON.stringify(rest)
@@ -411,7 +401,7 @@ export function createKvMemory(store, key = 'watch.runs') {
  * @property {number} at     epoch ms (watcher clock)
  *
  * run.finished: { runId, status, outcome: 'completed'|'failed'|'limit'|'interrupted'|'cancelled'|'rolled_back'|'unknown',
- *   startedAt, completedAt, durationMs, stopRequested, text (last answer, null when unknown), textKnown, files,
+ *   startedAt, completedAt, durationMs, stopRequested, text (last answer, null when unknown), textKnown,
  *   error?: {errorClass, message, code}, limit?: {resetAt, autoResume}, late (finished while we were not watching) }
  */
 
@@ -1041,7 +1031,6 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       stopRequested: same && shell?.latestRunStopRequested === true,
       text: outcome === 'completed' && textKnown ? lastAssistantText(projection, f.runId) : null,
       textKnown,
-      files: countChangedFiles(projection, f.runId),
       ...(error ? { error } : {}),
       ...(limit ? { limit } : {}),
       late: f.late === true,
