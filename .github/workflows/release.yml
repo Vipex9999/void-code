@@ -333,8 +333,12 @@ jobs:
           (cd packages/shared && vp test run src/voidLinks.test.ts src/voidMcpToolNames.test.ts)
           vp test run packages/provider-acp packages/provider-core packages/provider-cursor packages/provider-muse packages/provider-opencode packages/provider-pi scripts/build-desktop-artifact.test.ts scripts/dev-runner.test.ts
           (cd apps/server && vp test run src/cli/app.test.ts src/cli/browser.test.ts src/cli/install.test.ts src/cli/policy.test.ts src/cli/thread.test.ts src/cli/update.test.ts src/cli/config.test.ts src/cli/doctor.test.ts src/cli/invocation.test.ts src/cli/pair.test.ts src/cli/up.test.ts src/cloud/VoidReleases.test.ts src/cloud/CliTokenManager.test.ts src/cloud/HostEnrollment.test.ts src/cloud/bootService.test.ts src/cloud/selfUpdate.test.ts src/serviceLauncher.test.ts src/serverRuntimeState.test.ts src/feedback src/terminal/Manager.test.ts src/preview/ServerBrowserStream.test.ts src/preview/PreviewBrowser.test.ts src/provider/CodexManagedRuntime.test.ts src/orchestration-v2/voidToolNames.test.ts src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRecovery.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts)
-          # Skills & Plugins once more in a real browser, which is fetched the way T3 Code's own checks do it.
-          node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
+          # Skills & Plugins once more in a real browser, which is fetched the way T3 Code's own checks do it: system packages
+          # only when one is missing, so a busy package manager cannot stop the build.
+          node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then node apps/web/node_modules/playwright/cli.js install-deps chromium; fi
           (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx)
           # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
           # of the sed, which would also change a log line its test waits for.
