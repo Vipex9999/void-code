@@ -1,12 +1,52 @@
 {
-  "base": { "tag": "v0.1.16", "commit": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff" },
+  "base": {
+    "tag": "v0.1.16",
+    "commit": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff"
+  },
   "watch": {
     "protocol": 2,
     "manifest": 1,
-    "electron": "44.10.1",
+    "electron": "44.13.3",
     "electronEnd": "2027-03-02",
-    "node": "26.14.0",
-    "previewBrowser": "158.0.8127.88"
+    "node": "26.15.1",
+    "previewBrowser": "159.0.8154.112"
   },
-  "patches": []
+  "patches": [
+    {
+      "id": "0001",
+      "pr": null,
+      "commit": null,
+      "kind": "own",
+      "title": "Electron 44.13.3",
+      "why": "The app runs on Electron 44.13.3 with the security fixes of Chromium and Node since 44.10.1.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0002",
+      "pr": 62945,
+      "commit": "48e3fbb12cf5a86ce2be51ad35f8dc023b8a6d53",
+      "kind": "security",
+      "title": "chore(deps): bump Node to 26.15.1 for its security fixes",
+      "why": "The command line in WSL and on Linux runs on Node 26.15.1 with its security fixes.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0003",
+      "pr": 62233,
+      "commit": "2c4daef530ccb6ddd07bd82056d1f6463d6ac7f2",
+      "kind": "security",
+      "title": "fix(server): preview browser downloads Chrome 159.0.8154.112 with the December security fixes",
+      "why": "The preview browser the server downloads is Chrome 159 with the security fixes of December.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    }
+  ]
 }
