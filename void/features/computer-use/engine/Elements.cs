@@ -117,16 +117,26 @@ namespace VoidCode.ComputerUse
             if (string.IsNullOrEmpty(name)) return "";
             var text = new StringBuilder(Math.Min(name.Length, Longest));
             bool gap = false;
-            foreach (char c in name)
+            for (int i = 0; i < name.Length; i++)
             {
+                char c = name[i];
                 if (text.Length >= Longest) break;
                 if (char.IsWhiteSpace(c) || char.IsControl(c)) { gap = text.Length > 0; continue; }
-                if (c >= '\uE000' && c <= '\uF8FF' || c >= '\u200B' && c <= '\u200F' || c >= '\u202A' && c <= '\u202E' || c >= '\u2066' && c <= '\u2069' || c == '\uFEFF') continue;
+                if (c >= '\uE000' && c <= '\uF8FF' || Invisible(c)) continue;
+                // Tag characters (U+E0000 and up): nobody sees them, but they can spell out a text for a model.
+                if (c >= '\uDB40' && c <= '\uDB43' && i + 1 < name.Length && char.IsLowSurrogate(name[i + 1])) { i++; continue; }
                 if (gap) { text.Append(' '); gap = false; }
                 text.Append(c);
             }
             if (text.Length > 0 && char.IsHighSurrogate(text[text.Length - 1])) text.Length--;
             return text.ToString();
+        }
+
+        /// As in targets.mjs (INVISIBLE).
+        static bool Invisible(char c)
+        {
+            return c >= '\u200B' && c <= '\u200F' || c >= '\u202A' && c <= '\u202E' || c >= '\u2060' && c <= '\u206F' || c >= '\uFFF9' && c <= '\uFFFB'
+                || c == '\u00AD' || c == '\u034F' || c == '\u061C' || c == '\u180E' || c == '\uFEFF';
         }
 
         /// What two names have in common when they mean the same: without case and without "..." or ":" at the end.

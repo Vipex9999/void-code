@@ -447,14 +447,16 @@ test('Esc in the middle of typing, when the engine answers before its Esc event:
   }
 })
 
-test('the engine stops typing, held keys and drags at their next step once Esc was pressed', () => {
+test('the engine stops typing, held keys, drags, clicks and scrolling at their next step once Esc was pressed', () => {
   const source = fs.readFileSync(path.join(HERE, '..', 'features', 'computer-use', 'engine', 'VoidComputer.cs'), 'utf8')
   const body = name => {
     const start = source.indexOf(`static void ${name}(`)
     assert.ok(start >= 0, name)
     return source.slice(start, source.indexOf('\n        }\n', start))
   }
-  for (const name of ['TypeText', 'KeyCombo', 'Drag']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
+  for (const name of ['TypeText', 'KeyCombo', 'Drag', 'Click', 'Scroll']) assert.match(body(name), /ThrowIfStopped\(\)/, `${name} checks for Esc`)
+  // A button that is down always comes up again.
+  assert.match(body('Button'), /if \(action != "up"\) ThrowIfStopped\(\);/)
   assert.match(body('KeyCombo'), /PauseUnlessStopped\(/)
   assert.match(source, /stopRequested = true;\s*\n\s*Emit\(new Dictionary<string, object> \{ \{ "event", "escape" \} \}\)/)
   assert.match(body('Arm'), /if \(on\) stopRequested = false;/)

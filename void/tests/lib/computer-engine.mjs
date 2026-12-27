@@ -30,6 +30,8 @@ export function setup({ ready = {}, answers = {}, options = {} }) {
     zoom: r => ({ data: 'em9vbQ==', width: r.width, height: r.height }),
     hide: r => ({ hidden: r.hwnds }),
     cursor: () => ({ ...pointer }),
+    // The real one always says whether it knows the spot.
+    patch: { known: true, same: true },
     move: {},
     click: {},
     ...answers,
@@ -67,6 +69,8 @@ export function setup({ ready = {}, answers = {}, options = {} }) {
   return {
     svc,
     calls,
+    /** Where the pointer is; the user moves it too. */
+    pointer,
     say: message => say(message),
     /** The engine's program ends by itself; the next request starts a new one. */
     quit: () => quit(),

@@ -158,7 +158,7 @@ function desk({ ready = READY, answers = {}, options = {} } = {}) {
     /** What the model thinks is at a point. */
     sees: (x, y) => model.view?.[Math.floor(y / size) * (all[2] / size) + Math.floor(x / size)],
     async run(name, args = {}, { lost = false } = {}) {
-      const result = await cu.svc.runTool('t', name, args, { lost: () => lost })
+      const result = await cu.svc.runTool('t', name, args, { lost: () => lost, ended: () => false })
       if (!lost) read(result)
       return result
     },

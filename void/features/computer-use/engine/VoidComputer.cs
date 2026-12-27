@@ -667,6 +667,7 @@ namespace VoidCode.ComputerUse
         static void Button(string button, string action)
         {
             var f = ButtonFlags(button);
+            if (action != "up") ThrowIfStopped();
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
@@ -674,6 +675,7 @@ namespace VoidCode.ComputerUse
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
+            ThrowIfStopped();
             MoveTo(x, y);
             Thread.Sleep(15);
             if (mods.Length > 0) KeysDown(mods);
@@ -682,6 +684,7 @@ namespace VoidCode.ComputerUse
                 var f = ButtonFlags(Str(r, "button", "left"));
                 for (int i = 0; i < count; i++)
                 {
+                    ThrowIfStopped();
                     Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
                     if (i + 1 < count) Thread.Sleep(45);
                 }
@@ -724,6 +727,7 @@ namespace VoidCode.ComputerUse
                 int sign = dir == "up" || dir == "right" ? 1 : -1;
                 for (int i = 0; i < amount; i++)
                 {
+                    ThrowIfStopped();
                     Send(MouseInput(horizontal ? Native.MOUSEEVENTF_HWHEEL : Native.MOUSEEVENTF_WHEEL, 0, 0, sign * 120));
                     Thread.Sleep(8);
                 }

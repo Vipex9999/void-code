@@ -281,6 +281,9 @@ namespace VoidCode.ComputerUse
                 { "names in one line, without icons and invisible marks", () =>
                     {
                         Same(Labels.Clean("  Save\r\n\tthe \u200Bfile \uE74E "), "Save the file");
+                        // What nobody sees: a soft hyphen, a word joiner, and tag characters, which spell out a text.
+                        Same(Labels.Clean("De\u00ADle\u2060te\U000E0049\U000E0067\U000E006E"), "Delete");
+                        Same(Labels.Clean("Send \U0001F600"), "Send \U0001F600");
                         Same(Labels.Clean(null), "");
                         Is(Labels.Clean(new string('x', 5000)).Length == 200, "length");
                         Same(Labels.Key("Speichern unter\u2026"), "speichern unter");

@@ -12,6 +12,8 @@
 // The check runs before every action, against the app in front and the app under the target point.
 // Below: the buttons a batch never presses (delete, send, pay, publish), whatever the tier.
 
+import { INVISIBLE } from './targets.mjs'
+
 const set = list => new Set(list.map(s => s.toLowerCase()))
 
 const DENY_EXE = set([
@@ -147,13 +149,24 @@ export function isSystemCombo(combo) {
 
 export const pressesEscape = combo => normalizeCombo(combo).some(k => k === 'esc' || k === 'escape')
 
+const MODIFIERS = ['ctrl', 'shift', 'alt', 'win']
+
+/** Only keys that do nothing by themselves, for holding them during a click. */
+export const onlyModifiers = combo => normalizeCombo(combo).every(k => MODIFIERS.includes(k))
+
+/** Tab together with other keys: they would go to whatever Tab leads to. */
+export const leadsAndPresses = combo => {
+  const main = normalizeCombo(combo).filter(k => !MODIFIERS.includes(k))
+  return main.length > 1 && main.includes('tab')
+}
+
 const LEADS_ON = /^(tab|return|enter|kp_enter|esc|escape|backspace|delete|del|home|end|insert|ins|caps_?lock|(page_?|arrow_?)?(up|down|left|right)|prior|next|f\d{1,2}|shift)$/
 
 /** Whether a combo can put something into a field: characters and pasting. Everything not known to be harmless does. */
 export function entersText(combo) {
   const keys = normalizeCombo(combo)
   const has = k => keys.includes(k)
-  const main = keys.filter(k => !['ctrl', 'shift', 'alt', 'win'].includes(k))
+  const main = keys.filter(k => !MODIFIERS.includes(k))
   if (has('win')) return main.includes('v')
   if (has('ctrl') && !has('alt')) return main.includes('v')
   if (has('alt') && !has('ctrl')) return false
@@ -173,8 +186,8 @@ export const pressesFocused = combo => {
 // "Löschen" but not "Gelöscht". A word too many costs one more call, a word too few a mail that is gone.
 const SENSITIVE = [
   // delete
-  'delete', 'remove', 'erase', 'wipe', 'uninstall', 'discard', 'shred', 'move to (the )?(trash|bin|recycle bin)', 'empty (the )?(trash|bin|recycle bin)', 'factory reset',
-  'löschen', 'lösche', 'entfernen', 'entferne', 'deinstallieren', 'verwerfen', 'vernichten', '(in den )?papierkorb (verschieben|leeren)', 'in den papierkorb', 'zurücksetzen',
+  'delete', 'remove', 'erase', 'wipe', 'uninstall', 'discard', 'shred', 'move to (the )?(trash|bin|recycle bin)', 'empty (the )?(trash|bin|recycle bin)', 'factory reset', "don['’]?t save", 'do not save',
+  'löschen', 'lösche', 'entfernen', 'entferne', 'deinstallieren', 'verwerfen', 'vernichten', '(in den )?papierkorb (verschieben|leeren)', 'in den papierkorb', 'zurücksetzen', 'nicht speichern',
   // send
   'send', 'submit', 'senden', 'sende', 'absenden', 'abschicken', 'verschicken', 'versenden', 'schicken', 'einreichen', 'übermitteln',
   // buy and pay
@@ -195,7 +208,7 @@ const SHORT_NAME = 40
 /** A button (role, name) that deletes, sends, buys, pays or publishes: a batch ends before it. */
 export function isSensitive(element) {
   const role = String(element?.role ?? '')
-  const name = String(element?.name ?? '').normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim()
+  const name = String(element?.name ?? '').normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim()
   if (!name || NEVER_PRESSED.has(role) || (!PRESSED.has(role) && name.length > SHORT_NAME)) return false
   return SENSITIVE_NAME.test(name) || SENSITIVE_ALONE.test(name)
 }

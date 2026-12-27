@@ -9,7 +9,8 @@
 export const LIST = { entries: 120, name: 60, text: 3900, read: 1000 }
 export const VALUE_LENGTH = 500 // how much of a field the engine reads back
 
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ue000-\uf8ff]/g
+// Marks nobody sees, among them the tag characters that can spell out a text only a model reads. As in Labels.Clean.
+export const INVISIBLE = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ue000-\uf8ff\u{e0000}-\u{e0fff}]/gu
 
 /** Text of the screen in one line, without quotes that could end ours. */
 export function plain(value, most = LIST.name) {

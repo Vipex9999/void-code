@@ -23,6 +23,8 @@
 // at most, pixels of the screen) instead of `data`: where the screen differs from what the model has been given, which is
 // the held picture `after`, or without it the one it has seen. Empty: nothing did, and all stays as it is. Otherwise give
 // follows.
+// patch says {known: false} for a spot it has no such picture of: nothing is clicked there.
+// After Esc nothing is pressed, scrolled or typed any more until the next arm.
 // `test: true` in capture: no model gets the picture, so it changes nothing of this.
 // give {display, hold, width, height, quality, parts} -> {pictures}: the model gets these parts of the picture just
 // compared, each [x, y, w, h, width, height] (on the screen, and how large it is drawn), or without parts all of it as
