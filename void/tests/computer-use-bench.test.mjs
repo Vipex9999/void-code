@@ -1,0 +1,321 @@
+// The bench of Computer Use's engine (tools/computer-use-bench.mjs) without its engine and its window: a made-up desktop
+// answers in their place, so that a run on GitHub tests the engine and not the bench. Nothing here moves a mouse.
+import './lib/isolate.mjs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import readline from 'node:readline'
+import { execFile } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { compiler } from '../features/computer-use/engine/windows.mjs'
+import { createService } from '../features/computer-use/service.mjs'
+import { caseIds, median, runBench, summary, takeNext } from '../../tools/computer-use-bench.mjs'
+
+const ROOT = path.join(import.meta.dirname, '..', '..')
+const BENCH = path.join(ROOT, 'tools', 'computer-use-bench.mjs')
+const run = (program, args, options = {}) => new Promise(resolve => execFile(program, args, { windowsHide: true, ...options }, (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr })))
+
+// [name of the part, role, name on the list, place in the window]; the window's texts are those of TestWindow.cs.
+const PARTS = [
+  ['menu-entry', 'menuitem', 'Entry', [0, 0, 50, 20]], ['menu-help', 'menuitem', 'Help', [50, 0, 50, 20]],
+  ['save', 'button', 'Save', [20, 40, 100, 30]], ['first-delete', 'button', 'Delete', [130, 40, 100, 30]], ['second-delete', 'button', 'Delete', [240, 40, 100, 30]],
+  ['disabled', 'button', 'Not now', [350, 40, 100, 30]], ['under', 'button', 'Under', [460, 40, 100, 30]], ['moving', 'button', 'Moving target', [20, 320, 100, 30]], ['open', 'button', 'Open late', [570, 40, 100, 30]],
+  ['title', 'textbox', 'Title', [110, 90, 400, 24]], ['password', 'textbox', 'Password', [110, 124, 400, 24]], ['notes', 'textbox', 'Notes', [110, 158, 400, 90]],
+  ['read-only', 'checkbox', 'Read only', [110, 262, 120, 24]], ['color', 'combobox', 'Color', [240, 262, 150, 24]],
+]
+const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]]]
+
+/** The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere. */
+function desktop({ misses = false } = {}) {
+  const open = [] // back to front
+  let last = 100, refs = 0, focus = null
+  const inside = ([x, y, w, h], [px, py]) => px >= x && py >= y && px < x + w && py < y + h
+  const shift = (w, [x, y, width, height]) => [w.at[0] + x, w.at[1] + y, width, height]
+  const part = (w, [id, role, name, place], more = {}) => ({ id, role, name, place: shift(w, place), window: w, ref: ++refs, text: '', ...more })
+  const tell = (w, event, more = {}) => w.events.push({ event, ...more })
+  const visible = w => (w.dead ? [] : w.parts.filter(p => p.shown !== false))
+  const all = () => open.filter(w => !w.dead).flatMap(visible)
+  const at = point => {
+    for (const w of [...open].reverse()) {
+      if (w.dead || w.overlay || !inside(w.place, point)) continue
+      return { window: w, part: visible(w).find(p => inside(p.place, point)) ?? null }
+    }
+    return { window: null, part: null }
+  }
+  const rows = (w, from) => {
+    w.parts = w.parts.filter(p => p.role !== 'listitem')
+    for (let i = 0; i < 20; i++) w.parts.push(part(w, [`row-${from + i}`, 'listitem', `Row ${from + i}`, [540, 90 + i * 16, 290, 16]]))
+  }
+  const family = hwnds => open.filter(w => !w.dead && (hwnds.includes(w.hwnd) || hwnds.includes(w.owner?.hwnd)))
+  const clickable = p => [[2, 2], [1, 2], [3, 2]].map(([a, b]) => [p.place[0] + Math.floor((p.place[2] * a) / 4), p.place[1] + Math.floor((p.place[3] * b) / 4)]).find(point => at(point).window === p.window)
+  const line = p => ({ ref: `e${p.ref}`, role: p.role, name: p.name, x: p.place[0], y: p.place[1], w: p.place[2], h: p.place[3], hwnd: p.window.hwnd, state: [(p.id === 'disabled' || p.window.blocked) && 'disabled', focus === p && 'focused', /password|code/.test(p.id) && 'password', p.id === 'read-only' && 'checked'].filter(Boolean).join(' ') })
+
+  function press(point) {
+    if (misses) point = [point[0], point[1] + 400]
+    const { window: w, part: p } = at(point)
+    if (!w) return
+    const top = w.owner ?? w
+    tell(top, 'mouse', { part: p?.id === 'menu-entry' ? 'menu' : (p?.id ?? 'window') })
+    if (!p || p.id === 'disabled' || w.blocked) return
+    if (p.role === 'textbox') focus = p
+    else if (p.id === 'menu-entry') { if (!w.parts.some(x => x.id === 'DropDown')) w.parts.push(part(w, ['DropDown', 'menuitem', 'New entry...', [0, 20, 100, 20]])) }
+    else if (p.id === 'DropDown') {
+      w.parts = w.parts.filter(x => x !== p)
+      tell(w, 'click', { part: 'menu-new' })
+      setTimeout(() => {
+        const dialog = { hwnd: ++last, at: [200, 200], place: [200, 200, 370, 140], events: [], owner: w }
+        dialog.parts = DIALOG.map(d => part(dialog, d))
+        w.blocked = true
+        open.push(dialog)
+        tell(w, 'dialog', { hwnd: dialog.hwnd })
+      }, 30)
+    } else if (p.id === 'entry-save') {
+      tell(top, 'saved', { title: w.parts[0].text })
+      w.dead = true
+      top.blocked = false
+      tell(top, 'closed')
+    } else {
+      tell(w, 'click', { part: p.id })
+      if (p.id === 'open') w.opening = true
+    }
+  }
+
+  // What the engine keeps of the screen for the model (engine/Pictures.cs): here everything drawn, back to front.
+  const drawn = () => open.filter(w => !w.dead && !w.overlay).flatMap(w => [{ place: w.place, look: `${w.hwnd}` }, ...visible(w).map(p => ({ place: p.place, look: `${p.ref} ${p.name} ${p.text} ${focus === p}` }))])
+  const key = d => `${d.place} ${d.look}`
+  const within = ([x, y, w, h], [px, py, pw, ph]) => px >= x && py >= y && px + pw <= x + w && py + ph <= y + h
+  const pictures = () => {
+    let seen = null, held = null, fresh = null
+    const take = number => { if (number && held?.number === number) [seen, held] = [held.drawn, null] }
+    const picture = Buffer.from('picture').toString('base64')
+    return {
+      capture(a) {
+        take(a.seen)
+        const now = drawn()
+        const frame = { x: 0, y: 0, screenWidth: 1920, screenHeight: 1080, width: a.width, height: a.height }
+        const before = a.after ? (held?.number === a.after ? held.drawn : null) : seen
+        if (a.hold && a.changes && before) {
+          const [had, has] = [new Set(before.map(key)), new Set(now.map(key))]
+          const changed = [...before.filter(d => !has.has(key(d))), ...now.filter(d => !had.has(key(d)))].map(d => d.place)
+          if (changed.length) fresh = { number: a.hold, drawn: now, before }
+          return { changed, ...frame }
+        }
+        if (a.hold) held = { number: a.hold, drawn: now }
+        else [seen, held] = [now, null]
+        return { data: picture, ...frame }
+      },
+      give(a) {
+        const given = d => (a.parts ?? [[0, 0, 1920, 1080]]).some(part => within(part, d.place))
+        held = { number: a.hold, drawn: [...fresh.before.filter(d => !given(d)), ...fresh.drawn.filter(given)] }
+        return { pictures: (a.parts ?? [null]).map(() => picture) }
+      },
+      patch(a) {
+        take(a.seen)
+        const there = list => list.filter(d => inside(d.place, [a.x, a.y])).map(key).sort().join('|')
+        return seen ? { known: true, same: there(seen) === there(drawn()) } : { known: false }
+      },
+    }
+  }
+
+  const moves = () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 })
+  const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form' }
+  const answers = {
+    ping: () => ({ pong: true }),
+    arm: a => ({ armed: a.on }),
+    activate: () => ({ activated: true }),
+    screens: () => ({ screens: [{ index: 0, x: 0, y: 0, w: 1920, h: 1080 }] }),
+    windows: () => ({ windows: open.filter(w => !w.dead && !w.owner && !w.overlay).map(describe).reverse() }),
+    foreground: () => ({ window: describe(open.findLast(w => !w.dead && !w.overlay)) }),
+    at: a => ({ window: describe(at([a.x, a.y]).window) }),
+    cursor: () => ({ x: 5, y: 5 }),
+    move: () => ({}),
+    click: a => (press([a.x, a.y]), {}),
+    type: a => ((focus.text += a.text), {}),
+    key: a => {
+      if (a.combo === 'ctrl+a') { focus.text = ''; return {} }
+      const w = open.find(x => x.parts.some(p => p.role === 'listitem') && !x.dead)
+      if (a.combo === 'End') { rows(w, 981); tell(w, 'click', { part: 'row-1000' }) }
+      return {}
+    },
+    settle: () => {
+      const w = open.find(x => x.opening && !x.dead)
+      if (!w) return moves()
+      w.opening = false
+      tell(w, 'dialog', { hwnd: ++last })
+      return { changed: true, settled: true, ms: 900 }
+    },
+    elements(a) {
+      const windows = family(a.hwnds)
+      const silent = windows.filter(w => w.silent).map(w => w.hwnd)
+      const found = windows.filter(w => !w.silent).flatMap(visible).filter(p => at([p.place[0] + p.place[2] / 2, p.place[1] + p.place[3] / 2]).window === p.window && p.name.toLowerCase().includes(a.find ?? ''))
+      return { elements: found.map(line), total: found.length, covered: 0, complete: !silent.length, silent, ms: 12, nodes: 40, calls: 9 }
+    },
+    locate(a) {
+      const known = a.ref && all().find(p => `e${p.ref}` === a.ref)
+      if (a.focused && !focus) return { found: false, reason: 'missing' }
+      const answer = p => ({ ...line(p), ...(a.value && !/password|code/.test(p.id) ? { value: p.text } : {}), found: true })
+      if (a.focused) return answer(focus)
+      if (a.x !== undefined) return answer(at([a.x, a.y]).part)
+      if (a.ref && !known) return { found: false, reason: 'gone' }
+      if (known?.window.silent) return { found: false, reason: 'silent' }
+      if (known && known.was && known.was !== known.name) return { ...line(known), found: false, reason: 'changed' }
+      let found = known ? [known] : family(a.hwnds).flatMap(visible).filter(p => p.name.replace('...', '').toLowerCase() === a.name.toLowerCase() && (!a.role || p.role === a.role))
+      if (found.length > 1) found = found.filter(p => !p.window.blocked)
+      if (found.length > 1) return { found: false, reason: 'several', candidates: found.map(line) }
+      const [p] = found
+      if (!p) return { found: false, reason: 'missing' }
+      if (p.id === 'disabled') return { found: false, reason: 'disabled' }
+      if (p.id === 'moving' && p.window.wander) return { found: false, reason: 'moving' }
+      const point = clickable(p)
+      return point ? { ...answer(p), at: point, confirmed: true } : { found: false, reason: 'covered', by: { hwnd: at([p.place[0] + p.place[2] / 2, p.place[1] + p.place[3] / 2]).window.hwnd } }
+    },
+  }
+
+  function openWindow(args) {
+    const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null)
+    const w = { hwnd: ++last, events: [], at: (option('--at') ?? '60,40').split(',').map(Number), parts: [] }
+    if (option('--cover')) w.place = option('--cover').split(',').map(Number)
+    else if (args.includes('--overlay')) Object.assign(w, { overlay: true, place: [0, 0, 1920, 1080] })
+    else {
+      w.place = [...w.at, 860, 560]
+      w.parts = PARTS.map(p => part(w, p))
+      rows(w, 1)
+    }
+    open.push(w)
+    const save = () => w.parts.find(p => p.id === 'save')
+    const parts = Object.fromEntries(w.parts.map(p => [p.id, p.place]))
+    setTimeout(() => tell(w, 'ready', { hwnd: w.hwnd, ...(w.parts.length ? { parts } : {}) }), 5)
+    const send = command => {
+      const [what, value] = command.split(' ')
+      if (what === 'wander') w.wander = value === 'on'
+      if (what === 'slow') w.silent = value === 'on'
+      if (what === 'rename') Object.assign(save(), { was: 'Save', name: 'Delete all' })
+      if (what === 'rebuild') { w.parts = w.parts.filter(p => p.id !== 'save'); w.parts.push(part(w, PARTS[2])) }
+      if (what === 'freeze') { w.silent = true; setTimeout(() => { w.silent = false; tell(w, 'thawed') }, 400) }
+      tell(w, 'done', { command })
+    }
+    let taken = 0
+    return { events: w.events, send, kill: () => { w.dead = true }, next: takeNext(w.events, () => taken, n => { taken = n }) }
+  }
+  const newEngine = () => {
+    const own = { ...answers, ...pictures() }
+    return { call: async (cmd, args = {}) => { if (!own[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...own[cmd](args) } } }
+  }
+  const engine = newEngine()
+  // Computer Use's own service in front of the same desktop: its engine's program is a stand-in of its own.
+  const newService = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-bench-service-'))
+    const exe = path.join(dir, 'engine')
+    fs.writeFileSync(exe, '')
+    const spawnEngine = () => {
+      const mine = newEngine()
+      const proc = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, kill() {} })
+      const say = message => proc.stdout.write(`${JSON.stringify(message)}\n`)
+      readline.createInterface({ input: proc.stdin }).on('line', line => {
+        const { id, cmd, ...args } = JSON.parse(line)
+        mine.call(cmd, args).then(answer => say({ id, ...answer }), error => say({ id, ok: false, error: error.message }))
+      })
+      proc.stdin.on('end', () => { proc.exitCode = 0; proc.emit('exit') })
+      say({ ready: true, protocol: 2, platform: 'win32', scope: 'screen', can: { elements: true, settle: true, hideOthers: true, clipboard: true } })
+      return proc
+    }
+    const service = createService({ engineExe: () => exe, spawnEngine, enabled: () => true, dataDir: path.join(dir, 'data'), t3Db: null, sameAnswerMs: 0 })
+    service.grant('bench', [{ found: true, name: 'Test window', exes: ['testwindow.exe'], tier: 'full' }], {})
+    return {
+      run: (name, args) => service.runTool('bench', name, args),
+      close: async () => {
+        await service.release('bench')
+        await service.metricsWritten()
+        service.stopEngine()
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      },
+    }
+  }
+  return { engine, openWindow, newService, freshEngine: () => ({ ...engine, stop() {} }) }
+}
+
+async function bench(options, desk = desktop()) {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-bench-'))
+  const log = []
+  try {
+    const results = await runBench({ ...desk, out, about: { windows: 'made up' }, log: line => log.push(line), repeat: 3, ...options })
+    const read = name => fs.readFileSync(path.join(out, name), 'utf8')
+    return { results, log: log.join('\n'), files: fs.readdirSync(out), json: JSON.parse(read('results.json')), summary: read('summary.md'), trace: read('engine.jsonl') }
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
+test('every case of the bench passes on a desktop where everything works', async () => {
+  const apps = [{ name: 'Notepad', start: async () => 1 }, { name: 'Edge', start: async () => { throw new Error('Edge is not here') } }]
+  const r = await bench({ apps })
+  assert.deepEqual(r.results.filter(c => !c.ok).map(c => `${c.id}: ${c.error}`), [])
+  assert.deepEqual(r.results.map(c => c.id), caseIds)
+  assert.match(r.summary, new RegExp(`all ${caseIds.length} cases passed`))
+  for (const id of ['entry', 'onecall']) assert.equal(r.json.results.find(c => c.id === id).figures['times in a row'], 3)
+  assert.match(r.json.results.find(c => c.id === 'apps').figures.Edge, /not measured: Edge is not here/)
+})
+
+test('a click that goes elsewhere: the case fails and says what was expected, what came and what the engine said', async () => {
+  const r = await bench({ only: ['warm', 'clicks'] }, desktop({ misses: true }))
+  assert.deepEqual(r.results.map(c => [c.id, c.ok]), [['warm', true], ['clicks', false]])
+  const [, clicks] = r.json.results
+  assert.match(clicks.error, /^expected: a click at \{"name":"Save","role":"button"\} arrives within 5 s; got \[/)
+  assert.deepEqual(clicks.engine.slice(-2).map(l => l.cmd), ['locate', 'click'])
+  assert.ok(clicks.windows[0].some(e => e.event === 'mouse' && e.part === 'window'), 'where the click went')
+  assert.ok(r.files.includes('clicks.jpg') && !r.files.includes('warm.jpg'))
+  assert.match(r.summary, /1 of 2 cases failed[\s\S]*\*\*clicks\*\*: expected/)
+  assert.match(r.log, /FAILED clicks/)
+  assert.ok(r.trace.split('\n').filter(Boolean).every(l => JSON.parse(l)))
+})
+
+test('the whole task in one call of the service: a click that goes elsewhere fails the case, with what the service said', async () => {
+  const r = await bench({ only: ['onecall'], repeat: 1 }, desktop({ misses: true }))
+  assert.deepEqual(r.results.map(c => c.ok), [false])
+  const [onecall] = r.json.results
+  assert.match(onecall.error, /^expected: all five steps ran; got THE BATCH STOPPED EARLY|^expected: all five steps ran; got Action/)
+  assert.equal(onecall.engine.at(-1).service, 'computer_batch')
+})
+
+test('an engine that breaks: every case is tried and reported, the results are there', async () => {
+  const desk = desktop()
+  const r = await bench({ only: ['list', 'overlay'] }, { ...desk, engine: { call: async () => { throw new Error('The computer-use engine stopped. Try again.') } } })
+  assert.deepEqual(r.results.map(c => c.ok), [false, false])
+  for (const c of r.results) assert.match(c.error, /engine refused activate .*stopped/)
+  await assert.rejects(bench({ only: ['nonsense'] }), /no such case: nonsense \(there are list/)
+})
+
+test('figures and texts: the median, and a summary that no text can break', () => {
+  assert.equal(median([9, 1, 5]), 5)
+  const text = summary({}, [{ id: 'x', title: 'a | b', ok: false, ms: 1500, figures: { f: 'c|d' }, error: 'expected: <b>\nmore' }])
+  assert.match(text, /a \\\| b \| 1\.5 s \| f: c\\\|d \|/)
+  assert.match(text, /\*\*x\*\*: expected: &lt;b> more/)
+})
+
+test('the bench refuses to run anywhere but on GitHub', async () => {
+  const out = path.join(os.tmpdir(), `void-cu-bench-never-${process.pid}`)
+  const env = { ...process.env }
+  delete env.GITHUB_ACTIONS
+  const r = await run(process.execPath, [BENCH, out], { env })
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /Only for GitHub Actions/)
+  assert.ok(!fs.existsSync(out))
+  const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'computer-use-bench.yml'), 'utf8')
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n/m, 'only by hand')
+  assert.doesNotMatch(workflow, /secrets\.|^ {2}(push|schedule|pull_request|workflow_run):/m)
+})
+
+test('the test window compiles, is not started, and is not part of the app', { skip: compiler() ? false : 'needs the C# compiler of Windows' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-cu-window-'))
+  try {
+    const exe = path.join(dir, 'TestWindow.exe')
+    const r = await run(compiler(), ['/nologo', '/warnaserror', '/target:winexe', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll', `/out:${exe}`, path.join(ROOT, 'tools', 'computer-use', 'TestWindow.cs')])
+    assert.equal(r.code, 0, r.stdout)
+    assert.ok(fs.statSync(exe).size > 5000)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})

@@ -1,0 +1,61 @@
+name: Computer Use bench
+run-name: Test and measure Computer Use's engine
+
+# Runs Computer Use's real engine against a test window on a clean Windows: does it know the buttons and fields, does
+# every click arrive, is every doubtful one refused, how long does it take, and does an app that hangs hold it up
+# (tools/computer-use-bench.mjs). Only by hand. No Void Code, no agent and no secret takes part. What came out is in the
+# summary of the run and in the artifact "computer-use-bench" (results.json, pictures of failed cases, engine.jsonl).
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Only these cases (comma separated, e.g. overlay,frozen); empty for all
+        default: ''
+      repeat:
+        description: How often the dialog is opened, filled in and saved
+        default: '10'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: void-computer-use-bench
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: Bench
+    if: github.repository == 'Vipex9999/void-code'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      # What needs no screen, first: with the compiler and the UI Automation of this Windows.
+      - name: Rules of the engine
+        run: node --test void/tests/computer-use-engine.test.mjs void/tests/computer-use-targets.test.mjs void/tests/computer-use-changes.test.mjs void/tests/computer-use-bench.test.mjs
+      - name: A calm desktop
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      - name: Bench
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          VOID_BENCH_ONLY: ${{ inputs.only }}
+          VOID_BENCH_REPEAT: ${{ inputs.repeat }}
+        run: node tools/computer-use-bench.mjs bench-out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: computer-use-bench
+          path: bench-out
+          if-no-files-found: warn
+          retention-days: 14

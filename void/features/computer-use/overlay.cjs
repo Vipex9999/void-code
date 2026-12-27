@@ -49,6 +49,7 @@ const windows = new Map() // display id -> BrowserWindow
 let active = false
 let german = false
 
+// marks.mjs knows how much room the frame, the bar and the cursor with its label take; keep it in step with this page.
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><title>${TITLE}</title><style>
 :root{--gold:${GOLD};--gold-soft:color-mix(in srgb,var(--gold) 35%,transparent)}
 @property --a{syntax:'<angle>';inherits:false;initial-value:0deg}

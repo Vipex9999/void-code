@@ -8,7 +8,10 @@
 //
 // Built on the user's machine with the C# compiler that ships with Windows (.NET Framework 4, C# 5):
 //   csc /target:exe /platform:anycpu /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll
-//       /r:System.Drawing.dll /r:Microsoft.CSharp.dll /out:VoidComputer.exe VoidComputer.cs
+//       /r:System.Drawing.dll /r:Microsoft.CSharp.dll /lib:<.NET folder>\WPF /r:UIAutomationClient.dll
+//       /r:UIAutomationTypes.dll /r:UIAutomationProvider.dll /r:WindowsBase.dll /out:VoidComputer.exe
+//       VoidComputer.cs Settle.cs Pictures.cs Elements.cs UiaElements.cs
+// (windows.mjs does it.)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -125,6 +128,9 @@ namespace VoidCode.ComputerUse
         public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
         public const int SW_SHOWMINNOACTIVE = 7, SW_RESTORE = 9, SW_SHOWNOACTIVATE = 4, SW_SHOW = 5;
 
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p, uint flags);
+        [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+
         // App icons as the shell draws them (classic programs and Store apps alike).
         [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx; public int cy; }
         [StructLayout(LayoutKind.Sequential)]
@@ -144,13 +150,12 @@ namespace VoidCode.ComputerUse
         public int x, y, w, h; public bool minimized, maximized; public int z;
     }
 
-    static class Program
+    static partial class Program
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         static readonly object CaptureLock = new object();
-        // The last full-resolution screenshot of each display, to check that the target of a click still
-        // looks as the model saw it.
-        static readonly Dictionary<int, Bitmap> LastCapture = new Dictionary<int, Bitmap>();
+        // What the model has been given of each display, in full resolution: before a click its target must still look so.
+        static readonly Dictionary<int, KnownPicture> Known = new Dictionary<int, KnownPicture>();
         static readonly Dictionary<long, Native.WINDOWPLACEMENT> Hidden = new Dictionary<long, Native.WINDOWPLACEMENT>();
         static readonly Dictionary<int, string> ExeCache = new Dictionary<int, string>();
         static bool selfElevated;
@@ -165,7 +170,10 @@ namespace VoidCode.ComputerUse
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
             stdout.AutoFlush = true;
-            Emit(new Dictionary<string, object> { { "ready", true }, { "pid", Process.GetCurrentProcess().Id }, { "elevated", selfElevated } });
+            // What this engine can do (contract: client.mjs).
+            Emit(Obj("ready", true, "protocol", 2, "platform", "win32", "scope", "screen",
+                "can", Obj("elements", true, "settle", true, "hideOthers", true, "userInput", false, "clipboard", true, "background", false),
+                "pid", Process.GetCurrentProcess().Id, "elevated", selfElevated));
             string line;
             while ((line = stdin.ReadLine()) != null)
             {
@@ -233,6 +241,7 @@ namespace VoidCode.ComputerUse
         static void Arm(bool on)
         {
             if (on) stopRequested = false;
+            if (on) WarmElements();
             if (on && hotkeyThread == null)
             {
                 var started = new ManualResetEvent(false);
@@ -316,6 +325,19 @@ namespace VoidCode.ComputerUse
                 foreach (var item in (System.Collections.IEnumerable)v) list.Add(Convert.ToInt64(item, System.Globalization.CultureInfo.InvariantCulture));
             return list;
         }
+        // [[x, y, width, height], ...]
+        static List<Rectangle> Rectangles(Dictionary<string, object> r, string key)
+        {
+            var list = new List<Rectangle>();
+            object v;
+            if (!r.TryGetValue(key, out v) || !(v is System.Collections.IEnumerable)) return list;
+            foreach (var item in (System.Collections.IEnumerable)v)
+            {
+                var n = Longs(new Dictionary<string, object> { { "n", item } }, "n");
+                if (n.Count == 4) list.Add(new Rectangle((int)n[0], (int)n[1], (int)n[2], (int)n[3]));
+            }
+            return list;
+        }
         static Dictionary<string, object> Obj(params object[] kv)
         {
             var d = new Dictionary<string, object>();
@@ -332,8 +354,12 @@ namespace VoidCode.ComputerUse
                 case "arm": Arm(Bool(r, "on")); return Obj("armed", hotkeyThread != null);
                 case "screens": return Obj("screens", Screens());
                 case "capture": return Capture(r);
+                case "give": return Give(r);
                 case "zoom": return Zoom(r);
                 case "patch": return Patch(r);
+                case "settle": return Settle(r);
+                case "elements": return Elements(r);
+                case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
                 case "move": MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
                 case "click": Click(r); return Obj();
@@ -370,9 +396,22 @@ namespace VoidCode.ComputerUse
             for (int i = 0; i < all.Length; i++)
             {
                 var b = all[i].Bounds;
-                list.Add(Obj("index", i, "name", all[i].DeviceName, "primary", all[i].Primary, "x", b.X, "y", b.Y, "w", b.Width, "h", b.Height));
+                list.Add(Obj("index", i, "name", all[i].DeviceName, "primary", all[i].Primary, "scale", ScaleOf(b), "x", b.X, "y", b.Y, "w", b.Width, "h", b.Height));
             }
             return list;
+        }
+
+        // How much larger than 96 dpi a display draws (1.5 = 150 %).
+        static double ScaleOf(Rectangle bounds)
+        {
+            try
+            {
+                var monitor = Native.MonitorFromPoint(new Native.POINT { X = bounds.X + bounds.Width / 2, Y = bounds.Y + bounds.Height / 2 }, 2);
+                uint x, y;
+                if (Native.GetDpiForMonitor(monitor, 0, out x, out y) == 0 && x > 0) return x / 96.0;
+            }
+            catch { }
+            return 1;
         }
 
         static Rectangle ScreenBounds(int index)
@@ -420,15 +459,68 @@ namespace VoidCode.ComputerUse
             int index = Int(r, "display", 0);
             var area = ScreenBounds(index);
             int w = Int(r, "width", area.Width), h = Int(r, "height", area.Height);
-            int quality = Int(r, "quality", 75);
             lock (CaptureLock)
             {
+                // Only whether it works: no model gets it, so it changes nothing here.
+                if (Bool(r, "test"))
+                    using (var look = Grab(area)) return Obj("data", Encode(look, w, h, r), "width", w, "height", h);
+                var known = KnownOf(index);
+                known.Seen(Int(r, "seen", 0));
                 var full = Grab(area);
-                Bitmap old;
-                if (LastCapture.TryGetValue(index, out old)) old.Dispose();
-                LastCapture[index] = full;
-                using (var small = Scale(full, w, h))
-                    return Obj("data", Jpeg(small, quality), "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+                int hold = Int(r, "hold", 0);
+                var changed = hold > 0 && Bool(r, "changes") ? known.Compare(hold, full, Int(r, "after", 0)) : null;
+                if (changed != null)
+                {
+                    var regions = new List<object>();
+                    foreach (var region in changed) regions.Add(new[] { area.X + region.X, area.Y + region.Y, region.Width, region.Height });
+                    return Obj("changed", regions, "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+                }
+                if (hold > 0) known.Hold(hold, full);
+                else known.Take(full);
+                return Obj("data", Encode(full, w, h, r), "width", w, "height", h, "x", area.X, "y", area.Y, "screenWidth", area.Width, "screenHeight", area.Height);
+            }
+        }
+
+        static KnownPicture KnownOf(int index)
+        {
+            KnownPicture known;
+            if (!Known.TryGetValue(index, out known)) Known[index] = known = new KnownPicture();
+            return known;
+        }
+
+        static string Encode(Bitmap picture, int w, int h, Dictionary<string, object> r)
+        {
+            using (var small = Scale(picture, w, h)) return Jpeg(small, Int(r, "quality", 75));
+        }
+
+        // What the model gets of the picture `capture` just compared: parts, each [x, y, w, h] on the screen and then the
+        // size it is drawn in, or without any all of it.
+        static Dictionary<string, object> Give(Dictionary<string, object> r)
+        {
+            int index = Int(r, "display", 0);
+            var area = ScreenBounds(index);
+            var areas = new List<Rectangle>();
+            var sizes = new List<Size>();
+            object named;
+            if (r.TryGetValue("parts", out named) && named is System.Collections.IEnumerable)
+                foreach (var part in (System.Collections.IEnumerable)named)
+                {
+                    var n = Longs(new Dictionary<string, object> { { "n", part } }, "n");
+                    if (n.Count != 6 || n[4] < 1 || n[5] < 1) throw new Exception("a part is [x, y, w, h, width, height]");
+                    areas.Add(new Rectangle((int)n[0] - area.X, (int)n[1] - area.Y, (int)n[2], (int)n[3]));
+                    sizes.Add(new Size((int)n[4], (int)n[5]));
+                }
+            if (areas.Count == 0) sizes.Add(new Size(Int(r, "width", area.Width), Int(r, "height", area.Height)));
+            lock (CaptureLock)
+            {
+                var parts = KnownOf(index).Give(Int(r, "hold", 0), areas);
+                try
+                {
+                    var pictures = new List<object>();
+                    for (int i = 0; i < parts.Count; i++) pictures.Add(Encode(parts[i], sizes[i].Width, sizes[i].Height, r));
+                    return Obj("pictures", pictures);
+                }
+                finally { foreach (var part in parts) part.Dispose(); }
             }
         }
 
@@ -443,32 +535,95 @@ namespace VoidCode.ComputerUse
                 return Obj("data", Jpeg(scaled, Int(r, "quality", 80)), "width", scaled.Width, "height", scaled.Height);
         }
 
-        // Compares a 9×9 patch around a point (physical pixels) with the last screenshot of its display.
+        // Compares a 9×9 patch around a point (physical pixels) with what the model has seen of the display.
         static Dictionary<string, object> Patch(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), index = Int(r, "display", 0);
-            Bitmap last;
             lock (CaptureLock)
             {
-                if (!LastCapture.TryGetValue(index, out last)) return Obj("known", false);
+                var known = KnownOf(index);
+                known.Seen(Int(r, "seen", 0));
                 var area = ScreenBounds(index);
-                int lx = x - area.X - 4, ly = y - area.Y - 4;
-                if (lx < 0 || ly < 0 || lx + 9 > last.Width || ly + 9 > last.Height) return Obj("known", false);
-                using (var now = Grab(new Rectangle(x - 4, y - 4, 9, 9)))
+                var spot = known.Around(x - area.X, y - area.Y);
+                if (spot.IsEmpty) return Obj("known", false);
+                using (var now = Grab(new Rectangle(area.X + spot.X, area.Y + spot.Y, spot.Width, spot.Height)))
                 {
-                    long diff = 0;
-                    for (int i = 0; i < 9; i++)
-                        for (int j = 0; j < 9; j++)
-                        {
-                            var a = last.GetPixel(lx + i, ly + j);
-                            var b = now.GetPixel(i, j);
-                            diff += Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
-                        }
-                    // Average change per channel; JPEG noise and cursor blink stay far below the limit.
-                    double average = diff / (81.0 * 3);
+                    // JPEG noise and cursor blink stay far below the limit.
+                    double average = known.Difference(spot, now);
                     return Obj("known", true, "same", average < 24, "difference", Math.Round(average, 1));
                 }
             }
+        }
+
+        // ---- waiting until the screen is quiet ----
+        // Settle.cs decides; here is what it looks at: the windows of the app in front (its menus and dialogs are
+        // windows of their own), or with "whole" the display. "ignore" are parts of the screen, "ignoreWindows" windows
+        // that are left out: Void Code's own marks move all the time when pictures show them. Esc ends it.
+
+        static Dictionary<string, object> Settle(Dictionary<string, object> r)
+        {
+            ThrowIfStopped();
+            var display = ScreenBounds(Int(r, "display", 0));
+            bool whole = Bool(r, "whole");
+            var ignore = Rectangles(r, "ignore");
+            var ignoreWindows = new HashSet<long>(Longs(r, "ignoreWindows"));
+            var pixels = new int[display.Width * display.Height];
+            var clock = Stopwatch.StartNew();
+            using (var shot = new Bitmap(display.Width, display.Height, PixelFormat.Format32bppRgb))
+            {
+                var result = Settling.Run(
+                    () => LookAt(display, whole, ignore, ignoreWindows, shot, pixels),
+                    () => clock.ElapsedMilliseconds,
+                    ms => { PauseUnlessStopped(ms); ThrowIfStopped(); },
+                    Int(r, "firstMs", 250), Int(r, "quietMs", 120), Math.Min(10000, Int(r, "timeoutMs", 2000)), 40);
+                var regions = new List<object>();
+                foreach (var region in result.Regions) regions.Add(new[] { display.X + region.X, display.Y + region.Y, region.Width, region.Height });
+                return Obj("changed", result.Changed, "settled", result.Settled, "ms", clock.ElapsedMilliseconds, "regions", regions);
+            }
+        }
+
+        static ScreenLook LookAt(Rectangle display, bool whole, List<Rectangle> ignore, HashSet<long> ignoreWindows, Bitmap shot, int[] pixels)
+        {
+            var windows = new Dictionary<long, Rectangle>();
+            var ignored = new List<Rectangle>();
+            Func<Rectangle, Rectangle> onDisplay = part =>
+            {
+                part.Intersect(display);
+                part.Offset(-display.X, -display.Y);
+                return part.Width > 0 && part.Height > 0 ? part : Rectangle.Empty;
+            };
+            foreach (var part in ignore) ignored.Add(onDisplay(part));
+
+            var front = Native.GetForegroundWindow();
+            uint frontPid;
+            Native.GetWindowThreadProcessId(front, out frontPid);
+            // A Store app's window belongs to its frame, its menus to the app.
+            var path = frontPid != 0 ? ExePath((int)frontPid) : null;
+            int appPid = path != null ? AppPid(front, (int)frontPid, Path.GetFileName(path)) : (int)frontPid;
+            Native.EnumWindows((hwnd, l) =>
+            {
+                if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
+                uint pid;
+                Native.GetWindowThreadProcessId(hwnd, out pid);
+                bool own = ignoreWindows.Contains(hwnd.ToInt64());
+                if (!own && (whole || pid == 0 || (pid != frontPid && pid != appPid))) return true;
+                if (Cloaked(hwnd)) return true;
+                var part = onDisplay(FrameOf(hwnd));
+                if (part.IsEmpty) return true;
+                if (own) ignored.Add(part);
+                else windows[hwnd.ToInt64()] = part;
+                return true;
+            }, IntPtr.Zero);
+
+            var area = Settling.Area(windows, display.Size);
+            using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(display.X + area.X, display.Y + area.Y, area.X, area.Y, area.Size, CopyPixelOperation.SourceCopy);
+            var data = shot.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                for (int y = 0; y < area.Height; y++) Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), pixels, y * area.Width, area.Width);
+            }
+            finally { shot.UnlockBits(data); }
+            return Settling.Shrink(pixels, area, display.Size, windows, ignored);
         }
 
         // ---- mouse ----
@@ -512,6 +667,7 @@ namespace VoidCode.ComputerUse
         static void Button(string button, string action)
         {
             var f = ButtonFlags(button);
+            if (action != "up") ThrowIfStopped();
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
@@ -519,6 +675,7 @@ namespace VoidCode.ComputerUse
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
+            ThrowIfStopped();
             MoveTo(x, y);
             Thread.Sleep(15);
             if (mods.Length > 0) KeysDown(mods);
@@ -527,6 +684,7 @@ namespace VoidCode.ComputerUse
                 var f = ButtonFlags(Str(r, "button", "left"));
                 for (int i = 0; i < count; i++)
                 {
+                    ThrowIfStopped();
                     Send(MouseInput(f[0], 0, 0, 0), MouseInput(f[1], 0, 0, 0));
                     if (i + 1 < count) Thread.Sleep(45);
                 }
@@ -569,6 +727,7 @@ namespace VoidCode.ComputerUse
                 int sign = dir == "up" || dir == "right" ? 1 : -1;
                 for (int i = 0; i < amount; i++)
                 {
+                    ThrowIfStopped();
                     Send(MouseInput(horizontal ? Native.MOUSEEVENTF_HWHEEL : Native.MOUSEEVENTF_WHEEL, 0, 0, sign * 120));
                     Thread.Sleep(8);
                 }
@@ -798,6 +957,14 @@ namespace VoidCode.ComputerUse
             return found;
         }
 
+        // Where a window is, without its invisible borders.
+        static Rectangle FrameOf(IntPtr hwnd)
+        {
+            Native.RECT rect;
+            if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf(typeof(Native.RECT))) != 0) Native.GetWindowRect(hwnd, out rect);
+            return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        }
+
         static WindowInfo Info(IntPtr hwnd, int z)
         {
             if (hwnd == IntPtr.Zero) return null;
@@ -811,12 +978,11 @@ namespace VoidCode.ComputerUse
                 var appPath = ExePath(appPid);
                 if (appPath != null) { path = appPath; exe = Path.GetFileName(appPath); }
             }
-            Native.RECT rect;
-            if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf(typeof(Native.RECT))) != 0) Native.GetWindowRect(hwnd, out rect);
+            var frame = FrameOf(hwnd);
             return new WindowInfo
             {
                 hwnd = hwnd.ToInt64(), pid = appPid, exe = exe, path = path, title = Text(hwnd), cls = ClassOf(hwnd),
-                x = rect.Left, y = rect.Top, w = rect.Right - rect.Left, h = rect.Bottom - rect.Top,
+                x = frame.X, y = frame.Y, w = frame.Width, h = frame.Height,
                 minimized = Native.IsIconic(hwnd), maximized = Native.IsZoomed(hwnd), z = z,
             };
         }

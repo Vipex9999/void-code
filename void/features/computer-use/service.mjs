@@ -1,5 +1,5 @@
 // Computer use, the part inside Void Code's server: one local service (127.0.0.1:24862) between the threads'
-// MCP servers (mcp.mjs), the native engine (engine/VoidComputer.cs) and the overlay in the desktop window
+// MCP servers (mcp.mjs), the native engine (engine/client.mjs) and the overlay in the desktop window
 // (overlay.cjs).
 //
 // It owns everything that decides: which apps each thread may use (granted per thread, kept in memory
@@ -7,25 +7,63 @@
 // has the screen and bringing them back afterwards, the tier check before every action, and the end of a
 // takeover (the turn ended, Esc, the thread's MCP server went away, or nothing happened for a while).
 //
+// An action goes to a spot of the last picture (coordinate) or to a button or field by its name or number (target,
+// targets.mjs). Never a wrong click: the engine has to find exactly that element, in sight, usable, at rest, and at the
+// point; then the rules for the app under the point hold as for any click. Clicks are always made with the real mouse.
+// A batch ends at the first doubt and before buttons that delete, send, pay or publish (policy.mjs, isSensitive).
+//
+// A result brings the new state along, often only what changed (changes.mjs). What the model has been given is kept for
+// that and for the check of a click by its place: only what really reached it counts, and only once it can have looked.
+//
+// Every tool call leaves one line of figures (never content) in <data>/metrics.jsonl, see metrics.mjs.
+//
 // Every request needs the token from <data>/token, and requests that carry an Origin header (web pages)
 // are refused, so only local programs started by Void Code can drive the computer.
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { changedList, givenPart, knownList, PARTS, partsOf, partsText } from './changes.mjs'
+import { Engine, ToolError } from './engine/client.mjs'
+import { ownMarks } from './marks.mjs'
+import { createMetrics } from './metrics.mjs'
 import * as policy from './policy.mjs'
+import { aimOf, FIELDS, has, LIST, listText, parseTarget, plain, pointOf, readBack, refusal, sameAs, sameField } from './targets.mjs'
 import { servicePort } from '../../extensions/ports.mjs'
 
 export const PORT = servicePort('computerUse')
 const IDLE_RELEASE_MS = 3 * 60_000
 const WATCH_EVERY_MS = 1000
 const HIDE_SETTLE_MS = 260 // Windows' minimise animation; a screenshot right after would still show it
+const APP_START_MS = 10_000
+
+// Waiting until the screen is quiet, with an engine that can: until nothing changed for firstMs after the action, or for
+// quietMs after the last change, at most timeoutMs. Without `whole` only the app in front counts, with its menus and dialogs.
+const SETTLE = { firstMs: 250, quietMs: 120, timeoutMs: 2000 }
+const SETTLE_APP_START = { firstMs: 250, quietMs: 300, timeoutMs: 2000 } // a new window is often empty at first
+const SETTLE_HIDE = { whole: true, firstMs: 80, quietMs: 80, timeoutMs: 600 }
+// What changes the screen: afterwards the engine waits, and the result brings a new picture.
+const ACTS = new Set(['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'open_application'])
+// What comes back after an action: auto is picture and list, or what changed of them.
+const LOOKS = new Set(['auto', 'picture', 'elements', 'none'])
+const APPEARS_MS = 1000 // so long a batch looks for a name that its last action may have brought up
+const FOCUS_MS = 600 // so long a clicked field has to get the keyboard
+const LEAVES_MS = 250 // so long the keyboard has to leave a field after a tab or a line break; then it stayed there
+const READ_MS = 600 // so long an app has to show the last characters it was sent
+const LATE_MS = 600 // so long a browser needs to name what is in a page, once somebody asked
+const POLL_MS = 100
+const MOST_REFS = 2000 // elements the service remembers per thread, as many as the engine
+// Nothing was done, and what is on the screen now helps: the list goes along with these refusals.
+const DOUBTS = new Set(['target', 'timeout', 'sensitive'])
 const START_MENU_FRESH_MS = 5 * 60_000
 
-class ToolError extends Error {}
-const fail = message => {
-  throw new ToolError(message)
+const fail = (message, kind) => {
+  throw new ToolError(message, kind)
+}
+/** Something was done (`done`), but it did not come out as meant: said, and no batch goes on after it. */
+const failAfter = (done, message, kind) => {
+  throw Object.assign(new ToolError(message, kind), { done })
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const STOPPED = 'The user stopped computer use with Esc. Do not continue with the computer; tell the user where you stopped and wait for their answer.'
@@ -34,107 +72,6 @@ const STOPPED = 'The user stopped computer use with Esc. Do not continue with th
 // header still carries that name.
 const loopbackHost = host => !host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)
 export const windowOrigin = origin => /^t3code(-dev)?:\/\//.test(origin) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
-
-// ---- the engine process ----
-
-const spawnExe = exe => spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
-
-class Engine {
-  constructor(exe, onEvent, building = () => null, launch = spawnExe) {
-    this.exe = exe
-    this.launch = launch
-    this.building = building
-    this.onEvent = onEvent
-    this.proc = null
-    this.ready = null
-    this.pending = new Map()
-    this.next = 0
-  }
-
-  start() {
-    if (this.ready) return this.ready
-    const exe = this.exe()
-    // Right after an update the new engine may still be compiling: wait for it instead of failing.
-    const build = !exe || !fs.existsSync(exe) ? this.building() : null
-    if (build) return build.then(() => this.start(), () => Promise.reject(new ToolError('The computer-use engine could not be updated. Open Void Code: Settings → Extensions → Computer Use.')))
-    if (!exe || !fs.existsSync(exe)) return Promise.reject(new ToolError('The computer-use engine is not built yet. Set it up in Void Code: Settings → Extensions → Computer Use.'))
-    this.ready = new Promise((resolve, reject) => {
-      const proc = this.launch(exe)
-      this.proc = proc
-      let buffer = ''
-      let started = false
-      proc.stdout.setEncoding('utf8')
-      proc.stdout.on('data', chunk => {
-        buffer += chunk
-        let i
-        while ((i = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, i).trim()
-          buffer = buffer.slice(i + 1)
-          if (!line) continue
-          let message
-          try {
-            message = JSON.parse(line)
-          } catch {
-            continue
-          }
-          if (message.ready) {
-            started = true
-            resolve(message)
-          } else if (message.event) this.onEvent?.(message)
-          else {
-            const waiter = this.pending.get(message.id)
-            if (!waiter) continue
-            this.pending.delete(message.id)
-            clearTimeout(waiter.timer)
-            if (message.ok) waiter.resolve(message)
-            else waiter.reject(new ToolError(message.error ?? 'engine error'))
-          }
-        }
-      })
-      proc.stderr.on('data', () => {})
-      const gone = error => {
-        if (this.proc !== proc) return
-        this.proc = null
-        this.ready = null
-        for (const waiter of this.pending.values()) {
-          clearTimeout(waiter.timer)
-          waiter.reject(new ToolError('The computer-use engine stopped. Try again.'))
-        }
-        this.pending.clear()
-        if (!started) reject(error ?? new ToolError('The computer-use engine did not start.'))
-        this.onEvent?.({ event: 'exit' })
-      }
-      proc.on('error', gone)
-      proc.on('exit', () => gone())
-    })
-    return this.ready
-  }
-
-  async call(cmd, args = {}, timeoutMs = 20_000) {
-    await this.start()
-    const id = ++this.next
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new ToolError(`The computer-use engine did not answer (${cmd}).`))
-      }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
-      this.proc.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n')
-    })
-  }
-
-  /** Ends the engine; it gives back the windows it put aside on its own. */
-  stop() {
-    const proc = this.proc
-    if (!proc) return
-    try {
-      proc.stdin.end()
-    } catch {}
-    setTimeout(() => {
-      if (proc.exitCode === null) proc.kill()
-    }, 3000).unref()
-  }
-}
 
 const SELECTION_EXTRAS = new Set(['clipboardRead', 'clipboardWrite', 'systemKeys'])
 
@@ -190,21 +127,70 @@ const NOT_OURS = 'Computer use works only in Void Code threads.'
 // thread what they are. (Windows can leave a window out of all captures or none, not out of ours only.)
 const OWN_MARKS = " The gold frame around the screen, the bar at its top, the gold cursor and a small Void Code window at the top right (when shown) are Void Code's own: ignore them and do not click them."
 
-export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500 }) {
+export function createService({ engineExe, building = () => null, enabled, compact = () => false, shared = () => false, dataDir, t3Db, spawnEngine, threadWaitMs = 1500, sameAnswerMs = 800, appStartMs = APP_START_MS }) {
   let compactNow = false
   let sharedNow = false
-  const engine = new Engine(engineExe, event => {
-    if (event.event === 'escape') void release('escape')
-    if (event.event === 'exit' && holder) {
-      // The engine gave the windows back as it ended; nothing is hidden any more.
-      hidden = []
-      saveHidden()
-      void release('engine')
+  let shownSince = 0
+  // Void Code's own small window, when the pictures show it (compactNow and sharedNow).
+  let ownWindows = []
+  const engine = new Engine({
+    exe: engineExe,
+    launch: spawnEngine,
+    building,
+    onEvent: event => {
+      if (event.event === 'escape') void release('escape')
+      if (event.event === 'exit' && holder) {
+        // The engine gave the windows back as it ended; nothing is hidden any more.
+        hidden = []
+        saveHidden()
+        void release('engine')
+      }
+      // A new engine counts its elements from 1 again.
+      if (event.event === 'exit') {
+        asked.clear()
+        for (const s of sessions.values()) {
+          s.refs.clear()
+          s.laterRefs.clear()
+          forget(s)
+        }
+      }
+    },
+  })
+
+  // ---- what is measured of a call (metrics.mjs) ----
+
+  const metrics = createMetrics({ file: path.join(dataDir, 'metrics.jsonl') })
+  const meters = new AsyncLocalStorage()
+  let takes = metrics.lastTake // one number per takeover of the screen
+  // Time in the engine: while at least one of the call's requests is out, so two at once count once.
+  const engineCall = engine.call.bind(engine)
+  engine.call = async (...args) => {
+    const meter = meters.getStore()
+    if (!meter) return engineCall(...args)
+    if (meter.busy++ === 0) meter.since = performance.now()
+    try {
+      return await engineCall(...args)
+    } finally {
+      if (--meter.busy === 0) meter.engineMs += performance.now() - meter.since
     }
-  }, building, spawnEngine)
+  }
+  /** A deliberate wait inside a call: waitMs for the agent's own `wait`, pauseMs for ours. */
+  async function pause(ms, field = 'pauseMs') {
+    const meter = meters.getStore()
+    const from = performance.now()
+    await sleep(ms)
+    if (meter) meter[field] += performance.now() - from
+  }
+
   const sessions = new Map()
+  // The thread the engine's pictures are for: it keeps one set per display.
+  let viewer = null
+  // Windows whose app was asked for its elements before (namesPartsLate).
+  const asked = new Set()
   let holder = null
   let hidden = []
+  // Apps that are not granted are on the screen and the engine cannot put them aside: no pictures of it then.
+  let exposed = false
   let lastActivity = 0
   let watchTimer = null
   let cursor = null
@@ -219,6 +205,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
   let userPointer = null
   let parked = null
   let userMoved = false
+  // Where the last action was made: a button that goes down or up on its own means this place, wherever the user has the
+  // pointer meanwhile.
+  let aimed = null
   const overlays = new Set()
   const attached = new Map()
   const hiddenFile = path.join(dataDir, 'hidden.json')
@@ -245,7 +234,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
   function session(thread) {
     let s = sessions.get(thread)
     if (!s) {
-      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, stoppedAt: 0 }
+      s = { thread, apps: [], clipboardRead: false, clipboardWrite: false, systemKeys: false, display: 0, shot: null, later: null, seen: 0, whole: true, parts: 0, sending: null, list: null, sendingList: null, refs: new Map(), laterRefs: new Map(), laterRefsAt: 0, batch: null, ended: null, answeredAt: 0, stoppedAt: 0, take: null }
       sessions.set(thread, s)
     }
     return s
@@ -334,7 +323,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (!point) return
     const distance = cursor ? Math.hypot(point.x - cursor.x, point.y - cursor.y) : 400
     cursor = { x: point.x, y: point.y }
-    await sleep(Math.max(90, Math.min(260, distance * 0.3)))
+    // The cursor goes on gliding while the engine already acts; after the action it waits for a quiet screen anyway.
+    await pause(Math.max(90, Math.min(engine.can.settle ? 120 : 260, distance * 0.3)))
   }
 
   // ---- apps, windows, grants ----
@@ -388,10 +378,20 @@ export function createService({ engineExe, building = () => null, enabled, compa
       await engine.call('move', userPointer).catch(() => {})
       parked = userPointer
     } else parked = point(at)
+    aimed = point(at)
+  }
+
+  /** The pointer for a button that goes down or up on its own: back where the last action left it, if the user moved it. */
+  async function pointerThere() {
+    const now = await engine.call('cursor')
+    if (!aimed || near(now, aimed)) return now
+    await notePointer()
+    await engine.call('move', aimed)
+    return aimed
   }
   // The program's own description ("Microsoft Excel"), else its file name without .exe.
   const appName = w => String(w?.description ?? '').trim() || String(w?.exe ?? '').replace(/\.exe$/i, '')
-  const label = w => appName(w) || w?.title || 'an unknown window'
+  const label = w => plain(appName(w) || w?.title) || 'an unknown window'
 
   function grantFor(s, w) {
     if (!w) return null
@@ -424,9 +424,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   function demand(s, w, kind) {
     const access = accessAt(s, w)
-    if (!access.tier) fail(access.why)
-    if (!policy.allows(access.tier, kind)) fail(`"${label(w)}" is granted at tier "${access.tier}". ${policy.tierHint(access.tier)}`)
-    if (w.elevated) fail(`"${label(w)}" runs as administrator; Windows does not let other programs control it. Ask the user to do this step.`)
+    if (!access.tier) fail(access.why, 'not-granted')
+    if (!policy.allows(access.tier, kind)) fail(`"${label(w)}" is granted at tier "${access.tier}". ${policy.tierHint(access.tier)}`, 'tier')
+    if (w.elevated) fail(`"${label(w)}" runs as administrator; Windows does not let other programs control it. Ask the user to do this step.`, 'elevated')
     return access
   }
 
@@ -470,10 +470,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
   // ---- taking and giving back the screen ----
 
   async function takeover(s) {
-    if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
-    if (!s.apps.length) fail('No app is granted in this thread yet. Call request_access with the apps you need first.')
-    if (holder && holder !== s.thread) fail('Another Void Code thread is using the computer right now. Wait until it is done, or tell the user.')
-    if (await stoppedStill(s)) fail(STOPPED)
+    if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).', 'disabled')
+    if (!s.apps.length) fail('No app is granted in this thread yet. Call request_access with the apps you need first.', 'not-granted')
+    if (holder && holder !== s.thread) fail('Another Void Code thread is using the computer right now. Wait until it is done, or tell the user.', 'busy')
+    if (await stoppedStill(s)) fail(STOPPED, 'stopped')
     lastActivity = Date.now()
     if (holder !== s.thread) {
       holder = s.thread
@@ -485,6 +485,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
         if (holder === s.thread) holder = null
         throw error
       }
+      s.take = ++takes
+      // Another thread looked meanwhile, so the engine no longer has what this one saw. And a new turn starts with all.
+      if (viewer !== s.thread) forget(s)
+      s.whole = true
       // The layout and the pointer to come back to; taken before anything is hidden.
       try {
         baseline = new Map((await windows()).map(w => [w.hwnd, Boolean(w.minimized)]))
@@ -495,23 +499,27 @@ export function createService({ engineExe, building = () => null, enabled, compa
       userPointer = await pointer()
       parked = userPointer
       userMoved = false
+      aimed = null
       // "Keep the chat in view": Void Code's window shrinks to the edge (overlay.cjs) instead of being hidden.
       compactNow = compact() === true
       // "Show when sharing the screen": the frame and the small window can be seen in screen sharing (overlay.cjs).
       sharedNow = shared() === true
+      shownSince = performance.now()
       broadcast({ type: 'start', compact: compactNow, shared: sharedNow })
       watch()
     }
     // Apps that are not granted step aside, also ones that opened since the last action.
     const ownWindow = w => compactNow && lower(w.path) === lower(process.execPath)
-    const toHide = (await windows())
-      .filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && !grantFor(s, w) && !ownWindow(w))
-      .map(w => w.hwnd)
-    if (toHide.length) {
+    const up = (await windows()).filter(w => !w.minimized && w.title !== policy.OVERLAY_TITLE)
+    ownWindows = sharedNow ? up.filter(ownWindow).map(w => w.hwnd) : []
+    const toHide = up.filter(w => !policy.isShellWindow(w) && !grantFor(s, w) && !ownWindow(w)).map(w => w.hwnd)
+    exposed = toHide.length > 0 && !engine.can.hideOthers && engine.scope === 'screen'
+    if (toHide.length && engine.can.hideOthers) {
       const r = await engine.call('hide', { hwnds: toHide })
       hidden = [...new Set([...hidden, ...(r.hidden ?? [])])]
       saveHidden()
-      await sleep(HIDE_SETTLE_MS)
+      if (engine.can.settle) await settle(s, SETTLE_HIDE)
+      else await pause(HIDE_SETTLE_MS)
     }
   }
 
@@ -535,7 +543,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     } catch {}
     baseline = null
     keepOpen = new Set()
-    userPointer = parked = null
+    userPointer = parked = aimed = null
     userMoved = false
     hidden = []
     saveHidden()
@@ -549,7 +557,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
    * unsaved is lost). Windows of other apps are left alone: those are the user's, also ones they opened meanwhile.
    */
   async function tidy(s) {
-    if (!baseline || !s) return
+    if (!baseline || !s || !engine.can.hideOthers) return
     const own = w => lower(w.path) === lower(process.execPath)
     const up = (await windows()).filter(w => {
       if (w.minimized || w.title === policy.OVERLAY_TITLE || policy.isShellWindow(w) || own(w) || hidden.includes(w.hwnd)) return false
@@ -562,15 +570,20 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   /** Fails when the thread lost the screen meanwhile (Esc, or it was handed back): its input must not go on. */
   function stillHolding(s) {
+    // The user stopped the agent, not with Esc: what it had asked for before does not go on without it.
+    if (s.ended?.()) fail('The agent was stopped, so this did not go on.', 'handed-back')
     if (holder === s.thread) return
-    fail(s.stoppedAt ? STOPPED : 'The computer was handed back before this action finished. Take a screenshot to see where things stand.')
+    fail(s.stoppedAt ? STOPPED : 'The computer was handed back before this action finished. Take a screenshot to see where things stand.', s.stoppedAt ? 'stopped' : 'handed-back')
   }
+
+  const stoppedByUser = error => /stopped by the user \(Esc\)/.test(String(error?.message ?? ''))
 
   /**
    * Input that takes a while (typing, held keys, drags). Esc ends it in the engine at its next step; whatever the
    * engine answers, a thread that no longer has the screen is told it was stopped.
    */
   async function input(s, cmd, args, timeoutMs) {
+    stillHolding(s)
     let result
     let error = null
     try {
@@ -578,22 +591,42 @@ export function createService({ engineExe, building = () => null, enabled, compa
     } catch (e) {
       error = e
     }
-    if (s.stoppedAt && holder !== s.thread) fail(STOPPED)
+    if (s.stoppedAt && holder !== s.thread) fail(STOPPED, 'stopped')
     // The engine's answer can overtake its own "escape" event: its stop error tells the same.
-    if (/stopped by the user \(Esc\)/.test(String(error?.message ?? ''))) fail(STOPPED)
+    if (stoppedByUser(error)) fail(STOPPED, 'stopped')
     if (error) throw error
     stillHolding(s)
     return result
   }
 
+  const lostScreen = error => error?.kind === 'stopped' || error?.kind === 'handed-back'
+
+  /** Waits until the screen is quiet. True: something still moves. Esc ends it; any other failure never fails the action. */
+  async function settle(s, how = SETTLE) {
+    stillHolding(s)
+    const from = performance.now()
+    try {
+      const v = await view(s)
+      const marks = sharedNow ? { ignore: ownMarks({ display: v.screen, cursor, sinceMs: from - shownSince }), ignoreWindows: ownWindows } : {}
+      const r = await input(s, 'settle', { ...shown(v), ...how, ...marks }, how.timeoutMs + 10_000)
+      return r.settled === false
+    } catch (error) {
+      if (lostScreen(error)) throw error
+      return false
+    } finally {
+      const meter = meters.getStore()
+      if (meter) meter.settleMs += performance.now() - from
+    }
+  }
+
   // ---- coordinates ----
 
-  function toScreen(s, coordinate, name = 'coordinate') {
-    const shot = s.shot ?? fail('Take a screenshot first; coordinates refer to the last screenshot.')
-    if (!Array.isArray(coordinate) || coordinate.length !== 2 || !coordinate.every(Number.isFinite)) fail(`${name} must be [x, y] in pixels of the last screenshot.`)
+  function toScreen(s, coordinate, name = 'coordinate', shot = s.shot) {
+    if (!shot) fail('Take a screenshot first and look at it; coordinates refer to the last screenshot.', 'input')
+    if (!Array.isArray(coordinate) || coordinate.length !== 2 || !coordinate.every(Number.isFinite)) fail(`${name} must be [x, y] in pixels of the last screenshot.`, 'input')
     const [x, y] = coordinate
-    if (x < 0 || y < 0 || x >= shot.w || y >= shot.h) fail(`${name} [${x}, ${y}] is outside the last screenshot (${shot.w}×${shot.h}).`)
-    return { x: shot.x + Math.round((x * shot.sw) / shot.w), y: shot.y + Math.round((y * shot.sh) / shot.h) }
+    if (x < 0 || y < 0 || x >= shot.w || y >= shot.h) fail(`${name} [${x}, ${y}] is outside the last screenshot (${shot.w}×${shot.h}).`, 'input')
+    return { x: shot.x + Math.min(shot.sw - 1, Math.round((x * shot.sw) / shot.w)), y: shot.y + Math.min(shot.sh - 1, Math.round((y * shot.sh) / shot.h)) }
   }
 
   function fromScreen(s, p) {
@@ -606,52 +639,444 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return (await engine.call('at', { x: p.x, y: p.y })).window
   }
 
-  async function unchanged(s, p) {
-    const r = await engine.call('patch', { x: p.x, y: p.y, display: s.shot.display })
-    if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.')
+  /** The spot looks as in the last screenshot the model saw. must: not knowing how it looked is a no too. */
+  async function unchanged(s, p, must = false) {
+    const unsure = 'The app does not say what is at that spot, and the last screenshot does not show it as it is now. Look at a new screenshot and click by coordinate.'
+    if (must && !s.shot) fail(unsure, 'target')
+    const r = await engine.call('patch', { x: p.x, y: p.y, ...shown(s.shot), ...(s.seen ? { seen: s.seen } : {}) })
+    if (must && !(r.known === true && r.same === true)) fail(unsure, 'target')
+    // An engine that keeps what the model has seen knows every spot of it.
+    if (!r.known && engine.can.settle) fail('That spot is on no screenshot you have seen. Take a new screenshot and look at it before clicking.', 'screen-changed')
+    if (r.known && !r.same) fail('The screen changed at that spot since the last screenshot. Take a new screenshot and look again before clicking.', 'screen-changed')
   }
 
   // ---- tools ----
 
   const text = t => ({ type: 'text', text: t })
 
-  async function screenshot(s) {
-    await takeover(s)
+  /** The part of the screen a picture stands for, as the engine takes it (contract: engine/client.mjs). */
+  const shown = view => (view.hwnd ? { display: view.display, hwnd: view.hwnd } : { display: view.display })
+
+  /** What the thread sees: its display, or one window of a granted app when the engine shows only windows. */
+  async function view(s) {
     const screens = (await engine.call('screens')).screens
     const d = screens[s.display] ?? screens[0]
-    const size = policy.screenshotSize(d.w, d.h)
+    if (engine.scope !== 'window') return { display: d.index, screen: d, w: d.w, h: d.h, title: `Display ${d.index + 1} of ${screens.length}`, note: ' Apps that are not granted are hidden.' }
+    const usable = w => w && !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && grantFor(s, w)
+    const front = (await engine.call('foreground')).window
+    const w = usable(front) ? front : (await windows()).find(usable)
+    if (!w) fail('No window of a granted app is open. Use open_application first.', 'not-granted')
+    return { display: d.index, screen: d, hwnd: w.hwnd, w: w.w, h: w.h, title: `The window of ${label(w)}`, note: '' }
+  }
+
+  function demandUnexposed() {
+    if (exposed) fail('Apps that are not granted are on the screen and cannot be hidden on this computer. Ask the user to close or minimise them, or ask for them with request_access.', 'not-granted')
+  }
+
+  /** An image for the model. size: its { width, height }, for the measurements. */
+  function picture(data, size) {
+    const meter = meters.getStore()
+    if (meter) meter.pixels += size.width * size.height
+    return { type: 'image', data, mimeType: 'image/jpeg' }
+  }
+
+  /** Nothing the thread saw is good for a click or a comparison any more. */
+  function forget(s) {
+    s.shot = s.later = s.sending = s.list = s.sendingList = null
+    s.seen = 0
+    s.whole = true
+  }
+
+  /** The newest picture the thread has been given; all of one display have the same coordinates. */
+  const newest = s => s.later?.shot ?? s.shot
+
+  const sameFrame = (shot, v, size) => Boolean(shot) && shot.display === v.display && shot.hwnd === v.hwnd && shot.sw === v.w && shot.sh === v.h && shot.w === size.width && shot.h === size.height
+
+  /**
+   * A picture of what the thread sees. Coordinates mean it, and clicks are checked against it, once the model has seen
+   * it (noteSeen). With `changes` only the parts that differ from what the model has been given, when they are small.
+   * wanted: the model asked for it. Returns { images, what, shot, part }.
+   */
+  async function capture(s, { wanted = false, changes = false } = {}) {
+    await takeover(s)
+    demandUnexposed()
+    const v = await view(s)
+    const size = policy.screenshotSize(v.w, v.h)
+    // Void Code's own marks, when pictures show them, never stand still.
+    const compare = changes && engine.can.settle && !s.whole && !sharedNow && s.parts < PARTS.inARow && sameFrame(newest(s), v, size)
+    const number = engine.can.settle ? ++pictures : 0
+    // Until this one has reached the model, it is not sure what the model has (delivered).
+    s.whole = true
+    viewer = s.thread
+    const how = { ...size, quality: 75 }
     // No effect on screen for a screenshot: to the user, Void Code simply sees the screen live.
-    const cap = await engine.call('capture', { display: d.index, width: size.width, height: size.height, quality: 75 })
-    s.shot = { display: d.index, x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
+    const cap = await engine.call('capture', { ...shown(v), ...how, ...(s.seen ? { seen: s.seen } : {}), ...(number ? { hold: number } : {}), ...(compare ? { changes: true, ...(s.later ? { after: s.later.number } : {}) } : {}) })
+    const shot = { ...shown(v), x: cap.x, y: cap.y, sw: cap.screenWidth, sh: cap.screenHeight, w: cap.width, h: cap.height }
+    const parts = Array.isArray(cap.changed) ? partsOf(cap.changed, shot) : null
+    s.sending = { part: parts !== null }
+    if (parts && !parts.length) return { images: [], what: partsText(parts, shot), shot, part: true }
+    let images
+    if (cap.changed) {
+      const given = await engine.call('give', { ...shown(v), ...how, hold: number, ...(parts ? { parts: parts.map(p => givenPart(p, shot)) } : {}) })
+      images = given.pictures.map((data, i) => picture(data, parts ? { width: parts[i].x1 - parts[i].x0, height: parts[i].y1 - parts[i].y0 } : size))
+    } else images = [picture(cap.data, size)]
+    // The first one asked for counts for the next call already: there is no other the model could mean.
+    s.later = { number, shot, takenAt: performance.now(), first: wanted && (!s.shot || !number) }
+    if (parts) return { images, what: partsText(parts, shot), shot, part: true }
     // Said once per thread: the first screenshot that shows the marks names them, later ones need not.
     const marks = sharedNow && !s.toldMarks ? OWN_MARKS : ''
     if (marks) s.toldMarks = true
-    return [{ type: 'image', data: cap.data, mimeType: 'image/jpeg' }, text(`Display ${d.index + 1} of ${screens.length}, ${cap.width}×${cap.height}. Apps that are not granted are hidden.${marks}`)]
+    return { images, what: `${v.title}, ${cap.width}×${cap.height}.${v.note}${marks}`, shot, part: false }
+  }
+  let pictures = 0
+
+  async function screenshot(s) {
+    const { images, what } = await capture(s, { wanted: true })
+    return [...images, text(what)]
   }
 
+  /**
+   * The end of a call: did its result reach the model? Only then its picture and its list are something the model has.
+   * failed: the result is an error, which takes no picture; its list then only counts when it is in the text.
+   */
+  function delivered(s, { failed = false, listed = !failed, lost = false } = {}) {
+    if (lost) s.laterRefs.clear()
+    if (s.sending) {
+      if (failed || lost) s.later = null
+      else {
+        s.whole = false
+        s.parts = s.sending.part ? s.parts + 1 : 0
+      }
+    }
+    if (s.sendingList) s.list = listed && !lost ? s.sendingList : null
+    s.sending = s.sendingList = null
+  }
+
+  /**
+   * The picture an earlier result brought is the one the model means now, unless this call came right on the heels of the
+   * last result (or before it): then it belongs to the same answer of the model, which knew only the picture before.
+   */
+  function noteSeen(s, arrived) {
+    const since = arrived - s.answeredAt
+    if (since >= sameAnswerMs && arrived >= s.laterRefsAt) {
+      for (const [ref, element] of s.laterRefs) {
+        s.refs.delete(ref) // to the end: the oldest go first
+        s.refs.set(ref, element)
+      }
+      s.laterRefs.clear()
+      for (const ref of s.refs.keys()) {
+        if (s.refs.size <= MOST_REFS) break
+        s.refs.delete(ref)
+      }
+    }
+    if (!s.later || since < (s.later.first ? 0 : sameAnswerMs) || arrived < s.later.takenAt) return
+    s.shot = s.later.shot
+    s.seen = s.later.number
+    s.later = null
+  }
+
+  /** The result of an action together with the new state, so the model need not ask for it. */
+  async function withPicture(s, content, moving = false, look = 'auto') {
+    const still = moving ? ' Something on the screen is still moving.' : ''
+    const lines = error => {
+      if (lostScreen(error)) throw error
+      return `No list of buttons and fields: ${error?.message ?? error}`
+    }
+    try {
+      stillHolding(s)
+      if (look === 'elements' && engine.can.elements) {
+        await takeover(s)
+        return [...content, text(`${await list(s, { shot: newest(s) })}${still && `\n${still.trim()}`}`)]
+      }
+      const { images, what, shot, part } = await capture(s, { changes: look === 'auto' })
+      stillHolding(s)
+      const elements = look === 'auto' && engine.can.elements ? [text(await list(s, { shot, changes: part }).catch(lines))] : []
+      return [...images, ...content, text(`${part ? '' : 'New screenshot: '}${what}${still}`), ...elements]
+    } catch (error) {
+      s.later = s.sending = null
+      s.whole = true
+      if (lostScreen(error)) throw error
+      // The action itself is done; as an error the model would do it again.
+      return [...content, text(`No new screenshot: ${error?.message ?? error} Take a screenshot before you go on.`)]
+    }
+  }
+
+  const settleAfter = name => (name === 'open_application' ? SETTLE_APP_START : SETTLE)
+
+  /** One tool call: the tool, and after an action the quiet screen and its picture (batches do that themselves). */
+  async function perform(s, name, a) {
+    let content
+    try {
+      content = await tools[name](s, a)
+    } catch (error) {
+      if (!(error instanceof ToolError) || lostScreen(error)) throw error
+      if (error.done) {
+        // As an error the model would do it again.
+        meters.getStore().stopped = error.kind
+        content = [text(`${error.done}\nBut: ${error.message}`)]
+      } else {
+        if (DOUBTS.has(error.kind) && engine.can.elements && holder === s.thread) await addList(s, error)
+        throw error
+      }
+    }
+    if (!engine.can.settle) return content
+    if (ACTS.has(name)) return withPicture(s, content, await settle(s, settleAfter(name)))
+    return (name === 'wait' || name === 'wait_for') && holder === s.thread ? withPicture(s, content) : content
+  }
+
+  /** A refusal brings the new state along, as text: with a picture Claude's API does not take a result that is an error. */
+  async function addList(s, error) {
+    const room = LIST.text - error.message.length - 1
+    if (room < 500) return
+    const state = await list(s, { shot: newest(s), room }).catch(e => {
+      if (lostScreen(e)) throw e
+      return ''
+    })
+    if (state) Object.assign(error, { message: `${error.message}\n${state}`, listed: true })
+  }
+
+  // ---- buttons and fields ----
+
+  /** The windows whose elements the thread may see and use: those of its granted apps. */
+  async function ownWindowsOf(s) {
+    if (engine.scope === 'window') return [(await view(s)).hwnd]
+    const usable = w => w && !w.minimized && w.title !== policy.OVERLAY_TITLE && !policy.isShellWindow(w) && grantFor(s, w)
+    const open = (await windows()).filter(usable)
+    if (!open.length) open.push(...[(await engine.call('foreground')).window].filter(usable)) // a dialog alone
+    if (!open.length) fail('No window of a granted app is open. Use open_application first.', 'not-granted')
+    if (open.some(w => policy.namesPartsLate(w) && !asked.has(w.hwnd))) {
+      // Asking is what makes them build their list.
+      await input(s, 'elements', { hwnds: open.map(w => w.hwnd), max: 1 })
+      await pause(LATE_MS)
+    }
+    for (const w of open) asked.add(w.hwnd)
+    return open.map(w => w.hwnd)
+  }
+
+  /** element => where it is in a picture, [x, y]; null when it is not on it. */
+  const placeIn = shot => e => {
+    if (!shot || !Number.isFinite(e?.x) || !Number.isFinite(e?.w)) return null
+    const [x, y] = [e.x + Math.floor(e.w / 2) - shot.x, e.y + Math.floor(e.h / 2) - shot.y]
+    return x >= 0 && y >= 0 && x < shot.sw && y < shot.sh ? [Math.floor((x * shot.w) / shot.sw), Math.floor((y * shot.h) / shot.sh)] : null
+  }
+
+  /** The model gets to read these: from its next answer on, their numbers mean what they are now. */
+  function showed(s, elements) {
+    for (const e of elements) if (e?.ref) s.laterRefs.set(e.ref, { role: e.role, name: e.name })
+    s.laterRefsAt = performance.now()
+  }
+
+  /** The list of buttons and fields as text. shot: the picture its places are for; changes: only what is new, if possible. */
+  async function list(s, { shot, find = '', room, changes = false }) {
+    demandUnexposed()
+    const known = changes ? s.list : null
+    if (!find) s.list = null // until this one has reached the model (delivered)
+    const hwnds = await ownWindowsOf(s)
+    const answer = await input(s, 'elements', { hwnds, max: LIST.read, ...(find ? { find, labels: true } : {}) })
+    const names = new Map((await windows()).map(w => [w.hwnd, label(w)]))
+    const how = { place: placeIn(shot), windowName: hwnd => names.get(hwnd) ?? null }
+    const news = changedList(known, answer, how)
+    const { text: lines, shown: read } = news ?? listText(answer, { ...how, find, room })
+    showed(s, read)
+    if (!find) s.sendingList = news?.known ?? knownList(answer.elements ?? [], read, how.place)
+    return lines
+  }
+
+  /** What has the keyboard, or null when the app does not say. */
+  async function focused(s) {
+    if (!engine.can.elements) return null
+    try {
+      const answer = await input(s, 'locate', { focused: true })
+      return answer.found === true ? answer : null
+    } catch (error) {
+      if (lostScreen(error)) throw error
+      return null
+    }
+  }
+
+  /** Before anything is typed: never into a password field. Returns what has the keyboard, null when that is unknown. */
+  async function demandFocus(s, { presses = false } = {}) {
+    const f = await focused(s)
+    if (f && has(f, 'password')) fail('The keyboard is in a password field. Void Code never types there: ask the user to do this step.', 'password')
+    if (presses && s.batch && f && policy.isSensitive(f)) refuseSensitive(f)
+    return f
+  }
+
+  function refuseSensitive(e) {
+    fail(`"${plain(e.name)}" can delete, send, pay or publish something, so a batch stops before it. If the user asked for exactly this, do this one step on its own, without a batch.`, 'sensitive')
+  }
+
+  /**
+   * A batch does not press such a button by its place either, as far as the app says what is there. of: the element that is
+   * meant; when it is another one (a row with a "Delete" in it), nobody meant that button.
+   */
+  async function demandHarmless(s, p, of = null) {
+    if ((!s.batch && !of) || !engine.can.elements) return
+    let there = null
+    try {
+      there = await input(s, 'locate', { x: p.x, y: p.y })
+    } catch (error) {
+      if (lostScreen(error)) throw error
+    }
+    if (there?.found !== true || !policy.isSensitive(there)) return
+    if (s.batch) refuseSensitive(there)
+    fail(`Where a click on "${plain(of.name)}" would go is ${there.role} "${plain(there.name)}". Click another part of it by coordinate, or that button by its own name.`, 'target')
+  }
+
+  /**
+   * The element a target means, ready to be clicked at `p`. Anything but a clear yes is a refusal. In a batch a name may
+   * take a moment to appear, because the action before it opens the window it is in.
+   */
+  async function locate(s, target) {
+    if (!engine.can.elements) fail('Buttons and fields have no names on this computer: use coordinate.', 'input')
+    const refused = answer => {
+      showed(s, [...(answer.candidates ?? []).slice(0, 10), ...(answer.reason === 'changed' ? [answer] : [])])
+      fail(refusal(target, answer, placeIn(s.shot)), 'target')
+    }
+    // Numbers of one thread mean nothing in another, and only what the model has read under a number is meant by it.
+    const known = target.ref ? s.refs.get(target.ref) : null
+    if (target.ref && !known) refused({ reason: 'unknown' })
+    const until = performance.now() + (s.batch?.acted ? APPEARS_MS : 0)
+    for (;;) {
+      const answer = await input(s, 'locate', target.ref ? { ref: target.ref } : { name: target.name, ...(target.role ? { role: target.role } : {}), hwnds: await ownWindowsOf(s) })
+      if (known && answer.role && !sameAs(known, answer)) refused({ ...answer, reason: 'changed' })
+      const p = answer.found === true ? pointOf(answer) : null
+      if (p) return { ...answer, p }
+      if (!['missing', 'moving', 'disabled', 'gone'].includes(answer.reason) || (target.ref && answer.reason === 'gone') || performance.now() >= until) refused(answer.found === true ? {} : answer)
+      await pause(POLL_MS)
+    }
+  }
+
+  /**
+   * The spot an action goes to, allowed and checked. kind: what it needs there (policy.NEEDS); sure: the spot has to look
+   * as in the last screenshot; also: more kinds that are needed there; glide: shows the action; found: the target, when it
+   * was looked for already.
+   */
+  async function aim(s, a, kind, { sure = false, presses = false, also = [], glide = async () => {}, found = null } = {}) {
+    const goal = aimOf(a)
+    if (goal.error) fail(goal.error, 'input')
+    const demandAt = async p => {
+      const w = await windowAt(p)
+      for (const needed of [kind, ...also]) demand(s, w, needed)
+      return w
+    }
+    if (!goal.target) {
+      const p = toScreen(s, goal.coordinate)
+      const check = async look => {
+        await demandAt(p)
+        if (presses) await demandHarmless(s, p)
+        if (sure && look) await unchanged(s, p)
+      }
+      await check(true)
+      await glide(p)
+      // The cursor took its time to get there. Where pictures show it, it is in the way of another look.
+      if (overlays.size) await check(!sharedNow)
+      return { p, said: `at [${goal.coordinate.join(', ')}]`, element: null }
+    }
+    const e = found ?? (await locate(s, goal.target))
+    const inFront = w => {
+      if (w?.hwnd !== e.hwnd) fail(refusal(goal.target, { reason: 'covered' }), 'target')
+    }
+    inFront(await demandAt(e.p))
+    if (presses && s.batch && policy.isSensitive(e)) refuseSensitive(e)
+    if (presses && !SINGLE.has(e.role) && !policy.isSensitive(e)) await demandHarmless(s, e.p, e)
+    // The app does not say what is at the point: then the spot has to look as the model saw it.
+    if (e.confirmed !== true) await unchanged(s, e.p, true)
+    if (overlays.size) {
+      await glide(e.p)
+      // The cursor took its time to get there: once more, by the number, which cannot mean another one.
+      const again = await input(s, 'locate', e.ref ? { ref: e.ref } : { name: e.name, role: e.role, hwnds: [e.hwnd] })
+      const p = pointOf(again)
+      if (!p || !sameAs(e, again)) fail(refusal(goal.target, again.found === true ? { reason: 'changed' } : again, placeIn(s.shot)), 'target')
+      if (e.confirmed === true && again.confirmed !== true) fail(refusal(goal.target, {}), 'target')
+      if (!near(p, e.p)) fail(refusal(goal.target, { reason: 'moving' }), 'target')
+      inFront(await demandAt(p))
+      if (e.confirmed !== true && !sharedNow) await unchanged(s, p, true)
+    }
+    return { p: e.p, said: `on ${[e.ref, e.role, `"${plain(e.name)}"`].filter(Boolean).join(' ')}`, element: e }
+  }
+
+  // Nothing else to press is inside of these.
+  const SINGLE = new Set(['button', 'checkbox', 'radio', 'link', 'textbox', 'slider', 'spinbutton'])
   const MOUSE = { left_click: ['left', 1], double_click: ['left', 2], triple_click: ['left', 3], right_click: ['right', 1], middle_click: ['middle', 1] }
+
+  /** Keys to hold during a click or while scrolling. Any other key would be typed, past all that holds for typing. */
+  function heldKeys(s, a) {
+    const held = typeof a.text === 'string' ? a.text.trim() : ''
+    if (!held) return ''
+    if (!policy.onlyModifiers(held)) fail('text names keys to hold: only ctrl, shift, alt and win. Use key or type for others.', 'input')
+    if (policy.isSystemCombo(`${held}+a`) && !s.systemKeys) fail(`Holding ${held} needs the system-keys grant (request_access with systemKeyCombos).`, 'not-granted')
+    return held
+  }
 
   async function click(s, name, a) {
     await takeover(s)
-    const p = toScreen(s, a.coordinate)
     const [button, count] = MOUSE[name]
-    const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
+    const modifiers = heldKeys(s, a)
     const kind = button === 'left' && !modifiers ? 'click' : 'click-other'
-    demand(s, await windowAt(p), kind)
-    if (modifiers && policy.isSystemCombo(`${modifiers}+a`) && !s.systemKeys) fail(`Holding ${modifiers} while clicking needs the system-keys grant (request_access with systemKeyCombos).`)
-    await unchanged(s, p)
-    await show(name, p)
+    const { said } = await press(s, name, a, kind, { button, count, modifiers })
+    return [text(`${name.replace('_', ' ')} ${said}`)]
+  }
+
+  /** One checked click with the real mouse; also: what else has to be allowed there. */
+  async function press(s, name, a, kind, { button, count, modifiers }, also = [], found = null) {
+    const spot = await aim(s, a, kind, { sure: true, presses: true, also, found, glide: p => show(name, p) })
+    const { p } = spot
     await notePointer()
-    await engine.call('click', { x: p.x, y: p.y, button, count, modifiers })
+    stillHolding(s)
+    await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers })
     await afterPointer(p)
-    return [text(`${name.replace('_', ' ')} at [${a.coordinate.join(', ')}]`)]
+    return spot
+  }
+
+  /**
+   * Types, and never goes on into a password field: a tab or a line break can lead to another field, so what has the
+   * keyboard is asked again after each, until that key left it the same twice (a text of many lines, an editor's tabs).
+   */
+  async function typeChecked(s, whole, at) {
+    const parts = engine.can.elements ? (whole.match(/[^\t\n]*(?:\t+|\n+)|[^\t\n]+/g) ?? []) : [whole]
+    const stayed = { tab: 0, line: 0 }
+    let before = 'line'
+    let typed = 0
+    for (const part of parts) {
+      if (typed && stayed[before] < 2) {
+        // The app may take a moment to follow the key; asked too early it still names the field before.
+        let now
+        for (const until = performance.now() + LEAVES_MS; ; ) {
+          await pause(30)
+          now = await focused(s)
+          if (!now || now.ref !== at?.ref || performance.now() >= until) break
+        }
+        if (now && has(now, 'password')) failAfter(`typed ${typed} of ${whole.length} characters`, 'The keyboard moved to a password field, so the rest was not typed. Void Code never types there: ask the user to do this step.', 'password')
+        // A space or a line break would press the button the tab led to.
+        if (now && s.batch && /[\n ]/.test(part) && policy.isSensitive(now)) failAfter(`typed ${typed} of ${whole.length} characters`, `The keyboard moved to "${plain(now.name)}", which can delete, send, pay or publish something, so the rest was not typed.`, 'sensitive')
+        stayed[before] = (now?.ref ?? null) === (at?.ref ?? null) ? stayed[before] + 1 : 0
+        at = now
+      }
+      await input(s, 'type', { text: part }, 120_000)
+      typed += part.length
+      before = part.includes('\t') ? 'tab' : 'line'
+    }
   }
 
   async function keysTarget(s) {
     const w = (await engine.call('foreground')).window
-    if (!w || policy.isShellWindow(w)) fail('No granted app is in front. Use open_application, or click into the app first.')
+    if (!w || policy.isShellWindow(w)) fail('No granted app is in front. Use open_application, or click into the app first.', 'not-granted')
     demand(s, w, 'keys')
     return w
+  }
+
+  /** Single keys can write and press too. Others (Ctrl+S, Tab, arrows) need no question. */
+  async function demandKeys(s, combo) {
+    // What has the keyboard is asked before: a key that leads elsewhere first would make that worth nothing.
+    if (policy.leadsAndPresses(combo)) fail('Press Tab on its own, then the other key.', 'input')
+    const presses = policy.pressesFocused(combo)
+    if (policy.entersText(combo) || (presses && s.batch)) await demandFocus(s, { presses })
+  }
+
+  async function demandClipboard() {
+    await engine.start()
+    if (!engine.can.clipboard) fail('The clipboard cannot be used on this computer.')
   }
 
   const tools = {
@@ -659,18 +1084,64 @@ export function createService({ engineExe, building = () => null, enabled, compa
       return screenshot(s)
     },
 
+    async read_screen(s, a) {
+      await takeover(s)
+      const find = typeof a.find === 'string' ? a.find.trim().slice(0, 200) : ''
+      const seen = a.picture !== false || !engine.can.elements ? await capture(s, { wanted: true }) : null
+      const lines = engine.can.elements ? await list(s, { shot: seen?.shot ?? newest(s), find }) : 'Buttons and fields have no names on this computer: use the picture and coordinate.'
+      return [...(seen ? [...seen.images, text(seen.what)] : []), text(lines)]
+    },
+
+    async wait_for(s, a) {
+      await takeover(s)
+      if (!engine.can.elements) fail('Buttons and fields have no names on this computer: use wait and a screenshot.', 'input')
+      const target = parseTarget({ name: a.name, role: a.role }) ?? fail('name is required.', 'input')
+      const gone = a.gone === true
+      const seconds = Math.max(0, Math.min(30, Number(a.timeout ?? 10) || 0))
+      const what = `${target.role ? `${plain(target.role)} ` : ''}"${plain(target.name)}"`
+      const from = performance.now()
+      let answer
+      for (;;) {
+        stillHolding(s)
+        lastActivity = Date.now()
+        const hwnds = await ownWindowsOf(s).catch(error => {
+          // While one window closes and the next opens there can be none.
+          if (error.kind === 'not-granted') return []
+          throw error
+        })
+        const ask = role => (hwnds.length ? input(s, 'locate', { name: target.name, ...(role ? { role } : {}), hwnds }) : { found: false, reason: 'missing', complete: false })
+        answer = await ask(target.role)
+        // Without a role plain text counts too ("Saved").
+        if (answer.reason === 'missing' && !target.role && hwnds.length) {
+          const asText = await ask('text')
+          if (asText.reason !== 'missing') answer = asText
+        }
+        const unread = answer.complete === false || answer.silent?.length > 0
+        if (gone ? answer.reason === 'missing' && !unread : answer.found === true || answer.reason === 'several' || answer.reason === 'unsure') break
+        const over = performance.now() - from >= seconds * 1000
+        if (over && gone && !hwnds.length) break // no window of these apps is left
+        if (over) fail(gone ? `${what} is still there after ${seconds}s.` : `${what} did not appear within ${seconds}s. ${refusal(target, answer, placeIn(s.shot))}`, 'timeout')
+        await pause(Math.min(POLL_MS * 1.5, Math.max(1, seconds * 1000 - (performance.now() - from))), 'waitMs')
+      }
+      if (!gone) showed(s, answer.ref ? [answer] : (answer.candidates ?? []))
+      return [text(`${what} is ${gone ? 'gone' : 'there'} (after ${((performance.now() - from) / 1000).toFixed(1)}s)`)]
+    },
+
     async zoom(s, a) {
       await takeover(s)
+      demandUnexposed()
       const r = a.region
-      if (!Array.isArray(r) || r.length !== 4) fail('region must be [x0, y0, x1, y1] in pixels of the last screenshot.')
-      const p0 = toScreen(s, [Math.min(r[0], r[2]), Math.min(r[1], r[3])], 'region')
-      const p1 = toScreen(s, [Math.min(Math.max(r[0], r[2]), s.shot.w - 1), Math.min(Math.max(r[1], r[3]), s.shot.h - 1)], 'region')
+      if (!Array.isArray(r) || r.length !== 4) fail('region must be [x0, y0, x1, y1] in pixels of the last screenshot.', 'input')
+      // Only a look: right after the first screenshot is fine too.
+      const shot = s.shot ?? newest(s)
+      const p0 = toScreen(s, [Math.min(r[0], r[2]), Math.min(r[1], r[3])], 'region', shot)
+      const p1 = toScreen(s, [Math.min(Math.max(r[0], r[2]), shot.w - 1), Math.min(Math.max(r[1], r[3]), shot.h - 1)], 'region', shot)
       const w = Math.max(1, p1.x - p0.x)
       const h = Math.max(1, p1.y - p0.y)
       const size = policy.screenshotSize(w, h)
       await show('zoom', { x: Math.round((p0.x + p1.x) / 2), y: Math.round((p0.y + p1.y) / 2) })
-      const z = await engine.call('zoom', { x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, width: size.width, height: size.height })
-      return [{ type: 'image', data: z.data, mimeType: 'image/jpeg' }, text(`Region [${r.join(', ')}] of the last screenshot, ${z.width}×${z.height}. Coordinates for clicks still refer to the full screenshot.`)]
+      const z = await engine.call('zoom', { ...shown(shot), x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, width: size.width, height: size.height })
+      return [picture(z.data, z), text(`Region [${r.join(', ')}] of the last screenshot, ${z.width}×${z.height}. Coordinates for clicks still refer to the full screenshot.`)]
     },
 
     left_click: (s, a) => click(s, 'left_click', a),
@@ -681,14 +1152,13 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async mouse_move(s, a) {
       await takeover(s)
-      const p = toScreen(s, a.coordinate)
-      demand(s, await windowAt(p), 'move')
-      await show('move', p)
+      const { p, said } = await aim(s, a, 'move', { glide: at => show('move', at) })
       await notePointer()
+      stillHolding(s)
       await engine.call('move', p)
       // Pointing is what was asked for: the pointer stays, so hover menus and tooltips can be seen.
-      parked = point(p)
-      return [text(`pointer at [${a.coordinate.join(', ')}]`)]
+      parked = aimed = point(p)
+      return [text(`pointer ${said}`)]
     },
 
     async left_click_drag(s, a) {
@@ -697,6 +1167,8 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const to = toScreen(s, a.coordinate)
       demand(s, await windowAt(from), 'drag')
       demand(s, await windowAt(to), 'drag')
+      // Pressed and let go at one spot is a click.
+      await demandHarmless(s, from)
       await unchanged(s, from)
       await show('drag', from, { x2: to.x, y2: to.y })
       await notePointer()
@@ -708,17 +1180,18 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async left_mouse_down(s) {
       await takeover(s)
-      const c = await engine.call('cursor')
+      const c = await pointerThere()
       demand(s, await windowAt(c), 'press')
+      await demandHarmless(s, c)
       await show('down', c)
-      await engine.call('button', { button: 'left', action: 'down' })
+      await input(s, 'button', { button: 'left', action: 'down' })
       parked = point(c)
       return [text('left button down')]
     },
 
     async left_mouse_up(s) {
       await takeover(s)
-      const c = await engine.call('cursor')
+      const c = await pointerThere()
       demand(s, await windowAt(c), 'press')
       await show('up', c)
       await engine.call('button', { button: 'left', action: 'up' })
@@ -728,34 +1201,80 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async scroll(s, a) {
       await takeover(s)
-      const p = toScreen(s, a.coordinate)
       const direction = a.scroll_direction
-      if (!['up', 'down', 'left', 'right'].includes(direction)) fail('scroll_direction must be up, down, left or right.')
+      if (!['up', 'down', 'left', 'right'].includes(direction)) fail('scroll_direction must be up, down, left or right.', 'input')
       const amount = Math.max(1, Math.min(50, Math.round(Number(a.scroll_amount ?? 3)) || 3))
-      const modifiers = typeof a.text === 'string' ? a.text.trim() : ''
-      demand(s, await windowAt(p), modifiers ? 'click-other' : 'scroll')
-      await show('scroll', p, { direction })
+      const modifiers = heldKeys(s, a)
+      const { p, said } = await aim(s, a, modifiers ? 'click-other' : 'scroll', { glide: at => show('scroll', at, { direction }) })
       await notePointer()
-      await engine.call('scroll', { x: p.x, y: p.y, direction, amount, modifiers })
+      stillHolding(s)
+      await input(s, 'scroll', { x: p.x, y: p.y, direction, amount, modifiers })
       await afterPointer(p)
-      return [text(`scrolled ${direction} ${amount} at [${a.coordinate.join(', ')}]`)]
+      return [text(`scrolled ${direction} ${amount} ${said}`)]
     },
 
     async type(s, a) {
       await takeover(s)
-      if (typeof a.text !== 'string' || !a.text) fail('text is required.')
-      await keysTarget(s)
-      await show('type', cursor, { text: a.text.slice(0, 40) })
-      await input(s, 'type', { text: a.text }, 120_000)
-      return [text(`typed ${a.text.length} characters`)]
+      const clear = a.clear === true
+      if (typeof a.text !== 'string' || (!a.text && !clear)) fail('text is required.', 'input')
+      if (a.coordinate !== undefined && a.coordinate !== null) fail('type takes a target, not a coordinate: click there first.', 'input')
+      let field = null
+      let at = null
+      const done = []
+      const stop = (message, kind) => (done.length ? failAfter(done.join(', '), message, kind) : fail(message, kind))
+      if (a.target !== undefined && a.target !== null) {
+        const goal = parseTarget(a.target) ?? fail(aimOf(a).error, 'input')
+        const e = await locate(s, goal)
+        if (has(e, 'password')) fail(`"${plain(e.name)}" is a password field. Void Code never types there: ask the user to do this step.`, 'password')
+        // A button would be pressed by the click that is meant to put the cursor into it.
+        if (!FIELDS.has(e.role)) fail(`"${plain(e.name)}" is no text field (${plain(e.role)}). Click where the text goes, then use type without target.`, 'target')
+        const spot = await press(s, 'left_click', { target: a.target }, 'click', { button: 'left', count: 1, modifiers: '' }, ['keys'], e)
+        done.push(`clicked ${spot.said}`)
+        field = spot.element
+        for (const until = performance.now() + FOCUS_MS; ; await pause(POLL_MS / 2)) {
+          at = await focused(s)
+          if (sameField(field, at) || performance.now() >= until) break
+        }
+        if (at && has(at, 'password')) stop('The keyboard is in a password field, so nothing was typed. Void Code never types there: ask the user to do this step.', 'password')
+        if (!sameField(field, at)) stop(`The keyboard is not in it${at ? ` but in ${at.role} "${plain(at.name)}"` : ', as far as the app says'}, so nothing was typed.`, 'target')
+      }
+      await keysTarget(s).catch(error => stop(error.message, error.kind))
+      if (!field) at = await demandFocus(s, { presses: /[\n ]/.test(a.text) })
+      if (clear) {
+        if (!at || !FIELDS.has(at.role)) stop('clear needs a text field that has the keyboard: name it with target.', 'target')
+        await input(s, 'key', { combo: 'ctrl+a', repeat: 1 })
+        if (!a.text) await input(s, 'key', { combo: 'Delete', repeat: 1 })
+        done.push('cleared the field')
+      }
+      if (a.text) {
+        await show('type', cursor, { text: a.text.slice(0, 40) })
+        await typeChecked(s, a.text, at)
+        done.push(`typed ${a.text.length} characters`)
+      }
+      const said = done.join(', ')
+      const read = field ?? (clear ? at : null)
+      if (!read?.ref) return [text(said)]
+      let now, outcome
+      for (const until = performance.now() + READ_MS; ; await pause(POLL_MS)) {
+        now = await input(s, 'locate', { ref: read.ref, value: true }).catch(error => {
+          if (lostScreen(error)) throw error
+          return {}
+        })
+        if (has(now, 'password')) return [text(said)]
+        outcome = readBack(a.text, now.value, clear)
+        if (outcome !== 'other' || performance.now() >= until) break
+      }
+      if (outcome === 'other') failAfter(said, `The field now says "${plain(now.value, 200)}", which is not what was typed. Look before you go on.`, 'mismatch')
+      return [text(outcome === 'same' ? `${said}; the field says so` : said)]
     },
 
     async key(s, a) {
       await takeover(s)
       const combo = String(a.text ?? '').trim()
-      if (!combo) fail('text is required, e.g. "ctrl+s" or "Return".')
-      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} acts on Windows itself and needs the system-keys grant (request_access with systemKeyCombos: true).`)
+      if (!combo) fail('text is required, e.g. "ctrl+s" or "Return".', 'input')
+      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} acts on Windows itself and needs the system-keys grant (request_access with systemKeyCombos: true).`, 'not-granted')
       await keysTarget(s)
+      await demandKeys(s, combo)
       const repeat = Math.max(1, Math.min(100, Math.round(Number(a.repeat ?? 1)) || 1))
       await show('key', cursor, { text: combo })
       await input(s, 'key', { combo, repeat })
@@ -765,9 +1284,10 @@ export function createService({ engineExe, building = () => null, enabled, compa
     async hold_key(s, a) {
       await takeover(s)
       const combo = String(a.text ?? '').trim()
-      if (!combo) fail('text is required.')
-      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} needs the system-keys grant.`)
+      if (!combo) fail('text is required.', 'input')
+      if (policy.isSystemCombo(combo) && !s.systemKeys) fail(`${combo} needs the system-keys grant.`, 'not-granted')
       await keysTarget(s)
+      await demandKeys(s, combo)
       const seconds = Math.max(0.05, Math.min(10, Number(a.duration ?? 1) || 1))
       await show('key', cursor, { text: combo })
       await input(s, 'key', { combo, holdMs: Math.round(seconds * 1000) }, 20_000)
@@ -781,13 +1301,15 @@ export function createService({ engineExe, building = () => null, enabled, compa
     },
 
     async read_clipboard(s) {
-      if (!s.clipboardRead) fail('Reading the clipboard needs its own grant (request_access with clipboardRead: true).')
+      if (!s.clipboardRead) fail('Reading the clipboard needs its own grant (request_access with clipboardRead: true).', 'not-granted')
+      await demandClipboard()
       const r = await engine.call('clipboard-get')
       return [text(r.text ? r.text : '(the clipboard holds no text)')]
     },
 
     async write_clipboard(s, a) {
-      if (!s.clipboardWrite) fail('Writing the clipboard needs its own grant (request_access with clipboardWrite: true).')
+      if (!s.clipboardWrite) fail('Writing the clipboard needs its own grant (request_access with clipboardWrite: true).', 'not-granted')
+      await demandClipboard()
       await engine.call('clipboard-set', { text: String(a.text ?? '') })
       return [text('clipboard written')]
     },
@@ -795,7 +1317,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     async wait(s, a) {
       const seconds = Math.max(0, Math.min(30, Number(a.duration ?? 1) || 0))
       if (holder === s.thread) lastActivity = Date.now()
-      await sleep(seconds * 1000)
+      await pause(seconds * 1000, 'waitMs')
       if (holder === s.thread) lastActivity = Date.now()
       return [text(`waited ${seconds}s`)]
     },
@@ -805,9 +1327,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
       const wanted = a.display
       const index =
         typeof wanted === 'number' ? wanted - 1 : screens.findIndex(d => lower(d.name).includes(lower(wanted)) || String(d.index + 1) === String(wanted))
-      if (!screens[index]) fail(`There are ${screens.length} displays; use a number from 1 to ${screens.length}.`)
+      if (!screens[index]) fail(`There are ${screens.length} displays; use a number from 1 to ${screens.length}.`, 'input')
       s.display = index
-      s.shot = null
+      forget(s)
       return [text(`Display ${index + 1} selected. Take a screenshot to see it.`)]
     },
 
@@ -838,26 +1360,40 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
     async open_application(s, a) {
       const wanted = String(a.app ?? '').trim()
-      if (!wanted) fail('app is required.')
+      if (!wanted) fail('app is required.', 'input')
       const score = g => policy.nameScore(wanted, { name: g.name, alias: g.alias, exe: g.exes[0] })
       const app = s.apps.filter(g => score(g) >= 1).sort((x, y) => score(y) - score(x))[0]
-      if (!app) fail(`"${wanted}" is not granted in this thread. Ask for it with request_access first.`)
+      if (!app) fail(`"${wanted}" is not granted in this thread. Ask for it with request_access first.`, 'not-granted')
       await takeover(s)
       // The user asked to see it: it stays up when the screen is handed back.
       if (a.keep_open === true) keepOpen.add(app.name)
       await show('open', null, { text: app.name })
+      const look = engine.can.settle ? '' : ' Take a screenshot to see it.'
       const mine = list => list.filter(w => grantFor(s, w) === app && !w.minimized)
       const before = await windows()
       const open = before.filter(w => grantFor(s, w) === app)
+      // Windows can refuse it. Whatever is typed next would then go into another app.
+      const bringUp = async hwnd => {
+        const { activated } = await engine.call('activate', { hwnd })
+        if (activated !== false) return
+        let front
+        for (const until = performance.now() + FOCUS_MS; ; await pause(POLL_MS)) {
+          stillHolding(s)
+          front = (await engine.call('foreground')).window
+          if (front && grantFor(s, front) === app) return
+          if (performance.now() >= until) break
+        }
+        failAfter(`opened ${app.name}`, `Windows did not bring it to the front${front ? `; "${label(front)}" is there` : ''}. Click into it before you type.`, 'target')
+      }
       if (open.length) {
-        await engine.call('activate', { hwnd: open[0].hwnd })
-        return [text(`${app.name} is in front. Take a screenshot to see it.`)]
+        await bringUp(open[0].hwnd)
+        return [text(`${app.name} is in front.${look}`)]
       }
       if (!app.launch) fail(`Void Code does not know how to start ${app.name}. Ask the user to open it.`)
       const known = new Set(before.map(w => w.hwnd))
       await engine.call('launch', { target: app.launch })
-      for (let i = 0; i < 40; i++) {
-        await sleep(250)
+      for (const until = performance.now() + appStartMs; performance.now() < until; ) {
+        await pause(engine.can.settle ? 50 : 250)
         // Esc while the app starts: stop waiting for it, and do not bring it to the front.
         stillHolding(s)
         const now = await windows()
@@ -871,47 +1407,156 @@ export function createService({ engineExe, building = () => null, enabled, compa
           }
         }
         if (fresh.length) {
-          await engine.call('activate', { hwnd: fresh[0].hwnd })
+          await bringUp(fresh[0].hwnd)
           lastActivity = Date.now()
-          return [text(`${app.name} is open. Take a screenshot to see it.`)]
+          return [text(`${app.name} is open.${look}`)]
         }
       }
-      return [text(`${app.name} was started but no window showed up yet. Wait a moment and take a screenshot.`)]
+      if (s.batch) failAfter(`started ${app.name}`, 'No window of it showed up yet. Wait a moment.', 'timeout')
+      return [text(`${app.name} was started but no window showed up yet. Wait a moment${engine.can.settle ? '' : ' and take a screenshot'}.`)]
     },
 
     async computer_batch(s, a) {
-      const actions = Array.isArray(a.actions) ? a.actions : fail('actions must be a list of { action, ...arguments }.')
-      if (!actions.length || actions.length > 50) fail('A batch holds 1 to 50 actions.')
-      const done = []
-      let last = []
+      const actions = Array.isArray(a.actions) ? a.actions : fail('actions must be a list of { action, ...arguments }.', 'input')
+      if (!actions.length || actions.length > 50) fail('A batch holds 1 to 50 actions.', 'input')
+      const look = a.look ?? 'auto'
+      if (!LOOKS.has(look)) fail('look must be "auto", "picture", "elements" or "none".', 'input')
+      // What can be seen to be wrong is said before anything is done.
       for (const [i, step] of actions.entries()) {
         const name = step?.action
-        if (!BATCHABLE.has(name)) fail(`Action ${i + 1}: "${name}" cannot run in a batch.${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}`)
-        try {
-          last = await tools[name](s, step)
-        } catch (error) {
-          if (!(error instanceof ToolError)) throw error
-          fail(`Action ${i + 1} (${name}) failed: ${error.message}${done.length ? `\nDone before it:\n${done.join('\n')}` : ''}\nThe rest of the batch did not run.`)
-        }
-        done.push(`${i + 1}. ${last.filter(c => c.type === 'text').map(c => c.text).join(' ')}`)
+        if (!BATCHABLE.has(name)) fail(`Action ${i + 1}: "${name}" cannot run in a batch. Nothing was done.`, 'input')
+        const wrong = AIMED.has(name) ? aimOf(step).error : null
+        if (wrong) fail(`Action ${i + 1} (${name}): ${wrong} Nothing was done.`, 'input')
       }
-      const images = last.filter(c => c.type === 'image')
-      return [...images, text(done.join('\n'))]
+      s.batch = { acted: false }
+      try {
+        return await runBatch(s, actions, look)
+      } finally {
+        s.batch = null
+      }
     },
   }
-  const BATCHABLE = new Set(['screenshot', 'zoom', 'left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'cursor_position', 'wait'])
+  const BATCHABLE = new Set(['screenshot', 'read_screen', 'zoom', 'left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'mouse_move', 'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'open_application', 'cursor_position', 'wait', 'wait_for'])
+  const AIMED = new Set([...Object.keys(MOUSE), 'mouse_move', 'scroll'])
+  const WAITS = new Set(['wait', 'wait_for'])
 
-  async function runTool(thread, name, args) {
+  async function runBatch(s, actions, look) {
+    let moving = false
+    let looks = false
+    const done = []
+    let last = []
+    for (const [i, step] of actions.entries()) {
+      const name = step.action
+      const next = actions[i + 1]?.action
+      // In the middle the model would not get to see it, and clicks would be checked against a picture it does not have.
+      if ((name === 'read_screen' || name === 'screenshot') && next) {
+        done.push(`${i + 1}. ${name} left out: a batch shows how it ends`)
+        looks = true
+        continue
+      }
+      meters.getStore()?.steps.push(name)
+      try {
+        if (s.ended?.()) stillHolding(s)
+        last = await tools[name](s, step)
+        moving = false
+        if (ACTS.has(name)) {
+          s.batch.acted = true
+          // The next step finds a quiet screen. Before a wait it is that wait's part, at the end that of the picture.
+          if (engine.can.settle && (next ? !WAITS.has(next) : look !== 'none')) moving = await settle(s, settleAfter(name))
+        } else if (WAITS.has(name) && holder === s.thread) s.batch.acted = true
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error
+        if (error.done) {
+          s.batch.acted = true
+          done.push(`${i + 1}. ${error.done}`)
+        }
+        const before = done.length ? `\nDone before it:\n${done.join('\n')}` : ''
+        const what = `Action ${i + 1} (${name}) ${error.done ? 'did not come out as meant' : 'failed'}: ${error.message}${before}\nThe rest of the batch did not run.`
+        if (lostScreen(error) || !s.batch.acted || !engine.can.settle || holder !== s.thread) fail(what, error.kind)
+        // Something was done, so the model needs to see where that led. It may not come as an error: such a result
+        // takes text only (Claude's API), and it would read as if nothing had happened.
+        meters.getStore().stopped = error.kind
+        return withPicture(s, [text(`THE BATCH STOPPED EARLY. ${what}`)], await settle(s))
+      }
+      done.push(`${i + 1}. ${name === 'read_screen' ? 'read the screen' : last.filter(c => c.type === 'text').map(c => c.text).join(' ')}`)
+    }
+    const images = last.filter(c => c.type === 'image')
+    const read = actions.at(-1).action === 'read_screen'
+    const content = [...images, text(done.join('\n')), ...(read ? last.filter(c => c.type === 'text') : [])]
+    if (look === 'none' || images.length || read) return content
+    if (engine.can.settle && (s.batch.acted || looks)) return withPicture(s, content, moving, look)
+    return looks ? [...(await screenshot(s)), ...content] : content
+  }
+
+  /** Runs one tool and records its figures, also when it fails. */
+  async function measured(s, name, args) {
+    const meter = { busy: 0, since: 0, engineMs: 0, waitMs: 0, pauseMs: 0, settleMs: 0, pixels: 0, steps: [], stopped: null }
+    const at = new Date().toISOString()
+    const from = performance.now()
+    const held = holder === s.thread
+    const takeBefore = s.take
+    let content = []
+    let error = null
+    try {
+      content = await meters.run(meter, () => perform(s, name, args))
+      return content
+    } catch (e) {
+      error = e instanceof ToolError ? e.kind : 'internal'
+      throw e
+    } finally {
+      const ms = performance.now() - from
+      metrics.record({
+        at,
+        // Only calls that had the screen belong to a takeover.
+        take: held || holder === s.thread || s.take !== takeBefore ? s.take : null,
+        tool: name,
+        ...(name === 'computer_batch' ? { steps: meter.steps } : {}),
+        ms: Math.round(ms),
+        engineMs: Math.round(Math.min(ms, meter.engineMs)),
+        waitMs: Math.round(meter.waitMs),
+        pauseMs: Math.round(meter.pauseMs),
+        // Part of engineMs: waiting for a quiet screen.
+        ...(meter.settleMs ? { settleMs: Math.round(meter.settleMs) } : {}),
+        imageBytes: content.reduce((sum, c) => sum + (c.type === 'image' ? Buffer.byteLength(String(c.data ?? ''), 'base64') : 0), 0),
+        // What the pictures cost the model goes by their size.
+        ...(meter.pixels ? { imagePixels: meter.pixels } : {}),
+        // Also when the result is none, because something was done before it stopped.
+        error: error ?? meter.stopped,
+      })
+    }
+  }
+
+  /**
+   * lost: () => whether nobody waits for the result any more (the user stopped the agent), so the model never gets it.
+   * ended: the same, asked before each thing that is done.
+   */
+  async function runTool(thread, name, args, { lost = () => false, ended = lost } = {}) {
     const s = session(thread)
-    const tool = tools[name]
-    if (!tool) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
+    const arrived = performance.now()
+    if (!Object.hasOwn(tools, name)) return { isError: true, content: [text(`Unknown tool ${name}.`)] }
     try {
       if (!enabled()) fail('Computer use is switched off in Void Code (Settings → Extensions).')
-      const content = await serial(() => tool(s, args ?? {}))
+      const content = await serial(async () => {
+        noteSeen(s, arrived)
+        s.ended = ended
+        try {
+          if (ended()) fail('The agent was stopped, so this was not done.', 'handed-back')
+          const result = await measured(s, name, args ?? {})
+          delivered(s, { lost: lost() })
+          return result
+        } catch (error) {
+          delivered(s, { failed: true, listed: error.listed === true, lost: lost() })
+          throw error
+        } finally {
+          s.ended = null
+        }
+      })
       if (holder === thread) lastActivity = Date.now()
       return { content }
     } catch (error) {
       return { isError: true, content: [text(error instanceof ToolError ? error.message : `Computer use failed: ${String(error?.message ?? error)}`)] }
+    } finally {
+      s.answeredAt = performance.now()
     }
   }
 
@@ -1108,7 +1753,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
       }
       return json(200, { ok: true })
     }
-    if (url.pathname === '/v1/tool') return json(200, await runTool(thread, String(body.name ?? ''), body.args))
+    if (url.pathname === '/v1/tool') return json(200, await runTool(thread, String(body.name ?? ''), body.args, { lost: () => res.destroyed }))
     if (url.pathname === '/v1/resolve') {
       if (!enabled()) return json(200, { ok: false, error: 'Computer use is switched off in Void Code (Settings → Extensions).' })
       try {
@@ -1245,7 +1890,14 @@ export function createService({ engineExe, building = () => null, enabled, compa
 
   async function selfTest() {
     const screens = (await engine.call('screens')).screens
-    const shot = await engine.call('capture', { display: 0, width: 64, height: 36, quality: 50 })
+    const shot = await engine.call('capture', { display: 0, width: 64, height: 36, quality: 50, test: true })
+    // During an action a wait that fails is passed over, so here is where it shows. After an Esc the engine refuses to wait
+    // until the next takeover; that is no fault.
+    if (engine.can.settle) {
+      await engine.call('settle', { display: 0, whole: true, firstMs: 80, quietMs: 40, timeoutMs: 400 }).catch(error => {
+        if (!stoppedByUser(error)) throw error
+      })
+    }
     return { screens: screens.length, capture: Boolean(shot.data) }
   }
 
@@ -1258,6 +1910,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     restoreLeftovers,
     selfTest,
     stopEngine: () => engine.stop(),
+    metricsWritten: () => metrics.flush(),
     get holder() {
       return holder
     },
