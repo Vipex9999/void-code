@@ -11,6 +11,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
 import { Dialog } from "../../ui/dialog";
+import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { Spinner } from "../../ui/spinner";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../../ui/wizard";
 import { VoidNotice } from "../../void/ui/VoidNotice";
@@ -279,7 +280,10 @@ export function CloudSyncRestore({
       </WizardPanel>
       <WizardFooter
         leading={
-          <p className="max-w-sm text-pretty text-muted-foreground text-xs" aria-live="polite">
+          <p
+            className="max-w-sm self-center text-pretty text-muted-foreground text-xs"
+            aria-live="polite"
+          >
             {chosen.length === 0
               ? gt`Nothing is chosen yet.`
               : [
@@ -426,7 +430,7 @@ function Group({
           type="button"
           aria-expanded={open}
           aria-controls={listId}
-          className="group flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:basis-2/3"
+          className="group flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:basis-2/3"
           onClick={() => setOpen(!open)}
         >
           <span className="min-w-0 flex-1">
@@ -533,9 +537,9 @@ function ThreadRow({
         onCheckedChange={(on) => onTick(on)}
       />
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5 text-sm max-sm:basis-2/3">
-        <span className="truncate" title={title}>
+        <SharedTooltipTrigger label={title} render={<span className="truncate" />}>
           {title}
-        </span>
+        </SharedTooltipTrigger>
         {facts.length > 0 ? (
           <span className="shrink-0 text-muted-foreground text-xs">· {facts.join(" · ")}</span>
         ) : null}

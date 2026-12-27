@@ -3,7 +3,6 @@
 import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
 
-import { cn } from "../../../lib/utils";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
 import {
   gitHost,
@@ -85,10 +84,7 @@ export function CloudFolderSelect({
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <FolderIcon aria-hidden className="size-3.5" />
-          <SelectValue
-            placeholder={gt`Choose a folder…`}
-            className={cn("min-w-0", needsFolder(place) && "text-warning-foreground")}
-          />
+          <SelectValue placeholder={gt`Choose a folder…`} className="min-w-0" />
         </span>
       </SelectTrigger>
       <SelectPopup align="end" matchTriggerWidth={false}>

@@ -33,11 +33,12 @@ export const reportOf = (parts: Partial<CloudReport> = {}): CloudReport => ({
   endedAt: Date.now() - 18 * MINUTE,
   end: "done",
   error: null,
+  waits: false,
   headline: "12 threads saved. 3 threads brought up to date.",
   lines: [
     {
       tone: "info",
-      text: "Both PCs went on with “Repair the search”. The other version is next to it as “Repair the search (Office PC, 10:41 PM)”.",
+      text: "Both PCs went on with “Repair the search”. The other version is next to it as “Repair the search (from Office PC, Dec 26, 10:41 PM)”.",
       thread: "thread:2",
     },
     {

@@ -8,7 +8,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { copyTitle } from '../features/cloud-sync/lib/bring.mjs'
 import { createEngine, openAccess } from '../features/cloud-sync/lib/engine.mjs'
-import { createReport, describe, describeError } from '../features/cloud-sync/lib/report.mjs'
+import { createReport, describe, describeError, somethingWaits } from '../features/cloud-sync/lib/report.mjs'
 import { cloudError } from '../features/cloud-sync/lib/remote.mjs'
 import { createSecrets, ENTROPY, SecretsError } from '../features/cloud-sync/lib/secrets.mjs'
 import { openState } from '../features/cloud-sync/lib/state.mjs'
@@ -1171,6 +1171,10 @@ test('the report has a sentence for everything, one for many threads together, a
     for (const text of [...one, ...many]) assert.ok(/[.]$/.test(text) && !/undefined|null|NaN|manifest|blob|fingerprint|\u2013|\u2014/i.test(text), text)
   }
   // The words of the server for the inside do not get into it.
+  // What the page says at a glance: everything is there, or something still has to follow.
+  const waits = (items, warnings = []) => somethingWaits({ items, warnings })
+  assert.deepEqual([waits([{ what: 'saved' }]), waits([{ what: 'skipped', reason: 'deleted' }]), waits([], [{ code: 'state_replaced' }])], [false, false, false])
+  assert.deepEqual([waits([{ what: 'saved' }, { what: 'skipped', reason: 'busy' }]), waits([], [{ code: 'device_waiting' }])], [true, true])
   assert.match(describe({ end: 'done', warnings: [], items: [{ what: 'skipped', thread: '1', title: 'Plan', reason: 'busy', detail: 'run', other: 'Test' }] }, 'de').headline, /^„Plan“ wartet, weil „Test“ noch arbeitet/)
 })
 

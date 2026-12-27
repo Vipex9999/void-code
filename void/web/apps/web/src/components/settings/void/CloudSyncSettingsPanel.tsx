@@ -31,6 +31,7 @@ import {
   dayText,
   needsFolder,
   placeOf,
+  proposedPlace,
   progressOf,
   selectionWith,
   sortedProjects,
@@ -63,7 +64,7 @@ export function CloudSyncSettingsPanel({
   readonly onOpenSetup: (kind?: string) => void;
   /** The page's first section with the switch; how it stands follows there. */
   readonly main: (rows: ReactNode) => ReactNode;
-  /** The page's last section, the setup. */
+  /** The page's last section, the setup, only when something is missing that this page does not ask for. */
   readonly setup: (offeredAbove: boolean) => ReactNode;
 }) {
   const cloud = useCloudSync(extension.enabled);
@@ -75,13 +76,7 @@ export function CloudSyncSettingsPanel({
     <>
       {main(
         <>
-          <StatusRow
-            status={status}
-            state={state}
-            cloud={cloud}
-            onOpenSetup={() => onOpenSetup()}
-            onFetch={() => setFetching(true)}
-          />
+          <StatusRow status={status} cloud={cloud} onOpenSetup={() => onOpenSetup()} />
           {connected && status.kind !== "running" ? (
             <OneWayRow cloud={cloud} onFetch={() => setFetching(true)} />
           ) : null}
@@ -155,6 +150,12 @@ function useStatusText(status: CloudStatus): string {
     case "cancelled":
       return gt`The last sync was stopped`;
     case "done":
+      if (status.waits)
+        return status.run === "save"
+          ? gt`Saved. Something is still to follow, see below.`
+          : status.run === "fetch"
+            ? gt`Fetched. Something is still to follow, see below.`
+            : gt`Synced. Something is still to follow, see below.`;
       return status.run === "save"
         ? gt`Your threads are saved`
         : status.run === "fetch"
@@ -165,16 +166,12 @@ function useStatusText(status: CloudStatus): string {
 
 function StatusRow({
   status,
-  state,
   cloud,
   onOpenSetup,
-  onFetch,
 }: {
   readonly status: CloudStatus;
-  readonly state: CloudSyncState | null;
   readonly cloud: CloudSyncHandle;
   readonly onOpenSetup: () => void;
-  readonly onFetch: () => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -217,7 +214,11 @@ function StatusRow({
       break;
     case "not_connected":
       about = gt`Choose your cloud and a password, that is all.`;
-      buttons = small(gt`Set up`, onOpenSetup, false);
+      buttons = (
+        <Button size="sm" data-void-open-setup-details="cloud-sync" onClick={onOpenSetup}>
+          {gt`Set up`}
+        </Button>
+      );
       break;
     case "running":
       return <RunningRow run={status.run} text={text} busy={busy} onOrder={order} />;
@@ -348,7 +349,7 @@ function RunningRow({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={progress === null ? undefined : Math.round(progress * 100)}
-        className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted"
+        className="mt-3 mb-1 h-1.5 overflow-hidden rounded-full bg-muted"
       >
         <div
           className={cn(
@@ -394,8 +395,6 @@ function OneWayRow({
   );
 }
 
-// ---- the last sync ----
-
 const LINES = 5;
 
 function ReportSection({
@@ -422,6 +421,7 @@ function ReportSection({
     return () => {
       over = true;
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another language, other sentences
   }, [endedAt, language, get]);
 
   if (endedAt === null || report === null) return null;
@@ -435,7 +435,7 @@ function ReportSection({
       <div data-void-cloud-report="" className="space-y-2 px-3 py-3 text-sm sm:px-4">
         {headline ? <p className="font-medium">{headline}</p> : null}
         {lines.length > 0 ? (
-          <ul className="space-y-1.5 text-[13px] text-muted-foreground">
+          <ul className="space-y-1.5 text-muted-foreground text-xs">
             {(all ? lines : lines.slice(0, LINES)).map((line, index) => (
               // The report never changes, and two lines may say the same.
               // oxlint-disable-next-line react/no-array-index-key -- see above
@@ -470,8 +470,6 @@ function LineIcon({ tone }: { readonly tone: "good" | "info" | "warning" }) {
   );
 }
 
-// ---- projects ----
-
 const PROJECTS = 6;
 
 function ProjectsSection({
@@ -501,6 +499,7 @@ function ProjectsSection({
     return () => {
       over = true;
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each of them may have changed the projects
   }, [endedAt, running, round, get]);
 
   const send = async (path: string, body: unknown) => {
@@ -609,6 +608,9 @@ function ProjectRow({
   const gt = useGT();
   const place = placeOf(project);
   const waits = project.selected && needsFolder(place);
+  // Shown at once, but only taken when the user says so.
+  const proposed = waits ? proposedPlace(project, false) : place;
+  const found = waits && !needsFolder(proposed);
   // A project of this PC stands where it stands. Only one from another PC has a folder to choose.
   const own = place.kind === "here" || (place.kind === "folder" && project.chosen === null);
   return (
@@ -617,11 +619,13 @@ function ProjectRow({
       description={
         waits ? (
           <VoidStatus tone="needs-you">
-            {place.kind === "gone"
-              ? gt`Its folder is not there any more. Choose another one.`
-              : gt`Choose its folder on this PC, then its threads come along.`}
+            {found
+              ? gt`Found on this PC. Is this its folder?`
+              : place.kind === "gone"
+                ? gt`Its folder is not there any more. Choose another one.`
+                : gt`Choose its folder on this PC, then its threads come along.`}
           </VoidStatus>
-        ) : place.kind === "folder" ? (
+        ) : place.kind === "folder" && own ? (
           <span className="[overflow-wrap:anywhere]">{place.folder}</span>
         ) : place.kind === "none" ? (
           gt`Its threads go on here without the project.`
@@ -632,11 +636,16 @@ function ProjectRow({
           {project.selected && !own ? (
             <CloudFolderSelect
               project={project}
-              place={place}
+              place={proposed}
               disabled={busy}
               canClone={false}
               onChange={onPlace}
             />
+          ) : null}
+          {found ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => onPlace(proposed)}>
+              {gt`Yes, use it`}
+            </Button>
           ) : null}
           {everything ? null : (
             <Switch
@@ -672,8 +681,6 @@ function GoodToKnow() {
     </VoidSection>
   );
 }
-
-// ---- the cloud ----
 
 function CloudSection({
   cloud,
@@ -713,14 +720,21 @@ function CloudSection({
       <SettingsRow
         title={
           kind === "nextcloud"
-            ? "Nextcloud"
+            ? // oxlint-disable-next-line t3code/no-untranslated-copy -- the name of the program
+              "Nextcloud"
             : kind === "webdav"
               ? gt`Your own server`
               : gt`A folder in your cloud`
         }
         description={gt`Everything lies there encrypted, in the folder “Void Code”. This PC is called “${{ name: state.device.name }}” on the others.`}
         control={
-          <Button size="sm" variant="outline" disabled={busy} onClick={onOpenSetup}>
+          <Button
+            size="sm"
+            variant="outline"
+            data-void-open-setup-details="cloud-sync"
+            disabled={busy}
+            onClick={onOpenSetup}
+          >
             {gt`Change`}
           </Button>
         }

@@ -1,7 +1,7 @@
 // An invented service of Cloud Sync and the orders it got, for cloudSync.browser.test.tsx. The names, folders and
 // addresses are made up. A test sets how things stand and moves them on.
 import { stubGlobal } from "../../../../test/render";
-import { FRESH, IN_CLOUD, PROJECTS, RUNNING, TO_SAVE } from "./cloudSync.fixtures";
+import { FRESH, IN_CLOUD, PROJECTS, RUNNING, TO_SAVE } from "./cloudSyncTestFixtures";
 import type { CloudPreview, CloudReport, CloudSyncState } from "./cloudSync.logic";
 import type { ExtensionView } from "./extensions.logic";
 import { cloudSyncUrl } from "./useCloudSync";

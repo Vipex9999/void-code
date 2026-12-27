@@ -8,7 +8,7 @@ import {
   reportOf,
   RUNNING,
   TO_SAVE,
-} from "./cloudSync.fixtures";
+} from "./cloudSyncTestFixtures";
 import {
   bytesText,
   cloudStatus,
@@ -64,7 +64,15 @@ describe("cloudStatus", () => {
     expect(kind(state({ unfinished: { ...open, paused: true } }))).toBe("paused");
     expect(kind(state({ unfinished: open, report: reportOf() }))).toBe("interrupted");
     expect(kind(state({ report: reportOf({ end: "cancelled" }) }))).toBe("cancelled");
-    expect(kind(state({ report: reportOf() }))).toBe("done");
+    expect(cloudStatus(state({ report: reportOf() }), false)).toMatchObject({
+      kind: "done",
+      shape: "dot",
+    });
+    // No green dot while something is still to follow.
+    expect(cloudStatus(state({ report: reportOf({ waits: true }) }), false)).toMatchObject({
+      kind: "done",
+      shape: "ring",
+    });
   });
 
   it("a failed one names its error and whether it goes on where it stopped", () => {

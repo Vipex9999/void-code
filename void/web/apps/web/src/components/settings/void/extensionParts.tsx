@@ -51,12 +51,18 @@ export interface ExtensionPanel {
     kind: string;
     onClose: (customize?: boolean) => void;
   }>;
+  /** Its settings say themselves whether it is set up. The page's last section only comes when something else is missing. */
+  readonly ownSetup?: boolean;
 }
 
 // The panels this window knows, by the name in feature.json. Static imports only: the window is one bundle.
 const PANELS: Readonly<Record<string, ExtensionPanel>> = {
   telegram: { Settings: TelegramSettingsPanel, Setup: TelegramSetupWizard },
-  "cloud-sync": { Settings: CloudSyncSettingsPanel, Setup: CloudSyncSetupWizard },
+  "cloud-sync": {
+    Settings: CloudSyncSettingsPanel,
+    Setup: CloudSyncSetupWizard,
+    ownSetup: true,
+  },
 };
 
 /** Own keys only, so a name like "constructor" never picks up something of Object. */

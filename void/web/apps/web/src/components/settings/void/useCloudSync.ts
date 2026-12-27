@@ -104,6 +104,7 @@ export function useCloudSync(active: boolean, boost = false): CloudSyncHandle {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another language, other sentences
   }, [active, fast, locale, refresh]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hears of answers, and stops late ones after unmount
@@ -146,7 +147,6 @@ export function useCloudPreview<T>(
   const { get, post } = cloud;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a look the local service takes, outside React
-  // oxlint-disable-next-line react/exhaustive-deps -- `round` begins it again
   useEffect(() => {
     if (!wanted) return;
     let over = false;
@@ -194,6 +194,7 @@ export function useCloudPreview<T>(
       over = true;
       void stop();
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `round` begins it again
   }, [wanted, round, kind, get, post]);
 
   return {

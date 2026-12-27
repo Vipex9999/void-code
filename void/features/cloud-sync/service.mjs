@@ -41,7 +41,7 @@ import { createEngine, openAccess } from './lib/engine.mjs'
 import { checkedAddress } from './lib/http.mjs'
 import { disconnect as takeBackPassword, startLogin } from './lib/login-nextcloud.mjs'
 import { nextcloudFiles } from './lib/remote-webdav.mjs'
-import { describe, describeError } from './lib/report.mjs'
+import { describe, describeError, somethingWaits } from './lib/report.mjs'
 
 export const BRIDGE = Symbol.for('void.cloud-sync.v1')
 const PREFIX = '/v1/cloud-sync/'
@@ -290,7 +290,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
 
   // ---- what the window sees ----
 
-  const summary = report => report && { kind: report.kind, startedAt: report.startedAt, endedAt: report.endedAt, end: report.end, error: report.error && failure(report.error), headline: describe(report, currentLanguage()).headline }
+  const summary = report => report && { kind: report.kind, startedAt: report.startedAt, endedAt: report.endedAt, end: report.end, error: report.error && failure(report.error), headline: describe(report, currentLanguage()).headline, waits: somethingWaits(report) }
 
   function view() {
     const status = engine?.status()

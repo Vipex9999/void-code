@@ -36,6 +36,8 @@ export interface CloudReportSummary {
   readonly end: "done" | "cancelled" | "failed";
   readonly error: CloudError | null;
   readonly headline: string;
+  /** Something did not come along yet; the report says what. */
+  readonly waits: boolean;
 }
 
 export interface CloudReport extends CloudReportSummary {
@@ -46,7 +48,7 @@ export interface CloudReport extends CloudReportSummary {
   }[];
 }
 
-/** GET state. */
+/** The answer of "GET state": how things stand. */
 export interface CloudSyncState {
   /** waiting: Void Code is still starting. */
   readonly state: "waiting" | "ready" | "error";
@@ -92,7 +94,7 @@ export interface CloudProject {
   readonly suggestions: readonly CloudSuggestion[];
 }
 
-/** GET projects. */
+/** The answer of "GET projects": which ones take part and where they are on this PC. */
 export interface CloudProjects {
   readonly projects: readonly CloudProject[];
   readonly withoutProject: { readonly selected: boolean };
@@ -138,8 +140,6 @@ export const needsFastPoll = (state: CloudSyncState | null, boost: boolean) =>
   state.running !== null ||
   state.login?.state === "waiting";
 
-// ---- how it stands ----
-
 export type CloudShape = "dot" | "ring" | "spinner" | "pause" | "triangle";
 
 export type CloudStatus =
@@ -165,8 +165,9 @@ export type CloudStatus =
   | { readonly kind: "cancelled"; readonly shape: "ring"; readonly at: number }
   | {
       readonly kind: "done";
-      readonly shape: "dot";
+      readonly shape: "dot" | "ring";
       readonly run: CloudRunKind;
+      readonly waits: boolean;
       readonly at: number;
     };
 
@@ -192,7 +193,8 @@ export function cloudStatus(state: CloudSyncState | null, unreachable: boolean):
   if (unfinished) return { kind: "interrupted", shape: "triangle" };
   if (report === null) return { kind: "never", shape: "ring" };
   if (report.end === "cancelled") return { kind: "cancelled", shape: "ring", at: report.endedAt };
-  return { kind: "done", shape: "dot", run: report.kind, at: report.endedAt };
+  const { kind, waits, endedAt } = report;
+  return { kind: "done", shape: waits ? "ring" : "dot", run: kind, waits, at: endedAt };
 }
 
 /** What helps with an error, the most likely first. */
@@ -254,8 +256,6 @@ export function newPasswordProblem(
 /** How far a run is, 0 to 1; null when that is not known yet. */
 export const progressOf = ({ done, total }: Pick<CloudRunning, "done" | "total">) =>
   total > 0 ? Math.min(1, done / total) : null;
-
-// ---- projects ----
 
 /** Where the threads of a project go on here; "ask": nothing was chosen yet; "gone": the chosen folder is not there. */
 export type CloudPlace =
@@ -322,8 +322,6 @@ export function gitHost(url: string): string {
   const name = host?.[1]?.toLowerCase() ?? url;
   return name === "github.com" ? "GitHub" : name === "gitlab.com" ? "GitLab" : name;
 }
-
-// ---- fetching ----
 
 export interface FetchGroup {
   /** null: threads without a project. */

@@ -1,5 +1,5 @@
 // Cloud Sync's page, its setup and the choice of threads, in a real browser against an invented service
-// (cloudSync.fixtures.ts): what one sees, and which orders the service gets for it.
+// (cloudSyncTestFixtures.ts): what one sees, and which orders the service gets for it.
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -8,7 +8,7 @@ import "../../../index.css";
 import { render } from "../../../../test/render";
 import { ensureLocalApi } from "~/localApi";
 import { fakeCloud } from "./cloudSync.fakeService";
-import { connected, IN_CLOUD, project, PROJECTS, reportOf, RUNNING } from "./cloudSync.fixtures";
+import { connected, IN_CLOUD, project, PROJECTS, reportOf, RUNNING } from "./cloudSyncTestFixtures";
 import { ExtensionSettingsPage } from "./ExtensionSettingsPage";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- only the windows of the system, which a test cannot open
@@ -70,9 +70,7 @@ describe("the page", () => {
   it("shows only the switch while it is off, and the way to the setup once it is on", async () => {
     using service = fakeCloud({}, { enabled: false });
     await using _screen = await open();
-    await expect
-      .poll(rows)
-      .toEqual(["# Cloud Sync", "Cloud Sync", "# Setup", "Everything is in place"]);
+    await expect.poll(rows).toEqual(["# Cloud Sync", "Cloud Sync"]);
     expect(service.sent).toEqual([]);
     await page.getByRole("switch", { name: "Turn on Cloud Sync" }).click();
     await expect.poll(statusKind).toBe("not_connected");
@@ -80,7 +78,7 @@ describe("the page", () => {
   });
 
   it("has everything in its order once it is connected", async () => {
-    using service = fakeCloud(connected({ report: reportOf() }));
+    using service = fakeCloud(connected({ report: reportOf({ waits: true }) }));
     service.now.report = reportOf();
     await using _screen = await open();
     await expect
@@ -88,7 +86,7 @@ describe("the page", () => {
       .toEqual([
         "# Cloud Sync",
         "Cloud Sync",
-        "Everything is in sync",
+        "Synced. Something is still to follow, see below.",
         "Only one way",
         "# Last sync",
         "# Projects",
@@ -103,8 +101,6 @@ describe("the page", () => {
         "# Your cloud",
         "A folder in your cloud",
         "Disconnect",
-        "# Setup",
-        "Everything is in place",
       ]);
     expect(words(document.querySelector("[data-void-cloud-report]"))).toContain(
       "12 threads saved. 3 threads brought up to date.",
@@ -199,11 +195,11 @@ describe("the page", () => {
     service.now.silent = true;
     await using _screen = await open();
     await expect.poll(statusKind).toBe("starting");
-    await expect.poll(statusKind, { timeout: 15_000 }).toBe("unreachable");
+    await expect.poll(statusKind, { timeout: 12_000 }).toBe("unreachable");
     service.now.silent = false;
     await button("Try again").click();
     await expect.poll(statusKind).toBe("never");
-  }, 30_000);
+  });
 
   it("takes single projects out and gives one its folder", async () => {
     using service = fakeCloud(connected());
@@ -237,8 +233,11 @@ describe("the page", () => {
     await expect
       .element(page.getByRole("combobox", { name: "Folder for Garden plan" }))
       .toHaveTextContent("E:\\Garden");
-    await page.getByRole("combobox", { name: "Folder for Website" }).click();
-    await page.getByRole("option", { name: "D:\\Projects\\Website" }).click();
+    // Found by git: offered with its folder, but only taken with a yes.
+    await expect
+      .element(page.getByRole("combobox", { name: "Folder for Website" }))
+      .toHaveTextContent("D:\\Projects\\Website");
+    await button("Yes, use it").click();
     await expect
       .poll(() => service.order("project"))
       .toEqual({ id: "website", folder: "D:\\Projects\\Website", projectId: "website-here" });
@@ -418,10 +417,12 @@ describe("the setup on the first PC", () => {
     await expect.poll(() => service.order("connect")).toMatchObject({ replaceVault: true });
   });
 
-  it("can be opened while it is off, and turns it on first", async () => {
-    using _service = fakeCloud({}, { enabled: false });
+  it("turns it on first when it was switched off meanwhile", async () => {
+    using service = fakeCloud();
     await using _screen = await open();
-    await button("Details").click();
+    await openSetup();
+    service.now.extension = { ...service.now.extension, enabled: false };
+    lookAgain();
     await expect.element(page.getByText("Cloud Sync is off.", { exact: false })).toBeVisible();
     await page.getByRole("dialog").getByRole("button", { name: "Turn on" }).click();
     await expect.element(page.getByRole("radio", { name: "OneDrive" })).toBeVisible();
@@ -570,52 +571,51 @@ describe("in every window", () => {
     }
   };
 
-  for (const [locale, dark] of [
-    ["en", false],
-    ["de", true],
-  ] as const)
-    it(`fits into ${SHORTEST} pixels in ${locale}, ${dark ? "dark" : "light"}`, async () => {
-      const size = { width: innerWidth, height: innerHeight };
-      await page.viewport(SHORTEST, 700);
-      document.documentElement.classList.toggle("dark", dark);
-      try {
-        using service = fakeCloud(connected({ report: reportOf() }));
-        service.now.report = reportOf();
-        {
-          await using _screen = await open(locale);
-          await expect.poll(rows).toHaveLength(19);
-          fits();
-          service.set({ running: RUNNING });
-          lookAgain();
-          await expect.poll(statusKind).toBe("running");
-          fits();
-          service.set({ running: null });
-          lookAgain();
-          await expect.poll(statusKind).toBe("done");
-          await page
-            .getByRole("button", { name: locale === "de" ? "Nur holen…" : "Only fetch…" })
-            .click();
-          await expect
-            .poll(() => document.querySelectorAll("[data-void-cloud-group]").length)
-            .toBe(4);
-          fits();
-        }
-        service.set({ connected: false, cloud: null, report: null });
-        service.now.vault = false;
+  it.each([
+    ["en", "light"],
+    ["de", "dark"],
+  ] as const)(`fits into ${SHORTEST} pixels in %s, %s`, async (locale, theme) => {
+    const size = { width: innerWidth, height: innerHeight };
+    await page.viewport(SHORTEST, 700);
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    try {
+      using service = fakeCloud(connected({ report: reportOf() }));
+      service.now.report = reportOf();
+      {
         await using _screen = await open(locale);
-        await openSetup();
-        await expect.poll(() => document.querySelectorAll('[role="radio"]').length).toBe(5);
+        await expect.poll(rows).toHaveLength(17);
+        fits();
+        service.set({ running: RUNNING });
+        lookAgain();
+        await expect.poll(statusKind).toBe("running");
+        fits();
+        service.set({ running: null });
+        lookAgain();
+        await expect.poll(statusKind).toBe("done");
         await page
-          .getByRole("radio", { name: locale === "de" ? "Anderer Server" : "Another server" })
+          .getByRole("button", { name: locale === "de" ? "Nur holen…" : "Only fetch…" })
           .click();
+        await expect
+          .poll(() => document.querySelectorAll("[data-void-cloud-group]").length)
+          .toBe(4);
         fits();
-        await pick("OneDrive");
-        await page.getByRole("button", { name: locale === "de" ? "Weiter" : "Next" }).click();
-        await expect.poll(() => document.querySelectorAll('input[type="password"]').length).toBe(2);
-        fits();
-      } finally {
-        document.documentElement.classList.remove("dark");
-        await page.viewport(size.width, size.height);
       }
-    });
+      service.set({ connected: false, cloud: null, report: null });
+      service.now.vault = false;
+      await using _screen = await open(locale);
+      await openSetup();
+      await expect.poll(() => document.querySelectorAll('[role="radio"]').length).toBe(5);
+      await page
+        .getByRole("radio", { name: locale === "de" ? "Anderer Server" : "Another server" })
+        .click();
+      fits();
+      await pick("OneDrive");
+      await page.getByRole("button", { name: locale === "de" ? "Weiter" : "Next" }).click();
+      await expect.poll(() => document.querySelectorAll('input[type="password"]').length).toBe(2);
+      fits();
+    } finally {
+      document.documentElement.classList.remove("dark");
+      await page.viewport(size.width, size.height);
+    }
+  });
 });

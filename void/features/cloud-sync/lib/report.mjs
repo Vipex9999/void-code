@@ -234,6 +234,10 @@ const WORDS = {
 /** The sentence for an error code of a run or of connect(). */
 export const describeError = (code, language = 'en') => (WORDS[language] ?? WORDS.en).errors[code] ?? (WORDS[language] ?? WORDS.en).errors.other
 
+/** Whether something still has to follow. What the user deleted here stays away on purpose. */
+export const somethingWaits = ({ items, warnings }) => items.some(({ what, reason }) => what === 'skipped' && reason !== 'deleted')
+  || warnings.some(({ code }) => ['device_waiting', 'device_too_new', 'device_rolled_back', 'device_damaged'].includes(code))
+
 const WORDED = item => item.reason === 'busy' && item.detail === 'question' ? 'question' : item.reason
 /** From this many on the same reason is said once for all. */
 const MANY = 4

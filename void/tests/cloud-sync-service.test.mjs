@@ -166,6 +166,7 @@ test('the way of a user: connect, save, fetch on the second PC, a conflict, the 
   assert.ok(shown.bytes > 0)
   await a.run('save')
   assert.equal((await a.get('state')).report.headline, '2 Threads gesichert.')
+  assert.equal((await a.get('state')).report.waits, false)
   assert.equal((await a.get('state', 'en')).report.headline, '2 threads saved.')
 
   assert.deepEqual(await b.refused('connect', { ...join(base), password: 'ein falsches Passwort' }), [409, 'wrong_password', 'string'])

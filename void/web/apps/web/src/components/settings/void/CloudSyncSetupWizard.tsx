@@ -10,6 +10,7 @@ import {
   FolderOpenIcon,
   type LucideIcon,
   ServerIcon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 
@@ -63,7 +64,6 @@ export function CloudSyncSetupWizard({
   readonly onClose: (customize?: boolean) => void;
 }) {
   const gt = useGT();
-  const locale = useLocale();
   const cloud = useCloudSync(extension.enabled, extension.enabled);
   const [way, setWay] = useState<Way | null>(null);
   const [created, setCreated] = useState<boolean | null>(null);
@@ -79,7 +79,10 @@ export function CloudSyncSetupWizard({
 
   const [title, description] =
     step === 0
-      ? [gt`Connect your cloud`, hostText(extension.description, locale)]
+      ? [
+          gt`Connect your cloud`,
+          gt`Your threads travel through it from one PC to the other, encrypted. Nothing goes through a server of Void Code.`,
+        ]
       : step === 1
         ? way?.vault
           ? [
@@ -337,7 +340,11 @@ function CloudStep({
     setProblem(null);
     setClosed(null);
     setLocalHttp(false);
-    if (next !== PICKED) return setChoice(next);
+    if (next !== PICKED) {
+      // The address of one is none for the other.
+      if (next !== choice) setAddress("");
+      return setChoice(next);
+    }
     const folder = await pickFolder(gt, picked ?? undefined);
     if (!folder) return;
     setPicked(folder);
@@ -456,6 +463,7 @@ function CloudStep({
               <Choice
                 value={NEXTCLOUD}
                 icon={CloudIcon}
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- the name of the program
                 title="Nextcloud"
                 description={gt`You sign in with the browser, without a program on this PC`}
               >
@@ -716,7 +724,11 @@ function PasswordStep({
           </div>
           {isNew ? (
             <SettingsGroup>
-              <VoidNotice placement="settings" tone="needs-you">
+              <VoidNotice
+                placement="settings"
+                tone="needs-you"
+                icon={<TriangleAlertIcon aria-hidden className="text-warning" />}
+              >
                 <strong className="font-medium">
                   {gt`Without this password nobody gets to the data any more, we included.`}
                 </strong>{" "}
