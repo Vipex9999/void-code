@@ -69,6 +69,8 @@ export function setup({ ready = {}, answers = {}, options = {} }) {
   return {
     svc,
     calls,
+    /** What the engine says to a command, to be changed in the middle of a test. */
+    answers: usual,
     /** Where the pointer is; the user moves it too. */
     pointer,
     say: message => say(message),

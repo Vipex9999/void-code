@@ -395,8 +395,20 @@ namespace VoidCode.ComputerUse
                         window.Add("group", "", 0, 0, 0, 0).Add("button", "Save", 500, 400);
                         No(desk.Name("Save"), "several");
                         long time = 0;
-                        desk.BeforeChildren = e => time += 300;
+                        desk.BeforeChildren = e => time += 800;
                         No(desk.Look().Named(desk.Read(() => time), "Save", ""), "unsure");
+                    } },
+                { "a holder without a place comes before what is out of sight, however long that takes", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        for (int i = 0; i < 20; i++) window.Add("treeitem", "Folder " + i, 100, 900 + i * 20, 80, 20).Add("treeitem", "Inside", 100, 1900);
+                        window.Add("titlebar", "", 0, 0, 0, 0).Add("button", "Close", 660, 100, 40, 30);
+                        long time = 0;
+                        desk.BeforeChildren = e => time += 150;
+                        var tree = desk.Read(() => time);
+                        Is(tree.Complete && tree.Calls == 2, "complete " + tree.Complete + ", " + tree.Calls + " calls");
+                        Yes(desk.Name("Close"), 680, 115, false);
                     } },
 
                 // ---- never a wrong click ----

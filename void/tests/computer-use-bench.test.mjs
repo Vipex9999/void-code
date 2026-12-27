@@ -30,15 +30,18 @@ const PARTS = [
 const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]], ['entry-cancel', 'button', 'Cancel', [270, 98, 80, 28]]]
 const OPENS_MS = 150 // so late the dialog opens
 
-/** The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere. */
-function desktop({ misses = false } = {}) {
+/**
+ * The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere;
+ * `vanishes`: the first window an engine shows is gone (Windows' rule for programs that were started without a window).
+ */
+function desktop({ misses = false, vanishes = false } = {}) {
   const open = [] // back to front
   let last = 100, refs = 0, focus = null
   const inside = ([x, y, w, h], [px, py]) => px >= x && py >= y && px < x + w && py < y + h
   const shift = (w, [x, y, width, height]) => [w.at[0] + x, w.at[1] + y, width, height]
   const part = (w, [id, role, name, place], more = {}) => ({ id, role, name, place: shift(w, place), window: w, ref: ++refs, text: '', ...more })
   const tell = (w, event, more = {}) => w.events.push({ event, ...more })
-  const visible = w => (w.dead ? [] : w.parts.filter(p => p.shown !== false))
+  const visible = w => (w.dead || w.minimized || w.vanished ? [] : w.parts.filter(p => p.shown !== false))
   const all = () => open.filter(w => !w.dead).flatMap(visible)
   const at = point => {
     for (const w of [...open].reverse()) {
@@ -125,13 +128,17 @@ function desktop({ misses = false } = {}) {
   }
 
   const moves = () => (open.some(w => w.wander && !w.dead) ? { changed: true, settled: false, ms: 1010 } : { changed: false, settled: true, ms: 255 })
-  const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form' }
+  const describe = w => w && { hwnd: w.hwnd, exe: 'TestWindow.exe', path: 'C:/TestWindow.exe', title: 'Void Code test window', class: 'Form', minimized: w.minimized === true }
+  const named = (hwnds, change) => open.filter(w => hwnds.includes(w.hwnd)).forEach(change)
   const answers = {
     ping: () => ({ pong: true }),
     arm: a => ({ armed: a.on }),
-    activate: () => ({ activated: true }),
+    activate: a => (named([a.hwnd], w => { w.minimized = false }), { activated: true }),
     screens: () => ({ screens: [{ index: 0, x: 0, y: 0, w: 1920, h: 1080 }] }),
-    windows: () => ({ windows: open.filter(w => !w.dead && !w.owner && !w.overlay).map(describe).reverse() }),
+    hide: a => (named(a.hwnds, w => { w.minimized = true }), {}),
+    minimize: a => (named(a.hwnds, w => { w.minimized = true }), {}),
+    restore: a => (named(a.hwnds, w => { w.minimized = false }), {}),
+    windows: () => ({ windows: open.filter(w => !w.dead && !w.vanished && !w.owner && !w.overlay).map(describe).reverse() }),
     foreground: () => ({ window: describe(open.findLast(w => !w.dead && !w.overlay)) }),
     at: a => ({ window: describe(at([a.x, a.y]).window) }),
     cursor: () => ({ x: 5, y: 5 }),
@@ -220,6 +227,8 @@ function desktop({ misses = false } = {}) {
   }
   const newEngine = () => {
     const own = { ...answers, ...pictures() }
+    let shows = 0
+    if (vanishes) own.activate = a => (named([a.hwnd], w => { w.vanished = !shows++ }), { activated: true })
     return { call: async (cmd, args = {}) => { if (!own[cmd]) throw new Error(`unknown command: ${cmd}`); return { ok: true, ...(await own[cmd](args)) } } }
   }
   const engine = newEngine()
@@ -252,7 +261,7 @@ function desktop({ misses = false } = {}) {
       },
     }
   }
-  return { engine, openWindow, newService, freshEngine: () => ({ ...engine, stop() {} }) }
+  return { engine, openWindow, newService, freshEngine: () => ({ ...newEngine(), stop() {} }) }
 }
 
 async function bench(options, desk = desktop()) {
@@ -288,6 +297,12 @@ test('a click that goes elsewhere: the case fails and says what was expected, wh
   assert.match(r.summary, /1 of 2 cases failed[\s\S]*\*\*clicks\*\*: expected/)
   assert.match(r.log, /FAILED clicks/)
   assert.ok(r.trace.split('\n').filter(Boolean).every(l => JSON.parse(l)))
+})
+
+test('an engine whose first call makes the window vanish: the cases that look at it fail', async () => {
+  const r = await bench({ only: ['first', 'list'] }, desktop({ vanishes: true }))
+  assert.deepEqual(r.results.map(c => c.ok), [false, false])
+  assert.match(r.results.find(c => c.id === 'first').error, /brought to the front: the window is on the screen; got no window/)
 })
 
 test('the whole task in one call of the service: a click that goes elsewhere fails the case, with what the service said', async () => {

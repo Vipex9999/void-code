@@ -23,6 +23,7 @@ namespace VoidCode.ComputerUse
         public bool Enabled = true;
         public long Window;                // the window it is in (top level)
         public bool WindowEnabled = true;  // false while a dialog of the app blocks that window
+        public long Own = 0;               // the window it is itself, as classic buttons and fields are; 0 for most
         public object Handle;              // the app's element, for asking again
         public int Ref;                    // its number, 0 while it has none
 
@@ -213,7 +214,8 @@ namespace VoidCode.ComputerUse
         readonly object gate = new object();
         readonly List<Node> roots = new List<Node>();
         readonly HashSet<string> seen = new HashSet<string>();
-        readonly Queue<Node> visible = new Queue<Node>(), offscreen = new Queue<Node>();
+        // placeless: holders that name no place at all. They can have visible parts, so they come before what is out of sight.
+        readonly Queue<Node> visible = new Queue<Node>(), placeless = new Queue<Node>(), offscreen = new Queue<Node>();
         bool closed, complete, unread;
         int nodes, calls;
 
@@ -240,17 +242,16 @@ namespace VoidCode.ComputerUse
                 lock (gate)
                 {
                     if (closed) return;
-                    if (visible.Count > 0)
+                    var first = visible.Count > 0 ? visible : placeless;
+                    if (first.Count > 0)
                     {
                         if (clock() >= MaxMs || nodes >= MaxNodes) return;
-                        node = visible.Dequeue();
+                        node = first.Dequeue();
                     }
                     else
                     {
                         if (offscreen.Count == 0 || clock() >= OffscreenMs || nodes >= MaxNodes)
                         {
-                            // A holder that names no place at all can have visible parts: one that was not opened may hide some.
-                            foreach (var left in offscreen) unread |= left.Info.Frame.IsEmpty;
                             complete = !unread;
                             return;
                         }
@@ -275,7 +276,7 @@ namespace VoidCode.ComputerUse
                         var next = Add(node, child);
                         if (!Roles.Open(child.Role, node.Info.Role)) continue;
                         if (next.Depth >= MaxDepth) { unread = true; continue; }
-                        (child.Offscreen ? offscreen : visible).Enqueue(next);
+                        (!child.Offscreen ? visible : child.Frame.IsEmpty ? placeless : offscreen).Enqueue(next);
                     }
                 }
             }

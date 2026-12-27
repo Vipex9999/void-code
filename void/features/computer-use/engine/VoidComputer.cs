@@ -362,7 +362,7 @@ namespace VoidCode.ComputerUse
                 case "locate": return Locate(r);
                 case "cursor": { Native.POINT p; Native.GetCursorPos(out p); return Obj("x", p.X, "y", p.Y); }
                 case "move": MoveTo(Int(r, "x", 0), Int(r, "y", 0)); return Obj();
-                case "click": return Obj("pressed", Click(r));
+                case "click": { string not = Click(r); return Obj("pressed", not == null, "reason", not); }
                 case "button": Button(Str(r, "button", "left"), Str(r, "action", "down")); return Obj();
                 case "drag": Drag(r); return Obj();
                 case "scroll": Scroll(r); return Obj();
@@ -671,17 +671,31 @@ namespace VoidCode.ComputerUse
             Send(MouseInput(action == "up" ? f[1] : f[0], 0, 0, 0));
         }
 
-        /// False: another window than the one that was meant (hwnd) is at the point now, so nothing was pressed.
-        static bool Click(Dictionary<string, object> r)
+        const int TakesClickMs = 1000;
+
+        /// Nothing was pressed: "window" when another one than the one that was meant (hwnd) is at the point now, "busy" when
+        /// its app does not take the click. Null when it was pressed.
+        static string Click(Dictionary<string, object> r)
         {
             int x = Int(r, "x", 0), y = Int(r, "y", 0), count = Math.Max(1, Int(r, "count", 1));
             string mods = Str(r, "modifiers", "");
             ThrowIfStopped();
             MoveTo(x, y);
             Thread.Sleep(15);
-            // Looked at last of all: a dialog can have opened there since the click was checked.
-            var meant = new IntPtr(Convert.ToInt64(Num(r, "hwnd", 0)));
-            if (meant != IntPtr.Zero && RootAt(x, y) != meant) return false;
+            // Looked at last of all: a dialog can have opened there since the click was checked. A busy app keeps the click
+            // and gives it to whatever is there when it gets to it, so it has to answer first.
+            long meant = Convert.ToInt64(Num(r, "hwnd", 0));
+            if (meant != 0)
+            {
+                var clock = Stopwatch.StartNew();
+                while (!Listens(meant))
+                {
+                    ThrowIfStopped();
+                    if (clock.ElapsedMilliseconds >= TakesClickMs) return "busy";
+                    Thread.Sleep(20);
+                }
+                if (RootAt(x, y).ToInt64() != meant) return "window";
+            }
             if (mods.Length > 0) KeysDown(mods);
             try
             {
@@ -694,7 +708,7 @@ namespace VoidCode.ComputerUse
                 }
             }
             finally { if (mods.Length > 0) KeysUp(mods); }
-            return true;
+            return null;
         }
 
         static void Drag(Dictionary<string, object> r)
@@ -1052,6 +1066,14 @@ namespace VoidCode.ComputerUse
             return root != IntPtr.Zero ? root : h;
         }
 
+        /// Changes how a window is shown. With the first window a program shows, Windows does what the program itself was
+        /// started with instead; the engine is started without a window, so its first call would make the window vanish.
+        static void Show(IntPtr hwnd, int how)
+        {
+            Native.ShowWindow(hwnd, how);
+            if (!Native.IsWindowVisible(hwnd)) Native.ShowWindow(hwnd, how);
+        }
+
         static List<object> HideWindows(List<long> hwnds)
         {
             var done = new List<object>();
@@ -1063,7 +1085,7 @@ namespace VoidCode.ComputerUse
                 if (!Native.GetWindowPlacement(hwnd, ref wp)) continue;
                 if (Native.IsIconic(hwnd)) continue; // already out of the way; leave it as it is
                 Hidden[value] = wp;
-                Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
+                Show(hwnd, Native.SW_SHOWMINNOACTIVE);
                 done.Add(value);
             }
             return done;
@@ -1078,7 +1100,7 @@ namespace VoidCode.ComputerUse
             {
                 var hwnd = new IntPtr(value);
                 if (!Native.IsWindow(hwnd) || Native.IsIconic(hwnd) || Hidden.ContainsKey(value)) continue;
-                Native.ShowWindow(hwnd, Native.SW_SHOWMINNOACTIVE);
+                Show(hwnd, Native.SW_SHOWMINNOACTIVE);
                 done.Add(value);
             }
             return done;
@@ -1102,8 +1124,9 @@ namespace VoidCode.ComputerUse
                     wp.showCmd = wp.showCmd == 3 ? 3 : Native.SW_SHOWNOACTIVATE;
                     wp.flags = 0;
                     Native.SetWindowPlacement(hwnd, ref wp);
+                    if (!Native.IsWindowVisible(hwnd)) Show(hwnd, wp.showCmd);
                 }
-                else Native.ShowWindow(hwnd, Native.SW_SHOWNOACTIVATE);
+                else Show(hwnd, Native.SW_SHOWNOACTIVATE);
                 done.Add(value);
             }
             return done;
@@ -1112,7 +1135,7 @@ namespace VoidCode.ComputerUse
         static bool Activate(IntPtr hwnd)
         {
             if (!Native.IsWindow(hwnd)) return false;
-            if (Native.IsIconic(hwnd)) Native.ShowWindow(hwnd, Native.SW_RESTORE);
+            if (Native.IsIconic(hwnd)) Show(hwnd, Native.SW_RESTORE);
             var fg = Native.GetForegroundWindow();
             uint fgPid;
             uint fgThread = Native.GetWindowThreadProcessId(fg, out fgPid);
@@ -1122,7 +1145,7 @@ namespace VoidCode.ComputerUse
             try
             {
                 Native.BringWindowToTop(hwnd);
-                Native.ShowWindow(hwnd, Native.SW_SHOW);
+                if (!Native.IsWindowVisible(hwnd)) Show(hwnd, Native.SW_SHOW);
                 if (!Native.SetForegroundWindow(hwnd))
                 {
                     // A lone Alt press makes this process "the one with input", which unlocks SetForegroundWindow.

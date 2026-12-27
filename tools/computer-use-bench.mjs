@@ -73,6 +73,30 @@ const CASES = {
       check(Math.max(...off) <= 4, `Save is at ${real}`, save)
     },
   },
+  first: {
+    title: 'The first thing a new engine does with a window: it stays, comes back or is put aside, and never vanishes',
+    async run(t) {
+      const w = await t.open()
+      const see = async (minimized, what) => {
+        const there = (await t.engine('windows')).windows.find(x => x.hwnd === w.hwnd)
+        check(there && there.minimized === minimized, `${what}: the window is ${minimized ? 'minimised' : 'on the screen'}`, there ?? 'no window')
+      }
+      const front = await t.fresh()
+      check((await front('activate', { hwnd: w.hwnd })).activated, 'it comes to the front')
+      await see(false, 'brought to the front')
+      check((await front('elements', { hwnds: [w.hwnd] })).elements.length > 20, 'and is read')
+      const aside = await t.fresh()
+      await aside('hide', { hwnds: [w.hwnd] })
+      await see(true, 'put aside')
+      await aside('restore', { hwnds: [w.hwnd] })
+      await see(false, 'brought back')
+      await (await t.fresh())('minimize', { hwnds: [w.hwnd] })
+      await see(true, 'minimised')
+      check((await (await t.fresh())('activate', { hwnd: w.hwnd })).activated, 'it comes back to the front')
+      await see(false, 'brought to the front again')
+      await t.press(w, { name: 'Save' }, 'save')
+    },
+  },
   warm: {
     title: 'A new engine that takes the screen loads UI Automation ahead: its first list is a full one',
     async run(t) {

@@ -45,8 +45,8 @@
 // locate {x, y} -> what a click there would press; {focused: true} -> what has the keyboard. Both only look: no `at`.
 // byPlace: something that lets clicks through was in the way of the question, so the places of the elements decided.
 // `value: true` adds the first 500 characters of a field; there is none for a password (state "password").
-// click {x, y, button, count, modifiers, hwnd} -> {pressed}: false when another window than `hwnd` is at the point by then
-// (a dialog that opened meanwhile); nothing was pressed.
+// click {x, y, button, count, modifiers, hwnd} -> {pressed}: false when nothing was pressed, with a reason: "window" when
+// another window than `hwnd` is at the point by then (a dialog that opened meanwhile), "busy" when its app takes no input.
 // An ability the line does not name is missing, and the service goes the way without it. An engine that names no
 // protocol speaks version 1.
 import fs from 'node:fs'

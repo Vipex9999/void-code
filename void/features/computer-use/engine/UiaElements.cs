@@ -90,6 +90,7 @@ namespace VoidCode.ComputerUse
             if (!frame.IsEmpty && Math.Abs(frame.X) < 1e6 && Math.Abs(frame.Y) < 1e6 && frame.Width < 1e6 && frame.Height < 1e6)
                 info.Frame = Rectangle.FromLTRB((int)Math.Round(frame.Left), (int)Math.Round(frame.Top), (int)Math.Round(frame.Right), (int)Math.Round(frame.Bottom));
             var hwnd = new IntPtr(Get(e, AutomationElement.NativeWindowHandleProperty, 0));
+            info.Own = hwnd.ToInt64();
             if (hwnd != IntPtr.Zero && hwnd != GetDesktopWindow()) info.Window = Native.GetAncestor(hwnd, Native.GA_ROOT).ToInt64();
 
             var state = new List<string>();
@@ -141,6 +142,8 @@ namespace VoidCode.ComputerUse
             Ask(old.Window);
             var hwnd = new IntPtr(old.Window);
             if (old.Window != 0 && (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd))) return null;
+            // Some apps go on describing a button that is gone.
+            if (old.Own != 0 && !Native.IsWindow(new IntPtr(old.Own))) return null;
             var now = Try(() => Read(((AutomationElement)old.Handle).GetUpdatedCache(basics)));
             if (now == null) return null;
             now.Window = old.Window;
@@ -242,6 +245,12 @@ namespace VoidCode.ComputerUse
                 Waiting.RemoveAll(look => look.Over);
                 if (Waiting.Exists(look => look.Thread == thread)) return false;
             }
+            return Listens(hwnd);
+        }
+
+        /// The app takes its messages: it is neither busy nor hanging.
+        static bool Listens(long hwnd)
+        {
             IntPtr result;
             return SendMessageTimeout(new IntPtr(hwnd), 0, IntPtr.Zero, IntPtr.Zero, 2 /* SMTO_ABORTIFHUNG */, AnswerMs, out result) != IntPtr.Zero;
         }

@@ -52,7 +52,7 @@ const FOCUS_MS = 600 // so long a clicked field has to get the keyboard
 const LEAVES_MS = 250 // so long the keyboard has to leave a field after a tab or a line break; then it stayed there
 const ANSWERS_MS = 3000 // so long an app that is busy gets to say again what has the keyboard, before nothing is typed into it
 const READ_MS = 600 // so long an app has to show the last characters it was sent
-const LATE_MS = 600 // so long a browser needs to name what is in a page, once somebody asked
+const LATE_MS = 600 // so long a browser needs to name what is in a page, or an app what is in its first window, once somebody asked
 const POLL_MS = 100
 const MOST_REFS = 2000 // elements the service remembers per thread, as many as the engine
 // Nothing was done, and what is on the screen now helps: the list goes along with these refusals.
@@ -854,6 +854,19 @@ export function createService({ engineExe, building = () => null, enabled, compa
     return open.map(w => w.hwnd)
   }
 
+  /**
+   * Asks about the elements of the thread's windows. An app may first have to load what describes it, which takes longer than
+   * an answer may (Explorer): when a new window leaves a doubt, it is asked once more.
+   */
+  async function askWindows(s, cmd, args, doubtful) {
+    const before = new Set(asked)
+    const hwnds = await ownWindowsOf(s)
+    const answer = await input(s, cmd, { ...args, hwnds })
+    if (!doubtful(answer) || hwnds.every(hwnd => before.has(hwnd))) return answer
+    await pause(LATE_MS)
+    return input(s, cmd, { ...args, hwnds })
+  }
+
   /** element => where it is in a picture, [x, y]; null when it is not on it. */
   const placeIn = shot => e => {
     if (!shot || !Number.isFinite(e?.x) || !Number.isFinite(e?.w)) return null
@@ -872,8 +885,7 @@ export function createService({ engineExe, building = () => null, enabled, compa
     demandUnexposed()
     const known = changes ? s.list : null
     if (!find) s.list = null // until this one has reached the model (delivered)
-    const hwnds = await ownWindowsOf(s)
-    const answer = await input(s, 'elements', { hwnds, max: LIST.read, ...(find ? { find, labels: true } : {}) })
+    const answer = await askWindows(s, 'elements', { max: LIST.read, ...(find ? { find, labels: true } : {}) }, a => a.complete === false)
     const names = new Map((await windows()).map(w => [w.hwnd, label(w)]))
     const how = { place: placeIn(shot), windowName: hwnd => names.get(hwnd) ?? null }
     const news = changedList(known, answer, how)
@@ -953,7 +965,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     if (target.ref && !known) refused({ reason: 'unknown' })
     const until = performance.now() + (s.batch?.acted ? APPEARS_MS : 0)
     for (;;) {
-      const answer = await input(s, 'locate', target.ref ? { ref: target.ref } : { name: target.name, ...(target.role ? { role: target.role } : {}), hwnds: await ownWindowsOf(s) })
+      const answer = target.ref
+        ? await input(s, 'locate', { ref: target.ref })
+        : await askWindows(s, 'locate', { name: target.name, ...(target.role ? { role: target.role } : {}) }, a => a.complete === false || a.silent?.length > 0)
       if (known && answer.role && !sameAs(known, answer)) refused({ ...answer, reason: 'changed' })
       const p = answer.found === true ? pointOf(answer) : null
       if (p) return { ...answer, p }
@@ -1040,9 +1054,9 @@ export function createService({ engineExe, building = () => null, enabled, compa
     const { p } = spot
     await notePointer()
     stillHolding(s)
-    const { pressed } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
+    const { pressed, reason } = await input(s, 'click', { x: p.x, y: p.y, button, count, modifiers, ...(spot.window?.hwnd ? { hwnd: spot.window.hwnd } : {}) })
     await afterPointer(p)
-    if (pressed === false) fail('Another window came up at that spot, so nothing was pressed. Look again before clicking.', 'screen-changed')
+    if (pressed === false) fail(reason === 'busy' ? 'The app is busy and would take the click later, so nothing was pressed. Wait until it answers.' : 'Another window came up at that spot, so nothing was pressed. Look again before clicking.', 'screen-changed')
     return spot
   }
 
