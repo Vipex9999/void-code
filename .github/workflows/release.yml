@@ -369,14 +369,14 @@ jobs:
           # Usage data: Void Code sends none, whatever the environment says (Z5). T3 Code's own AnalyticsService tests
           # expect sending and no longer apply.
           (cd apps/server && vp test run src/telemetry/VoidTelemetryDefault.test.ts)
-          T3_CHECKOUT="$PWD" node --test ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/settings-pages.test.mjs ../overlay/void/tests/settings-menu.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
+          T3_CHECKOUT="$PWD" node --test --import ../overlay/void/tests/lib/ends.mjs ../overlay/void/tests/extensions.test.mjs ../overlay/void/tests/whats-new.test.mjs ../overlay/void/tests/licence.test.mjs ../overlay/void/tests/retire-releases.test.mjs ../overlay/void/tests/readme.test.mjs ../overlay/void/tests/theme.test.mjs ../overlay/void/tests/text-rules.test.mjs ../overlay/void/tests/usage.test.mjs ../overlay/void/tests/sign-windows.test.mjs ../overlay/void/tests/ports.test.mjs ../overlay/void/tests/limit-source.test.mjs ../overlay/void/tests/token-optimizer-dashboard.test.mjs ../overlay/void/tests/t3-evaluate.test.mjs ../overlay/void/tests/screens.test.mjs ../overlay/void/tests/setup-texts.test.mjs ../overlay/void/tests/void-settings.test.mjs ../overlay/void/tests/settings-pages.test.mjs ../overlay/void/tests/settings-menu.test.mjs ../overlay/void/tests/backports.test.mjs ../overlay/void/tests/t3-backport.test.mjs
           # Void Code's own identity (home folder, move, links, registrations, installer), Telegram Remote, Computer Use,
           # skills and the settings. New test files of these parts are picked up by their names, and a part without tests
           # yet does not stop the others. Job windows-tests runs every test file on Windows too.
           shopt -s nullglob
           own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs ../overlay/void/tests/native-probes.test.mjs)
           shopt -u nullglob
-          T3_CHECKOUT="$PWD" node --test "${own[@]}"
+          T3_CHECKOUT="$PWD" node --test --import ../overlay/void/tests/lib/ends.mjs "${own[@]}"
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
           # our own beside them. Left out are the ones for the names of T3 Code's Beta, and "t3 theme" (one case needs a
           # folder its user cannot write to).
@@ -655,7 +655,7 @@ jobs:
         with: { node-version: 24 }
       - name: Void Code's own tests
         shell: bash
-        run: node --test void/tests/*.test.mjs
+        run: node --test --import ./void/tests/lib/ends.mjs void/tests/*.test.mjs
 
   # The installed app on a machine of its own: updates from earlier versions (up to 0.1.16-void.8 Void Code had T3
   # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, what goes wrong on the way,

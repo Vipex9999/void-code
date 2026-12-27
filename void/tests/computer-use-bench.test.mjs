@@ -29,6 +29,7 @@ const PARTS = [
 ]
 const DIALOG = [['entry-title', 'textbox', 'Title', [90, 20, 260, 24]], ['entry-code', 'textbox', 'Code', [90, 54, 260, 24]], ['entry-save', 'button', 'Save', [184, 98, 80, 28]], ['entry-cancel', 'button', 'Cancel', [270, 98, 80, 28]]]
 const OPENS_MS = 400 // so late the dialog opens
+const MOVE_MS = 10 // so often the user's hand moves the mouse, and presses at every seventh
 
 /**
  * The engine and the test windows in one: what is clicked in it happens in it. `misses`: clicks arrive elsewhere;
@@ -134,19 +135,25 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
   /** TestWindow.exe --hand: moves the mouse on and on around its place, and presses. */
   function handOn(w) {
     const hand = { on: false, clicks: false, mine: [0, 0], moves: 0, kept: 0, longest: 0, presses: 0, step: 7 }
-    let since = 0, kept = null
+    let since = 0, kept = null, waiting = []
+    // Time on this desktop is counted in moves of the hand: on a slow machine a click then holds no more of them than on
+    // a fast one, and the user does not suddenly press during each.
+    hand.after = ms => new Promise(resolve => waiting.push({ left: Math.ceil(ms / MOVE_MS), resolve }))
     const timer = setInterval(() => {
-      if (w.dead) return clearInterval(timer)
-      if (!hand.on) return
+      if (hand.on && !w.dead) move()
+      waiting = waiting.filter(x => (hand.on && !w.dead && --x.left > 0) || x.resolve())
+      if (w.dead) clearInterval(timer)
+    }, MOVE_MS)
+    const move = () => {
       if (hand.mine[0] < w.place[0]) hand.step = 7
       if (hand.mine[0] > w.place[0] + w.place[2]) hand.step = -7
       hand.moves++
       hand.mine[0] += hand.step
       if (holding && !drifts) {
         holding.moved += hand.step
-        if (kept !== holding) [kept, since] = [holding, Date.now()]
+        if (kept !== holding) [kept, since] = [holding, hand.moves]
         hand.kept++
-        hand.longest = Math.max(hand.longest, Date.now() - since)
+        hand.longest = Math.max(hand.longest, (hand.moves - since) * MOVE_MS)
       } else {
         pointer = drifts ? [...hand.mine] : [pointer[0] + hand.step, pointer[1]]
       }
@@ -156,7 +163,7 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
       const goal = holding ? [holding.from[0] + holding.moved, holding.from[1]] : pointer
       tell(w, 'press', { x: goal[0], y: goal[1], ms: performance.now() })
       if (!holding || !swallows) press(goal)
-    }, 3)
+    }
     return hand
   }
 
@@ -178,13 +185,13 @@ function desktop({ misses = false, vanishes = false, drifts = false, swallows = 
     move: a => ((pointer = [a.x, a.y]), {}),
     // As VoidComputer.cs does it: an app that is busy is waited for, but its click is not made without another look.
     click: async a => {
-      const moving = open.some(w => w.hand?.on && !w.dead)
-      if (moving) await new Promise(resolve => setTimeout(resolve, 30)) // it looks at the app first, and the hand is free
+      const moving = open.find(w => w.hand?.on && !w.dead)?.hand
+      await moving?.after(30) // it looks at the app first, and the hand is free
       const from = pointer
       pointer = [a.x, a.y]
       if (moving) {
         const mine = (holding = { from, moved: 0, theirs: false })
-        await new Promise(resolve => setTimeout(resolve, clings ? 200 : 12))
+        await moving.after(clings ? 200 : 12)
         holding = null
         const said = { heldMs: clings ? 200 : 12, user: { x: from[0] + mine.moved, y: from[1] } }
         if (!mine.theirs) press(pointer)

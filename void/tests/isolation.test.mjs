@@ -132,6 +132,22 @@ test('reading is allowed and changes nothing', async () => {
   fs.closeSync(fd)
 })
 
+test('in a release a test file that never ends fails with its name and with what kept it; the others are left alone', () => {
+  const file = (name, code) => (fs.writeFileSync(path.join(root, name), `import { test } from 'node:test'\ntest('done', () => {})\n${code}`), path.join(root, name))
+  const files = [file('stays.test.mjs', "import net from 'node:net'\nnet.createServer().listen(0, '127.0.0.1')"), file('ends.test.mjs', '')]
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  const run = spawnSync(process.execPath, ['--test', '--import', pathToFileURL(path.join(import.meta.dirname, 'lib', 'ends.mjs')).href, ...files], { encoding: 'utf8', env: { ...env, VOID_TEST_MINUTES: '0.03' } })
+  assert.equal(run.status, 1, run.stdout)
+  assert.match(run.stdout + run.stderr, /stays\.test\.mjs is still running after 0\.03 minutes, kept by: .*TCPServerWrap/)
+  assert.doesNotMatch(run.stdout + run.stderr, /ends\.test\.mjs is still running/)
+  assert.match(run.stdout, /fail 1\b/)
+  // Every place that runs the tests for a release has it in front.
+  const release = fs.readFileSync(path.join(import.meta.dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8')
+  const starts = release.split('\n').filter(line => /node --test\b/.test(line))
+  assert.ok(starts.length >= 3)
+  for (const line of starts) assert.match(line, /node --test --import \S+\/lib\/ends\.mjs /)
+})
+
 test('every test that loads or starts a module of Void Code isolates itself before anything else', () => {
   for (const name of fs.readdirSync(import.meta.dirname).filter(file => file.endsWith('.test.mjs'))) {
     const source = fs.readFileSync(path.join(import.meta.dirname, name), 'utf8')
