@@ -208,6 +208,12 @@ export function createOutbox({
   let pumping = false
   let again = false
   let mainBusy = false
+  /**
+   * The picture of the row that is next, drawn before its turn to send: an approval that comes meanwhile goes first.
+   * png: undefined while it is being drawn, null when there is none.
+   * @type {{ id: number, spec: string, png?: Uint8Array|null }|null}
+   */
+  let drawn = null
   let fastInFlight = 0
   /** @type {Set<AbortController>} */
   const inFlight = new Set()
@@ -391,13 +397,26 @@ export function createOutbox({
       }
       row = best
     }
+    if (row.payload_json?.image) {
+      const spec = JSON.stringify(row.payload_json.image)
+      if (drawn?.id !== row.id || drawn.spec !== spec) {
+        const mine = (drawn = { id: row.id, spec, png: undefined })
+        void drawImage(row.payload_json.image).then(png => {
+          mine.png = png
+          if (drawn === mine) pump()
+        })
+      }
+      if (drawn.png === undefined) return settleIdle(true)
+    }
     const claimed = store.claimOutbox(row.id)
     if (!claimed) {
       again = true
       return
     }
+    const png = claimed.payload_json?.image && drawn?.id === claimed.id ? drawn.png : null
+    if (claimed.payload_json?.image) drawn = null
     mainBusy = true
-    track(dispatch(claimed, false).finally(() => {
+    track(dispatch(claimed, false, png).finally(() => {
       mainBusy = false
       lastCallAt.set(claimed.chat_id, now())
       pump()
@@ -423,8 +442,9 @@ export function createOutbox({
    * Sends one claimed row and settles it. Never throws.
    * @param {object} row  claimed (state 'sending')
    * @param {boolean} fast
+   * @param {Uint8Array|null} [png]  its picture, when it has one
    */
-  async function dispatch(claimed, fast) {
+  async function dispatch(claimed, fast, png = null) {
     let row = claimed
     const payload = row.payload_json
     try {
@@ -468,8 +488,7 @@ export function createOutbox({
         record = alt.record ?? record
       }
       if (payload.image) {
-        // An image card is drawn only now, so a queued card never holds a picture of an old state.
-        const png = await drawImage(payload.image)
+        // An image card is drawn only when it is next (step()), so a queued card never holds a picture of an old state.
         if (png) files = { [payload.image.field ?? 'photo']: { data: png, filename: 'karte.png', contentType: 'image/png' } }
         else if (alt) useFallback('no picture')
         else throw new TelegramError({ kind: 'bad_request', method, description: 'image could not be drawn', local: true })
