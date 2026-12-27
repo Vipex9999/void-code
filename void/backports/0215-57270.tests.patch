@@ -1,0 +1,56 @@
+diff --git a/apps/web/src/components/chat/TimelineMinimap.browser.test.tsx b/apps/web/src/components/chat/TimelineMinimap.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6968399812b75fa7573b2b93fb7fb75a757f205
+--- /dev/null
++++ b/apps/web/src/components/chat/TimelineMinimap.browser.test.tsx
+@@ -0,0 +1,50 @@
++import { createRef, type ComponentRef } from "react";
++import { expect, it, vi } from "vite-plus/test";
++
++import { render } from "../../../test/render";
++
++import { TimelineMinimap } from "./TimelineMinimap";
++
++const items = ["first", "second", "third"].map((id, rowIndex) => ({
++  id,
++  rowIndex,
++  userText: id,
++  assistantText: null,
++}));
++
++it("steps to the own message before and after, and stops at both ends", async () => {
++  const ref = createRef<ComponentRef<typeof TimelineMinimap>>();
++  const onSelect = vi.fn();
++  await using _screen = await render(
++    <TimelineMinimap
++      ref={ref}
++      hasPersistentGutter
++      hitStrip={{ left: 0, width: 40 }}
++      items={items}
++      stripMap={new Map()}
++      onWheel={() => {}}
++      onSelect={onSelect}
++    />,
++    { router: false },
++  );
++  const at = async (index: number | null, atEnd = false) => {
++    onSelect.mockClear();
++    const before = ref.current;
++    ref.current?.setCurrentIndex(index);
++    ref.current?.setAtEnd(atEnd);
++    await vi.waitFor(() => expect(ref.current).not.toBe(before));
++  };
++
++  await at(1);
++  expect(ref.current?.step("previous")).toBe(true);
++  expect(onSelect).toHaveBeenLastCalledWith(items[0]);
++  expect(ref.current?.step("next")).toBe(true);
++  expect(onSelect).toHaveBeenLastCalledWith(items[2]);
++
++  await at(0);
++  expect(ref.current?.step("previous")).toBe(false);
++  // The last turn is on screen as a whole, so there is nothing further down.
++  await at(2, true);
++  expect(ref.current?.step("next")).toBe(false);
++  expect(onSelect).not.toHaveBeenCalled();
++});

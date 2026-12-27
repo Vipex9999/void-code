@@ -1,0 +1,92 @@
+{
+  "apps/web": {
+    "de": {
+      "b703a07bf0c84227": "Datei kopieren",
+      "354e20c203638cd8": "Datei wird heruntergeladen…",
+      "11ac2059c450348e": "Du kannst sie einfügen, sobald der Download abgeschlossen ist.",
+      "21394636104a9b95": "Datei wird kopiert…",
+      "cde589a75b36d8bb": "Datei kopiert",
+      "aed6bdfce1106a08": "Die Datei konnte nicht auf diesem Computer gespeichert werden. Prüfe den freien Speicherplatz."
+    },
+    "en": {
+      "b703a07bf0c84227": "Copy file",
+      "354e20c203638cd8": "Downloading file…",
+      "11ac2059c450348e": "You can paste it when the download finishes.",
+      "21394636104a9b95": "Copying file…",
+      "cde589a75b36d8bb": "File copied",
+      "aed6bdfce1106a08": "The file could not be saved on this computer. Check its free disk space."
+    },
+    "es": {
+      "b703a07bf0c84227": "Copiar archivo",
+      "354e20c203638cd8": "Descargando el archivo…",
+      "11ac2059c450348e": "Podrás pegarlo cuando termine la descarga.",
+      "21394636104a9b95": "Copiando el archivo…",
+      "cde589a75b36d8bb": "Archivo copiado",
+      "aed6bdfce1106a08": "No se pudo guardar el archivo en este equipo. Comprueba el espacio libre en disco."
+    },
+    "fr": {
+      "b703a07bf0c84227": "Copier le fichier",
+      "354e20c203638cd8": "Téléchargement du fichier…",
+      "11ac2059c450348e": "Vous pourrez le coller une fois le téléchargement terminé.",
+      "21394636104a9b95": "Copie du fichier…",
+      "cde589a75b36d8bb": "Fichier copié",
+      "aed6bdfce1106a08": "Impossible d’enregistrer le fichier sur cet ordinateur. Vérifiez l’espace disque disponible."
+    },
+    "ja": {
+      "b703a07bf0c84227": "ファイルをコピー",
+      "354e20c203638cd8": "ファイルをダウンロードしています…",
+      "11ac2059c450348e": "ダウンロードが完了すると貼り付けられます。",
+      "21394636104a9b95": "ファイルをコピーしています…",
+      "cde589a75b36d8bb": "ファイルをコピーしました",
+      "aed6bdfce1106a08": "このコンピューターにファイルを保存できませんでした。ディスクの空き容量を確認してください。"
+    },
+    "ko": {
+      "b703a07bf0c84227": "파일 복사",
+      "354e20c203638cd8": "파일 다운로드 중…",
+      "11ac2059c450348e": "다운로드가 끝나면 붙여넣을 수 있습니다.",
+      "21394636104a9b95": "파일 복사 중…",
+      "cde589a75b36d8bb": "파일 복사됨",
+      "aed6bdfce1106a08": "이 컴퓨터에 파일을 저장할 수 없습니다. 디스크 여유 공간을 확인하세요."
+    },
+    "pl": {
+      "b703a07bf0c84227": "Skopiuj plik",
+      "354e20c203638cd8": "Pobieranie pliku…",
+      "11ac2059c450348e": "Możesz go wkleić po zakończeniu pobierania.",
+      "21394636104a9b95": "Kopiowanie pliku…",
+      "cde589a75b36d8bb": "Skopiowano plik",
+      "aed6bdfce1106a08": "Nie udało się zapisać pliku na tym komputerze. Sprawdź ilość wolnego miejsca na dysku."
+    },
+    "pt-BR": {
+      "b703a07bf0c84227": "Copiar arquivo",
+      "354e20c203638cd8": "Baixando o arquivo…",
+      "11ac2059c450348e": "Você poderá colá-lo quando o download terminar.",
+      "21394636104a9b95": "Copiando o arquivo…",
+      "cde589a75b36d8bb": "Arquivo copiado",
+      "aed6bdfce1106a08": "Não foi possível salvar o arquivo neste computador. Verifique o espaço livre em disco."
+    },
+    "ru": {
+      "b703a07bf0c84227": "Копировать файл",
+      "354e20c203638cd8": "Загрузка файла…",
+      "11ac2059c450348e": "Его можно будет вставить после завершения загрузки.",
+      "21394636104a9b95": "Копирование файла…",
+      "cde589a75b36d8bb": "Файл скопирован",
+      "aed6bdfce1106a08": "Не удалось сохранить файл на этом компьютере. Проверьте свободное место на диске."
+    },
+    "sv": {
+      "b703a07bf0c84227": "Kopiera fil",
+      "354e20c203638cd8": "Laddar ner filen…",
+      "11ac2059c450348e": "Du kan klistra in den när nedladdningen är klar.",
+      "21394636104a9b95": "Kopierar fil…",
+      "cde589a75b36d8bb": "Filen har kopierats",
+      "aed6bdfce1106a08": "Filen kunde inte sparas på den här datorn. Kontrollera det lediga diskutrymmet."
+    },
+    "zh": {
+      "b703a07bf0c84227": "复制文件",
+      "354e20c203638cd8": "正在下载文件…",
+      "11ac2059c450348e": "下载完成后即可粘贴。",
+      "21394636104a9b95": "正在复制文件…",
+      "cde589a75b36d8bb": "文件已复制",
+      "aed6bdfce1106a08": "无法将文件保存到此电脑。请检查可用磁盘空间。"
+    }
+  }
+}

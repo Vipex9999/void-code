@@ -2955,6 +2955,74 @@
         "apps/web/src/lib/imageCompression.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0212",
+      "pr": 61466,
+      "commit": "13df8580d6c15e6512300fc9f1b5d115f96add92",
+      "kind": "feature",
+      "title": "feat(web): desktop notifications can skip finished turns",
+      "why": "Notifications and sounds can be limited to approvals, questions and failures, while finished answers stay quiet.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0213",
+      "pr": 66272,
+      "commit": "088ebb6e88d16c8e43071b4a562f4ddda1ba0b39",
+      "kind": "feature",
+      "title": "fix(web): [Bug Hunter] find Only when a thread needs you by searching Notifications",
+      "why": "The setting that keeps finished answers quiet is found by searching for notifications.",
+      "needs": [
+        "0212"
+      ],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0214",
+      "pr": 55458,
+      "commit": "bd85f9db29b96154e77e9fab4280e2e368012a59",
+      "kind": "feature",
+      "title": "perf(web): streaming and scrolling no longer re-render the timeline for minimap position",
+      "why": "Writing answers and scrolling redraw less of the chat, which the jump between messages builds on.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0215",
+      "pr": 57270,
+      "commit": "5fea2726113c5a946e352e97f6cbbec114d45a61",
+      "kind": "feature",
+      "title": "feat(web): bindable shortcuts jump to the previous or next turn",
+      "why": "A shortcut of your own jumps to your previous or next message in a long chat.",
+      "needs": [
+        "0136",
+        "0214"
+      ],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "adapted"
+    },
+    {
+      "id": "0216",
+      "pr": 63576,
+      "commit": "71b997f7c1fa2be6caf7926bf6e8dd5507e83615",
+      "kind": "feature",
+      "title": "feat(desktop): right-click Copy file puts the file itself on the clipboard",
+      "why": "A right-click copies a file itself, to paste it in Explorer or into an e-mail.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/desktop/src/ipc/methods/copyFilePaths.test.ts",
+        "apps/web/src/fileContextMenu.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
