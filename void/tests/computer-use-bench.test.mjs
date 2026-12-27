@@ -321,6 +321,20 @@ test('an engine that breaks: every case is tried and reported, the results are t
   await assert.rejects(bench({ only: ['nonsense'] }), /no such case: nonsense \(there are list/)
 })
 
+test('the time of the list: over the goal is only said, too long or too many questions fails', async () => {
+  const fast = async more => {
+    const desk = desktop()
+    const engine = { call: async (cmd, args) => ({ ...(await desk.engine.call(cmd, args)), ...(cmd === 'elements' ? more : {}) }) }
+    return (await bench({ only: ['fast'] }, { ...desk, engine })).json.results[0]
+  }
+  const over = await fast({ ms: 165, calls: 35 })
+  assert.equal(over.ok, true, over.error)
+  assert.equal(over.figures['under the goal of 150 ms'], 'no')
+  assert.equal((await fast({ ms: 90, calls: 35 })).figures['under the goal of 150 ms'], 'yes')
+  assert.match((await fast({ ms: 210, calls: 35 })).error, /expected: a median under 200 ms/)
+  assert.match((await fast({ ms: 90, calls: 60 })).error, /expected: at most 40 questions; got 60/)
+})
+
 test('figures and texts: the median, and a summary that no text can break', () => {
   assert.equal(median([9, 1, 5]), 5)
   const text = summary({}, [{ id: 'x', title: 'a | b', ok: false, ms: 1500, figures: { f: 'c|d' }, error: 'expected: <b>\nmore' }])

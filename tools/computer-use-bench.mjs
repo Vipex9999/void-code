@@ -24,7 +24,12 @@ import { createService } from '../void/features/computer-use/service.mjs'
 import * as windows from '../void/features/computer-use/engine/windows.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const LIST_MS = 150 // the list of the test window, median
+// The list of the test window. Under 150 ms is the goal, but most of it is Windows connecting to each of the window's 20
+// parts, and the computers GitHub hands out differ: one and the same engine needs 95 ms on some and 161 ms on others.
+// What the engine decides is how often it asks, so that is what may not grow, and the time only within reason.
+const LIST_GOAL_MS = 150
+const LIST_MS = 200 // median
+const LIST_CALLS = 40 // questions to Windows, 35 at the time of writing
 const HANG_MS = 1000 // the longest an app that hangs may keep the engine
 const CASE_MS = 90_000
 const ENTRY_MS = 6000 // at most, for each time the dialog is filled in
@@ -111,7 +116,7 @@ const CASES = {
     },
   },
   fast: {
-    title: `The list again and again: under ${LIST_MS} ms, and every element keeps its number`,
+    title: `The list again and again: at most ${LIST_CALLS} questions, under ${LIST_MS} ms, and every element keeps its number`,
     async run(t) {
       const w = await t.open()
       const refs = answer => answer.elements.map(e => `${e.ref} ${e.name}`).join(', ')
@@ -122,8 +127,10 @@ const CASES = {
         times.push(answer.ms)
         check(refs(answer) === refs(first), `the numbers of the first time: ${refs(first)}`, refs(answer))
         if (!i) t.figure('elements read / questions', `${answer.nodes} / ${answer.calls}`)
+        check(answer.calls <= LIST_CALLS, `at most ${LIST_CALLS} questions`, answer.calls)
       }
       t.figure('median, ms', median(times))
+      t.figure(`under the goal of ${LIST_GOAL_MS} ms`, median(times) < LIST_GOAL_MS ? 'yes' : 'no')
       t.figure('slowest, ms', Math.max(...times))
       const found = await t.elements([w.hwnd], { find: 'dele' })
       check(found.elements.length === 2, '"dele" finds the two buttons', found)
