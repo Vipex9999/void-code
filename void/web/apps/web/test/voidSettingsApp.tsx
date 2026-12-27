@@ -16,6 +16,14 @@ import { getRouter } from "../src/router";
 import { answerRpc, installFakeEnvironment } from "./fakeEnvironment";
 import { render, stubGlobal } from "./render";
 
+// The app fetches a page when it is opened. Here all of them are fetched before the first test, whose time is limited.
+const pages = getRouter(createMemoryHistory());
+await Promise.all(
+  Object.values(pages.routesById)
+    .filter(({ id }) => id.startsWith("/_chat/settings") || "/_chat/settings".startsWith(id))
+    .map((route) => pages.loadRouteChunk(route)),
+);
+
 /** An invented extension host: it switches and says so, and counts how often it was asked for all of them. */
 export function fakeExtensionHost(initial: readonly ExtensionView[]) {
   let extensions = initial;
