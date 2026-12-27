@@ -37,8 +37,8 @@
         "de": "Skills & Plugins auf einer Seite"
       },
       "text": {
-        "en": "Settings → Agents shows all your skills and Claude plugins, how often Claude used them and what they cost, and you turn them on and off there. If you like, Claude, Codex and Antigravity use the same skills. Everything is backed up first, and you can undo it.",
-        "de": "Unter Einstellungen → Agenten siehst du alle Skills und Claude-Plugins, wie oft Claude sie benutzt hat und was sie kosten, und schaltest sie an und aus. Auf Wunsch nutzen Claude, Codex und Antigravity dieselben Skills. Vorher wird alles gesichert, und du kannst es zurücknehmen."
+        "en": "Settings → Agents shows all your skills and Claude plugins, how often Claude used them and how much room they take in every new thread, and you turn them on and off there. If you like, Claude, Codex and Antigravity use the same skills. Everything is backed up first, and you can undo it.",
+        "de": "Unter Einstellungen → Agenten siehst du alle Skills und Claude-Plugins, wie oft Claude sie benutzt hat und wie viel Platz sie in jedem neuen Thread wegnehmen, und schaltest sie an und aus. Auf Wunsch nutzen Claude, Codex und Antigravity dieselben Skills. Vorher wird alles gesichert, und du kannst es zurücknehmen."
       }
     },
     {
@@ -79,8 +79,8 @@
         "de": "Über 200 Fehlerkorrekturen und Sicherheitsupdates"
       },
       "text": {
-        "en": "For example: Claude reads a message you send even while a long command runs. Ctrl+V pastes in the terminal. Messages are no longer lost when the app reloads while attachments upload. You can click Windows file paths in answers.",
-        "de": "Zum Beispiel: Claude liest deine Zwischennachricht, auch während ein langer Befehl läuft. Strg+V fügt im Terminal ein. Nachrichten gehen nicht mehr verloren, wenn die App neu lädt, während Anhänge hochladen. Windows-Dateipfade in Antworten kannst du anklicken."
+        "en": "For example: Claude reads a message you send even while a long command runs, and Codex no longer loses the answer it was writing. Ctrl+V pastes in the terminal. Messages are no longer lost when the app reloads while attachments upload. You can click Windows file paths in answers.",
+        "de": "Zum Beispiel: Claude liest deine Zwischennachricht, auch während ein langer Befehl läuft, und Codex verliert dabei seine angefangene Antwort nicht mehr. Strg+V fügt im Terminal ein. Nachrichten gehen nicht mehr verloren, wenn die App neu lädt, während Anhänge hochladen. Windows-Dateipfade in Antworten kannst du anklicken."
       }
     },
     {
