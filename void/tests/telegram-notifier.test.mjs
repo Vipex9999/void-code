@@ -1181,6 +1181,28 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
       assert.deepEqual(rows.slice(-3, -1).map(r => [r.payload_json.method, r.not_before]), [['sendPhoto', null], ['sendPhoto', null]])
     })
 
+    it('a finish at the very end of the two minutes: the summary waits for its numbers too', async () => {
+      await ended({ talk: false, projection: uncounted('run-1') })
+      const second = sampleThread({ id: 'thread-2', title: 'Suche reparieren', status: 'running', latestRunId: 'run-2', activityRunStartedAt: iso(T0) })
+      h.t3.emit(updated(second))
+      await h.watcher.idle()
+      await startRun({ runId: 'run-3', startedAt: h.clock.now() - 5 * MIN })
+      await end(uncounted('run-3'), 'run-3')
+      await h.clock.advance(DEFAULT_NOTIFIER_TIMING.batchWindowMs)
+      h.t3.setProjection('thread-2', uncounted('run-2'))
+      h.t3.emit(updated({ ...second, status: 'completed', latestRunCompletedAt: iso(h.clock.now()) }))
+      await h.watcher.idle()
+      await settle(12)
+      const summary = () => h.queued().filter(r => r.kind === 'info' && /2 Threads fertig/.test(textOf(r)))
+      h.notifier.tick()
+      assert.equal(summary().length, 0)
+      h.t3.setProjection('thread-2', counted('run-2'))
+      await h.clock.advance(5_000)
+      h.notifier.tick()
+      assert.equal(summary().length, 1)
+      assert.ok(doneRows().every(r => r.id < summary()[0].id && r.not_before === null))
+    })
+
     it('pictures off: the same waits, all of it in the text; text that stays on the PC reads nothing', async () => {
       await ended({ projection: counted('run-1'), settings: { imageCards: false } })
       const [row] = doneRows()
