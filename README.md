@@ -70,7 +70,7 @@ Start a thread on one PC and go on with it on the other. Your threads travel enc
 
 - **Your cloud, not ours.** A folder of OneDrive, Google Drive, Dropbox or any other program that keeps a folder in sync, your Nextcloud with a sign-in in the browser, or another server that speaks WebDAV. There is no account and no server of Void Code in between.
 - **Readable only for you.** Everything is encrypted on your PC before it leaves, with a password only you know. The cloud sees neither titles nor messages. Without the password nobody gets in again, we included.
-- **The whole thread.** Messages, pictures, attachments, side chats and the agent's own memory come along, so Claude or Codex goes on where it stopped. A thread without a project brings its files too. Project folders stay where they are and come from Git as usual.
+- **The whole thread.** Messages, pictures, attachments and side chats come along. Claude goes on with its whole memory, the other agents catch up on the latest part of the conversation. A thread without a project brings its files too. Project folders stay where they are and come from Git as usual.
 - **Nothing gets lost.** Did you go on with the same thread on both PCs? Then both versions stay, the other one as a thread of its own with the name of the PC and the time. Before the first fetch Void Code makes a safety copy.
 - **You decide what comes.** Save everything or only some projects, see beforehand how much it is, tick the threads to fetch, and say which folder a project has on this PC. You can pause a run, and one that was cut off goes on where it stopped.
 

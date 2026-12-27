@@ -39,13 +39,13 @@ const WORDS = {
     pc: name => name ? `„${name}“` : 'dem anderen PC',
     saved: n => `${n} gesichert.`, fetched: n => `${n} neu geholt.`, updated: n => `${n} auf den neuesten Stand gebracht.`,
     nothing: 'Alles ist schon auf dem neuesten Stand.',
-    cancelled: 'Angehalten. Was schon fertig ist, bleibt, der Rest folgt beim nächsten Mal.',
+    cancelled: 'Gestoppt. Was schon fertig ist, bleibt, der Rest folgt beim nächsten Mal.',
     copied: (title, copy) => `${title} wurde auf beiden PCs weitergeführt. Die andere Fassung liegt als ${copy} daneben.`,
     renamed: (before, title) => `${before} heißt jetzt ${title}.`,
     missing: (title, agent) => `${title} arbeitet mit ${agent}. Richte ${agent} auf diesem PC ein, bevor du weiterschreibst.`,
     left: {
       attachment: title => `Ein Anhang von ${title} ist zu groß und bleibt nur auf diesem PC.`,
-      sessions: title => `Das Gedächtnis des Agents von ${title} ist zu groß. Auf dem anderen PC geht es mit den Nachrichten weiter.`,
+      sessions: title => `Das Gedächtnis des Agents von ${title} ist zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: title => `Die Dateien von ${title} sind zu groß und bleiben nur auf diesem PC.`,
     },
     worktree: title => `${title} hat einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
@@ -82,7 +82,7 @@ const WORDS = {
       worktree: n => `${n} haben einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
       missing: (n, agent) => `${n} arbeiten mit ${agent}. Richte ${agent} auf diesem PC ein, bevor du weiterschreibst.`,
       attachment: n => `Bei ${n} ist ein Anhang zu groß und bleibt nur auf diesem PC.`,
-      sessions: n => `Bei ${n} ist das Gedächtnis des Agents zu groß. Auf dem anderen PC geht es mit den Nachrichten weiter.`,
+      sessions: n => `Bei ${n} ist das Gedächtnis des Agents zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: n => `Bei ${n} sind die Dateien zu groß und bleiben nur auf diesem PC.`,
     },
     warnings: {
@@ -94,9 +94,9 @@ const WORDS = {
       state_replaced: () => 'Die Notizen von Cloud Sync auf diesem PC waren beschädigt und wurden neu angelegt. Deine Threads sind davon nicht betroffen.',
     },
     errors: {
-      offline: 'Die Cloud ist gerade nicht erreichbar. Es geht beim nächsten Mal weiter.',
+      offline: 'Die Cloud ist gerade nicht erreichbar. Prüfe die Verbindung und versuche es noch einmal.',
       busy: 'Die Cloud braucht eine Pause. Versuche es in ein paar Minuten noch einmal.',
-      full: 'In der Cloud ist kein Platz mehr.',
+      full: 'In der Cloud ist kein Platz mehr. Schaffe dort Platz und versuche es noch einmal.',
       denied: 'Die Cloud nimmt die Anmeldung nicht an. Verbinde sie noch einmal.',
       forbidden: 'Void Code darf in diesem Ordner nicht lesen oder schreiben.',
       no_cloud: 'An dieser Adresse antwortet keine passende Cloud.',
@@ -105,16 +105,16 @@ const WORDS = {
       insecure_local: 'Die Adresse im eigenen Netz ist nicht verschlüsselt. Bestätige das beim Verbinden.',
       redirected: 'Die Cloud verweist auf eine andere Adresse. Verbinde sie dort noch einmal.',
       not_connected: 'Es ist noch keine Cloud verbunden.',
-      vault_missing: 'In der Cloud fehlt der Schlüssel von Cloud Sync. Vielleicht ist er noch nicht angekommen, oder es ist ein anderer Ordner.',
+      vault_missing: 'In der Cloud fehlt der Schlüssel von Cloud Sync. Vielleicht ist er noch unterwegs: Warte, bis deine Cloud fertig ist. Oder es ist ein anderer Ordner als auf dem anderen PC.',
       truncated: 'Die Cloud ist noch nicht ganz angekommen. Versuche es gleich noch einmal.',
       other_vault: 'In dieser Cloud liegt ein anderer Bestand als bisher. Verbinde sie noch einmal.',
       wrong_password: 'Das Passwort passt nicht zu dieser Cloud.',
       weak_password: 'Das Passwort braucht mindestens 12 Zeichen.',
       altered: 'Der Schlüssel in der Cloud ist beschädigt oder wurde verändert.',
-      rolled_back: 'Die Cloud zeigt einen älteren Stand als beim letzten Mal.',
+      rolled_back: 'Die Cloud zeigt einen älteren Stand als beim letzten Mal. Warte, bis sie fertig ist, und versuche es noch einmal.',
       too_new: 'Die Cloud wird schon von einer neueren Version benutzt. Bitte aktualisiere Void Code auf diesem PC.',
       no_space_for_backup: 'Vor dem ersten Holen legt Void Code eine Sicherheitskopie an. Dafür reicht der Platz auf diesem PC nicht.',
-      disk_full: 'Auf diesem PC ist kein Platz mehr.',
+      disk_full: 'Auf diesem PC ist kein Platz mehr. Schaffe Platz und versuche es noch einmal.',
       decrypt_failed: 'Die gespeicherte Anmeldung lässt sich auf diesem PC nicht öffnen. Verbinde die Cloud noch einmal.',
       bad_file: 'Die gespeicherte Anmeldung ist beschädigt. Verbinde die Cloud noch einmal.',
       blocked: 'Windows erlaubt hier den Schutz der Anmeldung nicht. Das legt meist die Firma fest.',
@@ -143,7 +143,7 @@ const WORDS = {
     missing: (title, agent) => `${title} works with ${agent}. Set up ${agent} on this PC before you go on.`,
     left: {
       attachment: title => `An attachment of ${title} is too large and stays on this PC only.`,
-      sessions: title => `The agent's memory of ${title} is too large. The other PC goes on from the messages.`,
+      sessions: title => `The agent's memory of ${title} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: title => `The files of ${title} are too large and stay on this PC only.`,
     },
     worktree: title => `${title} has a working folder of its own. The files in it stay on this PC.`,
@@ -180,7 +180,7 @@ const WORDS = {
       worktree: n => `${n} have a working folder of their own. The files in it stay on this PC.`,
       missing: (n, agent) => `${n} work with ${agent}. Set up ${agent} on this PC before you go on.`,
       attachment: n => `${n} have an attachment that is too large and stays on this PC only.`,
-      sessions: n => `The agent's memory of ${n} is too large. The other PC goes on from the messages.`,
+      sessions: n => `The agent's memory of ${n} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: n => `The files of ${n} are too large and stay on this PC only.`,
     },
     warnings: {
@@ -192,9 +192,9 @@ const WORDS = {
       state_replaced: () => 'The notes of Cloud Sync on this PC were damaged and have been started anew. Your threads are not affected.',
     },
     errors: {
-      offline: 'The cloud cannot be reached right now. It goes on next time.',
+      offline: 'The cloud cannot be reached right now. Check the connection and try again.',
       busy: 'The cloud needs a break. Try again in a few minutes.',
-      full: 'There is no space left in the cloud.',
+      full: 'There is no space left in the cloud. Make some there and try again.',
       denied: 'The cloud refuses the sign-in. Connect it once more.',
       forbidden: 'Void Code may not read or write in this folder.',
       no_cloud: 'There is no suitable cloud at this address.',
@@ -203,16 +203,16 @@ const WORDS = {
       insecure_local: 'The address in your own network is not encrypted. Confirm that when you connect.',
       redirected: 'The cloud points to another address. Connect it there once more.',
       not_connected: 'No cloud is connected yet.',
-      vault_missing: 'The key of Cloud Sync is missing in the cloud. Maybe it has not arrived yet, or this is another folder.',
+      vault_missing: 'The key of Cloud Sync is missing in the cloud. Maybe it is still on its way: wait until your cloud is done. Or this is another folder than on the other PC.',
       truncated: 'The cloud has not fully arrived yet. Try again in a moment.',
       other_vault: 'This cloud holds something else than before. Connect it once more.',
       wrong_password: 'The password does not fit this cloud.',
       weak_password: 'The password needs at least 12 characters.',
       altered: 'The key in the cloud is damaged or was changed.',
-      rolled_back: 'The cloud shows an older state than last time.',
+      rolled_back: 'The cloud shows an older state than last time. Wait until it is done, then try again.',
       too_new: 'A newer version already uses this cloud. Please update Void Code on this PC.',
       no_space_for_backup: 'Before the first fetch Void Code makes a safety copy. There is not enough space for it on this PC.',
-      disk_full: 'There is no space left on this PC.',
+      disk_full: 'There is no space left on this PC. Make some and try again.',
       decrypt_failed: 'The stored sign-in cannot be opened on this PC. Connect the cloud once more.',
       bad_file: 'The stored sign-in is damaged. Connect the cloud once more.',
       blocked: 'Windows does not allow the sign-in to be protected here. Usually the company decides that.',
@@ -238,6 +238,12 @@ export const describeError = (code, language = 'en') => (WORDS[language] ?? WORD
 export const somethingWaits = ({ items, warnings }) => items.some(({ what, reason }) => what === 'skipped' && reason !== 'deleted')
   || warnings.some(({ code }) => ['device_waiting', 'device_too_new', 'device_rolled_back', 'device_damaged'].includes(code))
 
+/** The sentences for what a run or a look noticed about the cloud itself, such as another PC that has not fully arrived. */
+export const describeWarnings = ({ warnings }, language = 'en') => {
+  const words = WORDS[language] ?? WORDS.en
+  return warnings.map(({ code, device }) => words.warnings[code]?.(words.pc(device)) ?? describeError(code, language))
+}
+
 const WORDED = item => item.reason === 'busy' && item.detail === 'question' ? 'question' : item.reason
 /** From this many on the same reason is said once for all. */
 const MANY = 4
@@ -259,7 +265,7 @@ export function describe(report, language = 'en') {
     : done.length ? done.join(' ') : report.items.length || report.warnings.length ? '' : words.nothing
   if (report.end !== 'done' && done.length) say('good', done.join(' '))
 
-  for (const { code, device } of report.warnings) say('warning', words.warnings[code]?.(pc(device)) ?? describeError(code, language))
+  for (const text of describeWarnings(report, language)) say('warning', text)
   for (const item of of('copied')) say('info', words.copied(quote(item.original), quote(item.title)), item.thread)
   for (const item of of('renamed')) say('info', words.renamed(quote(item.before), quote(item.title)), item.thread)
   /** Each thread by itself, or all in one sentence when there are many. */

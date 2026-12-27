@@ -703,6 +703,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           state.set('vault', vault.id)
           state.set('device', { ...device(), name: next.name })
           state.set('cloud', { kind: kindOf(access) })
+          // What went wrong with the access before says nothing about this one. A run that is still open goes on.
+          if (state.get('report')?.end === 'failed') state.set('report', null)
         })
         stored = next
         if (former?.password !== access.password) await forgetLogin(former)
@@ -785,7 +787,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     unfinished: () => active ? null : state.begun('run'),
     /** The user does not want it to go on. */
     forgetUnfinished() {
-      if (!active) state.finish('run')
+      const open = active ? null : state.begun('run')
+      if (!open) return
+      state.finish('run')
+      // Otherwise the page would go back to what the run before it said.
+      state.set('report', { ...createReport(open.kind, now()), endedAt: now(), end: 'cancelled' })
     },
     /** For the end of Void Code or of the switch. A run stops where it is and stays open for unfinished(). */
     async close() {

@@ -645,6 +645,80 @@ test('whoever has lost the password can begin anew, and the other PC comes along
   assert.deepEqual(Object.keys(home.titles()).sort(), ['thread:1', 'thread:2'])
 })
 
+test('after connecting anew nobody reads of the refused sign-in before, and the run that is open goes on', async () => {
+  const base = world(), pc = pcOf(base, 'Laptop')
+  pc.life.start()
+  let refuses = false
+  const app = start(pc, { engine: { openRemote: (access, signal) => refuses ? { ...openAccess(access, signal), read: async () => { throw cloudError('denied', 'no') } } : openAccess(access, signal) } })
+  await app.turn()
+  await app.ready()
+  await app.post('connect', join(base))
+  pc.say('thread:1', 'Hallo')
+  refuses = true
+  await app.post('run', { kind: 'save' })
+  const failed = await until(async () => {
+    const now = await app.get('state')
+    return !now.running && now.report && now
+  })
+  assert.deepEqual([failed.report.error.code, failed.unfinished.kind], ['denied', 'save'])
+  refuses = false
+  await app.post('connect', join(base))
+  const now = await app.get('state')
+  assert.deepEqual([now.report, now.unfinished.kind], [null, 'save'])
+
+  // One the user does not want to go on with says so, whatever the run before it was.
+  await app.post('cancel')
+  const { report, unfinished } = await app.get('state')
+  assert.deepEqual([report.kind, report.end, report.headline, unfinished], ['save', 'cancelled', 'Gestoppt. Was schon fertig ist, bleibt, der Rest folgt beim nächsten Mal.', null])
+  // Nothing was open any more, so nothing was stopped either.
+  await app.run('save')
+  await app.post('cancel')
+  assert.equal((await app.get('state')).report.end, 'done')
+})
+
+test('the choice of threads hears of a PC that has not fully arrived', async () => {
+  const base = world()
+  const [laptop, home] = [pcOf(base, 'Laptop'), pcOf(base, 'Heim-PC')]
+  laptop.life.start()
+  home.life.start()
+  const a = start(laptop), b = start(home)
+  await Promise.all([a.turn(), b.turn()])
+  await Promise.all([a.ready(), b.ready()])
+  await a.post('connect', join(base, { deviceName: 'Laptop' }))
+  laptop.say('thread:1', 'Hallo')
+  await a.run('save')
+  await b.post('connect', join(base, { deviceName: 'Heim-PC' }))
+  const { notes, waits, threads } = await b.preview('fetch')
+  assert.deepEqual([notes, waits, threads.length], [[], false, 1])
+
+  const devices = path.join(base, 'cloud', 'Void Code', 'devices')
+  const [device] = fs.readdirSync(devices)
+  const file = path.join(devices, device, fs.readdirSync(path.join(devices, device))[0])
+  fs.writeFileSync(file, fs.readFileSync(file).subarray(0, 40))
+  const cut = await b.preview('fetch')
+  assert.deepEqual([cut.waits, cut.threads.length, cut.notes.length], [true, 0, 1])
+  assert.match(cut.notes[0], /noch nicht ganz in der Cloud angekommen|beschädigt/)
+})
+
+test('notes that could not be opened are tried again when the user asks for it', async () => {
+  const pc = pcOf(world(), 'Laptop')
+  pc.life.start()
+  // A file in the place of the data folder.
+  fs.mkdirSync(path.dirname(pc.dir), { recursive: true })
+  fs.rmSync(pc.dir, { recursive: true, force: true })
+  fs.writeFileSync(pc.dir, '')
+  const app = start(pc)
+  await app.turn()
+  await app.listening()
+  await until(async () => (await app.get('state')).state === 'error')
+  await app.post('retry')
+  assert.equal((await app.get('state')).state, 'error')
+  fs.rmSync(pc.dir)
+  await app.post('retry')
+  const { state, error } = await app.get('state')
+  assert.deepEqual([state, error], ['ready', null])
+})
+
 test('the folders of the usual clouds are found by name, without waiting for a drive that is gone', async () => {
   const place = path.join(world(), 'user'), home = path.join(place, 'ada')
   const made = (...parts) => {

@@ -7,7 +7,8 @@
 // says which language the window has; without it, the last one counts.
 //   GET  state            how everything stands (view()); the page asks again every second while something runs
 //   GET  report           the last run in sentences, and as data
-//   GET  preview          what the last preview found
+//   GET  preview          what the last preview found; notes: sentences about what it noticed; waits: more
+//                         may come, as another PC could not be read
 //   GET  projects         projects of this PC and the cloud, with where they go on here
 //   GET  clouds           { folders: [{ name, folder }] }: folders on this PC that a cloud program keeps in sync
 //   POST login            { address, localHttp? } → { url } for the browser; state.login says how it goes on
@@ -21,6 +22,7 @@
 //   POST preview          { kind: 'save'|'fetch' }, begins one
 //   POST run              { kind: 'save'|'fetch'|'sync', threads?, withoutBackup? }, begins one
 //   POST pause, resume, cancel
+//   POST retry            tries again to open the notes of Cloud Sync, after state "error"
 //
 // Password, key, name and address of the cloud come in here and never go out again: not in an answer, not in the log and
 // not in an error, which are codes. Titles of threads are only in answers to the window.
@@ -41,7 +43,7 @@ import { createEngine, openAccess } from './lib/engine.mjs'
 import { checkedAddress } from './lib/http.mjs'
 import { disconnect as takeBackPassword, startLogin } from './lib/login-nextcloud.mjs'
 import { nextcloudFiles } from './lib/remote-webdav.mjs'
-import { describe, describeError, somethingWaits } from './lib/report.mjs'
+import { describe, describeError, describeWarnings, somethingWaits } from './lib/report.mjs'
 
 export const BRIDGE = Symbol.for('void.cloud-sync.v1')
 const PREFIX = '/v1/cloud-sync/'
@@ -352,9 +354,9 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       if (kind !== 'save' && kind !== 'fetch') fail('invalid', 'not a preview')
       const found = idle()
       if (!found.status().connected && kind === 'fetch') fail('not_connected', 'no cloud is set up on this PC')
-      const mine = preview = { kind, at: null, threads: [], bytes: 0, error: null }
+      const mine = preview = { kind, at: null, threads: [], bytes: 0, notes: [], waits: false, error: null }
       found.preview(kind).then(({ threads, bytes, report }) => {
-        if (preview === mine) preview = report.end === 'cancelled' ? null : { ...mine, at: Date.now(), threads, bytes, error: report.error && failure(report.error) }
+        if (preview === mine) preview = report.end === 'cancelled' ? null : { ...mine, at: Date.now(), threads, bytes, notes: describeWarnings(report, currentLanguage()), waits: somethingWaits(report), error: report.error && failure(report.error) }
       }, error => {
         sayError('preview', error)
         if (preview === mine) preview = { ...mine, at: Date.now(), error: failure(codeOf(error)) }
@@ -364,6 +366,9 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       if (!RUNS.has(kind) || !(threads === undefined || threads === null || Array.isArray(threads) && threads.length > 0 && threads.every(id => typeof id === 'string'))) fail('invalid', 'not a run')
       if (!idle().status().connected) fail('not_connected', 'no cloud is set up on this PC')
       begin({ kind, threads, withoutBackup: withoutBackup === true })
+    },
+    'POST retry': () => {
+      if (!engine && engineError && bridge) startEngine(bridge)
     },
     'POST pause': () => ready().pause(),
     'POST resume': () => {

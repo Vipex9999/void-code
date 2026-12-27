@@ -551,7 +551,7 @@ test('a cloud that is not there, and one that is full, end the run with their re
   fs.renameSync(w.cloud, `${w.cloud}-away`)
   const report = await a.engine.save()
   assert.deepEqual([report.end, report.error], ['failed', 'offline'])
-  assert.equal(describe(report, 'de').headline, 'Die Cloud ist gerade nicht erreichbar. Es geht beim nächsten Mal weiter.')
+  assert.equal(describe(report, 'de').headline, 'Die Cloud ist gerade nicht erreichbar. Prüfe die Verbindung und versuche es noch einmal.')
   assert.deepEqual(a.engine.unfinished(), { kind: 'save', threads: null, failed: 'offline' })
   fs.renameSync(`${w.cloud}-away`, w.cloud)
   await a.run('save')
