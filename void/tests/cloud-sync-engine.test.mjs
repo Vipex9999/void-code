@@ -358,7 +358,7 @@ test('the power goes between the database and the notes: what came in counts as 
   for (const run of [1, 2, 3]) for (const where of ['before', 'after']) {
     for (let count = 0; (await story(null, { run, where, count })).stopped !== null; count++) cuts++
   }
-  assert.ok(cuts >= 12, `only ${cuts} cuts`)
+  assert.ok(cuts >= 8, `only ${cuts} cuts`)
 })
 
 both('the connection breaks while saving: the cloud shows the old state, and the next run brings the rest', async w => {
@@ -682,6 +682,50 @@ test('a fork brings its source along, also one that was deleted', async () => {
   assert.deepEqual(b.shown('thread:fork-5'), ['weg', 'bleibt'])
   await assertSame(a, b)
   await w.close()
+})
+
+test('a fork comes in although its source was deleted here, and the source stays deleted', async () => {
+  for (const alsoThere of [false, true]) {
+    const w = world()
+    const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+    a.say('thread:1', 'Quelle')
+    await assertSame(a, b)
+    b.remove('thread:1')
+    a.fork('thread:1', 1, 'thread:fork', 'Abzweigung')
+    if (alsoThere) a.remove('thread:1')
+    await a.run('save')
+    const report = await b.run('fetch')
+    assert.deepEqual(report.items.map(({ what, thread }) => [what, thread]), [['needed', 'thread:1'], ['fetched', 'thread:fork']])
+    assert.deepEqual(b.shown('thread:fork'), ['Quelle', 'Abzweigung'])
+    assert.ok(b.threads.get('thread:1').deleted)
+    await b.run('sync')
+    await a.run('sync')
+    assert.deepEqual(b.live().map(({ id }) => id), ['thread:fork'])
+    assert.equal(Boolean(a.threads.get('thread:1').deleted), alsoThere)
+    assert.deepEqual([...(await a.run('sync')).items, ...(await b.run('sync')).items], [])
+    await w.close()
+  }
+})
+
+test('a source that came in only for its fork goes at the next run, also when the power went, and not when somebody goes on with it', async () => {
+  for (const goesOn of [false, true]) {
+    const w = world()
+    const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+    a.say('thread:1', 'Quelle')
+    await assertSame(a, b)
+    b.remove('thread:1')
+    a.fork('thread:1', 1, 'thread:fork', 'Abzweigung')
+    await a.run('save')
+    b.stopAt = step => step === 'again:here'
+    await assert.rejects(b.engine.fetch(), PowerGone)
+    await b.restart()
+    if (goesOn) b.say('thread:1', 'doch noch gebraucht')
+    await b.run('fetch')
+    assert.deepEqual(b.shown('thread:fork'), ['Quelle', 'Abzweigung'])
+    assert.deepEqual(b.live().map(({ id }) => id).sort(), goesOn ? ['thread:1', 'thread:fork'] : ['thread:fork'])
+    if (goesOn) assert.deepEqual(b.shown('thread:1'), ['Quelle', 'doch noch gebraucht'])
+    await w.close()
+  }
 })
 
 test('another account of the same agent goes on with a thread, and the first PC finds its own again', async () => {

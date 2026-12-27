@@ -302,7 +302,7 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
             if (result.onlyHere.length > 0) state.begin(`more:${id}`)
           })
           written = result
-          run.report.add(pack.header.deleted ? 'needed' : here ? 'updated' : 'fetched', { thread: id, title: info.title ?? '', from: version.info.by?.name ?? null, missing })
+          run.report.add(pack.header.deleted || state.begun(`again:${id}`) ? 'needed' : here ? 'updated' : 'fetched', { thread: id, title: info.title ?? '', from: version.info.by?.name ?? null, missing })
         }
         run.at(`import:${step}`)
       },
@@ -369,8 +369,8 @@ export function decide(run, id, { explicit = false, needed = false } = {}) {
   if (listed?.deleted && st?.deleted !== 'shell' && !explicit) return { kind: cloud.some(({ info }) => !info.deleted) ? 'deleted_here' : 'nothing', cloud }
   const others = cloud.filter(({ info }) => !info.deleted)
   // Also what this PC had in the cloud before its database was set back, or before the thread went.
-  if (st?.entry && (st.lost || !here)) others.push({ clock: st.entry.clock, fingerprint: st.entry.fingerprint, info: st.entry.info, entry: st.entry, own: false })
-  if (!here && others.length === 0 && needed && !listed) others.push(...cloud)
+  if (st?.entry && !st.entry.info.deleted && (st.lost || !here)) others.push({ clock: st.entry.clock, fingerprint: st.entry.fingerprint, info: st.entry.info, entry: st.entry, own: false })
+  if (!here && others.length === 0 && needed && (!listed || explicit)) others.push(...cloud)
   if (others.length === 0) return { kind: 'nothing', cloud }
   const own = here ? versionOf(st) : null
   const versions = own ? [own, ...others] : others
@@ -443,4 +443,37 @@ export async function settle(run, id, options = {}) {
       if (!again || attempt === 3) throw error
     }
   }
+}
+
+/**
+ * A fork can show turns of a thread the user deleted here, and T3 Code threw them away when no fork here showed them.
+ * Then that thread comes in with the fork and goes again: from now on T3 Code keeps what the fork shows.
+ * @param {string[]} sources  the deleted ones, those that others need first
+ */
+export async function settleWithDeleted(run, id, sources, options) {
+  const { state } = run
+  try {
+    for (const source of sources) {
+      state.begin(`again:${source}`)
+      await settle(run, source, { explicit: true, needed: true })
+      run.at('again:here')
+    }
+    return await settle(run, id, options)
+  } finally {
+    if (!run.over()) for (const source of sources.toReversed()) await deleteAgain(run, source)
+  }
+}
+
+/** Also at the next run after one that was cut off, unless somebody has gone on with the thread since. */
+export async function deleteAgain(run, id) {
+  const { state, bridge } = run
+  const st = state.thread(id)
+  if (isHere(run, id) && isKnown(st) && st.sent && st.revision === await bridge.revision(id)) {
+    if (await bridge.isViewed(id) || await bridge.quietState(id)) return
+    await bridge.deleteThread(id)
+    run.at('again:deleted')
+    run.listed.get(id).deleted = true
+    state.putThread(id, { deleted: 'user' })
+  }
+  state.finish(`again:${id}`)
 }

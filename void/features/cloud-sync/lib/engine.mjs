@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { backUp, tidyBackups } from './backups.mjs'
 import { blobPath } from './blobs.mjs'
-import { decide, finishRest, reasonOf, settle, settleRest } from './bring.mjs'
+import { decide, deleteAgain, finishRest, reasonOf, settle, settleRest, settleWithDeleted } from './bring.mjs'
 import { CloudSyncError, deriveKeys, fail } from './crypto.mjs'
 import { advance, isHere, isKnown, lookAtAll, markSeen, note } from './look.mjs'
 import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPath, parseManifestPath, sealManifest } from './manifest.mjs'
@@ -284,6 +284,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         if (!isHere(run, id)) state.finish(name)
         else if (!run.refused.has(id)) await settleRest(run, id)
       }
+      if (what === 'again') await deleteAgain(run, id)
     }
     run.at('looked')
   }
@@ -348,7 +349,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         run.at('settled')
       }
       if (!moved || again.length === 0) {
-        for (const { id, info, why } of again) skip(run, id, info, why)
+        for (const { id, info, why } of again) await fetchWithDeleted(run, id, info, why, { explicit: explicit?.has(id) === true, needed: needed.has(id) })
         break
       }
       left = again.map(({ id }) => id)
@@ -356,6 +357,20 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }
     await markSeen(run)
     run.progress('fetch', ids.length, ids.length)
+  }
+
+  /** What it needs was deleted here. Nothing else is left to try. */
+  async function fetchWithDeleted(run, id, info, why, options) {
+    const sources = inOrder(run, [id]).ids.filter(source => source !== id && run.listed.get(source)?.deleted)
+    if (sources.length > 0) {
+      try {
+        return void await settleWithDeleted(run, id, sources, options)
+      } catch (error) {
+        if (run.over() || !skipReason(error)) throw error
+        why = skipReason(error)
+      }
+    }
+    skip(run, id, info, why)
   }
 
   const skip = (run, id, info, { reason, detail, other = null }) => {

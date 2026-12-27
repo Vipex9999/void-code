@@ -966,8 +966,11 @@ export const voidSyncImport = Effect.fn("VoidSyncImport.import")(function* <E = 
     if (options.copy !== undefined) {
       return yield* untouched([], before.root.deleted === 0 ? [] : [threadId]);
     }
-    // The rest of a deleted thread is only for forks that have nothing else.
-    if (options.header.deleted) return yield* untouched([threadId]);
+    // The rest of a deleted thread is only for forks that have nothing else: T3 Code throws away
+    // what a deleted thread held when no fork here shows it.
+    if (options.header.deleted && (before.root.deleted === 0 || options.restoreDeleted !== true)) {
+      return yield* untouched([threadId]);
+    }
   }
   /** The project the thread is in here, and whether it is still there. */
   const home = Effect.gen(function* () {

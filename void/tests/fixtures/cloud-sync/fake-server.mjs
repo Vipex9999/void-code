@@ -102,6 +102,10 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
       thread.deleted = true
       touch(thread)
     }
+    // As T3 Code does: what no thread here shows any more is thrown away.
+    const shown = new Set(pc.live().map(thread => thread.id))
+    for (const id of shown) if (threads.get(id)?.fork) shown.add(threads.get(id).fork.thread)
+    for (const thread of threads.values()) if (!shown.has(thread.id)) thread.runs = []
   }
   const visible = thread => thread.runs.filter(run => run.status !== 'rolled_back').map(run => run.text)
   /** What the thread shows, those a fork shows of its source first. */
@@ -201,7 +205,7 @@ export function createServer({ root, name, account = 'claudeAgent' }) {
     const untouched = (kept, deletedHere = []) => ({ threadId: id, rows: 0, revision: revisionOf(id), kept, deletedHere, onlyHere: [], awaits: [], same: false })
     const here = threads.get(id)
     if (here && copy) return untouched([], here.deleted ? [id] : [])
-    if (here && header.deleted) return untouched([id])
+    if (here && header.deleted && !(here.deleted && restoreDeleted)) return untouched([id])
     if (!here && !projects.has(projectId)) refuse(id, 'project_missing')
     const checkSource = () => {
       for (const { fork, deleted } of list) {
