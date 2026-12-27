@@ -512,7 +512,6 @@ describe('poller', () => {
 
 describe('outbox', () => {
   const card = (text, extra = {}) => ({ text, parse_mode: 'HTML', disable_notification: false, ...extra })
-  const sentMethods = () => fake.calls.filter(c => c.method !== 'getUpdates').map(c => c.method)
 
   test('defaults: 1 s per chat, priorities follow the plan', () => {
     assert.equal(OUT_TIMING.minGapMs, 1000)
@@ -527,7 +526,11 @@ describe('outbox', () => {
   test('sends by priority: callback answer, card, receipt, done, info', async () => {
     const s = store()
     const cb = fake.pushCallback({ chatId: OWNER, messageId: 1, data: 'v1|q|1|o1' }).callback_query.id
-    const o = outbox(s)
+    // The order in which the outbox starts its calls. A callback answer and the first message go out side by side (the
+    // answer has its own lane and nobody waits for it), so which of the two the server reads first is up to the network.
+    const started = []
+    const real = api()
+    const o = outbox(s, { api: { ...real, call: (method, ...rest) => (started.push(method), real.call(method, ...rest)) } })
     o.enqueue({ chatId: OWNER, kind: 'info', payload: card('info') })
     o.enqueue({ chatId: OWNER, kind: 'done', payload: card('done') })
     o.enqueue({ chatId: OWNER, kind: 'receipt', payload: card('receipt') })
@@ -535,9 +538,9 @@ describe('outbox', () => {
     o.answerCallback(OWNER, cb, { text: 'ok' })
     o.start()
     await until(() => fake.sent(OWNER).length === 4, 'four messages')
-    assert.equal(sentMethods()[0], 'answerCallbackQuery')
+    assert.deepEqual(started, ['answerCallbackQuery', ...Array(4).fill('sendMessage')])
     assert.deepEqual(fake.sent(OWNER).map(m => m.plain), ['card', 'receipt', 'done', 'info'])
-    assert.deepEqual(fake.callbackAnswer(cb), { text: 'ok', show_alert: false, url: null, cache_time: 0 })
+    assert.deepEqual(await until(() => fake.callbackAnswer(cb), 'the callback answer'), { text: 'ok', show_alert: false, url: null, cache_time: 0 })
   })
 
   test('paces one chat to minGapMs, but a callback answer does not wait', async () => {
