@@ -367,6 +367,26 @@ test('an ended take-over: what was through stays and can be undone, the rest is 
   assert.deepEqual(picture(places), before)
 })
 
+test('a copy somebody worked on before an ended take-over was taken back is kept', async () => {
+  const whole = shakyDisk()
+  await finish(await open(world('routes'), { fs: whole.fs }).changes.setup(adoptAll('claude-own:routes')))
+  let kept = 0
+  for (let at = 1; at <= whole.writes; at++) {
+    const places = world('routes')
+    await finish(await open(places, { fs: shakyDisk({ at }).fs }).changes.setup(adoptAll('claude-own:routes')).catch(() => null))
+    const text = path.join(places.library, 'routes', 'SKILL.md')
+    // Codex reads the library too, so it may have been used and changed there while Void Code was closed.
+    if (!fs.existsSync(text)) continue
+    fs.appendFileSync(text, 'worked on since\n')
+    const changed = fs.readFileSync(text)
+    await open(places).changes.start()
+    const files = fs.readdirSync(baseOf(places), { withFileTypes: true, recursive: true }).filter(entry => entry.isFile() && entry.name === 'SKILL.md')
+    assert.ok(files.some(entry => fs.readFileSync(path.join(entry.parentPath, entry.name)).equals(changed)), `write ${at}`)
+    if (fs.existsSync(path.join(places.data, 'backup', 'changed'))) kept++
+  }
+  assert.ok(kept > 0)
+})
+
 test('plugins switched off by a take-over come back with it', async () => {
   const places = world('routes')
   const plugins = signIn(places, path.join(places.claude, 'plugins', 'synced'))

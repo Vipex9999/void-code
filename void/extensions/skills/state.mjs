@@ -14,6 +14,7 @@
 //   <data>/archive/        skills the user put away
 //   <data>/backup/copies/  a checked copy of every skill folder before it is moved for the first time
 //   <data>/backup/<time>/  the originals of what was taken over into the library
+//   <data>/backup/changed/ copies somebody worked on before an ended take-over was taken back
 //   <data>/staging/        copies being made; only ever copies, so what an ended run left there can go
 //
 // Only one Void Code server works here: the one that holds the port of the extension host.
@@ -307,13 +308,19 @@ export function createStore({ dir, fs = nodeFs, retry = RETRY, now = Date.now, l
     },
     move: {
       do: ({ from, to }) => move(from, to),
-      async undo({ from, to }) {
+      async undo({ from, to, hash }) {
         const drop = place => fs.rm(place, { recursive: true, force: true })
         await drop(beside(to, 'part'))
         if (!(await there(from))) {
+          let home = from
+          if (path.dirname(from) === staging && (await there(to)) && (await treeHash(to)) !== hash) {
+            // A copy that somebody has worked on since the program ended is no mere copy any more, and staging is emptied.
+            home = path.join(dir, 'backup', 'changed', `${path.basename(to)}-${unique()}`)
+            log(`${to} was changed before it could be taken back; kept in ${home}`)
+          }
           // Its folder may be gone meanwhile; the skill comes back all the same.
-          await fs.mkdir(path.dirname(from), { recursive: true })
-          if (await there(to)) await move(to, from)
+          await fs.mkdir(path.dirname(home), { recursive: true })
+          if (await there(to)) await move(to, home)
           else if (await there(beside(from, 'moved'))) await rename(beside(from, 'moved'), from)
         } else if ((await there(to)) && ((await there(beside(to, 'copy'))) || (await there(beside(from, 'copy'))))) {
           // Ended between the copy to another disk and taking the original away, on the way there or back.

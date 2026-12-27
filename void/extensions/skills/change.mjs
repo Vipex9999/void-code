@@ -63,10 +63,11 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
           steps.push({ do: 'mkdir', at })
         }
       },
-      async move(from, to) {
+      /** `hash`: of a copy in staging, so that taking it back can tell whether it still is one. */
+      async move(from, to, hash) {
         if (await plan.occupied(to)) throw new SkillsError('name-taken', to)
         await plan.folder(path.dirname(to))
-        steps.push({ do: 'move', from, to })
+        steps.push({ do: 'move', from, to, hash })
         gone.add(pathKey(from)).delete(pathKey(to))
         taken.add(pathKey(to)).delete(pathKey(from))
       },
@@ -372,7 +373,7 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
         if (relink) links.forEach(plan.unlink)
       }
       place = on ? path.join(places.library, name) : await plan.free(disabled, name)
-      await plan.move(staged.folder, place)
+      await plan.move(staged.folder, place, staged.hash)
     } else if (on && !library.on) {
       // Off in the library but on elsewhere: it must not vanish from the program that had it.
       group.library = { from: library.folder, on: false, link: library.link }
