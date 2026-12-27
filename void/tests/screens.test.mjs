@@ -157,7 +157,7 @@ test('German on an English page: umlauts, ß, or a whole German line of ours', (
   assert.deepEqual(germanHits('Extensions\nTurn on\nGrößer\nErweiterungen', ['Erweiterungen']), ['Größer', 'Erweiterungen'])
   assert.deepEqual(germanHits('Extensions\nTurn on', ['Erweiterungen']), [])
   const de = germanTexts()
-  assert.ok(de.includes('Erweiterungen'))
+  assert.ok(de.includes('Lizenzen'))
   assert.ok(!de.includes('Token Optimizer'))
 })
 
