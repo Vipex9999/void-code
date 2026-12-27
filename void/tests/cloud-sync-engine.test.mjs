@@ -728,6 +728,30 @@ test('a PC that comes back after a long time, or with a database from a backup, 
   await w.close()
 })
 
+test('a database from a backup in which only a side chat is older, or a message that was taken back is there again, is no new version', async () => {
+  for (const [what, change] of Object.entries({
+    'a message in the side chat': pc => pc.say('thread:side', 'zwei'),
+    'back by one message': pc => pc.goBack('thread:1', 1),
+  })) {
+    const w = world()
+    const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+    a.say('thread:1', 'Anfang')
+    a.say('thread:1', 'mehr')
+    a.sideChat('thread:1', 'thread:side', 'eins')
+    await assertSame(a, b)
+    const old = b.snapshot()
+    change(a)
+    await assertSame(a, b)
+    const seen = pc => [pc.titles(), pc.shown('thread:side')]
+    const now = seen(a)
+    b.restore(old)
+    await b.run('sync')
+    await assertSame(a, b)
+    assert.deepEqual([seen(a), seen(b)], [now, now], what)
+    await w.close()
+  }
+})
+
 test('a database from a backup on the only PC: what it had saved itself comes back', async () => {
   const w = world()
   const a = await w.pc('Laptop')

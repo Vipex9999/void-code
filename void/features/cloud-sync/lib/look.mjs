@@ -15,12 +15,18 @@ const holds = (runs, some) => {
   const all = asSet(runs)
   return some.every(run => all.has(JSON.stringify(run)))
 }
-/** A turn or a side chat never goes from a thread, not even one that is taken back. Without it this is an older state. */
-const goesOn = (before, { header, runs }) => {
-  const now = new Map(runs.map(([id, message]) => [id, message]))
-  const threads = new Set(header.threadIds)
-  return before.threadIds.every(id => threads.has(id)) &&
-    before.runs.every(([id, message, thread]) => thread !== header.threadId || now.get(id) === message)
+/**
+ * Whether the thread went on from what it was. A side chat never goes from a thread, and a turn only when its side chat is
+ * deleted; one that was taken back stays so. Otherwise this is an older state.
+ */
+const goesOn = (before, { header, runs, live }) => {
+  const now = new Map(runs.map(([id, message, , status]) => [id, { message, status }]))
+  const threads = new Set(header.threadIds), here = new Set(live)
+  return before.threadIds.every(id => threads.has(id)) && before.runs.every(([id, message, thread, status]) => {
+    const run = now.get(id)
+    if (!run) return thread !== header.threadId && !here.has(thread)
+    return run.message === message && (status !== 'rolled_back' || run.status === status)
+  })
 }
 
 const headerOf = ({ header, live, runs, place }, before) => ({

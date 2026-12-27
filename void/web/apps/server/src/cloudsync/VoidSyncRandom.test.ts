@@ -433,7 +433,7 @@ const makeWorld = Effect.fn("makeWorld")(function* (scene: Scene) {
       if (before !== undefined && !known!.has(key(before))) {
         const kept =
           elsewhere(id, before) || (typed !== undefined && elsewhere(id, [...before, typed]));
-        assert.isTrue(kept, `${where} lost ${key(before)}`);
+        assert.isTrue(kept, `${where} lost ${key(before)} and shows ${key(shown)}`);
       }
       if (before === undefined && id.startsWith("thread:cloud-sync:")) copies += 1;
     }
