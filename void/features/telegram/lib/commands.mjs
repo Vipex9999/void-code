@@ -11,7 +11,7 @@
 //   KV.muted   epoch ms      /stumm without a thread: everything silent until then (notifier)
 // A muted thread uses thread_link.muted_until.
 import { parseStart } from './pairing.mjs'
-import { helpCard, statusCard, overviewCard, captionLength, CAPTION_LIMIT, showLabel, notice, forceReplyPrompt, formatTime, threadLabel, threadName, switchList, encodeCallback, CB, escapeHtml } from './render.mjs'
+import { helpCard, statusCard, overviewCard, captionLength, CAPTION_LIMIT, notice, forceReplyPrompt, formatTime, threadLabel, threadName, switchList, CB, escapeHtml } from './render.mjs'
 import { t, resolveLang, format } from './texts.mjs'
 import { requestClass, parsePrefix } from './router.mjs'
 import { createSender, storeOutbox, threadRef, toRouterRequest, rt } from './responder.mjs'
@@ -109,6 +109,7 @@ export function pairingReply(outcome, lang) {
  * @param {any} [deps.pairing]                               lib/pairing.mjs instance (/start with a payload)
  * @param {(threadId: string) => ({status?:string, archived?:boolean, deleted?:boolean, last_activity_at?:number}|null)} [deps.live]
  * @param {() => object} [deps.status]                       {pcName, presence, mode, quiet, lastContact, doneToday, quietUntil}
+ * @param {(threadId: string) => ({ done: number, total: number }|null)} [deps.progress]  a running thread's task list, for the picture
  * @param {{ fullAnswer?(threadId:string, o:object): any }} [deps.cards]
  * @param {string|(() => string|undefined)} [deps.timeZone]
  * @param {number} [deps.morningHour]
@@ -130,6 +131,9 @@ export function createCommands(deps) {
   const liveOf = threadId => {
     try { return deps.live?.(threadId) ?? null } catch { return null }
   }
+  const progressOf = threadId => {
+    try { return deps.progress?.(threadId) ?? null } catch { return null }
+  }
   const statusInfo = () => {
     try { return deps.status?.() ?? {} } catch { return {} }
   }
@@ -145,46 +149,51 @@ export function createCommands(deps) {
       .map(x => x.link.thread_id)
   }
 
+  /** Every open request of a thread that still exists, with its class. */
+  function openRequests() {
+    return store.listOpenRequests({ states: ['open'] })
+      .map(r => ({ ...r, cls: requestClass(toRouterRequest(r)) }))
+      .filter(r => {
+        const live = liveOf(r.thread_id)
+        return !live?.deleted && !live?.archived
+      })
+  }
+
   /** Open requests that wait for the user, newest per thread, as the overview lists them. */
-  function waitingList() {
+  function waitingList(open) {
     const byThread = new Map()
-    for (const r of store.listOpenRequests({ states: ['open'] })) {
-      const cls = requestClass(toRouterRequest(r))
-      if (cls === 'secret') continue
-      const live = liveOf(r.thread_id)
-      if (live?.deleted || live?.archived) continue
+    for (const r of open) {
+      if (r.cls === 'secret') continue
       const prev = byThread.get(r.thread_id)
-      if (!prev || prev.created_at < r.created_at) byThread.set(r.thread_id, { ...r, cls })
+      if (!prev || prev.created_at < r.created_at) byThread.set(r.thread_id, r)
     }
     return [...byThread.values()].sort((a, b) => a.created_at - b.created_at)
   }
 
-  /** What the overview shows: waiting threads (oldest request first), running ones, and the day's numbers. */
+  /**
+   * What the overview shows: waiting threads (oldest request first), running ones, and the day's numbers. /status
+   * takes its counts from here too, so both always say the same.
+   */
   function overviewData() {
     const info = statusInfo()
-    const waiting = waitingList()
+    const open = openRequests()
+    const waiting = waitingList(open)
     // A thread that waits for the user is listed once, under "waits for you", not also as working.
     const waitingIds = new Set(waiting.map(r => r.thread_id))
     const running = runningThreads().filter(id => !waitingIds.has(id))
-    const o = {
-      lang: lang(), pcName: info.pcName, now: now(), timeZone: zone(), presence: info.presence,
-      waiting: waiting.map(r => ({ thread: refOf(r.thread_id), kind: r.cls === 'soft' ? 'question' : r.cls, since: r.created_at })),
-      working: running.length, workingThreads: running.map(refOf), doneToday: info.doneToday, quietUntil: info.quietUntil,
+    return {
+      info, open: open.length, running: running.length,
+      o: {
+        lang: lang(), pcName: info.pcName, now: now(), timeZone: zone(), presence: info.presence,
+        waiting: waiting.map(r => ({ thread: refOf(r.thread_id), kind: r.cls === 'soft' ? 'question' : r.cls, since: r.created_at })),
+        workingThreads: running.map(id => ({ ...refOf(id), steps: progressOf(id) })), doneToday: info.doneToday, quietUntil: info.quietUntil,
+      },
     }
-    const shown = []
-    for (const id of [...waiting.map(r => r.thread_id), ...running]) {
-      const h = store.getThreadLink(id)?.handle
-      if (h && !shown.some(s => s.h === h)) shown.push({ h, id })
-    }
-    const buttons = shown.slice(0, 8).map(({ h, id }) => ({ text: showLabel(refOf(id)), callback_data: encodeCallback(CB.overview, 'ov', `h${h}`) }))
-    const rows = []
-    for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2))
-    return { o, rows, waiting, running }
   }
 
   /** The picture of the overview (C2): its spec for the outbox, which draws it when it sends. */
   function overviewImageSpec(o) {
-    const slim = th => ({ provider: th?.provider ?? null, agent: th?.agent ?? null, title: th?.title ?? null, project: th?.project ?? null, handle: th?.handle ?? null })
+    const slim = th => ({ provider: th?.provider ?? null, agent: th?.agent ?? null, title: th?.title ?? null, project: th?.project ?? null, handle: th?.handle ?? null, ...(th?.steps ? { steps: th.steps } : {}) })
     return {
       kind: 'overview', lang: o.lang, pcName: o.pcName ?? null, now: o.now, timeZone: o.timeZone ?? null, presence: o.presence ?? null,
       // All of them: the picture lists the first few and counts the rest.
@@ -195,20 +204,19 @@ export function createCommands(deps) {
   }
 
   /**
-   * Sends a text card, or with image cards on the overview picture with `caption` under it and the text card as the
-   * fallback (no renderer, no font, or a picture Telegram refuses). `pictureMarkup`: the picture's own buttons.
+   * Sends a text card, or with image cards on the overview picture with `caption` (a card: its text and buttons) and
+   * the text card as the fallback (no renderer, no font, or a picture Telegram refuses).
    */
-  function replyWithPicture(ctx, msg, { caption, spec, kind, record, pictureMarkup }) {
+  function replyWithPicture(ctx, msg, { caption, spec, kind, record }) {
     const imageOn = (() => {
       try { return deps.imageCards?.() === true } catch { return false }
     })()
-    if (!imageOn || !caption || captionLength(caption) > CAPTION_LIMIT) return reply(ctx, msg, { kind, record })
+    if (!imageOn || !caption.text || captionLength(caption.text) > CAPTION_LIMIT) return reply(ctx, msg, { kind, record })
     const text = { text: msg.text, parse_mode: msg.parse_mode ?? 'HTML', disable_notification: true }
     if (msg.reply_markup) text.reply_markup = msg.reply_markup
     if (ctx.messageId) text.reply_parameters = { message_id: ctx.messageId, allow_sending_without_reply: true }
-    const params = { caption, parse_mode: 'HTML', disable_notification: true }
-    const markup = pictureMarkup ?? text.reply_markup
-    if (markup) params.reply_markup = markup
+    const params = { caption: caption.text, parse_mode: 'HTML', disable_notification: true }
+    if (caption.reply_markup) params.reply_markup = caption.reply_markup
     if (text.reply_parameters) params.reply_parameters = text.reply_parameters
     return enqueue({
       chatId: ctx.chatId, kind, method: 'sendPhoto', params, image: spec, record,
@@ -218,30 +226,23 @@ export function createCommands(deps) {
 
   /** /threads: the overview with one button per waiting or running thread (tap: show its card or write to it). */
   function overview(ctx) {
-    const { o, rows, waiting, running } = overviewData()
-    const msg = overviewCard(o)
-    if (rows.length) msg.reply_markup = { inline_keyboard: rows }
-    else delete msg.reply_markup
-    const caption = escapeHtml(t(o.lang, 'img.caption', { time: formatTime(o.now, { timeZone: o.timeZone }) }))
-    replyWithPicture(ctx, msg, { caption, spec: overviewImageSpec(o), kind: 'overview', record: { kind: 'overview', loud: false } })
-    return { action: 'overview', waiting: waiting.length, running: running.length }
+    const { o, running } = overviewData()
+    replyWithPicture(ctx, overviewCard(o), { caption: overviewCard({ ...o, caption: true }), spec: overviewImageSpec(o), kind: 'overview', record: { kind: 'overview', loud: false } })
+    return { action: 'overview', waiting: o.waiting.length, running }
   }
 
   /** /status: the connection and settings; with image cards on, under the overview picture. */
   function status(ctx) {
-    const info = statusInfo()
-    const open = store.listOpenRequests({ states: ['open'] }).filter(r => requestClass(toRouterRequest(r)) !== 'soft').length
+    const { info, o, open, running } = overviewData()
     const muted = Number(store.kvGet(KV.muted, 0)) || 0
     const card = {
-      lang: lang(), pcName: info.pcName, t3State: deps.t3?.state ?? 'offline', presence: info.presence, mode: info.mode,
-      quiet: info.quiet ?? null, openRequests: open, working: runningThreads().length,
-      mutedUntil: muted > now() ? muted : null, locked: !!store.kvGet(KV.locked, null), lastContact: info.lastContact ?? null, timeZone: zone(),
+      lang: o.lang, t3State: deps.t3?.state ?? 'offline', presence: info.presence, mode: info.mode,
+      quiet: info.quiet ?? null, openRequests: open, working: running,
+      mutedUntil: muted > now() ? muted : null, locked: !!store.kvGet(KV.locked, null), lastContact: info.lastContact ?? null, timeZone: o.timeZone,
     }
-    const msg = statusCard(card)
-    const { o, rows } = overviewData()
-    const caption = statusCard({ ...card, compact: true }).text
-    // The text card has no buttons (as before); the picture lists threads, so it offers them like /threads.
-    replyWithPicture(ctx, msg, { caption, spec: overviewImageSpec(o), kind: 'info', record: null, pictureMarkup: rows.length ? { inline_keyboard: rows } : undefined })
+    // The text card has no buttons; the picture lists threads, so it offers them like /threads.
+    const caption = { ...statusCard({ ...card, caption: true }), reply_markup: overviewCard(o).reply_markup }
+    replyWithPicture(ctx, statusCard(card), { caption, spec: overviewImageSpec(o), kind: 'info', record: null })
     return { action: 'status', open }
   }
 

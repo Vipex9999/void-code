@@ -160,6 +160,8 @@ describe('live cards', () => {
     assert.match(edit.payload_json.params.text, /✓ Middleware umbauen\n▸ <b>Tests anpassen<\/b>\n◦ Doku/)
     await tick()
     assert.equal(calls, 2, 'read again after 15 s, not on every tick')
+    assert.deepEqual(h.live.progress('t-1'), { done: 1, total: 3 }, 'the overview picture can show it too')
+    assert.equal(h.live.progress('t-2'), null)
   })
 
   test('D2: retired before the thread\'s next card; a card not sent yet is cancelled, one in flight deleted on arrival', () => {

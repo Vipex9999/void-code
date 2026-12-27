@@ -194,7 +194,7 @@ await r.stop()`
 
 describe('/status and /threads as a picture (C2)', () => {
   const OWNER = 4242
-  function setup(imageCards) {
+  function setup(imageCards, { steps } = {}) {
     let t = NOW
     const clock = { now: () => t, setTimeout, clearTimeout }
     const store = openStore(':memory:', { clock })
@@ -205,7 +205,7 @@ describe('/status and /threads as a picture (C2)', () => {
     const commands = createCommands({
       store, responder: {}, outbox, clock, live: id => live[id] ?? null, timeZone: 'UTC',
       status: () => ({ pcName: 'Werkbank', presence: 'away', mode: 'away', quiet: { from: '22:00', to: '07:00' }, doneToday: 2 }),
-      imageCards: () => imageCards,
+      imageCards: () => imageCards, progress: id => (id === 't-1' ? steps ?? null : null),
     })
     const link = store.ensureThreadLink('t-1', { provider: 'claudeAgent', project_name: 'Webshop', title_cache: 'Login-Refactor' })
     live['t-1'] = { status: 'running', last_activity_at: t }
@@ -222,26 +222,36 @@ describe('/status and /threads as a picture (C2)', () => {
     assert.equal(it.kind, 'overview')
     assert.equal(it.image.kind, 'overview')
     assert.equal(it.image.workingThreads[0].title, 'Login-Refactor')
-    assert.match(it.params.caption, /Übersicht · Stand 13:32/)
+    assert.equal(it.params.caption, '<b>1 arbeitet</b>')
     assert.deepEqual(it.params.reply_parameters, { message_id: 77, allow_sending_without_reply: true })
     assert.equal(it.params.disable_notification, true)
-    assert.ok(it.params.reply_markup.inline_keyboard.flat().length >= 1)
+    assert.deepEqual(it.params.reply_markup.inline_keyboard.map(row => row.map(b => b.text)), [['🟠 Login-Refactor · Webshop']])
     assert.equal(it.fallback.method, 'sendMessage')
-    assert.match(it.fallback.params.text, /Arbeitet/)
+    assert.equal(it.fallback.params.text, '<b>1 arbeitet</b>\nHeute fertig: 2', 'the text also says what only the picture shows')
+    assert.deepEqual(it.fallback.params.reply_markup, it.params.reply_markup)
     assert.equal(it.fallback.record.kind, 'overview')
 
     await run(h, 'status')
     const st = h.items[1]
     assert.equal(st.method, 'sendPhoto')
     assert.ok(captionLength(st.params.caption) <= 1024)
-    assert.doesNotMatch(st.params.caption, /PC: weg|Arbeitet/, 'the caption leaves out what the picture shows')
-    assert.match(st.params.caption, /Status · Werkbank/)
-    assert.match(st.fallback.params.text, /PC/, 'the fallback is the full status card')
+    assert.equal(st.params.caption, '<b>Nicht erreichbar</b>\nMeldet sich, wenn du weg bist\nRuhezeit 22:00–07:00', 'the caption leaves out what the picture shows')
+    assert.equal(st.fallback.params.text, '<b>Nicht erreichbar</b> · du bist weg\n1 arbeitet\nMeldet sich, wenn du weg bist\nRuhezeit 22:00–07:00', 'the fallback is the full status card')
     assert.equal(st.fallback.params.reply_markup, undefined, 'the text status card keeps having no buttons')
     assert.ok(st.params.reply_markup.inline_keyboard.length, 'the picture offers the threads it lists')
   })
 
-  test('with image cards off: the text cards as before', async () => {
+  test('the progress of a thread reaches the picture where it is known, and is drawn as a bar', async () => {
+    const h = setup(true, { steps: { done: 3, total: 5 } })
+    await run(h, 'threads')
+    assert.deepEqual(h.items[0].image.workingThreads[0].steps, { done: 3, total: 5 })
+    assert.equal((cardSvg(h.items[0].image).svg.match(/<rect [^>]*width="18"/g) ?? []).length, 5)
+    const plain = setup(true)
+    await run(plain, 'threads')
+    assert.equal(plain.items[0].image.workingThreads[0].steps, undefined)
+  })
+
+  test('with image cards off: the text cards', async () => {
     const h = setup(false)
     await run(h, 'threads')
     await run(h, 'status')

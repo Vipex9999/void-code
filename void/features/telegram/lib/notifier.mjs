@@ -198,6 +198,23 @@ export function isQuietAt(at, quiet, timeZone) {
   return from < to ? m >= from && m < to : m >= from || m < to
 }
 
+/** When the quiet hours that cover `at` end (epoch ms, on the minute), or null outside of them. */
+export function quietEnd(at, quiet, timeZone) {
+  if (!isQuietAt(at, quiet, timeZone)) return null
+  const to = minutesOf(quiet.to)
+  const end = at - (at % MINUTE) + ((to - localMinutes(at, timeZone) + 1440) % 1440) * MINUTE
+  // In the night the clocks change the wall clock moves by an hour on the way there.
+  const off = to - localMinutes(end, timeZone)
+  return end + (off > 720 ? off - 1440 : off < -720 ? off + 1440 : off) * MINUTE
+}
+
+/** How many threads finished their latest run today, for the overview. Threads of the user only, no subagents. */
+export function doneToday(threads, at, timeZone) {
+  const day = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone })
+  const today = day.format(at)
+  return (threads ?? []).filter(th => th?.status === 'completed' && !th.subagent && !th.deleted && Number.isFinite(th.finishedAt) && day.format(th.finishedAt) === today).length
+}
+
 // ---- redaction ----
 
 const MASK = '••••'
@@ -1224,6 +1241,8 @@ export function createNotifier({ store, requests, watcher = null, clock = global
     },
     /** Live cards right now (tests, diagnostics). */
     liveCards: () => live.cards(),
+    /** How far a running thread's task list is ({ done, total }), as its live card shows it; null without one. */
+    progress: threadId => live.progress(threadId),
 
     /** Time-driven work: presence changes, batches, nudges, quiet-hours end, expiry. Called by the timer. */
     tick() {

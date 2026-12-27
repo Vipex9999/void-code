@@ -590,6 +590,37 @@ describe('the Telegram service against a fake Telegram and a fake T3', () => {
     await until(() => bot.sent(OWNER).some(m => /Wieder da/.test(m.text ?? '')), { what: 'the back-again line', timeoutMs: 10_000 })
   })
 
+  test('/threads and /status say what finished today; the overview turns into "Offline seit", as picture and as text', async t => {
+    const at = iso(Date.now())
+    const threads = [
+      sampleThread({ id: 'thread-1', title: 'Läuft gerade', status: 'running', latestRunId: 'run-1', activeRunId: 'run-1' }),
+      sampleThread({ id: 'thread-2', title: 'Heute', status: 'completed', latestRunCompletedAt: at }),
+      sampleThread({ id: 'thread-3', title: 'Fehler', status: 'failed', latestRunCompletedAt: at }),
+      sampleThread({ id: 'thread-4', title: 'Alt', status: 'completed', latestRunCompletedAt: iso(Date.now() - 3 * 86_400_000) }),
+    ]
+    for (const imageCards of [true, false]) {
+      const h = await harness(t, { paired: true, threads })
+      await h.api('POST', '/v1/telegram/settings', { body: { imageCards, quiet: { enabled: true, from: '00:00', to: '23:59' } } })
+      await h.turnOn()
+      await until(() => h.svc._engine.watcher?.threads().length === threads.length, { what: 'the threads from T3' })
+      const ask = async text => {
+        const n = bot.sent(OWNER).length
+        bot.pushMessage({ chatId: OWNER, fromId: OWNER, text })
+        return until(() => bot.sent(OWNER).slice(n).find(m => /^<b>(1 arbeitet|Verbunden)/.test(m.text ?? '')), { what: text })
+      }
+      const list = await ask('/threads')
+      assert.match(list.text, imageCards && list.method === 'sendPhoto' ? /^<b>1 arbeitet<\/b>$/ : /^<b>1 arbeitet<\/b>\nHeute fertig: 1 · Ruhezeit bis 23:59$/)
+      assert.match(list.reply_markup.inline_keyboard[0][0].text, /^\S+ Läuft gerade/)
+      if (!imageCards) assert.equal(list.method, 'sendMessage')
+      const status = await ask('/status')
+      assert.match(status.text, /^<b>Verbunden<\/b>/)
+      await h.presence({ event: 'quit' })
+      const off = await until(() => bot.sent(OWNER).find(m => m.message_id === list.message_id && /Offline seit \d\d:\d\d/.test(m.text)), { what: 'the offline overview' })
+      assert.equal(off.reply_markup, null)
+      await h.close()
+    }
+  })
+
   test('a crash between saving an update and handling it: handled exactly once after the restart', async t => {
     const { home, fake, services } = await sharedHome(t)
     fake.setSnapshot({ threads: [waitingThread('thread-1', { id: 'a-1', kind: 'command' })], projects: [sampleProject()] })

@@ -27,6 +27,8 @@ import {
   involvement,
   presenceState,
   isQuietAt,
+  quietEnd,
+  doneToday,
   resolveSettings,
   DEFAULT_NOTIFIER_TIMING,
   outboxRow,
@@ -774,6 +776,27 @@ describe('notifier: pure rules', { timeout: 15_000 }, () => {
     assert.equal(isQuietAt(Date.UTC(2026, 11, 8, 12, 0), q, 'UTC'), false)
     assert.equal(isQuietAt(Date.UTC(2026, 11, 8, 23, 30), { ...q, enabled: false }, 'UTC'), false)
     assert.equal(isQuietAt(Date.UTC(2026, 11, 8, 13, 0), { enabled: true, from: '12:00', to: '14:00' }, 'UTC'), true)
+  })
+
+  it('quietEnd is the next end of the quiet hours, also in the night the clocks change', () => {
+    const q = { enabled: true, from: '22:00', to: '07:00' }
+    assert.equal(quietEnd(Date.UTC(2026, 11, 8, 23, 30, 12), q, 'UTC'), Date.UTC(2026, 11, 9, 7, 0))
+    assert.equal(quietEnd(Date.UTC(2026, 11, 9, 6, 59, 59), q, 'UTC'), Date.UTC(2026, 11, 9, 7, 0))
+    assert.equal(quietEnd(Date.UTC(2026, 11, 9, 7, 0), q, 'UTC'), null)
+    assert.equal(quietEnd(Date.UTC(2026, 11, 8, 23, 30), { ...q, enabled: false }, 'UTC'), null)
+    // Berlin: 28 March 2027 goes to summer time (+2), 31 October 2027 back to +1.
+    assert.equal(quietEnd(Date.UTC(2027, 2, 27, 22, 0), q, 'Europe/Berlin'), Date.UTC(2027, 2, 28, 5, 0))
+    assert.equal(quietEnd(Date.UTC(2027, 9, 30, 21, 0), q, 'Europe/Berlin'), Date.UTC(2027, 9, 31, 6, 0))
+  })
+
+  it('doneToday counts threads whose latest run finished today on the user\'s clock', () => {
+    const at = Date.UTC(2026, 11, 8, 23, 30) // 9 December, 00:30 in Berlin
+    const done = (finishedAt, more) => ({ status: 'completed', finishedAt, ...more })
+    const threads = [done(at - MIN), done(at - 60 * MIN), done(at, { subagent: true }), done(at, { deleted: true }), done(null), done(at, { status: 'running' }), done(at, { status: 'failed' })]
+    assert.equal(doneToday(threads, at, 'Europe/Berlin'), 1)
+    assert.equal(doneToday(threads, at, 'UTC'), 2)
+    assert.equal(doneToday(undefined, at, 'UTC'), 0)
+    assert.equal(threadInfo(sampleThread({ latestRunCompletedAt: iso(at) })).finishedAt, at)
   })
 
   it('involvement follows K9', () => {

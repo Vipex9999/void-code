@@ -50,6 +50,7 @@ const LIVE_STEPS = 8 // task lines on a live card
 const CAPTION_REST_MAX = 560 // the folded rest under an image card; status, lead and meta line take the remainder
 const SUMMARY_SOURCE_MAX = 20_000 // summaries look at the start of a text only
 const PICKER_MAX = 6
+const OVERVIEW_BUTTONS = 10 // threads with a button in the overview
 const BUTTON_LABEL_MAX = 48
 const BUTTON_FITS = 36 // what a phone shows of a full-width button text; longer answers are listed under the question too
 
@@ -754,16 +755,6 @@ export function formatDuration(ms, lang) {
   if (m < 60) return t(l, 'dur.min', { m })
   const h = Math.floor(m / 60)
   return m % 60 ? t(l, 'dur.hmin', { h, m: m % 60 }) : t(l, 'dur.h', { h })
-}
-
-function ago(at, now, lang) {
-  const d = toDate(at)
-  const n = toDate(now)
-  if (!d || !n) return ''
-  const m = Math.floor((n.getTime() - d.getTime()) / 60_000)
-  if (m < 1) return t(lang, 'o.agoNow')
-  if (m < 120) return t(lang, 'o.agoMin', { n: m })
-  return t(lang, 'o.agoH', { n: Math.floor(m / 60) })
 }
 
 function toDate(at) {
@@ -1597,107 +1588,107 @@ export function forceReplyPrompt(o) {
 // ---- overview, status and notices ---------------------------------------------------------------------------------
 
 /**
- * The overview (pinned, edited in place, never rings):
- *   ✦ Void Code · <PC>   Stand 14:32 · PC: weg        (or "✦ Void Code · offline seit 14:32")
- *   ❗ Wartet auf dich (2)
- *     #K7 🟠 Login-Refactor · Webshop – Frage (vor 3 min)
- *   ▶ Arbeitet (1)    ✓ Heute fertig (4)    🌙 Ruhezeit bis 07:00
- * In the flat view the buttons re-post a waiting thread's card (choice h<handle>).
+ * One button per thread of the overview: `🟠 Login-Refactor · Frage` for one that waits, `🟣 Suche reparieren · Doku`
+ * for one that runs. Too long: the project goes first, then the title is cut. Two buttons that would read the same,
+ * or name threads with the same title, get their tag.
+ * @param {{ thread: ThreadRef, kind?: string }[]} list only threads with a handle; `kind` when it waits
+ */
+function overviewButtons(list, lang) {
+  const label = (x, tagged) => {
+    const { dot } = agentInfo(x.thread.provider, x.thread.agent)
+    const tag = `#${validHandle(x.thread.handle)}`
+    const title = threadName(x.thread)
+    const extra = x.kind ? { text: t(lang, `what.${x.kind}`) } : { text: truncate(projectName(x.thread.project), 28), drop: 1 }
+    const fitted = fitLine({ icon: dot, title, extras: [extra], tail: tagged && title !== tag ? tag : '' })
+    return [`${dot} ${fitted.title}`, ...fitted.extras, tagged && title !== tag ? tag : ''].filter(Boolean).join(' · ')
+  }
+  const twice = keys => new Set(keys.filter((k, i) => keys.indexOf(k) !== i))
+  const titles = list.map(x => threadName(x.thread).toLowerCase())
+  const labels = list.map(x => label(x, false))
+  const sameTitle = twice(titles)
+  const sameLabel = twice(labels)
+  return list.map((x, i) => button(
+    sameTitle.has(titles[i]) || sameLabel.has(labels[i]) ? label(x, true) : labels[i],
+    encodeCallback(CB.overview, 'ov', `h${validHandle(x.thread.handle)}`),
+    x.kind ? 'primary' : undefined,
+  ))
+}
+
+/**
+ * The overview (/threads, never rings): the counts as text and one button per thread, the ones that wait for the user
+ * first. A tap (choice h<handle>) shows the open card, or asks for a message to a thread that just works.
+ *   <b>2 warten auf dich</b> · 3 arbeiten
+ *   Heute fertig: 4 · Ruhezeit bis 07:00
+ * With offlineSince only "<b>Offline seit 22:41</b>", no buttons.
  * @param {object} o
  * @param {string} [o.lang]
- * @param {string} [o.pcName]
- * @param {number|Date} o.now
  * @param {string} [o.timeZone]
- * @param {'here'|'away'|'unknown'} [o.presence]
- * @param {number|string|Date|null} [o.offlineSince] set → offline header
- * @param {{ thread: ThreadRef, kind: 'question'|'approval'|'plan', since?: number|string|Date }[]} [o.waiting]
- * @param {number} [o.working]
- * @param {ThreadRef[]} [o.workingThreads] the running threads, listed by name under "Arbeitet"
+ * @param {number|string|Date|null} [o.offlineSince]
+ * @param {{ thread: ThreadRef, kind?: 'question'|'approval'|'plan' }[]} [o.waiting]
+ * @param {ThreadRef[]} [o.workingThreads] the running threads that do not wait
  * @param {number} [o.doneToday]
  * @param {number|string|Date|null} [o.quietUntil] set while quiet hours are on
+ * @param {boolean} [o.caption] the text under the overview picture (C2), which shows the second line itself
  */
 export function overviewCard(o) {
   const lang = resolveLang(o.lang)
   const tz = { timeZone: o.timeZone }
-  const pc = truncate(o.pcName, 32) || 'PC'
-  let head
-  if (o.offlineSince) head = `✦ ${ht(lang, 'o.offline', { time: formatTime(o.offlineSince, tz) })}`
-  else {
-    const extra = [ht(lang, 'o.stand', { time: formatTime(o.now, tz) })]
-    if (o.presence === 'here' || o.presence === 'away') extra.push(ht(lang, o.presence === 'here' ? 'o.pcHere' : 'o.pcAway'))
-    head = `✦ ${ht(lang, 'o.head', { pc })}   ${extra.join(' · ')}`
+  if (o.offlineSince) return assemble({ head: [`<b>${ht(lang, 'o.offline', { time: formatTime(o.offlineSince, tz) })}</b>`] })
+  const waiting = (o.waiting ?? []).filter(w => w?.thread).map(w => ({ thread: w.thread, kind: ['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question' }))
+  const working = (o.workingThreads ?? []).filter(Boolean).map(thread => ({ thread }))
+  const counts = []
+  if (waiting.length) counts.push(htn(lang, 'o.waiting', waiting.length))
+  if (working.length) counts.push(htn(lang, 'o.working', working.length))
+  const day = []
+  if (!o.caption) {
+    const done = Math.trunc(Number(o.doneToday) || 0)
+    if (done > 0) day.push(ht(lang, 'o.doneToday', { n: done }))
+    if (o.quietUntil) day.push(ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) }))
   }
-  const waiting = (o.waiting ?? []).filter(Boolean)
-  const body = []
-  if (waiting.length) {
-    body.push(`❗ ${ht(lang, 'o.waiting', { n: waiting.length })}`)
-    for (const w of waiting.slice(0, 8)) {
-      const h = validHandle(w.thread?.handle)
-      const { dot } = agentInfo(w.thread?.provider, w.thread?.agent)
-      const what = t(lang, `what.${['question', 'approval', 'plan'].includes(w.kind) ? w.kind : 'question'}`)
-      const since = ago(w.since, o.now, lang)
-      const name = [truncate(w.thread?.title, 36), truncate(projectName(w.thread?.project), 20)].filter(Boolean).join(' · ')
-      body.push(`  ${escapeHtml([h ? `#${h}` : '', dot, name].filter(Boolean).join(' '))} – ${escapeHtml(what)}${since ? ` (${escapeHtml(since)})` : ''}`)
-    }
-    if (waiting.length > 8) body.push(`  ${htn(lang, 'o.more', waiting.length - 8)}`)
-  } else body.push(ht(lang, 'o.nothing'))
-  const status = []
-  const workingThreads = (o.workingThreads ?? []).filter(Boolean)
-  if (workingThreads.length) {
-    // Listed by name: a bare tag like #T9 says nothing to someone who sees it for the first time.
-    body.push(`▶ ${ht(lang, 'o.working', { n: Math.max(workingThreads.length, Math.trunc(Number(o.working) || 0)) })}`)
-    for (const w of workingThreads.slice(0, 8)) {
-      const h = validHandle(w.handle)
-      const name = [truncate(w.title, 36), truncate(projectName(w.project), 20)].filter(Boolean).join(' · ')
-      body.push(`  ${escapeHtml([h ? `#${h}` : '', agentInfo(w.provider, w.agent).dot, name].filter(Boolean).join(' '))}`)
-    }
-    if (workingThreads.length > 8) body.push(`  ${htn(lang, 'o.more', workingThreads.length - 8)}`)
-  } else if (Number(o.working) > 0) status.push(`▶ ${ht(lang, 'o.working', { n: Math.trunc(Number(o.working)) })}`)
-  if (Number(o.doneToday) > 0) status.push(`✓ ${ht(lang, 'o.doneToday', { n: Math.trunc(Number(o.doneToday)) })}`)
-  if (o.quietUntil) status.push(`🌙 ${ht(lang, 'o.quietUntil', { time: formatTime(o.quietUntil, tz) })}`)
-  if (status.length) body.push(status.join('    '))
-  const buttons = waiting.slice(0, 6).filter(w => validHandle(w.thread?.handle))
-    .map(w => button(showLabel(w.thread), encodeCallback(CB.overview, 'ov', `h${validHandle(w.thread.handle)}`)))
-  return assemble({ head: [head], body, rows: chunk(buttons, 2), loud: false })
-}
-
-/** A button that opens a thread: its tag and a short title ("#T9 AI Phone Call…"). */
-export function showLabel(thread) {
-  return threadLabel(thread, { titleMax: 22 })
+  const all = [...waiting, ...working]
+  const buttons = overviewButtons(all.filter(x => validHandle(x.thread.handle)).slice(0, OVERVIEW_BUTTONS), lang)
+  const more = all.length - buttons.length
+  return assemble({
+    head: [
+      counts.length ? [`<b>${counts[0]}</b>`, ...counts.slice(1)].join(' · ') : ht(lang, 'o.nothing'),
+      day.join(' · ') || null,
+      more > 0 ? htn(lang, 'o.more', more) : null,
+    ],
+    rows: buttons.map(b => [b]),
+  })
 }
 
 /**
  * /status, answered from local data only (zero tokens).
- * @param {{ lang?: string, pcName?: string, t3State?: 'ready'|'connecting'|'offline'|'no-access',
+ * @param {{ lang?: string, t3State?: 'ready'|'connecting'|'offline'|'no-access',
  *   presence?: 'here'|'away'|'unknown', mode?: 'away'|'always'|'followed', quiet?: { from: string, to: string, active?: boolean }|null,
  *   openRequests?: number, working?: number, mutedUntil?: number|string|Date|null, locked?: boolean,
- *   lastContact?: number|string|Date|null, timeZone?: string, compact?: boolean }} o
- *   compact: the caption under the overview picture (C2), which leaves out what the picture shows
+ *   lastContact?: number|string|Date|null, timeZone?: string, caption?: boolean }} o
+ *   caption: the text under the overview picture (C2), which leaves out what the picture shows
  */
 export function statusCard(o) {
   const lang = resolveLang(o.lang)
   const tz = { timeZone: o.timeZone }
-  const lines = []
   const t3 = ['ready', 'connecting', 'offline', 'no-access'].includes(o.t3State) ? o.t3State : 'offline'
-  const full = !o.compact
-  lines.push(ht(lang, `st.t3.${t3}`))
-  if (full) lines.push(ht(lang, o.presence === 'here' ? 'st.pcHere' : o.presence === 'away' ? 'st.pcAway' : 'st.pcUnknown'))
-  if (['away', 'always', 'followed'].includes(o.mode)) lines.push(ht(lang, `st.mode.${o.mode}`))
-  if (o.quiet && o.quiet.from && o.quiet.to) {
-    // Active quiet hours are in the picture's last line.
-    if (!o.quiet.active) lines.push(ht(lang, 'st.quiet', { from: o.quiet.from, to: o.quiet.to }))
-    else if (full) lines.push(ht(lang, 'st.quietActive', { to: o.quiet.to }))
-  } else lines.push(ht(lang, 'st.quietOff'))
-  if (full) {
+  const first = [`<b>${ht(lang, `st.t3.${t3}`)}</b>`]
+  const lines = []
+  if (!o.caption) {
+    // "No access" already says to look at the PC.
+    if (t3 !== 'no-access' && (o.presence === 'here' || o.presence === 'away')) first.push(ht(lang, o.presence === 'here' ? 'st.pcHere' : 'st.pcAway'))
     const open = Math.max(0, Math.trunc(Number(o.openRequests) || 0))
-    lines.push(open ? htn(lang, 'st.open', open) : ht(lang, 'st.openNone'))
     const working = Math.max(0, Math.trunc(Number(o.working) || 0))
-    if (working) lines.push(htn(lang, 'st.working', working))
+    const counts = [open ? htn(lang, 'st.open', open) : '', working ? htn(lang, 'o.working', working) : ''].filter(Boolean)
+    lines.push(counts.join(' · ') || ht(lang, 'st.openNone'))
+  }
+  if (['away', 'always', 'followed'].includes(o.mode)) lines.push(ht(lang, `st.mode.${o.mode}`))
+  if (o.quiet?.from && o.quiet.to) {
+    if (!o.quiet.active) lines.push(ht(lang, 'st.quiet', { from: o.quiet.from, to: o.quiet.to }))
+    else if (!o.caption) lines.push(ht(lang, 'o.quietUntil', { time: o.quiet.to }))
   }
   if (o.mutedUntil) lines.push(ht(lang, 'st.mutedUntil', { time: formatTime(o.mutedUntil, tz) }))
   if (o.lastContact) lines.push(ht(lang, 'st.lastSeen', { time: formatTime(o.lastContact, tz) }))
   if (o.locked) lines.push(`🔒 ${ht(lang, 'st.locked')}`)
-  return assemble({ head: [`✦ ${ht(lang, 'st.title', { pc: truncate(o.pcName, 32) || 'PC' })}`], body: lines })
+  return assemble({ head: [first.join(' · '), ...lines] })
 }
 
 /**

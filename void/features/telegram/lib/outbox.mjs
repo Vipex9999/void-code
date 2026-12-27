@@ -482,8 +482,9 @@ export function createOutbox({
           outcome = await callWithFallbacks(row, method, params, files, ctl.signal)
         } catch (err) {
           // A form Telegram refused for certain (a reaction the chat does not allow, a picture it cannot take) has
-          // a plain alternative: send that rather than nothing.
-          if (!alt || method === alt.method || !(err instanceof TelegramError) || err.kind !== 'bad_request') throw err
+          // a plain alternative: send that rather than nothing. An edit that changes nothing or has no message left
+          // needs none.
+          if (!alt || method === alt.method || !(err instanceof TelegramError) || err.kind !== 'bad_request' || isNotModified(err) || isMessageGone(err)) throw err
           useFallback(err.description || 'refused')
           outcome = await callWithFallbacks(row, method, params, files, ctl.signal)
         }
@@ -808,6 +809,22 @@ export function createOutbox({
     editText(chatId, messageId, card, opts = {}) {
       const { disable_notification, ...rest } = card ?? {}
       return enqueue({ kind: 'final', ...opts, chatId, payload: { method: 'editMessageText', params: { ...rest, message_id: messageId } } })
+    },
+
+    /**
+     * editText() for a message that may be a picture: Telegram edits a picture's caption with a call of its own and
+     * refuses the other one for certain, so the wrong guess costs one call and nothing is shown twice.
+     * @param {number} chatId @param {number} messageId
+     * @param {{ text: string, parse_mode?: string, reply_markup?: object }} card
+     * @param {Partial<OutboxEntry>} [opts]
+     */
+    editCard(chatId, messageId, card, opts = {}) {
+      const { text, disable_notification, ...rest } = card ?? {}
+      const params = { ...rest, message_id: messageId }
+      return enqueue({
+        kind: 'final', ...opts, chatId,
+        payload: { method: 'editMessageCaption', params: { ...params, caption: text }, fallback: { method: 'editMessageText', params: { ...params, text } } },
+      })
     },
 
     /** Look at the queue now (after a store change made elsewhere, or after resume from sleep). */

@@ -647,6 +647,31 @@ describe('outbox', () => {
     assert.equal(fake.callsOf('editMessageText').filter(c => c.params.message_id === 99999).length, 1, 'not retried')
   })
 
+  test('editCard changes a text and a picture alike; an unchanged or deleted one is not tried the other way', async () => {
+    const s = store()
+    const o = outbox(s)
+    o.start()
+    o.enqueue({ chatId: OWNER, kind: 'overview', payload: { ...card('Übersicht'), reply_markup: { inline_keyboard: [[{ text: 'A', callback_data: 'v1|o|ov|show' }]] } } })
+    o.enqueue({ chatId: OWNER, kind: 'overview', payload: { method: 'sendPhoto', params: { caption: 'Übersicht', reply_markup: { inline_keyboard: [[{ text: 'A', callback_data: 'v1|o|ov|show' }]] } }, file: { field: 'photo', filename: 'a.png', data: 'png' } } })
+    await until(() => fake.sent(OWNER).length === 2, 'both sent')
+    const mids = fake.sent(OWNER).map(m => m.message_id)
+    const settled = async ids => {
+      await until(() => !['queued', 'sending'].includes(s.getOutbox(ids[0]).state), 'settled')
+      return s.getOutbox(ids[0]).state
+    }
+    for (const mid of mids) {
+      assert.equal(await settled(o.editCard(OWNER, mid, card('<b>Offline</b>'), { kind: 'overview' }).ids), 'sent')
+      const m = fake.sent(OWNER).find(x => x.message_id === mid)
+      assert.equal(m.plain, 'Offline')
+      assert.equal(m.reply_markup, null, 'the buttons go')
+    }
+    const calls = () => [fake.callsOf('editMessageCaption').length, fake.callsOf('editMessageText').length]
+    assert.deepEqual(calls(), [2, 1])
+    assert.equal(await settled(o.editCard(OWNER, mids[1], card('<b>Offline</b>')).ids), 'sent', 'nothing changed counts as done')
+    assert.equal(await settled(o.editCard(OWNER, 99999, card('weg')).ids), 'failed')
+    assert.deepEqual(calls(), [4, 1])
+  })
+
   test('429: the row waits retry_after and is sent exactly once', async () => {
     const s = store()
     fake.flood(1, { times: 1 })

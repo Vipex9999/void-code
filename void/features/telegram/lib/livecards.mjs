@@ -268,5 +268,11 @@ export function createLiveCards(deps) {
     } catch {}
   }
 
-  return { update, retire, retireAll, onSent, onFailed, start, has: id => cards.has(String(id)), cards: () => [...cards.values()] }
+  /** How far the task list on a thread's live card is, or null when it has none. */
+  function progress(threadId) {
+    const steps = plansCache.get(String(threadId))?.steps
+    return steps?.length ? { done: steps.filter(s => s.status === 'completed').length, total: steps.length } : null
+  }
+
+  return { update, retire, retireAll, onSent, onFailed, start, progress, has: id => cards.has(String(id)), cards: () => [...cards.values()] }
 }

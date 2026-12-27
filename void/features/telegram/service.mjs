@@ -43,7 +43,7 @@ import { createSecrets } from './lib/secrets.mjs'
 import { createT3Client } from './lib/t3client.mjs'
 import { createWatcher, createKvMemory, lastAssistantText } from './lib/watcher.mjs'
 import { createRequests } from './lib/requests.mjs'
-import { createNotifier, resolveSettings, minutesOf, redactSecrets, storeCardInputs } from './lib/notifier.mjs'
+import { createNotifier, resolveSettings, minutesOf, redactSecrets, storeCardInputs, quietEnd, doneToday } from './lib/notifier.mjs'
 import { route, conversationPartner, PARTNER_TTL_MS } from './lib/router.mjs'
 import { createResponder, outboxSink, applySentLink, toRouterRequest, toRouterPending, threadRef } from './lib/responder.mjs'
 import { createPinBar } from './lib/pinbar.mjs'
@@ -794,6 +794,7 @@ export function createTelegramService(deps) {
       pairing: { handleMessage: m => ensurePairing().handleMessage(m) },
       live,
       status: statusForCommands,
+      progress: threadId => engine.notifier?.progress(threadId) ?? null,
       cards: { fullAnswer: sendFullAnswer },
       timeZone,
       onFocus: () => engine.pinbar?.poke(),
@@ -879,11 +880,15 @@ export function createTelegramService(deps) {
   function statusForCommands() {
     const s = notifierSettings()
     const p = safe(() => engine.notifier?.presence() ?? null)
+    const quietUntil = safe(() => quietEnd(now(), s.quiet, s.timeZone)) ?? null
     return {
       pcName,
       presence: p?.state ?? 'unknown',
       mode: s.mode,
-      quiet: s.quiet.enabled ? { from: s.quiet.from, to: s.quiet.to } : null,
+      // From and to the same means never.
+      quiet: s.quiet.enabled && s.quiet.from !== s.quiet.to ? { from: s.quiet.from, to: s.quiet.to, active: quietUntil !== null } : null,
+      quietUntil,
+      doneToday: safe(() => doneToday(engine.watcher?.threads(), now(), s.timeZone)) ?? 0,
       lastContact: safe(() => store.getPollState().last_roundtrip_at ?? null),
     }
   }
@@ -1645,7 +1650,7 @@ export function createTelegramService(deps) {
   }
 
   /**
-   * PC asleep, Void Code closing, or the extension switched off: one silent line, the overview set to "offline
+   * PC asleep, Void Code closing, or the extension switched off: one silent line, the overview set to "Offline
    * seit …" and the bot's profile saying it, all within the time presence.cjs gives (about 2 s).
    */
   async function goOffline(reason, budgetMs = T.offlineBudgetMs) {
@@ -1659,9 +1664,8 @@ export function createTelegramService(deps) {
     safe(() => outbox.enqueue({ chatId: o.chat_id, kind: 'info', priority: PRIORITY.callback, payload: card, dedupeKey: 'offline-line' }))
     const overview = safe(() => store.latestSent(o.chat_id, { kinds: ['overview'] }))
     if (overview?.message_id) {
-      const msg = overviewCard({ lang: lang(), pcName, now: now(), offlineSince: now(), timeZone: notifierSettings().timeZone })
-      delete msg.reply_markup
-      safe(() => outbox.editText(o.chat_id, overview.message_id, msg, { kind: 'overview', priority: PRIORITY.callback }))
+      const msg = overviewCard({ lang: lang(), offlineSince: now(), timeZone: notifierSettings().timeZone })
+      safe(() => outbox.editCard(o.chat_id, overview.message_id, msg, { kind: 'overview', priority: PRIORITY.callback }))
     }
     const description = setShortDescription(false, { timeoutMs: budgetMs })
     await Promise.race([Promise.allSettled([outbox.whenIdle(), description]), sleep(budgetMs, clock)])

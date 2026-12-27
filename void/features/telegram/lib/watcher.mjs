@@ -110,6 +110,7 @@ export function threadInfo(shell, location = 'active') {
     // on every row and delegatedFrom only on delegated ones.
     subagent: shell.delegatedFrom != null || shell.lineage?.relationshipToParent === 'subagent',
     runId: str(shell.latestRunId),
+    finishedAt: toMs(shell.latestRunCompletedAt),
     pending: p && p.id ? { id: String(p.id), kind: str(p.kind), blocking: p.blocking !== false, userOnly: p.userOnly === true } : null,
     hasPlan: shell.hasActionableProposedPlan === true,
     // latestUserMessageAt moves for every user-role message, also ones an agent or an MCP tool wrote into the

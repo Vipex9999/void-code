@@ -757,42 +757,87 @@ test('ForceReply prompt has no buttons and a placeholder within 64 characters', 
 
 // ---- overview, status, notices ----------------------------------------------------------------------------------
 
-test('overview: header with time and presence, waiting threads, counts, quiet hours; offline header', () => {
-  const now = Date.UTC(2026, 11, 8, 13, 32)
-  const msg = r.overviewCard({
-    pcName: 'DESKTOP-VPEX', now, timeZone: TZ, presence: 'away',
-    waiting: [{ thread: K7, kind: 'question', since: now - 3 * 60_000 }, { thread: Q4, kind: 'approval', since: now - 9 * 60_000 }],
-    working: 1, doneToday: 4, quietUntil: Date.UTC(2026, 11, 9, 6, 0),
-  })
+const M3 = { provider: 'gemini', project: 'Doku', title: 'Suche reparieren', handle: 'M3' }
+const rowsOf = msg => (msg.reply_markup?.inline_keyboard ?? []).map(row => row.map(b => b.text))
+
+test('overview: the counts as text, every thread once as a button of its own, the waiting ones first', () => {
+  const o = {
+    timeZone: TZ, doneToday: 4, quietUntil: Date.UTC(2026, 11, 9, 6, 0),
+    waiting: [{ thread: K7, kind: 'question' }, { thread: Q4, kind: 'approval' }],
+    workingThreads: [{ ...K7, title: 'Texte aufräumen', handle: 'ZZ', project: 'No project' }, { ...K7, title: 'Ferienplan sortieren', handle: 'F2', project: '' }, M3],
+  }
+  const msg = r.overviewCard(o)
   assertMessage(msg, 'overview')
-  assert.equal(msg.text, [
-    '✦ Void Code · DESKTOP-VPEX   Stand 14:32 · PC: weg',
-    '❗ Wartet auf dich (2)',
-    '  #K7 🟠 Login-Refactor · Webshop – Frage (vor 3 min)',
-    '  #Q4 🔵 Migration v3 · Backend – Freigabe (vor 9 min)',
-    '▶ Arbeitet (1)    ✓ Heute fertig (4)    🌙 Ruhezeit bis 07:00',
-  ].join('\n'))
+  assert.equal(msg.text, '<b>2 warten auf dich</b> · 3 arbeiten\nHeute fertig: 4 · Ruhezeit bis 07:00')
+  assert.deepEqual(rowsOf(msg), [['🟠 Login-Refactor · Frage'], ['🔵 Migration v3 · Freigabe'], ['🟠 Texte aufräumen'], ['🟠 Ferienplan sortieren'], ['🟣 Suche reparieren · Doku']])
+  assert.deepEqual(choicesOf(msg), ['hK7', 'hQ4', 'hZZ', 'hF2', 'hM3'])
+  assert.deepEqual(buttonsOf(msg).map(b => b.style), ['primary', 'primary', undefined, undefined, undefined])
   assert.equal(msg.disable_notification, true, 'the overview never rings')
-  assert.deepEqual(choicesOf(msg), ['hK7', 'hQ4'])
-  const offline = r.overviewCard({ now, timeZone: TZ, offlineSince: now, waiting: [] })
-  assert.equal(offline.text, '✦ Void Code · offline seit 14:32\nGerade wartet nichts auf dich.')
+  const under = r.overviewCard({ ...o, caption: true })
+  assert.equal(under.text, '<b>2 warten auf dich</b> · 3 arbeiten', 'the picture shows the day itself')
+  assert.deepEqual(under.reply_markup, msg.reply_markup)
+  assert.equal(r.overviewCard({ ...o, lang: 'en' }).text, '<b>2 waiting for you</b> · 3 working\nDone today: 4 · Quiet hours until 07:00')
+})
+
+test('overview: one, none, and offline', () => {
+  assert.equal(r.overviewCard({ waiting: [{ thread: K7, kind: 'plan' }], workingThreads: [M3] }).text, '<b>1 wartet auf dich</b> · 1 arbeitet')
+  assert.equal(r.overviewCard({ workingThreads: [K7, Q4, M3] }).text, '<b>3 arbeiten</b>')
+  const idle = r.overviewCard({ doneToday: 4 })
+  assert.equal(idle.text, 'Gerade läuft nichts.\nHeute fertig: 4')
+  assert.equal(idle.reply_markup, undefined)
+  assert.equal(r.overviewCard({ lang: 'en' }).text, 'Nothing is running right now.')
+  const offline = r.overviewCard({ timeZone: TZ, offlineSince: AT_1433, waiting: [{ thread: K7, kind: 'question' }], doneToday: 2 })
+  assert.equal(offline.text, '<b>Offline seit 14:33</b>')
+  assert.equal(offline.reply_markup, undefined)
+  assert.equal(r.overviewCard({ lang: 'en', timeZone: TZ, offlineSince: AT_1433 }).text, '<b>Offline since 14:33</b>')
+})
+
+test('overview: at most ten buttons, the rest counted; a thread without a tag is counted too', () => {
+  const many = Array.from({ length: 13 }, (_, k) => ({ provider: 'codex', title: `Aufgabe ${k}`, handle: `A${k + 10}` }))
+  const msg = r.overviewCard({ waiting: many.slice(0, 2).map(thread => ({ thread, kind: 'question' })), workingThreads: many.slice(2) })
+  assert.equal(msg.text, '<b>2 warten auf dich</b> · 11 arbeiten\n+ 3 weitere')
+  assert.equal(rowsOf(msg).length, 10)
+  assert.equal(r.overviewCard({ workingThreads: many.slice(0, 11) }).text, '<b>11 arbeiten</b>\n+ 1 weitere')
+  assert.equal(r.overviewCard({ workingThreads: many.slice(0, 10) }).text, '<b>10 arbeiten</b>')
+  assert.equal(r.overviewCard({ workingThreads: [{ ...K7, handle: '' }] }).text, '<b>1 arbeitet</b>\n+ 1 weitere')
+})
+
+test('overview buttons fit a phone line, and two that read alike carry their tag', () => {
+  const long = 'Alle alten Session-Tokens beim Anmelden ungültig machen und aufräumen'
+  const msg = r.overviewCard({
+    waiting: [{ thread: { ...K7, title: 'Sitzungen beim Anmelden im ganzen Laden prüfen' }, kind: 'approval' }],
+    workingThreads: [{ ...Q4, title: 'Anmeldung im Laden testen', project: 'Ein langer Projektname' }, { ...K7, title: `${long} 2`, handle: 'L2' }, { ...K7, title: `${long} 3`, handle: 'L3' }],
+  })
+  const labels = buttonsOf(msg).map(b => b.text)
+  for (const l of labels) assert.ok(textEm(l) <= LINE_EM + 0.01, l)
+  assert.match(labels[0], /^🟠 Sitzungen .*… · Freigabe$/, 'the title gives way, not what it waits for')
+  assert.equal(labels[1], '🔵 Anmeldung im Laden testen', 'the project goes before the title is cut')
+  assert.match(labels[2], /… · #L2$/)
+  assert.match(labels[3], /… · #L3$/)
+  const same = r.overviewCard({ waiting: [{ thread: K7, kind: 'question' }], workingThreads: [{ ...K7, title: 'login-refactor', project: 'Doku', handle: 'B8' }, M3, { provider: 'codex', handle: 'X9' }] })
+  assert.deepEqual(rowsOf(same).flat(), ['🟠 Login-Refactor · Frage · #K7', '🟠 login-refactor · Doku · #B8', '🟣 Suche reparieren · Doku', '🔵 #X9'])
 })
 
 test('status answers from local data', () => {
-  const msg = r.statusCard({ pcName: 'PC1', t3State: 'ready', presence: 'away', mode: 'away', quiet: { from: '22:00', to: '07:00', active: true }, openRequests: 2, working: 1, mutedUntil: AT_1433, locked: true, timeZone: TZ })
+  const full = { t3State: 'ready', presence: 'away', mode: 'away', quiet: { from: '22:00', to: '07:00', active: true }, openRequests: 2, working: 3, mutedUntil: AT_1433, lastContact: AT_1433, locked: true, timeZone: TZ }
+  const msg = r.statusCard(full)
   assertMessage(msg, 'status')
   assert.equal(msg.text, [
-    '✦ Status · PC1',
-    'Void Code: verbunden',
-    'PC: weg',
-    'Meldet sich, wenn du nicht am PC bist',
-    'Ruhezeit: jetzt, bis 07:00',
-    '2 offene Anfragen',
-    '1 Thread arbeitet',
+    '<b>Verbunden</b> · du bist weg',
+    '2 offene Anfragen · 3 arbeiten',
+    'Meldet sich, wenn du weg bist',
+    'Ruhezeit bis 07:00',
     'Stumm bis 14:33',
+    'Letzter Kontakt 14:33',
     '🔒 Gesperrt – entsperren geht nur am PC.',
   ].join('\n'))
-  assert.match(r.statusCard({ lang: 'en' }).text, /Void Code: not reachable\nPC: unknown\nQuiet hours: off\nNo open requests/)
+  assert.equal(msg.reply_markup, undefined)
+  // Under the picture: without what the picture shows (here or away, the counts, quiet hours that are on).
+  assert.equal(r.statusCard({ ...full, caption: true, locked: false, mutedUntil: null }).text, '<b>Verbunden</b>\nMeldet sich, wenn du weg bist\nLetzter Kontakt 14:33')
+  assert.equal(r.statusCard({ t3State: 'connecting', presence: 'here', openRequests: 1, working: 1, quiet: { from: '22:00', to: '07:00' } }).text, '<b>Verbinde …</b> · du bist am PC\n1 offene Anfrage · 1 arbeitet\nRuhezeit 22:00–07:00')
+  assert.equal(r.statusCard({ t3State: 'ready', working: 1 }).text, '<b>Verbunden</b>\n1 arbeitet')
+  assert.equal(r.statusCard({ t3State: 'no-access', presence: 'here' }).text, '<b>Kein Zugriff, bitte am PC prüfen</b>\nNichts offen')
+  assert.equal(r.statusCard({ lang: 'en' }).text, '<b>Not reachable</b>\nNothing open')
 })
 
 test('stranger notice: silent, name cleaned of tricks and markup', () => {
@@ -865,7 +910,7 @@ test('no card names "No project" or "Void Code" as a project; a real one stays',
       r.reminderCard({ thread: th }),
       r.receiptPending({ thread: th, cardId: 'c' }),
       r.picker({ cardId: 'c', candidates: [{ thread: th }] }),
-      r.overviewCard({ now, timeZone: TZ, waiting: [{ thread: th, kind: 'question' }], workingThreads: [th], working: 1 }),
+      r.overviewCard({ timeZone: TZ, waiting: [{ thread: th, kind: 'question' }], workingThreads: [th] }),
       r.doneBatch({ items: [{ thread: th }] }),
       r.awayLine({ running: [th] }),
       r.morningSummary({ open: [{ thread: th, kind: 'plan' }], done: [{ thread: th }] }),
@@ -1021,8 +1066,8 @@ test('every card stays valid and within limits with hostile, huge input in both 
       picker: r.picker({ lang, cardId: 'c', excerpt: evil, candidates: [{ thread, badge: 'running' }] }),
       ask: r.closedElsewhereAsk({ lang, cardId: 'c', thread, reason: 'answeredPc', answer: evil, at: now }),
       force: r.forceReplyPrompt({ lang, thread, purpose: 'reply' }),
-      overview: r.overviewCard({ lang, pcName: evil, now, waiting: Array.from({ length: 12 }, () => ({ thread, kind: 'plan', since: now - 1e7 })), working: 2 }),
-      status: r.statusCard({ lang, pcName: evil, t3State: 'no-access', presence: 'here', mode: 'followed' }),
+      overview: r.overviewCard({ lang, waiting: Array.from({ length: 12 }, () => ({ thread, kind: 'plan' })), workingThreads: [thread, thread] }),
+      status: r.statusCard({ lang, t3State: 'no-access', presence: 'here', mode: 'followed' }),
       stranger: r.strangerNotice({ lang, firstName: evil, lastName: evil, username: evil }),
       welcome: r.welcomeCard({ lang, pcName: evil }),
       batch: r.doneBatch({ lang, items: Array.from({ length: 14 }, () => ({ thread, durationMs: 1 })) }),
@@ -1043,11 +1088,4 @@ test('every card stays valid and within limits with hostile, huge input in both 
       assertTelegramHtml(body, `${lang} ${send.method}`)
     }
   }
-})
-
-test('overview names running threads and labels buttons with the title, not only the tag', () => {
-  const msg = r.overviewCard({ pcName: 'PC', now: Date.UTC(2026, 11, 9, 20, 9), timeZone: TZ, presence: 'here', waiting: [{ thread: Q4, kind: 'approval' }], working: 1, workingThreads: [K7] })
-  assert.match(msg.text, /Arbeitet \(1\)\n {2}#K7 .*Login-Refactor/)
-  assert.deepEqual(msg.reply_markup.inline_keyboard.flat().map(b => b.text), ['#Q4 Migration v3'])
-  assert.equal(r.showLabel({ handle: 'T9', title: 'AI Phone Call Service Alternatives' }), '#T9 AI Phone Call Service…')
 })
