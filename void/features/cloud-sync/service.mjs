@@ -9,6 +9,7 @@
 //   GET  report           the last run in sentences, and as data
 //   GET  preview          what the last preview found
 //   GET  projects         projects of this PC and the cloud, with where they go on here
+//   GET  clouds           { folders: [{ name, folder }] }: folders on this PC that a cloud program keeps in sync
 //   POST login            { address, localHttp? } → { url } for the browser; state.login says how it goes on
 //   POST login/cancel     no longer waits, and gives back what it got
 //   POST look             { access } → { vault }: whether another PC has set up this cloud already. Changes nothing
@@ -34,6 +35,7 @@ import path from 'node:path'
 import { loopbackHost, windowOrigin } from '../../extensions/host.mjs'
 import { note } from '../../extensions/log.mjs'
 import { servicePort, waitForPort } from '../../extensions/ports.mjs'
+import { findCloudFolders } from './lib/cloud-folders.mjs'
 import { CloudSyncError, fail } from './lib/crypto.mjs'
 import { createEngine, openAccess } from './lib/engine.mjs'
 import { checkedAddress } from './lib/http.mjs'
@@ -88,7 +90,7 @@ export function cloudAllowed(access, env = process.env) {
  * @param {string} options.dataDir          the extension's data folder
  * @param {() => boolean} options.enabled   the switch, as it is stored now
  * @param {object} [options.deps]           for tests: port, env, bridge(), engine (options of createEngine), login
- *   (options of startLogin), retryMs, lookMs
+ *   (options of startLogin), retryMs, lookMs, places (options of findCloudFolders)
  */
 export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
   const env = deps.env ?? process.env
@@ -321,6 +323,8 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       const isSelected = id => selection.projects === undefined || selection.projects.includes(id)
       return { projects: (await found.projects()).map(project => ({ ...project, selected: isSelected(project.id) })), withoutProject: { selected: isSelected(null) } }
     },
+    // A test copy never hears of the user's folders.
+    'GET clouds': async () => ({ folders: (await findCloudFolders({ env, home: os.homedir(), ...deps.places })).filter(({ folder }) => cloudAllowed({ kind: 'folder', folder }, env)) }),
     'POST login': beginLogin,
     'POST login/cancel': () => dropLogin(),
     'POST look': async ({ access }) => {

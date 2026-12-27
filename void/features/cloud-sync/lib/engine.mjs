@@ -734,7 +734,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       if (projects !== null && !(Array.isArray(projects) && projects.every(id => id === null || typeof id === 'string'))) fail('invalid', 'not a choice of projects')
       state.set('selection', projects === null ? { all: true } : { projects: [...new Set(projects)] })
     },
-    /** Every project of this PC and the cloud, with where its threads go on here. */
+    /** Every project of this PC and the cloud, with where its threads go on here. `here`: that is a project of this PC. */
     async projects() {
       const { projectsRoot, scratchRoot } = await host()
       const own = (await bridge.listProjects()).filter(({ folder }) => !samePath(folder, scratchRoot)).map(({ projectId, title, folder }) => ({ id: projectId, title, root: folder }))
@@ -744,7 +744,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       return Promise.all([...cloud, ...others.map(({ id, title }) => ({ id, title }))].map(async project => {
         const at = mapped.get(project.id)
         const suggestions = await suggestFolders({ project, mapped: at?.folder ? { folder: at.folder, projectId: at.project } : null, projects: own, projectsRoot })
-        return { id: project.id, title: project.title, chosen: at ? { folder: at.folder } : null, suggestions }
+        return { id: project.id, title: project.title, here: at?.folder !== null && own.some(({ id }) => id === (at?.project ?? project.id)), chosen: at ? { folder: at.folder } : null, suggestions }
       }))
     },
     /** Where the threads of a project of the cloud go on here. `folder` null: each in a folder of its own, without a project. */
