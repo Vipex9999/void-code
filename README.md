@@ -25,7 +25,7 @@
 
 Void Code runs Claude Code, Codex and the other coding agents you are signed in to, in one fast app, on your desktop
 and from your phone. Every feature it adds started as a gap in a real workday: something the agents could not do yet,
-or something you could not see. Each one comes as an extension with its own switch, and more are on the way.
+or something you could not see. Each one has its own switch, and more are on the way.
 
 > [!IMPORTANT]
 > **Unofficial.** Void Code is built on [T3 Code](https://github.com/pingdotgg/t3code) and is not affiliated with,
@@ -35,7 +35,7 @@ or something you could not see. Each one comes as an extension with its own swit
 ## Features
 
 <p align="center">
-  <img src="assets/tour.webp" alt="A short tour of Void Code: what is new after an update, a Claude thread with the Token Optimizer bar, the extensions in Settings and the guided setup of Computer Use" width="100%" />
+  <img src="assets/tour.webp" alt="A short tour of Void Code: what is new after an update, a Claude thread with the Token Optimizer bar, its place in the settings and the guided setup of Computer Use" width="100%" />
 </p>
 
 <!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
@@ -79,9 +79,10 @@ A small bar on the edge of the prompt shows a figure for the model of the open t
 
 ### Switch on what you need
 
-Every feature has its own switch under **Settings → Extensions**. Turning one on walks you through what it needs,
-step by step, with checks you can run again at any time. After an update, Void Code shows what is new and lets you
-switch it on right there.
+Every feature has its own switch, right where it belongs in **Settings**: Computer Use under *Agents*, Telegram Remote
+under *Connections*, Token Optimizer under *Chat → Usage display*. A golden dot at a tab says that it is on. Turning one
+on walks you through what it needs, step by step, with checks you can run again at any time. After an update, Void Code
+shows what is new and takes you straight to the page of the feature.
 
 ## Install
 
@@ -203,8 +204,19 @@ names the exact place it changes, and a place that moved stops the build instead
 
 ### Writing an extension
 
-An extension is a folder under `void/features/` with a `feature.json` and an `extension.mjs`; nothing else has to
-change. It shows up in Settings → Extensions with its own switch and guided setup.
+An extension is a folder under `void/features/` with a `feature.json` and an `extension.mjs`. In the window it is a
+normal part of the settings, with its switch and its guided setup on a page of its own, in the area where one looks for
+it: used by an agent, it belongs to *Agents*; connecting the PC to something outside, to *Connections*; seen in the
+conversation, to *Chat*. For the page:
+
+- a line in [`void/settings-pages.mjs`](void/settings-pages.mjs) with its name, its symbol and the folder as `feature`,
+  and one for the search;
+- its tab in `VOID_AREAS` (`voidSettingsPlaces.ts`), the tab's name (`voidSettingsLabels.ts`) and its path
+  (`EXTENSION_PAGES` in `extensions.logic.ts`), all in `void/web/apps/web/src/components/settings/void/`;
+- a route next to the others, `void/web/apps/web/src/routes/_chat.settings.<page>.tsx`;
+- the German of new texts in `void/i18n/de.json`.
+
+A test stops the build while an extension has no page.
 
 ```json
 {
@@ -231,7 +243,7 @@ A `readme` block in `feature.json` puts the extension into this README:
 
 Then run `node tools/readme-features.mjs`; the build checks that the list is up to date. The tour at the top of
 Features is recorded from the real app: the workflow **README tour** plays it on a clean Windows with the demo
-database. A new extension shows up in it by itself, on the Extensions page. `media` (optional) shows a GIF or
+database; what it shows is written down in [`tools/record-tour.mjs`](tools/record-tour.mjs). `media` (optional) shows a GIF or
 animated WebP of the extension at work under its points; Computer Use's is filmed by the workflow **Computer Use
 demo** with a real Claude. Both videos are cut in [`tools/video`](tools/video) (Remotion): a list of scenes with
 times, camera moves and labels, rendered at 60 fps (`node render.mjs Tour <artifact> ../../assets/tour.webp`).
