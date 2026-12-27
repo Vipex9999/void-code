@@ -1,0 +1,252 @@
+/**
+ * What the Cloud Sync extension may ask of the server.
+ *
+ * The extension runs in this process (void/extensions), so the way to it is an object in it and not
+ * another address: nothing here can be reached from the network. The object only waits. Nothing is
+ * read or written before the extension calls it, and it goes when the server stops.
+ */
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type * as Digest from "effect/crypto/Digest";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import type * as EventSink from "../orchestration-v2/EventSink.ts";
+import type * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import {
+  inSnapshot,
+  listOf,
+  membersOf,
+  membersAtRest,
+  voidSyncExport,
+  type VoidSyncExport,
+  type VoidSyncExportOptions,
+  VoidSyncExportRefused,
+  type VoidSyncListed,
+  type VoidSyncPlace,
+  type VoidSyncPlacement,
+  voidSyncRevision,
+  type VoidSyncSection,
+} from "./VoidSyncExport.ts";
+import {
+  endSessions,
+  voidSyncImport,
+  type VoidSyncImport,
+  type VoidSyncImportOptions,
+  VoidSyncImportRefused,
+  type VoidSyncImportStep,
+  type VoidSyncPlaced,
+} from "./VoidSyncImport.ts";
+import { voidSyncIsMuted } from "./VoidSyncMuted.ts";
+
+export const VOID_SYNC_BRIDGE = Symbol.for("void.cloud-sync.v1");
+
+type Later<A> = A | Promise<A>;
+interface Stoppable {
+  /** Ends the work. Before the new state is written nothing stays of it. */
+  readonly signal?: AbortSignal;
+}
+
+export interface VoidSyncBridgeExport extends Stoppable {
+  readonly threadId: string;
+  readonly place: (place: VoidSyncPlace) => Later<VoidSyncPlacement>;
+  readonly onSection?: (section: VoidSyncSection) => Later<void>;
+  readonly includeDeleted?: boolean;
+}
+
+export interface VoidSyncBridgePackage
+  extends
+    Omit<
+      VoidSyncImportOptions<never, never>,
+      "place" | "placeFiles" | "placeSessions" | "onStep" | "upgrades"
+    >,
+    Stoppable {
+  readonly place: VoidSyncBridgeExport["place"];
+  readonly placeFiles?: (placed: VoidSyncPlaced) => Later<void>;
+  readonly placeSessions?: (placed: VoidSyncPlaced) => Later<void>;
+  readonly onStep?: (step: VoidSyncImportStep) => Later<void>;
+}
+
+/** Why something was not done, as `reason` and `detail`. Anything else is a fault. */
+export class VoidSyncBridgeRefused extends Error {
+  override readonly name = "VoidSyncBridgeRefused";
+  readonly threadId: string;
+  readonly reason: string;
+  readonly detail: string | null;
+  constructor(refused: VoidSyncExportRefused | VoidSyncImportRefused) {
+    super(refused.message);
+    this.threadId = refused.threadId;
+    this.reason = refused.reason;
+    this.detail = refused.detail;
+  }
+}
+
+export interface VoidSyncBridge {
+  /** The migration this PC's database is at. Packages of a newer one are refused. */
+  readonly schema: () => Promise<number>;
+  /** Every thread that makes a package of its own, deleted ones included. */
+  readonly listThreads: () => Promise<ReadonlyArray<VoidSyncListed>>;
+  /** Moves with everything that happens to the thread. Unchanged means nothing to do. */
+  readonly revision: (threadId: string) => Promise<number>;
+  /** Null when the thread can be taken now, otherwise why not. */
+  readonly quietState: (threadId: string) => Promise<{
+    readonly reason: string;
+    readonly detail: string | null;
+  } | null>;
+  readonly exportThread: (options: VoidSyncBridgeExport) => Promise<VoidSyncExport>;
+  readonly applyPackage: (options: VoidSyncBridgePackage) => Promise<VoidSyncImport>;
+  /** Ends the thread's sessions, so its next message starts from what is in their files. */
+  readonly detach: (threadId: string) => Promise<void>;
+  /** Somebody has the thread or one below it open, here or on a phone. */
+  readonly isViewed: (threadId: string) => Promise<boolean>;
+  /** The project of a folder, made when there is none. */
+  readonly ensureProject: (project: {
+    readonly folder: string;
+    readonly title: string;
+  }) => Promise<{ readonly projectId: string; readonly created: boolean }>;
+  /** Whether a run came here from another PC, where it was reported already. */
+  readonly isMuted: (threadId: string, runId: string | null) => boolean;
+}
+
+/** What a function of the extension failed with, handed back as it was. */
+class ExtensionFailed extends Schema.TaggedError<ExtensionFailed>()("VoidSyncExtensionFailed", {
+  cause: Schema.Defect(),
+}) {}
+const later = <A>(call: () => Later<A>) =>
+  Effect.tryPromise({
+    try: async () => call(),
+    catch: (cause) => new ExtensionFailed({ cause }),
+  });
+
+type Services =
+  | Digest.Digest
+  | EventSink.EventSinkV2
+  | ProjectService.ProjectService
+  | ProviderSessionManager.ProviderSessionManagerV2
+  | SqlClient.SqlClient
+  | ThreadCommandExecutor.ThreadCommandExecutor
+  | ThreadViewers.ThreadViewers;
+
+const isRefused = Schema.is(Schema.Union([VoidSyncExportRefused, VoidSyncImportRefused]));
+const isExtensionFailed = Schema.is(ExtensionFailed);
+
+const make = Effect.gen(function* () {
+  const runExit = Effect.runPromiseExitWith(yield* Effect.context<Services>());
+  const ask = async <A, E>(effect: Effect.Effect<A, E, Services>, signal?: AbortSignal) => {
+    const exit = await runExit(effect, signal === undefined ? undefined : { signal });
+    if (Exit.isSuccess(exit)) return exit.value;
+    signal?.throwIfAborted();
+    const cause = Cause.squash(exit.cause);
+    if (isRefused(cause)) throw new VoidSyncBridgeRefused(cause);
+    throw isExtensionFailed(cause) ? cause.cause : cause;
+  };
+
+  const exportOptions = ({ threadId, place, onSection, includeDeleted }: VoidSyncBridgeExport) =>
+    ({
+      threadId: ThreadId.make(threadId),
+      place: (where) => later(() => place(where)),
+      ...(onSection === undefined
+        ? {}
+        : { onSection: (section) => later(() => onSection(section)) }),
+      ...(includeDeleted === undefined ? {} : { includeDeleted }),
+    }) satisfies VoidSyncExportOptions<ExtensionFailed, never>;
+
+  return {
+    schema: () =>
+      ask(
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly id: number }>`
+            SELECT MAX(migration_id) AS id FROM effect_sql_migrations
+          `,
+        ).pipe(Effect.map(([row]) => row!.id)),
+      ),
+    listThreads: () => ask(inSnapshot(listOf())),
+    revision: (threadId) => ask(voidSyncRevision(ThreadId.make(threadId))),
+    quietState: (threadId) =>
+      ask(
+        inSnapshot(membersAtRest(threadId, false)).pipe(
+          Effect.as(null),
+          Effect.catchTags({
+            VoidSyncExportRefused: ({ reason, detail }) => Effect.succeed({ reason, detail }),
+          }),
+        ),
+      ),
+    exportThread: (options) => ask(voidSyncExport(exportOptions(options)), options.signal),
+    applyPackage: ({ signal, place, placeFiles, placeSessions, onStep, ...options }) =>
+      ask(
+        voidSyncImport<ExtensionFailed, never>({
+          ...options,
+          place: (where) => later(() => place(where)),
+          ...(placeFiles === undefined
+            ? {}
+            : { placeFiles: (placed) => later(() => placeFiles(placed)) }),
+          ...(placeSessions === undefined
+            ? {}
+            : { placeSessions: (placed) => later(() => placeSessions(placed)) }),
+          ...(onStep === undefined ? {} : { onStep: (step) => later(() => onStep(step)) }),
+        }),
+        signal,
+      ),
+    detach: (threadId) =>
+      ask(
+        Effect.gen(function* () {
+          const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+          yield* executor.withLock(
+            ThreadId.make(threadId),
+            Effect.gen(function* () {
+              const { ids } = yield* membersAtRest(threadId, false);
+              if (yield* endSessions(JSON.stringify(ids))) return;
+              return yield* new VoidSyncExportRefused({
+                threadId,
+                reason: "busy",
+                detail: "agent",
+              });
+            }),
+          );
+        }),
+      ),
+    isViewed: (threadId) =>
+      ask(
+        Effect.gen(function* () {
+          const viewers = yield* ThreadViewers.ThreadViewers;
+          const { ids } = yield* inSnapshot(membersOf(threadId));
+          return ids.some((id) => viewers.isViewed(id));
+        }),
+      ),
+    ensureProject: ({ folder, title }) =>
+      ask(
+        ProjectService.ProjectService.use((projects) =>
+          projects.bootstrap({
+            commandId: CommandId.make(`void-cloud-sync:${crypto.randomUUID()}`),
+            projectId: ProjectId.make(crypto.randomUUID()),
+            title,
+            workspaceRoot: folder,
+          }),
+        ).pipe(Effect.map(({ project, created }) => ({ projectId: project.id, created }))),
+      ),
+    isMuted: voidSyncIsMuted,
+  } satisfies VoidSyncBridge;
+});
+
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const bridge = yield* make;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => Reflect.set(globalThis, VOID_SYNC_BRIDGE, bridge)),
+      () =>
+        Effect.sync(() => {
+          // A server that starts before the old one is gone has put its own there.
+          if (Reflect.get(globalThis, VOID_SYNC_BRIDGE) === bridge) {
+            Reflect.deleteProperty(globalThis, VOID_SYNC_BRIDGE);
+          }
+        }),
+    );
+  }),
+);

@@ -5,8 +5,6 @@
  * sidebar: its subagents' threads and its side chats. All of it is read in one transaction on one of
  * T3 Code's reader connections, so it fits together while other threads go on, and nothing is ever
  * written. Rows are taken in small pages, and the server gets its turn between them.
- *
- * Nothing in the server imports this file yet.
  */
 import type { ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -31,7 +29,7 @@ import {
 const PAGE_ROWS = 256;
 const PAGE_BYTES = 256 * 1024;
 /** Work at a stretch before the server gets its turn. */
-const SLICE_MS = 8;
+export const VOID_SYNC_SLICE_MS = 8;
 /** A section is finished with the row that reaches this. */
 const SECTION_LENGTH = 2 * 1024 * 1024;
 const FINGERPRINT_VERSION = "void-cloud-sync/1";
@@ -169,7 +167,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Lets everything else that waits in the server run first. */
-const pause = Effect.callback<void>((resume) => {
+export const voidSyncPause = Effect.callback<void>((resume) => {
   const immediate = setImmediate(() => resume(Effect.void));
   return Effect.sync(() => clearImmediate(immediate));
 });
@@ -191,7 +189,9 @@ const THREAD_NODE = `thread_id AS id,
   COALESCE(json_extract(payload_json, '$.lineage.workflowStep'), 0) AS step,
   deleted_at IS NOT NULL AS deleted`;
 
-const threadNodes = Effect.fn("VoidSyncExport.threadNodes")(function* (ids: ReadonlyArray<string>) {
+export const threadNodes = Effect.fn("VoidSyncExport.threadNodes")(function* (
+  ids: ReadonlyArray<string>,
+) {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<ThreadNode>`
     SELECT ${sql.literal(THREAD_NODE)} FROM orchestration_v2_projection_threads
@@ -214,7 +214,7 @@ const ownerOf = Effect.fn("VoidSyncExport.ownerOf")(function* (threadId: string)
 });
 
 /** The thread and everything below it, or why it cannot be taken. */
-const membersOf = Effect.fn("VoidSyncExport.membersOf")(function* (threadId: string) {
+export const membersOf = Effect.fn("VoidSyncExport.membersOf")(function* (threadId: string) {
   const sql = yield* SqlClient.SqlClient;
   const [root] = yield* threadNodes([threadId]);
   if (root === undefined) {
@@ -256,7 +256,7 @@ const membersOf = Effect.fn("VoidSyncExport.membersOf")(function* (threadId: str
  * What of the package is not finished, or null. These are the states T3 Code looks for when it
  * starts, to go on with them: with one of them in a package, the other PC would do the work again.
  */
-const unfinished = Effect.fn("VoidSyncExport.unfinished")(function* (ids: string) {
+export const unfinished = Effect.fn("VoidSyncExport.unfinished")(function* (ids: string) {
   const sql = yield* SqlClient.SqlClient;
   const mine = (column: string) =>
     sql`${sql.literal(column)} IN (SELECT value FROM json_each(${ids}))`;
@@ -370,7 +370,7 @@ const usageLimits = Effect.fn("VoidSyncExport.usageLimits")(function* (ids: stri
   return new Map(rows.map((row) => [row.thread_id, { runId: row.run_id, resetAt: row.reset_at }]));
 });
 
-const readRevision = Effect.fn("VoidSyncExport.readRevision")(function* (ids: string) {
+export const readRevision = Effect.fn("VoidSyncExport.readRevision")(function* (ids: string) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{ readonly sequence: number | null }>`
     SELECT MAX((
@@ -454,7 +454,7 @@ const readReferences = Effect.fn("VoidSyncExport.readReferences")(function* (
 });
 
 /** Adds up one hash per row, so the order of the rows does not matter. */
-const makeFingerprint = () => {
+export const makeFingerprint = () => {
   const LIMIT = 1n << 256n;
   let sum = 0n;
   let rows = 0;
@@ -511,7 +511,7 @@ const makeSections = <E, R>(
 };
 
 /** The rows of a table that belong to the package, page by page and in the order they were stored. */
-const eachPage = Effect.fnUntraced(function* <E, R>(
+export const eachPage = Effect.fnUntraced(function* <E, R>(
   { table, thread, columns, fields }: VoidSyncTable,
   ids: string,
   handle: (rows: ReadonlyArray<VoidSyncRow>) => Effect.Effect<void, E, R>,
@@ -567,16 +567,17 @@ const attachmentIds = (threadId: string, payload: Record<string, unknown>) => {
   ];
 };
 
-const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, R>(
-  options: VoidSyncExportOptions<E, R>,
+/** The threads of a package, when nothing in them is unfinished. */
+export const membersAtRest = Effect.fn("VoidSyncExport.membersAtRest")(function* (
+  threadId: string,
+  includeDeleted: boolean,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const { threadId } = options;
-  const { root, ids: threadIds, nodes } = yield* membersOf(threadId);
-  const ids = JSON.stringify(threadIds);
+  const members = yield* membersOf(threadId);
+  const ids = JSON.stringify(members.ids);
   const refuse = (reason: typeof VoidSyncRefusal.Type, detail: string | null = null) =>
     new VoidSyncExportRefused({ threadId, reason, detail });
-  if (root.deleted !== 0 && options.includeDeleted !== true) return yield* refuse("deleted");
+  if (members.root.deleted !== 0 && !includeDeleted) return yield* refuse("deleted");
   const waiting = yield* sql`
     SELECT 1 FROM orchestration_v2_legacy_imports
     WHERE transcript_imported_at IS NULL AND thread_id IN (SELECT value FROM json_each(${ids}))
@@ -585,6 +586,20 @@ const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, 
   if (waiting.length > 0) return yield* refuse("not_loaded");
   const open = yield* unfinished(ids);
   if (open !== null) return yield* refuse("busy", open);
+  return members;
+});
+
+const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, R>(
+  options: VoidSyncExportOptions<E, R>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const { threadId } = options;
+  const {
+    root,
+    ids: threadIds,
+    nodes,
+  } = yield* membersAtRest(threadId, options.includeDeleted === true);
+  const ids = JSON.stringify(threadIds);
 
   const [migration] = yield* sql<{ readonly id: number }>`
     SELECT MAX(migration_id) AS id FROM effect_sql_migrations
@@ -646,8 +661,8 @@ const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, 
         for (const stored of page) {
           yield* sections.add(entry.table, take(entry, stored));
           taken += 1;
-          if (performance.now() - sliceStart < SLICE_MS) continue;
-          yield* pause;
+          if (performance.now() - sliceStart < VOID_SYNC_SLICE_MS) continue;
+          yield* voidSyncPause;
           sliceStart = performance.now();
         }
       }),
@@ -679,7 +694,7 @@ const exportSnapshot = Effect.fn("VoidSyncExport.exportSnapshot")(function* <E, 
   } satisfies VoidSyncExport;
 });
 
-const inSnapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+export const inSnapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
   );
@@ -696,3 +711,66 @@ export const voidSyncRevision = (threadId: ThreadId) =>
   inSnapshot(
     membersOf(threadId).pipe(Effect.flatMap(({ ids }) => readRevision(JSON.stringify(ids)))),
   );
+
+/** A thread that makes a package of its own. */
+export interface VoidSyncListed {
+  readonly threadId: string;
+  readonly title: string;
+  readonly projectId: string;
+  readonly updatedAt: string;
+  readonly archived: boolean;
+  /** The user deleted it here. */
+  readonly deleted: boolean;
+  /** As in an export: moves with everything that happens to it or to a thread below it. */
+  readonly revision: number;
+}
+
+export const listOf = Effect.fn("VoidSyncExport.listOf")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const threads = yield* sql<
+    ThreadNode & {
+      readonly title: string;
+      readonly project: string;
+      readonly updated: string;
+      readonly archived: number;
+      readonly sequence: number | null;
+    }
+  >`
+    SELECT ${sql.literal(THREAD_NODE)}, title, project_id AS project, updated_at AS updated,
+      archived_at IS NOT NULL AS archived,
+      (
+        SELECT MAX(sequence) FROM orchestration_events
+        WHERE aggregate_kind = 'thread' AND stream_id = thread_id
+      ) AS sequence
+    FROM orchestration_v2_projection_threads ORDER BY rowid
+  `;
+  const children = yield* sql<{ readonly id: string; readonly parent: string }>`
+    SELECT child_thread_id AS id, thread_id AS parent FROM orchestration_v2_projection_subagents
+    WHERE child_thread_id IS NOT NULL
+  `;
+  const known = new Map(threads.map((thread) => [thread.id, thread]));
+  const parents = new Map(children.map(({ id, parent }) => [id, parent]));
+  const revisions = new Map<string, number>();
+  for (const thread of threads) {
+    if (thread.step !== 0) continue;
+    const seen = new Set<string>();
+    let top: string | null | undefined = thread.id;
+    while (top != null && !seen.has(top) && known.get(top)?.nested !== 0) {
+      seen.add(top);
+      top = known.get(top)?.parent ?? parents.get(top);
+    }
+    if (top == null) continue;
+    revisions.set(top, Math.max(revisions.get(top) ?? 0, thread.sequence ?? 0));
+  }
+  return threads
+    .filter(({ nested, step }) => nested === 0 && step === 0)
+    .map((thread): VoidSyncListed => ({
+      threadId: thread.id,
+      title: thread.title,
+      projectId: thread.project,
+      updatedAt: thread.updated,
+      archived: thread.archived !== 0,
+      deleted: thread.deleted !== 0,
+      revision: revisions.get(thread.id) ?? 0,
+    }));
+});

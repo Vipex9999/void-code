@@ -7,7 +7,6 @@
  */
 import { assert, it } from "@effect/vitest";
 import {
-  EnvironmentId,
   EventId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -24,10 +23,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/process";
 import * as Queue from "effect/Queue";
@@ -37,17 +34,8 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { createAttachmentId, resolveAttachmentPathById } from "../attachmentStore.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import {
-  PUBLISH_AGENT_ACTIVITY_SECRET,
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-  RELAY_ISSUER_SECRET,
-  RELAY_URL_SECRET,
-} from "../cloud/config.ts";
-import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
   type AntigravityAdapterV2RuntimeInput,
   makeAntigravityAdapterV2,
@@ -59,11 +47,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { CODEX_MODEL_SELECTION } from "../orchestration-v2/testkit/fixtures/shared.ts";
 import { enabledInstanceSettings } from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
-import * as ProjectService from "../project/ProjectService.ts";
 import { makeAntigravityAcpRuntime } from "../provider/acp/AntigravityAcpSupport.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
@@ -76,6 +61,7 @@ import {
   createThread,
   elsewhere,
   forkThreadId,
+  hasHistory,
   isRecord,
   json,
   layerNode,
@@ -101,6 +87,7 @@ import {
   sendMessage,
   shellOf,
   Source,
+  startRelay,
   storedKeys,
   TABLES,
   THREADS,
@@ -312,73 +299,6 @@ const makeAntigravityPc = Effect.fn("makeAntigravityPc")(function* (name: string
     asked: fs.readFileString(log).pipe(Effect.map((text) => text.trim().split("\n"))),
   };
 });
-
-/** The relay that tells the phone, running on this PC's server; `sent` holds what it published. */
-const startRelay = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const encoded = (text: string) => new TextEncoder().encode(text);
-  const values = new Map([
-    [PUBLISH_AGENT_ACTIVITY_SECRET, encoded("true")],
-    [RELAY_URL_SECRET, encoded("https://relay.example.test")],
-    [RELAY_ISSUER_SECRET, encoded("https://relay.example.test")],
-    [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encoded("credential")],
-  ]);
-  const sent: Array<string> = [];
-  const fetch = Object.assign(
-    async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
-      const body = typeof init?.body === "string" ? init.body : new Response(init?.body).text();
-      const { state } = JSON.parse(await body) as { readonly state: { readonly phase: string } };
-      const threadId = decodeURIComponent(String(input)).includes(forkThreadId) ? "fork" : "main";
-      sent.push(`${threadId} ${state.phase}`);
-      return Response.json({ ok: true, deliveries: [] });
-    },
-    { preconnect: () => {} },
-  );
-  const now = "2026-01-01T00:00:00.000Z";
-  const relay = yield* AgentAwarenessRelay.make.pipe(
-    Effect.provide(EnvironmentKeys.layer),
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.mock(ServerSecretStore.ServerSecretStore)({
-          get: (name) => Effect.sync(() => Option.fromUndefinedOr(values.get(name))),
-          create: (name, value) => Effect.sync(() => void values.set(name, Uint8Array.from(value))),
-        }),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getAgentAwarenessSnapshot: orchestrator.getAgentAwarenessSnapshot,
-          listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
-          streamDomainEvents: orchestrator.streamDomainEvents,
-        }),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-b")),
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          snapshot: Effect.succeed({ projects: [], updatedAt: now }),
-          getById: () =>
-            Effect.succeedSome({
-              id: projectId,
-              title: "Example",
-              workspaceRoot: "/workspace",
-              defaultModelSelection: null,
-              scripts: [],
-              createdAt: now,
-              updatedAt: now,
-              deletedAt: null,
-            }),
-        }),
-        FetchHttpClient.layer.pipe(Layer.provideMerge(Layer.succeed(FetchHttpClient.Fetch, fetch))),
-      ),
-    ),
-  );
-  yield* relay.start();
-  yield* Effect.sleep("300 millis");
-  return sent;
-});
-
-const hasHistory = (prompt: string) => {
-  assert.include(prompt, "Context handoff (full_thread_summary)");
-  assert.include(prompt, "Remember the codeword zebrafish.");
-  assert.include(prompt, "Both subagents completed in parallel!");
-};
 
 it.layer(layerSource, { concurrent: true, excludeTestServices: true, timeout: "60 seconds" })(
   "cloud sync spike",

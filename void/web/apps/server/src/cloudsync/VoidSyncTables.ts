@@ -32,10 +32,18 @@ const V2 = "orchestration_v2_projection_";
 const names = (text: string): ReadonlyArray<string> => text.trim().split(/\s+/);
 export const VOID_SYNC_THREADS = `${V2}threads`;
 export const VOID_SYNC_PROJECTS = "projection_projects";
-const TURN_ITEMS = `${V2}turn_items`;
+export const VOID_SYNC_RUNS = `${V2}runs`;
+export const VOID_SYNC_TURN_ITEMS = `${V2}turn_items`;
 const SUBAGENTS = `${V2}subagents`;
-const CHECKPOINTS = `${V2}checkpoints`;
-const PROVIDER_THREADS = `${V2}provider_threads`;
+export const VOID_SYNC_CHECKPOINTS = `${V2}checkpoints`;
+export const VOID_SYNC_PROVIDER_THREADS = `${V2}provider_threads`;
+export const VOID_SYNC_TRANSFERS = `${V2}context_transfers`;
+
+/**
+ * Stands in `nativeThreadRef.fingerprint`, which nothing else uses, of a conversation an import wrote.
+ * Its session may not be on this PC, and the next start of a turn has to find that out by itself.
+ */
+export const VOID_SYNC_MARK = "void-cloud-sync";
 
 /** The tables of a package. The thread's own row stays first: the search index asks for it. */
 export const VOID_SYNC_TABLES: ReadonlyArray<VoidSyncTable> = [
@@ -69,7 +77,7 @@ export const VOID_SYNC_TABLES: ReadonlyArray<VoidSyncTable> = [
     },
   },
   {
-    table: `${V2}runs`,
+    table: VOID_SYNC_RUNS,
     thread: "thread_id",
     key: ["run_id"],
     columns: names(`
@@ -147,7 +155,7 @@ export const VOID_SYNC_TABLES: ReadonlyArray<VoidSyncTable> = [
   },
   {
     // Found in three ways, see VoidSyncExport.
-    table: PROVIDER_THREADS,
+    table: VOID_SYNC_PROVIDER_THREADS,
     thread: "thread_id",
     key: ["provider_thread_id"],
     columns: names(`
@@ -234,7 +242,7 @@ export const VOID_SYNC_TABLES: ReadonlyArray<VoidSyncTable> = [
     },
   },
   {
-    table: TURN_ITEMS,
+    table: VOID_SYNC_TURN_ITEMS,
     thread: "thread_id",
     key: ["turn_item_id"],
     columns: names(`
@@ -300,7 +308,7 @@ export const VOID_SYNC_TABLES: ReadonlyArray<VoidSyncTable> = [
     },
   },
   {
-    table: CHECKPOINTS,
+    table: VOID_SYNC_CHECKPOINTS,
     thread: "thread_id",
     key: ["checkpoint_id"],
     columns: names(`
@@ -337,7 +345,7 @@ export const VOID_SYNC_TABLES: ReadonlyArray<VoidSyncTable> = [
   },
   {
     // Those of the source belong to the thread they went to.
-    table: `${V2}context_transfers`,
+    table: VOID_SYNC_TRANSFERS,
     thread: "target_thread_id",
     key: ["context_transfer_id"],
     columns: names(`
@@ -452,6 +460,16 @@ export interface VoidSyncRowContext {
   readonly limits: ReadonlyMap<string, { readonly runId: string; readonly resetAt: string }>;
 }
 
+/** The form of the rows these lists are about: the newest database migration they were checked with. */
+export const VOID_SYNC_SCHEMA = 135;
+
+/**
+ * What a later migration does to the rows of a package written before it, by its number. One that
+ * leaves them as they are is named as well, or packages of a Void Code without it are refused.
+ */
+export const VOID_SYNC_UPGRADES: ReadonlyMap<number, VoidSyncUpgrade> = new Map();
+export type VoidSyncUpgrade = (table: string, row: VoidSyncRow) => VoidSyncRow;
+
 const without = (value: Json, keys: ReadonlyArray<string>): Json => {
   if (!keys.some((key) => Object.hasOwn(value, key))) return value;
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
@@ -500,12 +518,17 @@ export const voidSyncCleanRow = (
   let next = without(payload, LOCAL.get(table) ?? []);
   let columns: VoidSyncRow = {};
   if (table === VOID_SYNC_THREADS) next = cleanThread(row, next, context);
-  if (table === TURN_ITEMS && isJson(next.failure)) {
+  if (table === VOID_SYNC_TURN_ITEMS && isJson(next.failure)) {
     const failure = without(next.failure, VOID_SYNC_FAILURE.local);
     if (failure !== next.failure) next = { ...next, failure };
   }
-  if (table === PROVIDER_THREADS) next = { ...next, pendingBackgroundTasks: [] };
-  if (table === CHECKPOINTS) {
+  if (table === VOID_SYNC_PROVIDER_THREADS) {
+    next = { ...next, pendingBackgroundTasks: [] };
+    if (isJson(next.nativeThreadRef) && next.nativeThreadRef.fingerprint === VOID_SYNC_MARK) {
+      next.nativeThreadRef = without(next.nativeThreadRef, ["fingerprint"]);
+    }
+  }
+  if (table === VOID_SYNC_CHECKPOINTS) {
     // With "ready", going back in a copy would delete the snapshot of the original.
     next = { ...next, status: "missing" };
     columns = { status: "missing" };
@@ -516,17 +539,17 @@ export const voidSyncCleanRow = (
 };
 
 /** Paths inside of what counts. Like `fileName` they are only shown. */
-const SHOWN_PATHS = new Map([[TURN_ITEMS, { output: ["transcriptDir", "scriptPath"] }]]);
+const SHOWN_PATHS = new Map([[VOID_SYNC_TURN_ITEMS, { output: ["transcriptDir", "scriptPath"] }]]);
 
-/** The same text for the same value: keys in order, and nothing for a key that holds nothing. */
-const stable = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(stable);
+/** The same for the same value: keys in order, and nothing for a key that holds nothing. */
+export const voidSyncStable = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(voidSyncStable);
   if (!isJson(value)) return value;
   return Object.fromEntries(
     Object.keys(value)
       .filter((key) => value[key] !== null && value[key] !== undefined)
       .toSorted()
-      .map((key) => [key, stable(value[key])]),
+      .map((key) => [key, voidSyncStable(value[key])]),
   );
 };
 
@@ -550,7 +573,7 @@ export const voidSyncContent = (table: string, payload: Json | undefined): strin
     const paths = shown[field];
     content.push(
       field,
-      stable(paths !== undefined && isJson(value) ? without(value, paths) : value),
+      voidSyncStable(paths !== undefined && isJson(value) ? without(value, paths) : value),
     );
   }
   return JSON.stringify(content);

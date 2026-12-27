@@ -5,12 +5,14 @@
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert } from "@effect/vitest";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   type ChatAttachment,
   ClaudeSettings,
   CodexSettings,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   type ModelSelection,
@@ -28,8 +30,10 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -37,7 +41,16 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { createAttachmentId } from "../attachmentStore.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import {
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_ISSUER_SECRET,
+  RELAY_URL_SECRET,
+} from "../cloud/config.ts";
+import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -49,15 +62,21 @@ import {
   makeReplayServerConfig,
   type ProviderReplayLayerOptions,
 } from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import {
+  makeFingerprint,
   voidSyncExport,
   type VoidSyncExportOptions,
   type VoidSyncSection,
 } from "./VoidSyncExport.ts";
-import { VOID_SYNC_TABLES, VOID_SYNC_THREADS } from "./VoidSyncTables.ts";
+import { voidSyncImport, type VoidSyncImportOptions } from "./VoidSyncImport.ts";
+import { VOID_SYNC_TABLES, VOID_SYNC_THREADS, voidSyncContent } from "./VoidSyncTables.ts";
 
 export type Row = Readonly<Record<string, unknown>>;
 export type Package = ReadonlyMap<string, ReadonlyArray<Row>>;
@@ -343,7 +362,13 @@ export const onPc = <A, E, R>(
     );
     return yield* effect.pipe(
       Effect.provide(
-        Layer.mergeAll(server, ThreadSearch.layer.pipe(Layer.provide(database)), database),
+        Layer.mergeAll(
+          server,
+          ThreadSearch.layer.pipe(Layer.provide(database)),
+          // The one the server has: layers are shared by reference.
+          ThreadViewers.layer,
+          database,
+        ),
         { local: true },
       ),
     );
@@ -464,6 +489,75 @@ export const exportThread = Effect.fn("exportThread")(function* (
   });
   return { ...result, texts: sections, package: rowsOf(sections) };
 });
+
+const HERE = "<here>";
+const eachString = (row: Row, change: (text: string) => string): Row =>
+  Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      typeof value === "string" ? change(value) : value,
+    ]),
+  );
+/** Writes the PC's folder as a placeholder and back, as lib/paths.mjs does with more care. */
+export const foldersOf = (pc: Pick<Pc, "workspace">) => ({
+  place: () =>
+    Effect.succeed({
+      keepsFolder: false,
+      toPackage: (_table: string, row: Row) =>
+        eachString(row, (text) => text.replaceAll(pc.workspace, HERE)),
+    }),
+  fromPackage: (_table: string, row: Row) =>
+    eachString(row, (text) => text.replaceAll(HERE, pc.workspace)),
+});
+
+export type Exported = Effect.Success<ReturnType<typeof exportThread>>;
+
+/** Brings an exported thread in, as one this PC and the cloud have nothing in common of. */
+export const bringIn = <E = never, R = never>(
+  pc: Pick<Pc, "workspace">,
+  from: Exported,
+  options: Partial<VoidSyncImportOptions<E, R>> = {},
+) =>
+  voidSyncImport<E, R>({
+    header: from,
+    sections: from.texts.map(({ text }) => text),
+    projectId,
+    base: null,
+    ...foldersOf(pc),
+    ...options,
+  });
+
+/** The same package with other rows, as if it had been exported like that. */
+export const repack = (from: Exported, rows: Package): Exported => {
+  const texts = [...rows].map(([table, entries]) => ({
+    name: `${table}/1`,
+    rows: entries.length,
+    text: entries.map((row) => `${JSON.stringify([table, row])}\n`).join(""),
+  }));
+  const deleted = new Set(
+    rows.get(THREADS)!.flatMap((row) => (row.deleted_at === null ? [] : [row.thread_id])),
+  );
+  const fingerprint = makeFingerprint();
+  for (const [table, entries] of rows) {
+    const { thread } = VOID_SYNC_TABLES.find((entry) => entry.table === table)!;
+    for (const row of entries) {
+      const owner = row[thread];
+      if (deleted.has(owner) && (table === THREADS || owner !== from.threadId)) continue;
+      const content = voidSyncContent(
+        table,
+        typeof row.payload_json === "string" ? json(row.payload_json) : undefined,
+      );
+      if (content !== null) fingerprint.add(content);
+    }
+  }
+  return {
+    ...from,
+    fingerprint: fingerprint.done(),
+    rows: Object.fromEntries([...rows].map(([table, entries]) => [table, entries.length])),
+    texts,
+    package: rows,
+  };
+};
 
 export const readPackage = (threadId: ThreadId) =>
   exportThread(threadId).pipe(Effect.map((result) => result.package));
@@ -732,6 +826,73 @@ export const copySessions = Effect.fn("copySessions")(function* (
     yield* fs.copyFile(source, target);
   }
 });
+
+/** The relay that tells the phone, running on this PC's server; `sent` holds what it published. */
+export const startRelay = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const encoded = (text: string) => new TextEncoder().encode(text);
+  const values = new Map([
+    [PUBLISH_AGENT_ACTIVITY_SECRET, encoded("true")],
+    [RELAY_URL_SECRET, encoded("https://relay.example.test")],
+    [RELAY_ISSUER_SECRET, encoded("https://relay.example.test")],
+    [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encoded("credential")],
+  ]);
+  const sent: Array<string> = [];
+  const fetch = Object.assign(
+    async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      const body = typeof init?.body === "string" ? init.body : new Response(init?.body).text();
+      const { state } = JSON.parse(await body) as { readonly state: { readonly phase: string } };
+      const threadId = decodeURIComponent(String(input)).includes(forkThreadId) ? "fork" : "main";
+      sent.push(`${threadId} ${state.phase}`);
+      return Response.json({ ok: true, deliveries: [] });
+    },
+    { preconnect: () => {} },
+  );
+  const now = "2026-01-01T00:00:00.000Z";
+  const relay = yield* AgentAwarenessRelay.make.pipe(
+    Effect.provide(EnvironmentKeys.layer),
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.mock(ServerSecretStore.ServerSecretStore)({
+          get: (name) => Effect.sync(() => Option.fromUndefinedOr(values.get(name))),
+          create: (name, value) => Effect.sync(() => void values.set(name, Uint8Array.from(value))),
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getAgentAwarenessSnapshot: orchestrator.getAgentAwarenessSnapshot,
+          listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
+          streamDomainEvents: orchestrator.streamDomainEvents,
+        }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-b")),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          snapshot: Effect.succeed({ projects: [], updatedAt: now }),
+          getById: () =>
+            Effect.succeedSome({
+              id: projectId,
+              title: "Example",
+              workspaceRoot: "/workspace",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: now,
+              updatedAt: now,
+              deletedAt: null,
+            }),
+        }),
+        FetchHttpClient.layer.pipe(Layer.provideMerge(Layer.succeed(FetchHttpClient.Fetch, fetch))),
+      ),
+    ),
+  );
+  yield* relay.start();
+  yield* Effect.sleep("300 millis");
+  return sent;
+});
+
+export const hasHistory = (prompt: string) => {
+  assert.include(prompt, "Context handoff (full_thread_summary)");
+  assert.include(prompt, "Remember the codeword zebrafish.");
+  assert.include(prompt, "Both subagents completed in parallel!");
+};
 
 /** A second PC that has the project and both threads. */
 export const makeCopy = Effect.fn("makeCopy")(function* (name: string, options: PcOptions = {}) {
