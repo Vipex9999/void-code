@@ -1863,6 +1863,125 @@
       "adapted": false,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0134",
+      "pr": 56115,
+      "commit": "f5ddf59a31aa1bde0ed2bd218790532dcaf771e1",
+      "kind": "fix",
+      "title": "fix(web): Files panel retries a save that failed while disconnected once it reconnects",
+      "why": "A file edit that could not be saved while the connection was gone is saved once it is back.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0135",
+      "pr": 56435,
+      "commit": "ab590d076e4d945e6852dbae615602bdd29a6e12",
+      "kind": "fix",
+      "title": "fix(web): an open file the agent renamed or deleted no longer comes back on the next keystroke",
+      "why": "A file that an agent renamed or deleted while it was open does not come back with the next character you type.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0136",
+      "pr": 56737,
+      "commit": "3d7bfc009a358a14539b8631b84f011b2c1d5ed8",
+      "kind": "fix",
+      "title": "fix(web): Escape stops a running turn from the empty composer",
+      "why": "Escape stops the running answer from the empty message field too.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "adapted"
+    },
+    {
+      "id": "0137",
+      "pr": 56942,
+      "commit": "562c3e8ce3e0847b40d2c23ad90669873d6f967d",
+      "kind": "fix",
+      "title": "fix(web): a copied pull request branch no longer has a line break in it",
+      "why": "A copied branch name of a pull request no longer has a line break in it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0138",
+      "pr": 57026,
+      "commit": "3230a8a3cb87f8d260c184c7c3d135ac8966488b",
+      "kind": "fix",
+      "title": "fix(web): closing the right panel no longer bounces the chat",
+      "why": "The chat no longer jumps sideways and back when the right panel closes.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0139",
+      "pr": 57125,
+      "commit": "d0f12a15a6401e86fb657f725392ae2b47638317",
+      "kind": "fix",
+      "title": "fix(web): skip AltGr text when recording shortcuts",
+      "why": "Recording a shortcut skips characters typed with AltGr, which could never trigger it afterwards.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/components/settings/KeybindingsSettings.logic.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0140",
+      "pr": 57175,
+      "commit": "474c51807da0373e6a43929097649864a4afd9c1",
+      "kind": "fix",
+      "title": "fix(web): dropping files on an unsent draft in the sidebar attaches them",
+      "why": "Files dropped on a draft in the sidebar are attached to it.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/sidebarPendingFileDropStore.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0141",
+      "pr": 57214,
+      "commit": "4ba15e74770097bbaba4215178123b00ee215dfa",
+      "kind": "fix",
+      "title": "fix(web): Enter from dictation and macro tools sends again on computers",
+      "why": "Enter from dictation and macro tools sends the message again on a computer.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/components/chat/composerCommandKey.test.ts",
+        "apps/web/src/composer-logic.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0142",
+      "pr": 57739,
+      "commit": "f49c682b4237298be76e0624cae903d275ba498d",
+      "kind": "fix",
+      "title": "fix(web): switching threads after a trailing dash line no longer crashes the composer",
+      "why": "Switching the chat after a line that holds only a dash no longer crashes the message field.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/composer-block-shortcuts.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
