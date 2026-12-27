@@ -2042,6 +2042,52 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
       }
     })
 
+    it('drops the waiting notice when the thread is deleted', async () => {
+      await untilTheLastTry()
+      await refused('r5', 'r4')
+      assert.equal(gaveUp().length, 1)
+      h.t3.emit({ kind: 'thread.removed', sequence: 3, location: 'active', threadId: 'thread-1' })
+      await h.clock.advance(3000)
+      assert.equal(h.watcher.thread('thread-1'), null)
+      assert.equal(gaveUp().length, 0)
+    })
+
+    it('tells of a last try that ended while the service was off, and not again after the next start', async () => {
+      await h.watcher.stop()
+      const memory = createMemory()
+      h.store.close()
+      h = harness({ memory })
+      h.store.setOwner(OWNER)
+      h.away()
+      await startWith(sampleThread())
+      h.store.ensureThreadLink('thread-1', {})
+      h.store.updateThreadLink('thread-1', { follow: true })
+      await untilTheLastTry()
+      await h.watcher.stop()
+      const at = h.clock.now()
+      runs.push({ ...limitRun('r5', 'r4', at), rootNodeId: 'node-r5' })
+      errors.push({ type: 'error', status: 'failed', runId: 'r5', nodeId: 'node-r5', updatedAt: iso(at), failure: { class: 'usage_limit', resetAt: null } })
+      const last = sampleThread({ status: 'failed', latestRunId: 'r5', lastErrorClass: 'usage_limit', latestRunCompletedAt: iso(at) })
+      const { store, clock } = h
+      for (const start of ['first', 'second']) {
+        await clock.advance(60_000)
+        const t3 = fakeT3()
+        t3.setProjection('thread-1', { runs: [...runs], turnItems: [...errors] })
+        const requests = createRequests({ store, clock })
+        const watcher = createWatcher({ t3, clock, memory, seed: id => requests.openKeys(id), timing: { detailsDelayMs: 0 } })
+        const notifier = createNotifier({ store, requests, watcher, clock, settings: { timeZone: 'UTC' } })
+        watcher.on(e => notifier.handleEvent(e))
+        watcher.start()
+        notifier.reportPresence({ idleSec: 600, state: 'idle', locked: false, suspended: false })
+        t3.emit(snapshot([last]))
+        await watcher.idle()
+        await watcher.stop()
+        notifier.stop()
+        for (const row of h.queued()) deliver(h, row)
+        assert.equal(h.outbox().filter(r => r.payload_json.gaveUp).length, 1, `${start} start`)
+      }
+    })
+
     it('does not call it given up when one of the tries named a later reset', async () => {
       await untilTheLastTry()
       errors.find(e => e.runId === 'r3').failure.resetAt = iso(h.clock.now() + HOUR)
