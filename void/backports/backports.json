@@ -610,6 +610,147 @@
         "apps/web/src/terminal/ghostty/surface.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0044",
+      "pr": 55933,
+      "commit": "24b16e58441d3ca36155151aed03b564a9231135",
+      "kind": "fix",
+      "title": "fix(server): keep Codex workers alive through Windows idle release",
+      "why": "Programs that Codex started in the background survive the cleanup of idle sessions.",
+      "needs": [
+        "0033"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0045",
+      "pr": 56075,
+      "commit": "419f4c8070b73a98875464076aabc568f58157fa",
+      "kind": "fix",
+      "title": "fix(server): scheduled worktree tasks in a plain folder with repositories get a worktree",
+      "why": "A scheduled task in a folder that holds several repositories gets its own worktree.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0046",
+      "pr": 56151,
+      "commit": "739a47619e6e7eeec0cfcc7911a490cf13accb4a",
+      "kind": "fix",
+      "title": "perf(client-runtime): streaming replies no longer rescan the whole thread on each delta",
+      "why": "Very long threads stutter less while an answer comes in and while you type.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/state/threadDetail.test.ts",
+        "packages/client-runtime/src/state/threadRequests.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0047",
+      "pr": 55974,
+      "commit": "ebd704cacd718e79e4d211eab29fa52c63daa8ce",
+      "kind": "fix",
+      "title": "fix(server): recheck T3 Connect when the network is unreachable after wake",
+      "why": "After the computer wakes up, T3 Connect tries again soon when there is no network yet, and names the right cause.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0048",
+      "pr": 56229,
+      "commit": "d9f65200e37c68b13e1a82a925caacaa5d48aedb",
+      "kind": "fix",
+      "title": "fix(server): a restart no longer runs tomorrow's task today",
+      "why": "A restart no longer runs tomorrow's scheduled task today.",
+      "needs": [
+        "0028"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0049",
+      "pr": 56256,
+      "commit": "0feb45eb25d61c97938fdbb3a917f043b1bba61e",
+      "kind": "fix",
+      "title": "fix(server): stop preview typing when focus moves to another field",
+      "why": "An agent stops typing in the browser preview when the page moves the focus to another field.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/preview/ServerBrowserPage.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0050",
+      "pr": 56292,
+      "commit": "82509d4f5959a10b57fa7dd929fba920df03cfd7",
+      "kind": "fix",
+      "title": "fix(server): closing a desktop Browser tab during a window reload no longer crashes the backend",
+      "why": "Closing a preview tab while the window reloads no longer crashes the server.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/preview/ServerBrowser.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0051",
+      "pr": 56429,
+      "commit": "ec5262f5cfed7e8caac283ac599c36618e06eac6",
+      "kind": "fix",
+      "title": "fix(server): release Windows terminal workers and pipes on exit",
+      "why": "Closed terminals no longer leave helper processes and open pipes behind on Windows.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/terminal/nodePtyFlushDataAndCleanUp.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0052",
+      "pr": 56556,
+      "commit": "2939698ab1fe4a122f517e2a9533035da86e1cd4",
+      "kind": "fix",
+      "title": "fix(server): Claude PowerShell calls are recorded as commands",
+      "why": "Claude's PowerShell commands are shown and recorded as commands instead of as a general tool.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0053",
+      "pr": 56611,
+      "commit": "5f94171778646d0db8d0638cbd8e54f3b7c1fbb3",
+      "kind": "fix",
+      "title": "fix(server): removing a worktree with dangling junctions on Windows no longer leaves it on disk",
+      "why": "Deleted worktrees that contain linked folders really disappear from the disk on Windows.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
     }
   ]
 }

@@ -1,0 +1,64 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+index d31146f0f26186c557cd46c23a343dfced5e7da1..5e41251b5d1694da7fcef7ed29782819b490387e 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+@@ -1503,6 +1503,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+     backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
+     attachmentsDir?: string,
++    windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>,
+   ) =>
+     Effect.gen(function* () {
+       const fileSystem = yield* FileSystem.FileSystem;
+@@ -1553,7 +1554,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+                             Effect.andThen(client.raw.request(method, params)),
+                           ),
+                       },
+-                    }) satisfies CodexClient.CodexAppServerClient["Service"],
++                      ...(windowsShellThreads === undefined ? {} : { windowsShellThreads }),
++                    }) satisfies CodexClient.CodexAppServerClient["Service"] & {
++                      readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
++                    },
+                 ),
+                 Effect.provide(context),
+               ),
+@@ -10259,6 +10263,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+ 
+   it.effect("wakes the parent when a native child finishes after the parent's turn", () =>
+     Effect.gen(function* () {
++      const workers = yield* Ref.make<ReadonlyArray<string>>([RESUME_CHILD_THREAD]);
+       const entries = resumeSubagentTranscript.entries;
+       const labelIndex = (label: string) =>
+         entries.findIndex((entry) => entry.type === "emit_inbound" && entry.label === label);
+@@ -10279,6 +10284,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+             childTurnCompleted(RESUME_CHILD_TURN_1),
+           ],
+         }),
++        undefined,
++        undefined,
++        undefined,
++        undefined,
++        undefined,
++        undefined,
++        undefined,
++        undefined,
++        undefined,
++        undefined,
++        Ref.get(workers),
+       );
+ 
+       yield* harness.runtime.startTurn(
+@@ -10302,6 +10318,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+       assert.lengthOf(harness.continuationRequests, 1);
+       assert.include(harness.continuationRequests[0]?.detail, "NATIVE_CHILD_16900_DONE");
+       assert.equal(harness.continuationRequests[0]?.delivery, "message_text");
++
++      // The shared Windows job stays alive only while a shell worker of these threads remains.
++      assert.isTrue(yield* harness.hasPendingBackgroundWork);
++      yield* Ref.set(workers, [RESUME_NATIVE_THREAD]);
++      assert.isTrue(yield* harness.hasPendingBackgroundWork);
++      yield* Ref.set(workers, ["another-runtime"]);
++      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+     }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 

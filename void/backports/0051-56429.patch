@@ -1,0 +1,76 @@
+diff --git a/patches/node-pty@1.2.0-beta.15.patch b/patches/node-pty@1.2.0-beta.15.patch
+index 0736c118d2ca25308d0d816324f4dba4f58f1ead..026ca877bd0bb89ed5d65c6308f2bbefaa953ca1 100644
+--- a/patches/node-pty@1.2.0-beta.15.patch
++++ b/patches/node-pty@1.2.0-beta.15.patch
+@@ -28,7 +28,16 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+  var CONNECTION_TIMEOUT = 5000;
+  var defaultWindowsPtyAgentOptions = {
+      connectionTimeout: CONNECTION_TIMEOUT,
+-@@ -218,13 +220,31 @@
++@@ -201,6 +203,8 @@
++                 });
++             });
++             this._ptyNative.kill(this._pty, this._useConptyDll);
+++            // A cancelled startup has no exit callback to close the input pipe.
+++            this._inSocket.destroy();
++             this._conoutSocketWorker.dispose();
++         }
++         else {
++@@ -218,13 +222,31 @@
+              return Promise.resolve([]);
+          }
+          return new Promise(function (resolve) {
+@@ -64,7 +73,7 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+ -                resolve([_this._innerPid]);
+ +                finish([_this._innerPid]);
+              }, 5000);
+-@@ -259,7 +279,18 @@ var WindowsPtyAgent = /** @class */ (function () {
++@@ -259,7 +281,18 @@ var WindowsPtyAgent = /** @class */ (function () {
+          if (this._closeTimeout) {
+              clearTimeout(this._closeTimeout);
+          }
+@@ -84,3 +93,13 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+      };
+      WindowsPtyAgent.prototype._cleanUpProcess = function () {
+          if (this._useConptyDll) {
++@@ -268,6 +301,9 @@
++         this._inSocket.readable = false;
++         this._outSocket.readable = false;
++         this._outSocket.destroy();
+++        // A shell can exit without kill() ever disposing its output worker (microsoft/node-pty#965).
+++        this._inSocket.destroy();
+++        this._conoutSocketWorker.dispose();
++     };
++     return WindowsPtyAgent;
++ }());
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index e992bfb6a8d6097651f2ae6ec8942f568caf8298..5c24766c5ff93279f8bdd7cadb4275e193bc5ba6 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -474,7 +474,7 @@ patchedDependencies:
+   nitro-ui-dev@0.4.0: b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5
+   nitro-ui-navigation@0.4.0: accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1
+   nitro-ui-renderer@0.4.0: f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b
+-  node-pty@1.2.0-beta.15: ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30
++  node-pty@1.2.0-beta.15: baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff
+   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
+   react-native-image-viewing@0.2.2: 33fa15c27a8814179b75b49b54004c7d2575e1a76db3988815d5c1253e04905a
+   react-native-keyboard-controller@1.23.0: 2ed70ef8fcad54320fc4028dc81b1a4f9df88d5c5add79631462bdd4d24ab13b
+@@ -1223,7 +1223,7 @@ importers:
+         version: 3.3.6
+       node-pty:
+         specifier: 1.2.0-beta.15
+-        version: 1.2.0-beta.15(patch_hash=ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30)
++        version: 1.2.0-beta.15(patch_hash=baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff)
+       onnxruntime-node:
+         specifier: 1.31.1
+         version: 1.31.1
+@@ -25517,7 +25517,7 @@ snapshots:
+ 
+   node-mock-http@1.0.5: {}
+ 
+-  node-pty@1.2.0-beta.15(patch_hash=ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30):
++  node-pty@1.2.0-beta.15(patch_hash=baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff):
+     dependencies:
+       node-addon-api: 7.1.1
+ 
