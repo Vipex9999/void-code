@@ -502,7 +502,7 @@ function htn(lang, key, n, params = {}) {
 
 /**
  * Agent names and the colour dot of the identity line (plan K3: Claude coral, Codex blue, Gemini and Antigravity
- * purple, OpenCode green; others a neutral dot, gold stays Void Code's own ✦).
+ * purple, OpenCode green; others a neutral dot, gold stays Void Code's own).
  */
 const AGENTS = {
   claudeagent: ['Claude', '🟠'], claude: ['Claude', '🟠'],
@@ -1243,6 +1243,9 @@ export function countPlanSteps(markdown) {
   return numbered || bullets
 }
 
+// Outcomes whose words already name the PC ("Am PC beantwortet").
+const SAYS_PC = new Set(['answeredPc', 'decidedPc', 'restPc'])
+
 /**
  * A closed card, edited in place over the original (edits never ring): the thread, what became of it, the footer,
  * no buttons. Example: `✓ <b>Login-Refactor</b>` over `Beantwortet: „Nur alte“ · 14:33`. In the topic view the
@@ -1266,8 +1269,8 @@ export function closedCard(o) {
   const a = answerText(lang, o.answer)
   if (a) line += `: ${escapeHtml(a)}`
   const extra = []
-  // Telegram is where the reader is, so only the PC is worth saying.
-  if (o.via === 'pc') extra.push(ht(lang, 'via.pc'))
+  // Telegram is where the reader is, so only the PC is worth saying, and once.
+  if (o.via === 'pc' && !SAYS_PC.has(state)) extra.push(ht(lang, 'via.pc'))
   const time = formatTime(o.at, { timeZone: o.timeZone })
   if (time) extra.push(escapeHtml(time))
   if (extra.length) line += ` · ${extra.join(' · ')}`
@@ -1280,7 +1283,7 @@ export function closedCard(o) {
   })
 }
 
-/** "🔑 #K7 Login-Refactor braucht ein Geheimnis – bitte in Void Code eingeben." Secrets never travel over Telegram. */
+/** "🔑 #K7 Login-Refactor braucht ein Geheimnis – bitte am PC …" Secrets never travel over Telegram. */
 export function secretNotice({ lang: l, thread, loud = true } = {}) {
   const lang = resolveLang(l)
   return assemble({ head: [`🔑 ${ht(lang, 's.notice', { who: threadLabel(thread) })}`], loud })
@@ -1709,7 +1712,7 @@ export function strangerNotice(o) {
 export function welcomeCard({ lang: l, pcName } = {}) {
   const lang = resolveLang(l)
   return assemble({
-    head: [`✦ ${ht(lang, 'w.title', { pc: truncate(pcName, 32) || 'PC' })}`],
+    head: [`<b>${ht(lang, 'w.title', { pc: truncate(pcName, 32) || 'PC' })}</b>`],
     body: [ht(lang, 'w.l1'), ...['w.l2', 'w.l3', 'w.l4', 'w.l5'].map(k => `• ${ht(lang, k)}`), ht(lang, 'w.cmds')],
     loud: true,
   })
@@ -1743,7 +1746,7 @@ export function editedNotice({ lang: l, cardId } = {}) {
 }
 
 /**
- * "💤 PC schläft – Nachrichten kommen an, sobald Void Code wieder läuft." (silent). reason 'disabled' when the
+ * "💤 PC schläft. Deine Nachrichten warten." (silent). reason 'disabled' when the
  * extension is switched off.
  * @param {{ lang?: string, reason?: 'suspend'|'quit'|'disabled' }} o
  */
@@ -1757,7 +1760,7 @@ export function offlineLine({ lang: l, reason = 'quit' } = {}) {
 export function onlineAgain({ lang: l, caughtUp = 0, expired = false } = {}) {
   const lang = resolveLang(l)
   const n = Math.max(0, Math.trunc(Number(caughtUp) || 0))
-  return assemble({ head: [`✦ ${n ? htn(lang, 'on.caughtUp', n) : ht(lang, 'on.back')}`], body: expired ? [ht(lang, 'on.expired')] : [] })
+  return assemble({ head: [n ? htn(lang, 'on.caughtUp', n) : ht(lang, 'on.back')], body: expired ? [ht(lang, 'on.expired')] : [] })
 }
 
 /** "Du bist weg · 2 Threads laufen" and a line per thread (silent, once per change to away). */

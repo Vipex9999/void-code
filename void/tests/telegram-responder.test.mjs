@@ -853,7 +853,7 @@ describe('messages into threads', () => {
     const { out } = await h.send(h.say(`#${k7.handle} hunter2`))
     assert.equal(out.action, 'secret_at_pc')
     assert.equal(h.t3.dispatched.length, 0)
-    assert.match(h.outbox.last('sendMessage').params.text, /Geheimnis – bitte in Void Code eingeben/)
+    assert.match(h.outbox.last('sendMessage').params.text, /Geheimnis\. Bitte gib es am PC ein/)
   })
 
   test('media: saved files arrive as paths; an untranscribed voice note says why', async () => {

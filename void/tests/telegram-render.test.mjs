@@ -9,6 +9,8 @@ import * as r from '../features/telegram/lib/render.mjs'
 import { findFooterHandle } from '../features/telegram/lib/router.mjs'
 import { LINE_EM, fitEm, fitLine, textEm } from '../features/telegram/lib/width.mjs'
 import { RESPONDER_TEXTS } from '../features/telegram/lib/responder.mjs'
+import { COMMAND_TEXTS, pairingReply } from '../features/telegram/lib/commands.mjs'
+import { SERVICE_TEXTS } from '../features/telegram/service.mjs'
 
 const K7 = { provider: 'claudeAgent', project: 'Webshop', title: 'Login-Refactor', handle: 'K7' }
 const Q4 = { provider: 'codex', project: 'Backend', title: 'Migration v3', handle: 'Q4' }
@@ -689,13 +691,18 @@ test('closed card is a silent edit with the outcome', () => {
   assert.equal(msg.text, '✓ <b>Login-Refactor</b>\nBeantwortet: „Nur inaktive, älter als 30 Tage“ · 14:33\n\n🟠 Claude · Webshop · #K7')
   assert.equal(msg.disable_notification, true)
   assert.equal(msg.reply_markup, undefined, 'buttons are gone')
+  // "Am PC beantwortet · am PC" would say it twice; an outcome that does not name the PC gets it.
+  for (const [lang, word] of [['de', 'am PC'], ['en', 'on the PC']]) for (const view of ['flat', 'topic']) for (const state of ['answeredPc', 'decidedPc', 'restPc', 'approved', 'declined', 'cancelled']) {
+    const { text } = r.closedCard({ lang, view, thread: K7, state, via: 'pc', at: AT_1433, timeZone: TZ })
+    assert.equal(text.toLowerCase().split(word.toLowerCase()).length - 1, 1, `${lang} ${view} ${state}: ${text}`)
+  }
   assert.match(r.closedCard({ thread: K7, state: 'answeredPc', at: AT_1433, timeZone: TZ }).text, /^✓ <b>Login-Refactor<\/b>\nAm PC beantwortet · 14:33\n/)
   assert.match(r.closedCard({ thread: Q4, state: 'declined', answer: 'Bitte pnpm', via: 'telegram' }).text, /^⛔ <b>Migration v3<\/b>\nAbgelehnt: „Bitte pnpm“\n\n/)
   assert.match(r.closedCard({ thread: K7, state: 'bogus' }).text, /^✗ <b>Login-Refactor<\/b>\nAbgebrochen\n/)
 })
 
 test('secret notice and reminder', () => {
-  assert.equal(r.secretNotice({ thread: K7 }).text, '🔑 #K7 Login-Refactor braucht ein Geheimnis – bitte in Void Code eingeben.')
+  assert.equal(r.secretNotice({ thread: K7 }).text, '🔑 #K7 Login-Refactor braucht ein Geheimnis. Bitte gib es am PC ein.')
   assert.equal(r.reminderCard({ thread: Q4 }).text, '⏰ Noch offen: Freigabe in #Q4 Migration v3')
   assert.equal(r.reminderCard({ thread: Q4 }).disable_notification, false)
 })
@@ -734,7 +741,7 @@ test('picker: held text quoted, at most six threads, indexes as choices, discard
   assert.equal(buttonsOf(msg)[0].text, '🟠 #A2 Thread 0 · P ❓')
   assert.equal(msg.disable_notification, true)
   const backlog = r.picker({ cardId: 'p', heading: 'backlog', backlog: 2, candidates: [], allowNew: true })
-  assert.match(backlog.text, /Während Void Code offline war, kamen 2 Nachrichten\./)
+  assert.match(backlog.text, /Während ich offline war, kamen 2 Nachrichten\./)
   assert.deepEqual(choicesOf(backlog), ['new', 'discard'])
 })
 
@@ -840,6 +847,17 @@ test('status answers from local data', () => {
   assert.equal(r.statusCard({ lang: 'en' }).text, '<b>Not reachable</b>\nNothing open')
 })
 
+test('the chat is called Void Code already: its name stays out of the texts, except where it is the instruction', () => {
+  const needed = /^(to\.|pair\.|bot\.|m\.voiceNoModel$)/
+  for (const [name, table] of Object.entries({ TEXTS: texts.TEXTS, COMMAND_TEXTS, RESPONDER_TEXTS, SERVICE_TEXTS })) for (const lang of ['de', 'en']) {
+    for (const [key, text] of Object.entries(table[lang])) {
+      if (!needed.test(key)) assert.doesNotMatch(text, /Void Code/, `${name} ${lang} ${key}`)
+      assert.doesNotMatch(text, /✦/, `${name} ${lang} ${key}`)
+    }
+    for (const msg of [r.welcomeCard({ lang, pcName: 'PC1' }), r.onlineAgain({ lang }), r.onlineAgain({ lang, caughtUp: 2 }), r.overviewCard({ lang }), r.statusCard({ lang }), pairingReply({ kind: 'claimed' }, lang)]) assert.doesNotMatch(msg.text, /✦/)
+  }
+})
+
 test('stranger notice: silent, name cleaned of tricks and markup', () => {
   const msg = r.strangerNotice({ firstName: '<b>Evil</b>\u202E', lastName: 'Corp', username: 'evil_corp', count: 3 })
   assertMessage(msg, 'stranger')
@@ -850,17 +868,18 @@ test('stranger notice: silent, name cleaned of tricks and markup', () => {
 
 test('welcome, help, takeover, offline, online, away, morning summary, notices', () => {
   const welcome = r.welcomeCard({ pcName: 'DESKTOP-VPEX' })
-  assert.equal(welcome.text.split('\n')[0], '✦ Verbunden mit Void Code auf DESKTOP-VPEX')
+  assert.equal(welcome.text.split('\n')[0], '<b>Verbunden mit DESKTOP-VPEX</b>')
+  assert.match(welcome.text, /\n• Oben steht der Thread, unten Agent und Kürzel\.\n/, 'as the cards are built')
   assert.ok(welcome.text.endsWith('/threads · /status · /hilfe'))
   assert.equal(r.helpCard({ lang: 'de' }).text.split('\n').length, 6)
   assert.equal(r.helpCard({ lang: 'en' }).text.split('\n').length, 6)
   const takeover = r.takeoverAsk({ cardId: 'tk1' })
   assert.match(takeover.text, /✦ Void Code möchte diesen Bot übernehmen/)
   assert.deepEqual(choicesOf(takeover), ['yes', 'no'])
-  assert.equal(r.offlineLine({ reason: 'suspend' }).text, '💤 PC schläft – Nachrichten kommen an, sobald Void Code wieder läuft.')
+  assert.equal(r.offlineLine({ reason: 'suspend' }).text, '💤 PC schläft. Deine Nachrichten warten.')
   assert.equal(r.offlineLine({ reason: 'suspend' }).disable_notification, true)
-  assert.equal(r.offlineLine({ lang: 'en', reason: 'disabled' }).text, '⏻ Telegram Remote was switched off in Void Code.')
-  assert.equal(r.onlineAgain({ caughtUp: 3, expired: true }).text, '✦ Wieder da – 3 Nachrichten nachgeholt.\nÄltere Nachrichten sind bei Telegram verfallen.')
+  assert.equal(r.offlineLine({ lang: 'en', reason: 'disabled' }).text, '⏻ Telegram Remote is switched off.')
+  assert.equal(r.onlineAgain({ caughtUp: 3, expired: true }).text, 'Wieder da – 3 Nachrichten nachgeholt.\nÄltere Nachrichten sind bei Telegram verfallen.')
   assert.equal(r.awayLine({ running: [K7, Q4] }).text, 'Du bist weg · 2 Threads laufen\n🟠 Login-Refactor · #K7\n🔵 Migration v3 · #Q4')
   assert.equal(r.awayLine({ running: [K7, Q4] }).disable_notification, true)
   const morning = r.morningSummary({ open: [{ thread: K7, kind: 'question' }, { thread: Q4, kind: 'question' }], done: [{ thread: K7 }, { thread: Q4 }, { thread: { title: 'API-Docs', handle: 'P2' } }] })

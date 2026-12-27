@@ -7,6 +7,8 @@
 // - Placeholders are {name}. Both languages use the same keys and the same placeholders (a test checks it).
 // - Counted texts come as key_one / key_other; tn() picks the form.
 // - Button labels stay at 18 characters or less: Telegram cuts longer ones on phones (plan 4.2).
+// - The app's name only where it is the instruction (pairing, taking over a bot, a setting to open) or the bot's own
+//   profile: the chat is called Void Code already.
 // - Short, simple, friendly; the source is the plan's mockups (sections 4.3, 4.4, 6.5, 6.8, 9).
 
 export const LANGS = Object.freeze(['de', 'en'])
@@ -129,7 +131,7 @@ const de = {
   'time.tomorrow': 'morgen {time}',
 
   // secrets and reminders
-  's.notice': '{who} braucht ein Geheimnis – bitte in Void Code eingeben.',
+  's.notice': '{who} braucht ein Geheimnis. Bitte gib es am PC ein.',
   'r.open': 'Noch offen: {what} in {who}',
 
   // receipts (silent, as a reply to the user's message)
@@ -158,8 +160,8 @@ const de = {
 
   // picker (the text is held until the user taps)
   'k.title': 'Für welchen Thread ist das?',
-  'k.backlog_one': 'Während Void Code offline war, kam 1 Nachricht. Für welchen Thread ist sie?',
-  'k.backlog_other': 'Während Void Code offline war, kamen {n} Nachrichten. Für welchen Thread sind sie?',
+  'k.backlog_one': 'Während ich offline war, kam 1 Nachricht. Für welchen Thread ist sie?',
+  'k.backlog_other': 'Während ich offline war, kamen {n} Nachrichten. Für welchen Thread sind sie?',
   'k.none': 'Gerade wartet kein Thread auf dich. Wohin damit?',
   'k.nudge': 'Deine Nachricht wartet noch. Für welchen Thread ist sie?',
   'k.stop': 'Welchen Thread soll ich stoppen?',
@@ -223,9 +225,9 @@ const de = {
   'sg.unknown': 'unbekannt',
 
   // welcome after pairing
-  'w.title': 'Verbunden mit Void Code auf {pc}',
+  'w.title': 'Verbunden mit {pc}',
   'w.l1': 'Ab jetzt melde ich mich hier, wenn ein Agent dich braucht.',
-  'w.l2': 'Oben steht, welcher Agent in welchem Projekt fragt.',
+  'w.l2': 'Oben steht der Thread, unten Agent und Kürzel.',
   'w.l3': 'Antworte direkt auf eine Nachricht – oder schreib einfach, ich ordne es zu.',
   'w.l4': 'Tippe auf ein Kürzel wie #K7, um alle Nachrichten dieses Threads zu sehen.',
   'w.l5': 'Fotos und Dateien gehen auch. Sprachnachrichten kommen vorerst als Datei an.',
@@ -248,7 +250,7 @@ const de = {
   'cmd.help': 'Kurze Hilfe',
   'cmd.start': 'Starten',
   'c.unknown': 'Kenne ich nicht · /hilfe',
-  'c.locked': 'Gesperrt. Entsperren geht nur in Void Code am PC.',
+  'c.locked': 'Gesperrt. Entsperren geht nur am PC.',
   'c.lockDone': 'Gesperrt. Ich ignoriere alle Eingaben, bis du am PC entsperrst.',
   'c.muted': 'Stumm bis {time}. Karten kommen weiter, nur leise.',
   'c.mutedThread': '{who} ist stumm bis {time}.',
@@ -257,7 +259,7 @@ const de = {
   'c.stopSent': 'Stopp an {who} geschickt.',
   'c.stopNothing': 'Gerade läuft nichts.',
   'c.tooMany': 'Zu viele Nachrichten auf einmal – kurz warten, dann geht es weiter.',
-  'c.fullOffline': 'Die ganze Antwort kommt gerade nicht an Void Code heran – versuch es gleich noch einmal.',
+  'c.fullOffline': 'Die ganze Antwort ist gerade nicht erreichbar. Versuch es gleich noch einmal.',
   'c.fullUnavailable': 'Die ganze Antwort gibt es nur am PC.',
   'c.startPaired': 'Schon verbunden. /hilfe zeigt, wie es geht.',
 
@@ -282,9 +284,9 @@ const de = {
   'fr.ph.plain': 'Deine Antwort …',
 
   // Void Code goes away and comes back
-  'off.suspend': 'PC schläft – Nachrichten kommen an, sobald Void Code wieder läuft.',
-  'off.quit': 'Void Code beendet – Nachrichten kommen an, sobald es wieder läuft.',
-  'off.disabled': 'Telegram Remote in Void Code ausgeschaltet.',
+  'off.suspend': 'PC schläft. Deine Nachrichten warten.',
+  'off.quit': 'Am PC beendet. Deine Nachrichten warten.',
+  'off.disabled': 'Telegram Remote ist ausgeschaltet.',
   'on.back': 'Wieder da.',
   'on.caughtUp_one': 'Wieder da – 1 Nachricht nachgeholt.',
   'on.caughtUp_other': 'Wieder da – {n} Nachrichten nachgeholt.',
@@ -470,7 +472,7 @@ const en = {
   'l.autoResume': 'It continues on its own then.',
   'time.tomorrow': 'tomorrow {time}',
 
-  's.notice': '{who} needs a secret – please enter it in Void Code.',
+  's.notice': '{who} needs a secret. Please enter it on the PC.',
   'r.open': 'Still open: {what} in {who}',
 
   'rc.pending': 'to {who} – {reason} · in {s} s',
@@ -497,8 +499,8 @@ const en = {
   'rc.ignoreSent': '“Please ignore” sent to {who}.',
 
   'k.title': 'Which thread is this for?',
-  'k.backlog_one': 'While Void Code was offline, 1 message came in. Which thread is it for?',
-  'k.backlog_other': 'While Void Code was offline, {n} messages came in. Which thread are they for?',
+  'k.backlog_one': 'While I was offline, 1 message came in. Which thread is it for?',
+  'k.backlog_other': 'While I was offline, {n} messages came in. Which thread are they for?',
   'k.none': 'No thread is waiting for you right now. Where should this go?',
   'k.nudge': 'Your message is still waiting. Which thread is it for?',
   'k.stop': 'Which thread should I stop?',
@@ -556,9 +558,9 @@ const en = {
   'sg.noticeCount': 'Someone else wrote to your bot: {name} ({n} attempts). Ignored – only you can use it.',
   'sg.unknown': 'unknown',
 
-  'w.title': 'Connected to Void Code on {pc}',
+  'w.title': 'Connected to {pc}',
   'w.l1': 'From now on I’ll write here when an agent needs you.',
-  'w.l2': 'The top line says which agent asks in which project.',
+  'w.l2': 'The thread is at the top, the agent and the tag at the bottom.',
   'w.l3': 'Reply to a message directly – or just write, I’ll sort it out.',
   'w.l4': 'Tap a tag like #K7 to see all messages of that thread.',
   'w.l5': 'Photos and files work too. Voice messages arrive as files for now.',
@@ -579,7 +581,7 @@ const en = {
   'cmd.help': 'Short help',
   'cmd.start': 'Start',
   'c.unknown': 'Don’t know that one · /help',
-  'c.locked': 'Locked. Only Void Code on the PC can unlock it.',
+  'c.locked': 'Locked. Only the PC can unlock it.',
   'c.lockDone': 'Locked. I’ll ignore all input until you unlock on the PC.',
   'c.muted': 'Muted until {time}. Cards still arrive, just silently.',
   'c.mutedThread': '{who} is muted until {time}.',
@@ -588,7 +590,7 @@ const en = {
   'c.stopSent': 'Stop sent to {who}.',
   'c.stopNothing': 'Nothing is running right now.',
   'c.tooMany': 'Too many messages at once – wait a moment, then it goes on.',
-  'c.fullOffline': 'The full answer cannot be fetched from Void Code right now – try again in a moment.',
+  'c.fullOffline': 'The full answer cannot be reached right now. Try again in a moment.',
   'c.fullUnavailable': 'The full answer is only available on the PC.',
   'c.startPaired': 'Already connected. /help shows how it works.',
 
@@ -610,9 +612,9 @@ const en = {
   'fr.ph.reply': 'Message to #{handle} …',
   'fr.ph.plain': 'Your answer …',
 
-  'off.suspend': 'PC is asleep – messages arrive as soon as Void Code runs again.',
-  'off.quit': 'Void Code was closed – messages arrive as soon as it runs again.',
-  'off.disabled': 'Telegram Remote was switched off in Void Code.',
+  'off.suspend': 'PC is asleep. Your messages will wait.',
+  'off.quit': 'Closed on the PC. Your messages will wait.',
+  'off.disabled': 'Telegram Remote is switched off.',
   'on.back': 'Back again.',
   'on.caughtUp_one': 'Back again – caught up on 1 message.',
   'on.caughtUp_other': 'Back again – caught up on {n} messages.',

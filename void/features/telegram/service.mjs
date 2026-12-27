@@ -133,9 +133,9 @@ export function windowOrigin(origin, env = process.env) {
 }
 
 /** Small texts of the service itself (de + en), next to texts.mjs which holds the bot's cards. */
-const SERVICE_TEXTS = Object.freeze({
-  de: Object.freeze({ test: '✦ Test aus Void Code – die Verbindung steht.' }),
-  en: Object.freeze({ test: '✦ Test from Void Code – the connection works.' }),
+export const SERVICE_TEXTS = Object.freeze({
+  de: Object.freeze({ test: 'Test: Die Verbindung steht.' }),
+  en: Object.freeze({ test: 'Test: The connection works.' }),
 })
 
 const realClock = {
@@ -1157,7 +1157,7 @@ export function createTelegramService(deps) {
     const mid = cb.message?.message_id
     if (result.kind === 'paired') {
       answerTap(cb, t(lang(), 'pair.done'))
-      if (Number.isSafeInteger(chatId) && Number.isSafeInteger(mid)) safe(() => engine.outbox.editText(chatId, mid, notice({ lang: lang(), key: 'pair.done', icon: '✦' })))
+      if (Number.isSafeInteger(chatId) && Number.isSafeInteger(mid)) safe(() => engine.outbox.editText(chatId, mid, notice({ lang: lang(), key: 'pair.done' })))
       afterPaired(result.owner, result.previousOwner)
     } else if (result.kind === 'declined') {
       answerTap(cb)

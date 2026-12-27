@@ -30,11 +30,11 @@ const noop = () => {}
 export const COMMAND_TEXTS = Object.freeze({
   de: Object.freeze({
     'pair.needCode': 'Schick mir jetzt den Code, der in Void Code steht (z. B. KQ7M-4PXH).',
-    'c.threadUnknown': 'Diesen Thread kenne ich nicht · /threads zeigt alle.',
+    'c.threadUnknown': 'Diesen Thread kenne ich nicht · /threads',
   }),
   en: Object.freeze({
     'pair.needCode': 'Now send me the code shown in Void Code (e.g. KQ7M-4PXH).',
-    'c.threadUnknown': 'I don’t know that thread · /threads shows all of them.',
+    'c.threadUnknown': 'I don’t know that thread · /threads',
   }),
 })
 
@@ -87,7 +87,7 @@ export function parseMute(args, now, { morningHour = 7 } = {}) {
 export function pairingReply(outcome, lang) {
   const l = resolveLang(lang)
   switch (outcome?.kind) {
-    case 'claimed': return notice({ lang: l, key: 'pair.ok', icon: '✦' })
+    case 'claimed': return notice({ lang: l, key: 'pair.ok' })
     case 'need_code': return { text: escapeHtml(ct(l, 'pair.needCode')), parse_mode: 'HTML', disable_notification: true }
     case 'link_invalid': return notice({ lang: l, key: 'pair.expired' })
     case 'wrong_code': return notice({ lang: l, key: 'pair.badCode' })
@@ -260,7 +260,7 @@ export function createCommands(deps) {
         return { action: 'pairing', outcome: outcome.kind }
       }
     }
-    say1(ctx, 'c.startPaired', undefined, '✦')
+    say1(ctx, 'c.startPaired')
     // /start is what one sends when the chat looks empty: the pinned line comes back with it.
     try { deps.onStart?.() } catch {}
     return { action: 'start' }
