@@ -28,8 +28,8 @@ export const LISTEN_MAX_SECONDS = 15 * 60
 
 const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu
 const SPOKEN = {
-  de: { code: 'Code steht im Text.', link: 'Link', table: 'Die Tabelle steht im Text.', more: 'Der Rest steht im Text.', and: 'und' },
-  en: { code: 'The code is in the text.', link: 'link', table: 'The table is in the text.', more: 'The rest is in the text.', and: 'and' },
+  de: { code: 'Code steht im Text.', link: 'Link', table: 'Die Tabelle steht im Text.', more: 'Der Rest steht im Text.', and: 'und', hidden: 'ausgeblendet' },
+  en: { code: 'The code is in the text.', link: 'link', table: 'The table is in the text.', more: 'The rest is in the text.', and: 'and', hidden: 'hidden' },
 }
 
 /**
@@ -79,6 +79,7 @@ export function speechText(markdown, { lang = 'de', maxChars = SPEAK_MAX_CHARS }
       .replace(/\s*(?:→|->|=>)\s*/g, ', ')
       .replace(/\s+&\s+/g, ` ${w.and} `)
       .replace(EMOJI, '')
+      .replace(/•{2,}/g, w.hidden) // a secret the redactor took out
       .replace(/[*_#<>|]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()

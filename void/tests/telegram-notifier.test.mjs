@@ -22,8 +22,6 @@ import {
 import { createRequests, closedStateFor, answerSummary, cardStateFor } from '../features/telegram/lib/requests.mjs'
 import {
   createNotifier,
-  redactSecrets,
-  redactQuestions,
   involvement,
   presenceState,
   isQuietAt,
@@ -810,36 +808,6 @@ describe('notifier: pure rules', { timeout: 15_000 }, () => {
     assert.equal(involvement({ link: null, info, runId: 'r', durationMs: 10 * MIN, away: false }).involved, false)
   })
 
-  it('redacts secrets but leaves ordinary words, types and placeholders alone', () => {
-    const cases = [
-      ['export OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456', true],
-      ['curl -H "Authorization: Bearer abcdefghijklmnop1234567890"', true],
-      ['git clone https://user:hunter2secret@github.com/x/y.git', true],
-      ['DB_PASSWORD=correct-horse-battery', true],
-      ['{"client_secret": "s3cr3t-value"}', true],
-      [`token ${['123456789', 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'].join(':')} in the url`, true],
-      ['ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ', true],
-      ['-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----', true],
-      ['AKIAIOSFODNN7EXAMPLE', true],
-      ['function login(token: string) {}', false],
-      ['password: ${DB_PASSWORD}', false],
-      ['max_tokens=1000 and tokens: 5', false],
-      ['npm run db:migrate -- --env=staging', false],
-      ['Die Suche indexiert jetzt auch Unterseiten; alle 38 Tests grün.', false],
-    ]
-    for (const [text, secret] of cases) {
-      const r = redactSecrets(text)
-      assert.equal(r.redacted, secret, text)
-      if (secret) assert.ok(r.text.includes('••••'), text)
-      else assert.equal(r.text, text)
-    }
-    assert.ok(!redactSecrets('DB_PASSWORD=correct-horse-battery').text.includes('correct-horse'))
-    assert.equal(redactSecrets('DB_PASSWORD=correct-horse-battery').text, 'DB_PASSWORD=••••')
-    const q = redactQuestions([{ question: 'Use key sk-ant-api03-abcdefghijklmnopqrstuvwx?', options: [{ label: 'yes', value: 'yes' }] }])
-    assert.equal(q.redacted, true)
-    assert.ok(!q.questions[0].question.includes('sk-ant'))
-  })
-
   it('falls back to defaults for unknown settings', () => {
     const s = resolveSettings({ mode: 'sometimes', detail: 'hint', quiet: { from: '25:00', approvalsLoud: true } })
     assert.equal(s.mode, 'away')
@@ -1296,6 +1264,37 @@ describe('notifier: what reaches the phone', { timeout: 15_000 }, () => {
     const close = h.queued().find(r => r.kind === 'edit' && r.request_id === card2.request_id)
     assert.ok(close, 'closed once it landed')
     assert.equal(close.payload_json.params.message_id, 555)
+  })
+
+  it('the answer given at the PC to a question about a password never reaches the closed card', async () => {
+    h.away()
+    const waiting = sampleThread({ title: 'Kennwort = sommer77', status: 'waiting', latestRunId: 'run-1', pendingRuntimeRequest: { id: 'q-1', kind: 'user_input', createdAt: iso(T0) } })
+    await startWith(waiting, questionProjection('q-1', [{ id: 'q1', header: 'Zugang', question: 'Wie lautet das Passwort der Datenbank?', options: [] }]))
+    const [card] = h.queued().filter(r => r.kind === 'card')
+    deliver(h, card)
+    h.t3.setProjection('thread-1', { runtimeRequests: [{ id: 'q-1', status: 'resolved', answers: { q1: 'blaueWiese' } }] })
+    h.t3.emit(updated(sampleThread({ title: 'Kennwort = sommer77', status: 'running', latestRunId: 'run-1' })))
+    await h.watcher.idle()
+    const [edit] = h.queued().filter(r => r.kind === 'edit')
+    assert.match(edit.payload_json.params.text, /Am PC beantwortet/)
+    assert.ok(!JSON.stringify(h.outbox()).match(/blaueWiese|sommer77/))
+  })
+
+  it('a done card hides a password in German text and tables, in the card, the caption and the spoken text', async () => {
+    const spoken = []
+    h.notifier.stop()
+    h = harness({ settings: { voiceReplies: 'always' }, speak: o => spoken.push(o) })
+    h.store.setOwner(OWNER)
+    h.away()
+    await startWith(sampleThread({ status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', latestRunStartedAt: iso(T0) }))
+    h.t3.setProjection('thread-1', { messages: [{ role: 'assistant', runId: 'run-1', text: 'Zugang ist angelegt.\n\n| Benutzer | Kennwort |\n|---|---|\n| max | blaueWiese |\n\nDas **Passwort** lautet: `rotesMeer`', createdAt: iso(T0 + 1000) }] })
+    await h.clock.advance(5 * MIN)
+    h.t3.emit(updated(sampleThread({ status: 'completed', latestRunId: 'run-1', activeRunId: null, latestRunStartedAt: iso(T0), latestRunCompletedAt: iso(T0 + 5 * MIN) })))
+    await h.watcher.idle()
+    const [row] = h.queued().filter(r => r.kind === 'done')
+    assert.match(textOf(row), /••••/)
+    assert.equal(spoken.length, 1)
+    assert.ok(!JSON.stringify([h.outbox(), spoken]).match(/blaueWiese|rotesMeer/))
   })
 
   it('a redacted approval offers only "Ablehnen", and a typed "ja" is blocked through the redacted flag', async () => {

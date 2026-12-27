@@ -164,6 +164,30 @@ describe('live cards', () => {
     assert.equal(h.live.progress('t-2'), null)
   })
 
+  test('tasks go out with their secrets hidden, and stay on the PC with "Inhalt bleibt am PC", for the thread or for all', async () => {
+    const steps = [{ id: 'a', text: 'Passwort: blaueWiese eintragen', status: 'running' }, { id: 'b', text: 'Doku', status: 'pending' }]
+    const plans = async () => ({ plans: [{ kind: 'todo_list', runId: 'run-t-1', status: 'active', steps }], runs: [{ id: 'run-t-1', ordinal: 1 }] })
+    const textWith = async (settings, detail) => {
+      const h = setup({ plans, settings })
+      h.run('t-1')
+      if (detail) h.store.updateThreadLink('t-1', { detail })
+      h.advance(30 * SEC)
+      h.live.update(h.now())
+      await tick()
+      h.deliver(h.queued()[0])
+      h.advance(16 * SEC)
+      h.live.update(h.now())
+      return h.queued()[0].payload_json.params.text
+    }
+    assert.match(await textWith({ detail: 'summary' }), /▸ <b>Passwort: •••• eintragen<\/b>\n◦ Doku/)
+    for (const [settings, detail] of [[{ detail: 'hint' }, null], [{ detail: 'summary' }, 'hint']]) {
+      const text = await textWith(settings, detail)
+      assert.match(text, /Schritt 1 von 2/)
+      assert.ok(!/eintragen|Doku/.test(text), text)
+    }
+    assert.match(await textWith({ detail: 'hint' }, 'full'), /Doku/)
+  })
+
   test('D2: retired before the thread\'s next card; a card not sent yet is cancelled, one in flight deleted on arrival', () => {
     const h = setup()
     h.run('t-1')

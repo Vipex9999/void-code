@@ -5,7 +5,7 @@
 // A text that the font cannot draw (a title in Chinese, say) makes the builder return null: the card then goes out
 // as the text card it always was. Emoji are dropped, the text card keeps them.
 
-import { agentInfo, formatDuration, formatTime, projectName, validHandle } from './render.mjs'
+import { agentInfo, formatDuration, formatTime, projectName, titleText, validHandle } from './render.mjs'
 import { resolveLang, t, tn } from './texts.mjs'
 import { textEm } from './width.mjs'
 
@@ -243,7 +243,7 @@ export function doneImage(o, fonts = approxFonts) {
   const lang = resolveLang(o?.lang)
   const thread = o?.thread ?? {}
   const handle = validHandle(thread.handle)
-  const rawTitle = imageText(thread.title, fonts)
+  const rawTitle = imageText(titleText(thread), fonts)
   const agent = imageText(agentInfo(thread.provider, thread.agent).name, fonts)
   const project = imageText(projectName(thread.project), fonts)
   const model = imageText(modelName(thread.model), fonts)
@@ -294,7 +294,7 @@ export function overviewImage(o, fonts = approxFonts) {
   const pc = imageText(o?.pcName, fonts)
   if (pc === null) return null
   const name = thread => {
-    const title = imageText(thread?.title, fonts)
+    const title = imageText(titleText(thread), fonts)
     if (title === null) return null
     const h = validHandle(thread?.handle)
     return title || (h ? `#${h}` : agentInfo(thread?.provider, thread?.agent).name)

@@ -23,7 +23,7 @@
 // 4. Quiet hours: everything still goes out, silently; nothing is dropped; no nudges; at the end one loud
 //    "Über Nacht: …" summary. Option: approvals still ring.
 // 5. Detail level (full / summary / hint, per thread or global) and redaction: agent text is passed through
-//    redactSecrets before it is rendered. A redacted approval never offers "Erlauben"; if redaction itself fails,
+//    redactSecrets before it is rendered (titles, tasks, questions and quoted answers in render.mjs). A redacted approval never offers "Erlauben"; if redaction itself fails,
 //    only a hint without content is sent (plan 8.7: "Scheitert der Schwärzer, wird nichts gesendet").
 // 6. At most 10 result messages per thread and hour (30 in mode 'always'); above that the newest is held back and
 //    sent once the hour frees up (one message in place of many). Request cards are never held back and do not use
@@ -42,6 +42,7 @@ import { PRIORITY } from './store.mjs'
 import { createLiveCards } from './livecards.mjs'
 import { classifySoftQuestion } from './router.mjs'
 import { classOf, createRequests, DEFAULT_DECISIONS } from './requests.mjs'
+import { redactSecrets, shownAnswer } from './redact.mjs'
 import {
   approvalCard,
   awayLine,
@@ -215,59 +216,7 @@ export function doneToday(threads, at, timeZone) {
   return (threads ?? []).filter(th => th?.status === 'completed' && !th.subagent && !th.deleted && Number.isFinite(th.finishedAt) && day.format(th.finishedAt) === today).length
 }
 
-// ---- redaction ----
-
-const MASK = '••••'
-const KEYWORDS = String.raw`password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|(?:secret|private|signing|encryption)[_-]?key|client[_-]?secret|auth[_-]?token|credentials?`
-/** Values next to a secret-looking name that are clearly not secrets (types, placeholders, env references). */
-const BENIGN_VALUE = /^(?:string|number|boolean|bool|int|str|any|unknown|object|null|none|nil|undefined|true|false|required|optional|redacted|hidden|\*+|•+|x{3,}|\.{3}|…|<[^>]*>?|\$\{[^}]*\}?|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%|process\.env\.[\w.]+|os\.environ\S*|env\.[\w.]+|\{\{[^}]*(?:\}\})?)$/i
-
-/** [pattern, replacement(match, groups)] — a replacement equal to the match is not a redaction. */
-const RULES = [
-  [/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g, () => MASK],
-  // credentials in URLs: keep scheme and user, hide the password
-  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]+)(@)/gi, (m, g) => `${g[0]}${MASK}${g[2]}`],
-  [/\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{16,}=*)/g, (m, g) => `${g[0]}${g[1]}${MASK}`],
-  [/(?<!\d)\d{5,12}:[A-Za-z0-9_-]{30,}/g, () => MASK], // Telegram bot token
-  [/\bsk-(?:ant-(?:api\d{2}-)?|proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g, () => MASK],
-  [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}/g, () => MASK],
-  [/\bgh[pousr]_[A-Za-z0-9]{30,}/g, () => MASK],
-  [/\bgithub_pat_[A-Za-z0-9_]{30,}/g, () => MASK],
-  [/\bglpat-[A-Za-z0-9_-]{20,}/g, () => MASK],
-  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, () => MASK],
-  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, () => MASK],
-  [/\bAIza[0-9A-Za-z_-]{35}/g, () => MASK],
-  [/\bya29\.[0-9A-Za-z_-]{20,}/g, () => MASK],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, () => MASK], // JWT
-  [/\bnpm_[A-Za-z0-9]{36}\b/g, () => MASK],
-  [/\bhf_[A-Za-z0-9]{30,}\b/g, () => MASK],
-  // NAME=value / "name": "value" where the name says secret
-  [
-    new RegExp(String.raw`(\b[\w.-]*?(?:${KEYWORDS})\b["']?\s*[:=]\s*)(["']?)([^\s"'\x60,;)}\]]{3,})(\2)`, 'gi'),
-    (m, g) => (BENIGN_VALUE.test(g[2]) ? m : `${g[0]}${g[1]}${MASK}${g[3]}`),
-  ],
-]
-
-/**
- * Hides secrets in agent text before it leaves the PC (plan 8.7). Errs on the side of hiding: a false positive only
- * masks a word (and makes an approval card deny-only), a false negative leaks a key.
- * @param {unknown} input
- * @returns {{ text: string, redacted: boolean }}
- */
-export function redactSecrets(input) {
-  let out = typeof input === 'string' ? input : input === null || input === undefined ? '' : String(input)
-  let count = 0
-  for (const [re, replace] of RULES) {
-    out = out.replace(re, (...args) => {
-      const match = args[0]
-      const groups = args.slice(1, -2)
-      const r = replace(match, groups)
-      if (r !== match) count++
-      return r
-    })
-  }
-  return { text: out, redacted: count > 0 }
-}
+// ---- redaction (lib/redact.mjs) ----
 
 /** Question texts and option labels redacted (option values stay untouched: they are what the answer sends). */
 export function redactQuestions(questions) {
@@ -310,14 +259,15 @@ export function cardInputs(detail) {
     const kind = a.requestKind ?? detail.kind ?? null
     const prompt = redactSecrets(a.prompt ?? '')
     const reason = redactSecrets(a.reason ?? '')
+    const app = redactSecrets(a.appName ?? '')
     return {
       requestKind: kind,
       // Codex puts the command (plus "cwd …" lines) into the prompt; for other kinds the prompt is a description.
       ...(kind === 'command' ? { command: prompt.text } : { prompt: prompt.text }),
       reason: reason.text,
-      appName: a.appName ?? null,
+      appName: app.text || null,
       supportsFeedback: detail.supportsFeedback === true,
-      redacted: prompt.redacted || reason.redacted,
+      redacted: prompt.redacted || reason.redacted || app.redacted,
     }
   } catch {
     return detail.cls === 'plan' ? { markdown: '', redacted: true } : { requestKind: detail.approval?.requestKind ?? detail.kind ?? null, redacted: true }
@@ -815,12 +765,7 @@ export function createNotifier({ store, requests, watcher = null, clock = global
       if (!eff.card || !r.card_message_id) return
       const s = cfg()
       const link = store.getThreadLink(r.thread_id)
-      let answer = eff.card.answer
-      try {
-        answer = answer ? redactSecrets(answer).text : answer
-      } catch {
-        answer = null
-      }
+      const answer = shownAnswer(r.steps_json, eff.card.answer)
       const msg = closedCard({ lang: s.lang, thread: threadRef(r.thread_id, link), state: eff.card.state, answer, via: eff.card.via, at: eff.card.at, timeZone: s.timeZone, view: s.view })
       editCard(r, msg, `close:${r.id}`)
       event('card_closed', r.thread_id, { request: r.id, state: eff.card.state })

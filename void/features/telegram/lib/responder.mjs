@@ -33,6 +33,7 @@ import { t, resolveLang, format, quote } from './texts.mjs'
 import { commands as t3commands, telegramCommandId, respondFailureReason } from './t3client.mjs'
 import { PRIORITY, REQUEST_STATES } from './store.mjs'
 import { createRequests, CLOSABLE_STATES } from './requests.mjs'
+import { shownAnswer } from './redact.mjs'
 
 
 // ---- small texts this module needs that texts.mjs does not have yet ------------------------------------------------
@@ -711,7 +712,8 @@ export function createResponder(deps) {
     const owner = store.getOwner()
     const chatId = owner?.chat_id
     if (!chatId) return
-    const msg = closedCard({ lang: lang(), thread: refOf(req.thread_id), state, answer, via, at: now(), timeZone: zone(), view })
+    const shown = shownAnswer(parseJson(req.steps_json, null), answer) ?? undefined
+    const msg = closedCard({ lang: lang(), thread: refOf(req.thread_id), state, answer: shown, via, at: now(), timeZone: zone(), view })
     if (req.card_message_id) editMsg(chatId, req.card_message_id, msg, { priority: PRIORITY.card, threadId: req.thread_id, requestId: Number(req.id) })
     else {
       try { store.cancelOutbox({ request_id: Number(req.id) }) } catch {}
@@ -1701,7 +1703,7 @@ export function createResponder(deps) {
     if (kindOfAsk === 'closed') {
       const req = getRequest(requestId)
       const res = parseJson(req?.resolution_json, null) ?? {}
-      const answer = Array.isArray(res.labels) ? res.labels.join(', ') : (res.note ?? undefined)
+      const answer = shownAnswer(parseJson(req?.steps_json, null), Array.isArray(res.labels) ? res.labels.join(', ') : res.note) ?? undefined
       if (reason === 'already_answered') {
         const bits = []
         if (answer) bits.push(quote(lang(), String(answer).slice(0, 24)))

@@ -15,11 +15,16 @@
 //   last    meta       🟠 Claude · Webshop · #K7   (topic view: 🟠 Claude · Opus, #K7 only on cards)
 // The first and the last line are cut to one phone line (lib/width.mjs).
 //
+// What people and agents wrote and a card shows as it is (titles, projects, questions, answers, tasks, quoted
+// messages) passes publicText() here. Longer agent text (answers, plans, errors) comes in redacted: the caller has to
+// know when that failed.
+//
 // Buttons carry callback_data `v1|<kind>|<cardId>|<choice>` (≤ 64 bytes, see encodeCallback). The router never
 // trusts it: it checks owner, card and request state before acting on a tap.
 
 import { format, pluralKey, quote, resolveLang, t, template, tn } from './texts.mjs'
 import { fitLine } from './width.mjs'
+import { publicText, safeRedact } from './redact.mjs'
 
 export const TEXT_LIMIT = 4096
 export const CAPTION_LIMIT = 1024
@@ -545,8 +550,13 @@ const NO_PROJECT = /^(no project|void code)$/i
 
 /** A project's title as the chat shows it: '' when there is none worth naming. */
 export function projectName(name) {
-  const s = cleanLabel(name)
+  const s = cleanLabel(publicText(name))
   return NO_PROJECT.test(s) ? '' : s
+}
+
+/** A thread's title as the chat shows it. A title is often the user's first message, so it can hold a password. */
+export function titleText(thread) {
+  return cleanLabel(publicText(thread?.title))
 }
 
 /** The handle if it looks like one, else ''. Handles come from the store alphabet; anything else is not shown. */
@@ -568,7 +578,7 @@ export function identityLine(thread = {}, view = 'flat') {
     const model = truncate(thread.model, 32)
     return model ? `${head} · ${escapeHtml(model)}` : head
   }
-  const where = [truncate(projectName(thread.project), 28), truncate(thread.title, 48)].filter(Boolean)
+  const where = [truncate(projectName(thread.project), 28), truncate(titleText(thread), 48)].filter(Boolean)
   return where.length ? `${head} · ${where.map(escapeHtml).join(' › ')}` : head
 }
 
@@ -606,7 +616,7 @@ export function metaLine(thread = {}, { view = 'flat', isCard = false, duration 
 /** What line 1 calls a thread: its title, else #K7, else the agent's name. Plain text. */
 export function threadName(thread = {}) {
   const h = validHandle(thread?.handle)
-  return truncate(thread?.title, 48) || (h ? `#${h}` : '') || agentInfo(thread?.provider, thread?.agent).name
+  return truncate(titleText(thread), 48) || (h ? `#${h}` : '') || agentInfo(thread?.provider, thread?.agent).name
 }
 
 /**
@@ -630,7 +640,7 @@ function listLine(thread, extra = '') {
   const { name, dot } = agentInfo(thread?.provider, thread?.agent)
   const h = validHandle(thread?.handle)
   const tail = h ? `#${h}` : ''
-  const fitted = fitLine({ icon: dot, title: truncate(thread?.title, 48) || name, extras: [{ text: extra }], tail })
+  const fitted = fitLine({ icon: dot, title: truncate(titleText(thread), 48) || name, extras: [{ text: extra }], tail })
   return escapeHtml([`${dot} ${fitted.title}`, ...fitted.extras, tail].filter(Boolean).join(' · '))
 }
 
@@ -639,7 +649,8 @@ function listLine(thread, extra = '') {
  * "▶ <b>Login-Refactor</b> · 13 min", where the agent keeps a task list "▰▰▰▱▱ Schritt 3 von 5" and the
  * tasks (✓ done, ▸ current, ◦ open), the meta line, and [■ Stopp] [📋 Übersicht].
  * @param {{ lang?: string, thread: ThreadRef, startedAt?: number, now: number, view?: 'flat'|'topic',
- *   steps?: { text: string, status: 'pending'|'running'|'completed' }[]|null }} o
+ *   steps?: { text: string, status: 'pending'|'running'|'completed' }[]|null, stepTexts?: boolean }} o
+ *   stepTexts false: only how far the list is, not what is on it
  */
 export function liveCard(o) {
   const lang = resolveLang(o.lang)
@@ -663,13 +674,13 @@ export function liveCard(o) {
     const lines = []
     if (from > 0) lines.push(escapeHtml(tn(lang, 'lv.earlier', from)))
     shown.forEach((s, i) => {
-      const text = escapeHtml(truncate(cleanLabel(s.text), 60))
+      const text = escapeHtml(truncate(publicText(s.text), 60))
       if (from + i === current) lines.push(`▸ <b>${text}</b>`)
       else lines.push(`${s.status === 'completed' ? '✓' : '◦'} ${text}`)
     })
     const after = total - from - shown.length
     if (after > 0) lines.push(escapeHtml(tn(lang, 'o.more', after)))
-    body.push(lines.join('\n'))
+    if (o.stepTexts !== false) body.push(lines.join('\n'))
   }
   const h = validHandle(o.thread?.handle)
   const row = []
@@ -715,7 +726,7 @@ export function switchList({ lang: l, threads = [], current = null } = {}) {
 /** A thread named in running text: `#K7 Login-Refactor`, with the dot and project when asked for. Plain text. */
 export function threadLabel(thread = {}, { dot = false, project = false, titleMax = 40 } = {}) {
   const h = validHandle(thread.handle)
-  const title = truncate(thread.title, titleMax)
+  const title = truncate(titleText(thread), titleMax)
   const parts = []
   if (dot) parts.push(agentInfo(thread.provider, thread.agent).dot)
   if (h) parts.push(`#${h}`)
@@ -888,7 +899,7 @@ function detailBody(markdown, detail, { fullMax = FULL_BODY_MAX, restMax = REST_
 const isRecommended = opt => /\((?:empfohlen|recommended)\)/i.test(cleanText(opt?.label))
 
 function answerText(lang, answer) {
-  const s = Array.isArray(answer) ? answer.map(cleanLabel).filter(Boolean).join(', ') : cleanLabel(answer)
+  const s = cleanLabel(publicText(Array.isArray(answer) ? answer.map(cleanLabel).filter(Boolean).join(', ') : answer))
   return s ? quote(lang, truncate(s, 60)) : ''
 }
 
@@ -904,6 +915,17 @@ function answerText(lang, answer) {
  * @property {number} [minSelections]
  * @property {boolean} [allowCustomAnswer]
  */
+
+/** A question with its texts as they may leave the PC; the options keep their values, which are what is sent back. */
+function publicQuestion(q) {
+  return {
+    ...q,
+    header: publicText(q.header),
+    question: publicText(q.question),
+    options: (Array.isArray(q.options) ? q.options : []).filter(Boolean)
+      .map(o => ({ ...o, label: publicText(o.label ?? o.value), description: publicText(o.description) })),
+  }
+}
 
 /**
  * A question card (rings by default). With several questions it is a step card that is edited in place: the
@@ -926,7 +948,7 @@ export function questionCard(o) {
   const questions = Array.isArray(o.questions) && o.questions.length ? o.questions : [{ question: '' }]
   const total = questions.length
   const step = Math.min(Math.max(0, Math.trunc(Number(o.step) || 0)), total - 1)
-  const q = questions[step] ?? {}
+  const q = publicQuestion(questions[step] ?? {})
   const options = Array.isArray(q.options) ? q.options.filter(Boolean) : []
   const multi = q.multiSelect === true && options.length > 0
   const selected = new Set((o.selected ?? []).map(Number))
@@ -993,6 +1015,20 @@ export function questionCard(o) {
   })
 }
 
+/** What an approval asks for, secrets hidden. The caller did that already; anything found here also keeps Allow off. */
+function redactedApproval(o) {
+  let redacted = o.redacted === true
+  const red = value => {
+    if (value === null || value === undefined || value === '') return value
+    const r = safeRedact(value)
+    redacted ||= r.redacted
+    return r.text
+  }
+  const texts = { command: red(o.command), prompt: red(o.prompt), cwd: red(o.cwd), reason: red(o.reason), appName: red(o.appName) }
+  const files = Array.isArray(o.files) ? o.files.map(f => (f ? { ...f, path: red(f.path) } : f)) : o.files
+  return { ...o, ...texts, files, redacted }
+}
+
 const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession', 'accept'])
 
 /**
@@ -1028,7 +1064,8 @@ const DEFAULT_DECISIONS = Object.freeze(['cancel', 'decline', 'acceptForSession'
  * @param {'flat'|'topic'} [o.view]
  * @param {boolean} [o.loud]
  */
-export function approvalCard(o) {
+export function approvalCard(input) {
+  const o = redactedApproval(input)
   const lang = resolveLang(o.lang)
   const view = o.view ?? 'flat'
   const cb = choice => encodeCallback(CB.approval, o.cardId, choice)
@@ -1133,8 +1170,9 @@ export function approvalCard(o) {
  * The whole content of an approval after "🔎 Mehr zeigen": as messages, or as a .txt document when it is long. All
  * that a card can show and therefore cut. Returns sends (see layoutLong). No buttons: the decision stays on the card.
  */
-export function approvalDetails({ lang: l, thread, view = 'flat', command, prompt, files, cwd, reason, appName } = {}) {
-  const lang = resolveLang(l)
+export function approvalDetails(o = {}) {
+  const { thread, view = 'flat', command, prompt, files, cwd, reason, appName } = redactedApproval(o)
+  const lang = resolveLang(o.lang)
   const pieces = []
   const plain = []
   const app = cleanLabel(appName)
@@ -1534,7 +1572,7 @@ export function picker(o) {
     ? htn(lang, 'k.backlog', Math.max(1, Math.trunc(Number(o.backlog) || 1)))
     : ht(lang, { none: 'k.none', nudge: 'k.nudge', stop: 'k.stop' }[o.heading] ?? 'k.title')
   const body = []
-  const ex = cleanText(o.excerpt).replace(/\s+/g, ' ').trim()
+  const ex = cleanText(publicText(o.excerpt)).replace(/\s+/g, ' ').trim()
   if (ex) body.push(escapeHtml(quote(lang, truncate(ex, 60))))
   const rows = (o.candidates ?? []).slice(0, PICKER_MAX).map((c, i) => {
     const badge = BADGES[c?.badge] ? ` ${BADGES[c.badge]}` : ''
@@ -1560,7 +1598,7 @@ export function closedElsewhereAsk(o) {
   const tag = threadLabel(o.thread, { titleMax: 30 })
   const bits = []
   if (reason === 'answeredPc') {
-    const a = Array.isArray(o.answer) ? o.answer.map(cleanLabel).join(', ') : cleanLabel(o.answer)
+    const a = cleanLabel(publicText(Array.isArray(o.answer) ? o.answer.map(cleanLabel).join(', ') : o.answer))
     if (a) bits.push(quote(lang, truncate(a, 24)))
   }
   const time = formatTime(o.at, { timeZone: o.timeZone })
@@ -1820,7 +1858,7 @@ export function notice({ lang: l, key, params, icon, loud = false } = {}) {
 export function voiceEcho({ lang: l, text } = {}) {
   const lang = resolveLang(l)
   const [open, close] = lang === 'en' ? ['“', '”'] : ['„', '“']
-  const said = cleanText(String(text ?? '')).replace(/\s+/g, ' ').trim()
+  const said = cleanText(publicText(text)).replace(/\s+/g, ' ').trim()
   const room = 3600
   const all = said.length > room ? `${said.slice(0, room).replace(/\s+\S*$/, '')} …` : said
   if (all.length <= 280) return assemble({ head: [`🎙 <i>${escapeHtml(open + all + close)}</i>`], loud: false })

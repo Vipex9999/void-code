@@ -13,6 +13,7 @@
 // goes flat for 30 min, nothing is created meanwhile.
 
 import { agentInfo, projectName } from './render.mjs'
+import { publicText } from './redact.mjs'
 
 export const TOPIC_TIMING = Object.freeze({
   retryCreateMs: 10 * 60_000,
@@ -40,7 +41,7 @@ export function topicName(ref, { deleted = false } = {}) {
   const project = clean(projectName(ref?.project)).slice(0, 30)
   const tail = [project, agent].filter(Boolean).join(' · ')
   const prefix = deleted ? '🗑 ' : ''
-  let title = clean(ref?.title) || (ref?.handle ? `#${ref.handle}` : 'Thread')
+  let title = clean(publicText(ref?.title)) || (ref?.handle ? `#${ref.handle}` : 'Thread')
   const room = NAME_MAX - prefix.length - (tail ? tail.length + 3 : 0)
   if ([...title].length > room) title = `${[...title].slice(0, Math.max(1, room - 1)).join('').trimEnd()}…`
   return `${prefix}${[title, tail].filter(Boolean).join(' · ')}`.slice(0, NAME_MAX)
