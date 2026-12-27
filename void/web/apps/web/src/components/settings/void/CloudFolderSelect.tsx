@@ -87,7 +87,8 @@ export function CloudFolderSelect({
           <SelectValue placeholder={gt`Choose a folder…`} className="min-w-0" />
         </span>
       </SelectTrigger>
-      <SelectPopup align="end" matchTriggerWidth={false}>
+      {/* Below or above the button: laid over it, near the end of the window only one entry had room. */}
+      <SelectPopup align="end" alignItemWithTrigger={false} matchTriggerWidth={false}>
         {items.map((item) => (
           <SelectItem key={item.value} value={item.value}>
             {item.label}
