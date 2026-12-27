@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Engine } from '../void/features/computer-use/engine/client.mjs'
 import { createService } from '../void/features/computer-use/service.mjs'
 import * as windows from '../void/features/computer-use/engine/windows.mjs'
+import { isThrowaway } from './lib/throwaway.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 // The list of the test window. Under 150 ms is the goal, but most of it is Windows connecting to each of the window's 20
@@ -950,7 +951,7 @@ function realApps(work) {
 }
 
 async function main() {
-  if (process.env.GITHUB_ACTIONS !== 'true' || process.platform !== 'win32') {
+  if (!isThrowaway() || process.platform !== 'win32') {
     console.error('Only for GitHub Actions on Windows: this moves the real mouse, types, and closes Notepad and Edge.')
     process.exit(1)
   }

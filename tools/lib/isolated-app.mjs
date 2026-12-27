@@ -21,9 +21,10 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { isThrowaway } from './throwaway.mjs'
 
 export const STANDARD_BASE = 24860
-export const onGitHub = process.env.GITHUB_ACTIONS === 'true'
+export const onGitHub = isThrowaway()
 
 /** Whether something already listens on 127.0.0.1:port, or the port cannot be taken. */
 async function portInUse(port) {

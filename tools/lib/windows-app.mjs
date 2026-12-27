@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { ask } from './ask.mjs'
+import { isThrowaway } from './throwaway.mjs'
 
 export const OLD_GUID = 'e9197887-efb3-55e0-985e-d6d3b5dd594a'
 export const OWN_GUID = '633f57b8-10d8-5c85-b265-80b7aef12656'
@@ -16,7 +17,7 @@ export const APP_ID = 'dev.vpex.voidcode'
 const UNINSTALL = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
 
 export function onlyOnGitHub() {
-  if (process.env.GITHUB_ACTIONS !== 'true' || process.platform !== 'win32') {
+  if (!isThrowaway() || process.platform !== 'win32') {
     throw new Error('Only for GitHub Actions on Windows: this installs, moves and removes the real apps of this machine.')
   }
 }
@@ -121,6 +122,7 @@ export function processesIn(...dirs) {
 
 /** Ends everything that runs from the folders, by path: an app of the same name elsewhere goes on. */
 export async function stop(...dirs) {
+  onlyOnGitHub()
   for (let i = 0; i < 6; i++) {
     const running = processesIn(...dirs)
     if (!running.length) return
@@ -153,6 +155,7 @@ export const moveOver = () => ['committed', 'done'].includes(readJson(places.jou
 
 /** Runs a setup and waits for its end. The arguments of the updater are `--updated /S --force-run`. */
 export function setup(exe, args = ['/S'], env = {}) {
+  onlyOnGitHub()
   const t = Date.now()
   const r = spawnSync(exe, args, { stdio: 'ignore', env: appEnv(env), cwd: home, timeout: 420_000 })
   if (r.error) throw new Error(`${path.basename(exe)} ${args.join(' ')}: ${r.error.message}`)
