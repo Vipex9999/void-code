@@ -5,14 +5,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time. Please check first whether the same happens in the original
-        [T3 Code](https://t3.codes). If it does, the problem comes from T3 Code: report it there, not here.
+        Thanks for taking the time. Report problems with Void Code here, never to the T3 Code team: Void Code is
+        its own version and only builds on T3 Code. If the newest [T3 Code](https://t3.codes) has the same problem,
+        say so below.
   - type: input
     id: version
     attributes:
       label: Void Code version
-      description: The version shown in the app, or the name of the installer you used.
-      placeholder: 0.1.13-void.4
+      description: Shown in Settings → System → About Void Code, or the name of the installer you used.
+      placeholder: 0.1.16-void.10
     validations:
       required: true
   - type: dropdown
@@ -21,6 +22,7 @@ body:
       label: Where does it happen?
       options:
         - Installing or updating
+        - Threads and agents
         - Computer Use
         - Telegram Remote
         - Token Optimizer

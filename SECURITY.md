@@ -16,6 +16,6 @@ Updates arrive inside the app.
 
 ## Checking a download
 
-The installer is not signed. Every release lists the SHA-256 checksums of its files in `SHA256SUMS`, and each
-release is built by the public [release workflow](.github/workflows/release.yml) straight from the T3 Code
-release it names.
+The installer is not signed yet, see the [code signing policy](docs/CODE_SIGNING.md). Every release lists the SHA-256
+checksums of its files in `SHA256SUMS`, and each release is built by the public
+[release workflow](.github/workflows/release.yml) from this repository and the T3 Code version it names.
