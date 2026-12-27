@@ -1982,6 +1982,118 @@
         "apps/web/src/composer-block-shortcuts.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0143",
+      "pr": 57793,
+      "commit": "3298fd37470649984473ded5001485bdf44793c1",
+      "kind": "fix",
+      "title": "fix(web): html renders that resize in a loop no longer shake the chat",
+      "why": "An HTML view that changes its own height without end no longer shakes the chat.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0144",
+      "pr": 58094,
+      "commit": "a7805a2d39fa9d261d6989c3dc10a05d403d422d",
+      "kind": "fix",
+      "title": "fix(web): edits right after switching file views keep the autosave debounce",
+      "why": "After a change of the view, the file editor waits for a pause in typing again before it saves.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/files/fileSaveCoordinator.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0145",
+      "pr": 58560,
+      "commit": "f9eedf9626eaf3053026f65cb3ada635e8a12535",
+      "kind": "fix",
+      "title": "fix(web): avoid splitting confirm dialog copy mid-URL on question marks",
+      "why": "Questions in a dialog are no longer cut apart at the question mark of a web address.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/confirmDialog.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0146",
+      "pr": 58561,
+      "commit": "b375a97bbce27d9a3df363694c4ce57e7146aeba",
+      "kind": "fix",
+      "title": "fix(web): add no-drag region to AlertDialogViewport",
+      "why": "A click beside a confirmation dialog reaches the app instead of moving the window.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0147",
+      "pr": 58629,
+      "commit": "0a6921435edda65187fa9a851751ae29d2558aa8",
+      "kind": "fix",
+      "title": "fix(web): the first terminal opened from the right panel takes the keyboard",
+      "why": "The first terminal opened in the right panel takes the keyboard right away.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "adapted"
+    },
+    {
+      "id": "0148",
+      "pr": 58426,
+      "commit": "727ae1b7be1a16ec7b9f8ea07728092dc6ea623c",
+      "kind": "fix",
+      "title": "fix(web): restore mixed line endings when undoing a file edit",
+      "why": "Undoing an edit in a file with mixed line endings brings its original line endings back.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
+    },
+    {
+      "id": "0149",
+      "pr": 58562,
+      "commit": "3c47d2ef4e441cab4ba6a7ade31e5d41ad780aaf",
+      "kind": "fix",
+      "title": "fix(web): make Escape step back in CommandPalette submenus",
+      "why": "Escape in a submenu of the command palette goes back one step instead of closing it all.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0150",
+      "pr": 58567,
+      "commit": "4e699b659a2896927e475481f8a8a5673a6cd057",
+      "kind": "fix",
+      "title": "fix(web): skip type-to-focus composer redirect when preview has focus",
+      "why": "Keys typed in the browser preview no longer land in the message field of the chat.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "adapted"
+    },
+    {
+      "id": "0151",
+      "pr": 59149,
+      "commit": "5dba6969d93c55e0bedb057a496094950d751767",
+      "kind": "fix",
+      "title": "fix(mobile-nitro,web): keep comment text typed while sending",
+      "why": "Text typed while a comment on a pull request is being sent stays in the field.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "own"
     }
   ]
 }

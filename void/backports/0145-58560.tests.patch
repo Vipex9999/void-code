@@ -1,0 +1,42 @@
+diff --git a/apps/web/src/confirmDialog.test.ts b/apps/web/src/confirmDialog.test.ts
+index d02e3e0eb0b8a34b204dabc28caa993cc9565d2b..af9a8b8ca173dcaf5044c1f20a855077540be51d 100644
+--- a/apps/web/src/confirmDialog.test.ts
++++ b/apps/web/src/confirmDialog.test.ts
+@@ -1,10 +1,12 @@
+ import { beforeEach, describe, expect, it } from "vite-plus/test";
+ 
++import { resolveConfirmDialogCopy } from "./components/ConfirmDialogHost";
+ import {
+   confirmDialogsFor,
+   requestConfirmDialog,
+   resetConfirmDialogForTests,
+ } from "./confirmDialog";
++import { m } from "./i18n/messages";
+ 
+ const main = confirmDialogsFor(globalThis.window);
+ 
+@@ -68,3 +70,24 @@ describe("confirm dialog coordinator", () => {
+     closeMain();
+   });
+ });
++
++describe("resolveConfirmDialogCopy", () => {
++  it("does not split mid-URL on query-string question marks", () => {
++    expect(resolveConfirmDialogCopy("Open https://example.com?foo=bar", m)).toEqual({
++      title: "Confirm action",
++      description: "Open https://example.com?foo=bar",
++    });
++
++    expect(
++      resolveConfirmDialogCopy("Open https://example.com?foo=bar? This opens in your browser.", m),
++    ).toEqual({
++      title: "Open https://example.com?foo=bar?",
++      description: "This opens in your browser.",
++    });
++
++    expect(resolveConfirmDialogCopy("削除しますか？この操作は取り消せません。", m)).toEqual({
++      title: "削除しますか？",
++      description: "この操作は取り消せません。",
++    });
++  });
++});

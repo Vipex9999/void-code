@@ -1,0 +1,13 @@
+diff --git a/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.tsx b/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.tsx
+index 9203bf422ae5d1d83c7ad7ce3fa4fb80ece1505c..7b4c09766005666a4730d2b68156e8055130d7b3 100644
+--- a/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.tsx
++++ b/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.tsx
+@@ -348,6 +348,8 @@ export function ReviewThreadCard({
+           }
+         : previous,
+     );
++    // Text typed while the reply was in flight was not sent; keep it open.
++    if (unsentReplies.get(replyKey)?.text !== text) return;
+     setReply("");
+     setReplying(false);
+   };

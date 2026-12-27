@@ -1,0 +1,116 @@
+diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+index 80ccec02f15b668bb531cbc4ecf367a241d1838f..43e3e726edeba44459c83903279f0a18bb63b577 100644
+--- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
++++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+@@ -16,6 +16,7 @@ import {
+   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+   htmlRenderThemeFragment,
+   htmlRenderThemeMessage,
++  htmlRenderHeightFollower,
+   htmlRenderResult,
+   readHtmlRenderContentHeight,
+   readHtmlRenderImageRequest,
+@@ -328,6 +329,7 @@ export function HtmlRenderDocument(props: {
+   );
+   const [loaded, setLoaded] = useState(false);
+   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
++  const [followHeight] = useState(htmlRenderHeightFollower);
+   const postTheme = () => {
+     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
+   };
+@@ -421,7 +423,7 @@ export function HtmlRenderDocument(props: {
+   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+     const height = readHtmlRenderContentHeight(event.data);
+     if (height !== undefined) {
+-      props.onContentHeight?.(height);
++      props.onContentHeight?.(followHeight(height, event.timeStamp));
+       return;
+     }
+     if (frame.ownerDocument.activeElement !== frame) return;
+diff --git a/apps/web/src/components/guest/GuestHtmlRender.tsx b/apps/web/src/components/guest/GuestHtmlRender.tsx
+index 382d7b50678a019743df641b1911b160826936e3..e3776a203d44c131feafd177d6b6cc66d445553f 100644
+--- a/apps/web/src/components/guest/GuestHtmlRender.tsx
++++ b/apps/web/src/components/guest/GuestHtmlRender.tsx
+@@ -4,6 +4,7 @@ import {
+   HTML_RENDER_COLUMN_WIDTH,
+   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+   htmlRenderFrameHeight,
++  htmlRenderHeightFollower,
+   htmlRenderResult,
+   htmlRenderThemeFragment,
+   htmlRenderThemeMessage,
+@@ -55,12 +56,13 @@ export function GuestHtmlRender({
+   }, [theme]);
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window message listener for the iframe's height reports and link requests
+   useEffect(() => {
++    const followHeight = htmlRenderHeightFollower();
+     const onMessage = (event: MessageEvent) => {
+       const frame = frameRef.current;
+       if (frame === null || event.source !== frame.contentWindow) return;
+       const height = readHtmlRenderContentHeight(event.data);
+       if (height !== undefined) {
+-        setContentHeight(height);
++        setContentHeight(followHeight(height, event.timeStamp));
+         return;
+       }
+       // Only while the reader is using this frame, so a page cannot open links on its own.
+diff --git a/packages/shared/src/htmlRender.ts b/packages/shared/src/htmlRender.ts
+index 565c917831d9ec1b740f5ff6551424445fa94e1d..20cc2fbbedf1b0d7d2ac18e937ec843a8e1f0907 100644
+--- a/packages/shared/src/htmlRender.ts
++++ b/packages/shared/src/htmlRender.ts
+@@ -103,12 +103,7 @@ export function htmlRenderFrameHeight(
+   width: number,
+   contentHeight?: number,
+ ) {
+-  if (contentHeight !== undefined) {
+-    return Math.min(
+-      HTML_RENDER_MAX_FIT_HEIGHT,
+-      Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)),
+-    );
+-  }
++  if (contentHeight !== undefined) return fitHtmlRenderHeight(contentHeight);
+   const heights = reference.heights;
+   if (heights === undefined || heights.length === 0) {
+     return clampHtmlRenderHeight(reference.height);
+@@ -120,6 +115,9 @@ export function htmlRenderFrameHeight(
+   return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
+ }
+ 
++const fitHtmlRenderHeight = (contentHeight: number) =>
++  Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)));
++
+ export function htmlRenderFileName(title: string) {
+   const name = title
+     .replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ")
+@@ -318,6 +316,31 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
+   return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
+ }
+ 
++/**
++ * A page that sizes itself from its frame's height can chase the frame forever and shake the
++ * thread. Once reported heights change direction several times within a second, the frame holds
++ * the taller of the last two for the rest of the page's life.
++ */
++export function htmlRenderHeightFollower() {
++  let previous: number | undefined;
++  let direction = 0;
++  let flips: number[] = [];
++  let held: number | undefined;
++  return (reported: number, now: number): number => {
++    if (held !== undefined) return held;
++    // Flips count as the frame shows them, so a page past the fit cap is never held.
++    const height = fitHtmlRenderHeight(reported);
++    const next = previous === undefined ? 0 : Math.sign(height - previous);
++    if (next !== 0 && next === -direction) {
++      flips = [...flips.filter((at) => now - at < 1000), now];
++      if (flips.length >= 4) held = Math.max(height, previous ?? height);
++    }
++    if (next !== 0) direction = next;
++    previous = height;
++    return held ?? height;
++  };
++}
++
+ export function readHtmlRenderLinkRequest(data: unknown):
+   | {
+       readonly id: string | number;
