@@ -750,9 +750,12 @@ export const elsewhere = (
 ): OrchestrationV2ThreadProjection => ({
   ...projection,
   thread: {
-    // T3 Code writes some of what stays there as null and leaves some of it out.
+    // T3 Code writes some of what stays there as null and leaves some of it out. No usage limit is
+    // left out in a package, also where a fork says it as null.
     ...(Object.fromEntries(
-      Object.entries(projection.thread).filter(([field]) => !STAYS.has(field)),
+      Object.entries(projection.thread).filter(
+        ([field, value]) => !STAYS.has(field) && !(field === "limitRecovery" && value === null),
+      ),
     ) as typeof projection.thread),
     worktreePath: null,
     lastVisitedAt: null,
