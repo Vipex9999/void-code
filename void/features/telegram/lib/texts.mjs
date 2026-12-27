@@ -288,7 +288,7 @@ const de = {
   'm.unsupported': 'Das kann ich nicht weitergeben – schreib kurz, was du meinst.',
   'm.tooBig': 'Über 20 MB kann ein Bot nicht laden – leg die Datei in den Projektordner oder schick einen Link.',
   'm.voice': 'Sprachnachricht gespeichert. Das Abtippen ist in den Einstellungen von Telegram Remote aus – der Thread bekommt sie als Datei.',
-  'm.voiceNoModel': 'Abtippen geht noch nicht: In Void Code fehlt ein Modell zur Spracherkennung (Einstellungen → Allgemein → Diktieren & Vorlesen → Transkription). Der Thread bekommt die Sprachnachricht als Datei.',
+  'm.voiceNoModel': 'Abtippen geht noch nicht: In Void Code fehlt ein Modell zur Spracherkennung (Einstellungen → Allgemein, beim Diktieren unter „Transkription“). Der Thread bekommt die Sprachnachricht als Datei.',
   'm.voiceUnsupported': 'Auf diesem PC gibt es keine Spracherkennung. Der Thread bekommt die Sprachnachricht als Datei.',
   'm.voiceEmpty': 'In der Sprachnachricht war nichts zu verstehen. Der Thread bekommt sie als Datei.',
   'm.voiceFailed': 'Konnte die Sprachnachricht nicht abtippen. Der Thread bekommt sie als Datei.',
