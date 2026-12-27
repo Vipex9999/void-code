@@ -25,7 +25,9 @@ export function parseBlobPath(path) {
 export const blobName = (plain, keys) => crypto.createHmac('sha256', keys.name).update(plain).digest('hex')
 
 /**
- * The name comes before the work: look whether the cloud has it already, and only then call file().
+ * The name comes before the work: call file() only when the cloud does not have it yet. "Has it" means a whole file, not
+ * just its name: one that a crash cut off would otherwise never be written again. A whole one is as long as its header
+ * says (crypto.mjs).
  * @param {Buffer} plain
  */
 export function prepareBlob(plain, keys) {

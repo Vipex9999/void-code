@@ -149,10 +149,18 @@ export async function open(file, { kind, path, keys }) {
   const decipher = crypto.createDecipheriv(CIPHER, keys[kind], file.subarray(60, HEADER_BYTES), { authTagLength: TAG_BYTES })
   decipher.setAAD(file.subarray(0, HEADER_BYTES))
   decipher.setAuthTag(tag)
+  let packed
   try {
-    const packed = Buffer.concat([decipher.update(file.subarray(HEADER_BYTES, end)), decipher.final()])
+    packed = Buffer.concat([decipher.update(file.subarray(HEADER_BYTES, end)), decipher.final()])
+  } catch (error) {
+    fail('altered', `${path} is damaged or was changed`, error)
+  }
+  try {
     return await gunzip(packed, { chunkSize: CHUNK_BYTES, maxOutputLength: LIMITS[kind].plain })
   } catch (error) {
-    return fail('altered', `${path} is damaged or was changed`, error)
+    if (error.code === 'ERR_BUFFER_TOO_LARGE') fail('too_large', `${path} holds more than a ${kind} file can`, error)
+    // This PC running out of memory says nothing about the file.
+    if (error.code === 'Z_MEM_ERROR') throw error
+    return fail('altered', `${path} holds nothing that can be unpacked`, error)
   }
 }

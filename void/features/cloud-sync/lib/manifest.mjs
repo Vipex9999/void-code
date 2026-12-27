@@ -24,6 +24,8 @@ import { isClock, isDeviceId, isFingerprint } from './vector.mjs'
 export const KEEP_MANIFESTS = 10
 /** A content goes once no manifest has named it for this long. */
 export const KEEP_UNUSED_MS = 30 * 24 * 60 * 60_000
+/** Between two looks this much counts at most, whatever the clock says: one that was wrong once costs no content. */
+const MAX_STEP_MS = 24 * 60 * 60_000
 const MAX_NUMBER = 9_999_999_999
 
 const isNumber = value => Number.isSafeInteger(value) && value >= 1 && value <= MAX_NUMBER
@@ -78,8 +80,9 @@ export async function openManifest(file, { device, number }, keys) {
   let manifest
   try {
     manifest = JSON.parse(plain.toString('utf8'))
-  } catch (error) {
-    fail('altered', `${path} holds no manifest`, error)
+  } catch {
+    // Without the reason: JSON.parse quotes the text it stumbled over, and that is someone's thread, not for a log.
+    fail('altered', `${path} holds no manifest`)
   }
   const wrong = problem(manifest) ?? (manifest.device.id === device && manifest.number === number ? null : 'another place')
   if (wrong) fail('altered', `${path} holds no sound manifest: ${wrong}`)
@@ -119,7 +122,8 @@ export async function newestManifest({ device, numbers, lastSeen = 0, load }, ke
  * The number for this PC's next manifest. Store it before writing the file: a number that was never written does no
  * harm, one that is used twice does. Finds the cloud a higher one than this PC has stored, then a copy of this disk
  * writes too, or the disk was set back to an older state, and its counters (vector.mjs) can no longer be trusted
- * either: go on under a new id.
+ * either: go on under a new id. Two copies of a disk that write the same number at the same moment do not show here;
+ * a PC finds that out by looking whether its last manifest in the cloud is still the one it wrote.
  * @param {number[]} numbers  what the cloud lists for this PC
  * @param {number} last       the last number this PC has stored, 0 at the beginning
  */
@@ -141,20 +145,24 @@ export const namedBlobs = manifest => new Set(manifest.packages.flatMap(pack => 
  * @param {string[]} state.blobs         names of all contents in the cloud
  * @param {object[]} state.manifests     every kept manifest
  * @param {boolean} state.complete       false: one could not be read or has not arrived. Then nothing goes, it may name anything
- * @param {Record<string, number>} state.unusedSince  the answer of the last time, {} at the beginning
+ * @param {{ at?: number, for?: Record<string, number> }} state.unused  the answer of the last time, {} at the beginning:
+ *   when that was, and for how many ms each content has been without a manifest
  * @param {number} state.now
- * @returns {{ remove: string[], unusedSince: Record<string, number> }}
+ * @returns {{ remove: string[], unused: { at: number, for: Record<string, number> } }}
  */
-export function sweep({ blobs, manifests, complete, unusedSince, now }) {
-  if (!complete) return { remove: [], unusedSince }
+export function sweep({ blobs, manifests, complete, unused, now }) {
+  if (!complete) return { remove: [], unused }
+  // The time that passed is added up, never taken from two dates far apart: a clock that is a year ahead, or back in
+  // 1970 for one start, would otherwise let everything go at once, also what is just being uploaded.
+  const passed = Math.min(Math.max(now - (unused.at ?? now), 0), MAX_STEP_MS)
   const named = new Set(manifests.flatMap(manifest => [...namedBlobs(manifest)]))
   const next = {}
   const remove = []
   for (const name of blobs) {
     if (named.has(name)) continue
-    // A clock that was ahead once must not keep a content for ever, nor let one go early.
-    next[name] = Math.min(unusedSince[name] ?? now, now)
-    if (now - next[name] >= KEEP_UNUSED_MS) remove.push(name)
+    const before = unused.for?.[name]
+    next[name] = before === undefined ? 0 : before + passed
+    if (next[name] >= KEEP_UNUSED_MS) remove.push(name)
   }
-  return { remove, unusedSince: next }
+  return { remove, unused: { at: now, for: next } }
 }

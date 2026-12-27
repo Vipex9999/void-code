@@ -27,6 +27,8 @@ const scrypt = promisify(crypto.scrypt)
 export const VAULT_FILE = 'vault.json'
 export const VAULT_VERSION = 1
 export const MIN_PASSWORD = 12
+/** vault.json has some 500 bytes, and a later version may add to it. Anything beyond is not read at all. */
+export const MAX_VAULT_BYTES = 64 * 1024
 const FORMAT = 'void-code-cloud-sync'
 const CIPHER = 'aes-256-gcm'
 const KDF = Object.freeze({ N: 2 ** 17, r: 8, p: 1 })
@@ -98,6 +100,7 @@ const isCount = value => Number.isSafeInteger(value) && value >= 1
  * @param {Buffer} file
  */
 export function readVault(file) {
+  if (file.length > MAX_VAULT_BYTES) fail('too_large', `vault.json has ${file.length} bytes`)
   if (isBlank(file)) fail('truncated', 'vault.json is still empty')
   const text = file.toString('utf8').replace(/^\uFEFF/, '').trim()
   let doc

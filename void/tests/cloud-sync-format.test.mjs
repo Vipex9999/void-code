@@ -6,9 +6,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import zlib from 'node:zlib'
+import { inspect } from 'node:util'
 import { deriveKeys, HEADER_BYTES, LIMITS, open, seal, sealPacked, VERSION } from '../features/cloud-sync/lib/crypto.mjs'
 import { blobName, blobPath, joinPieces, openBlob, parseBlobPath, PIECE_BYTES, pieces, prepareBlob } from '../features/cloud-sync/lib/blobs.mjs'
-import { changePassword, createVault, isPasswordLongEnough, normalizePassword, openVault, readVault, suggestPassword, verifyVault, wrap } from '../features/cloud-sync/lib/vault.mjs'
+import { changePassword, createVault, isPasswordLongEnough, MAX_VAULT_BYTES, normalizePassword, openVault, readVault, suggestPassword, verifyVault, wrap } from '../features/cloud-sync/lib/vault.mjs'
 import { KEEP_UNUSED_MS, manifestPath, namedBlobs, newestManifest, nextNumber, openManifest, outdatedManifests, parseManifestPath, sealManifest, sweep } from '../features/cloud-sync/lib/manifest.mjs'
 import { advance, compare, isClock, merge, newest } from '../features/cloud-sync/lib/vector.mjs'
 
@@ -148,6 +149,7 @@ test('vault.json: a newer format, a foreign file, and a harmless rewrite by an e
   assert.throws(() => readVault(Buffer.from('{"format":"void-code-cloud-sync","version":2,"anything":{}}')), code('too_new'))
   for (const foreign of ['<!DOCTYPE html><html></html>', '{"a":1}', '[]', 'null', '{}']) assert.throws(() => readVault(Buffer.from(foreign)), error => ['not_ours', 'truncated'].includes(error.code), foreign)
   assert.throws(() => readVault(Buffer.from('<!DOCTYPE html><html></html>')), code('not_ours'))
+  assert.throws(() => readVault(Buffer.alloc(MAX_VAULT_BYTES + 1, ' ')), code('too_large'))
   assert.equal(readVault(Buffer.from(`\uFEFF${VAULT_FILE.toString().replaceAll('\n', '\r\n')}`)).id, VAULT_ID)
   assert.equal(readVault(Buffer.from(JSON.stringify({ ...JSON.parse(VAULT_FILE), hint: 'from a later version' }))).id, VAULT_ID)
 })
@@ -161,10 +163,26 @@ test('someone without the key cannot hand a PC another vault.json, a weaker one,
     return Buffer.from(JSON.stringify(next))
   }
   assert.equal(readVault(forged({})).check, doc.check, 'the check is made as described')
-  for (const change of [{ N: 2 ** 14 }, { N: 2 ** 30 }, { N: 131073 }, { r: 1 }, { p: 1000 }, { kdf: 'none' }, { cipher: 'none' }]) assert.throws(() => readVault(forged(change)), code('altered'), JSON.stringify(change))
+  for (const change of [{ N: 2 ** 14 }, { N: 2 ** 21 }, { N: 2 ** 30 }, { N: 131073 }, { r: 1 }, { p: 1000 }, { kdf: 'none' }, { cipher: 'none' }]) assert.throws(() => readVault(forged(change)), code('altered'), JSON.stringify(change))
   assert.throws(() => verifyVault(forged({ revision: 9 }), { id: VAULT_ID, dataKey: DATA_KEY }), code('altered'))
   await assert.rejects(openVault(forged({ revision: 9 }), PASSWORD), code('wrong_password'))
   assert.throws(() => verifyVault(VAULT_FILE, { id: VAULT_ID, dataKey: Buffer.alloc(32, 1) }), code('altered'))
+  await assert.rejects(openVault(forged({ proof: Buffer.alloc(32, 1).toString('base64') }), PASSWORD), code('altered'))
+})
+
+test('a vault.json a later version made harder to guess opens in this one', async () => {
+  // Made from the description alone, with twice the memory of today's.
+  const list = (doc, fields) => JSON.stringify(fields.map(field => doc[field]))
+  const HEADER = ['format', 'version', 'id', 'revision', 'kdf', 'N', 'r', 'p', 'salt'], WRAPPED = [...HEADER, 'cipher', 'nonce', 'key', 'tag']
+  const doc = { ...JSON.parse(VAULT_FILE), N: 2 ** 18 }
+  const key = crypto.scryptSync(PASSWORD.normalize('NFC'), Buffer.from(doc.salt, 'base64'), 32, { N: doc.N, r: 8, p: 1, maxmem: 2 ** 29 })
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, Buffer.from(doc.nonce, 'base64'))
+  cipher.setAAD(Buffer.from(list(doc, HEADER)))
+  doc.key = Buffer.concat([cipher.update(DATA_KEY), cipher.final()]).toString('base64')
+  doc.tag = cipher.getAuthTag().toString('base64')
+  doc.proof = crypto.createHmac('sha256', KEYS.proof).update(list(doc, WRAPPED)).digest('base64')
+  doc.check = crypto.createHash('sha256').update(list(doc, [...WRAPPED, 'proof'])).digest('base64')
+  assert.deepEqual((await openVault(Buffer.from(JSON.stringify(doc)), PASSWORD)).dataKey, DATA_KEY)
 })
 
 test('a new password: the data key stays, the old password no longer opens it, an older vault.json is noticed', async () => {
@@ -201,6 +219,16 @@ test('contents: there and back, from nothing at all up to the largest one that d
     assert.ok((await openBlob(file, blob.name, KEYS)).equals(plain))
   }
   await assert.rejects(prepareBlob(Buffer.alloc(LIMITS.content.plain + 1), KEYS).file(), code('too_large'))
+  const large = Buffer.alloc(LIMITS.content.file - HEADER_BYTES - 16 + 1)
+  assert.throws(() => sealPacked(large, { kind: 'content', path: blobPath(BLOB_NAME), keys: KEYS }), code('too_large'))
+  const header = Buffer.from(BLOB_FILE.subarray(0, HEADER_BYTES))
+  header.writeUInt32BE(large.length, 8)
+  await assert.rejects(openBlob(Buffer.concat([header, large, Buffer.alloc(16, 1)]), BLOB_NAME, KEYS), code('too_large'))
+  // A small file that would unpack to more than one may hold stops there instead of filling the memory.
+  const path = blobPath(BLOB_NAME)
+  const bomb = sealPacked(zlib.gzipSync(Buffer.alloc(LIMITS.content.plain + 1)), { kind: 'content', path, keys: KEYS })
+  await assert.rejects(open(bomb, { kind: 'content', path, keys: KEYS }), code('too_large'))
+  await assert.rejects(open(sealPacked(Buffer.from('not gzip'), { kind: 'content', path, keys: KEYS }), { kind: 'content', path, keys: KEYS }), code('altered'))
 })
 
 test('two PCs store the same content at the same moment: the same name, and either file opens', async () => {
@@ -278,6 +306,11 @@ test('a file is cut at fixed places, however the stream delivers it, so only its
     for await (const piece of pieces(source, size)) names.push(blobName(piece, KEYS))
     return names
   }
+  // Kept side by side, as several uploads at once do: none is written over by the next.
+  const kept = []
+  for await (const piece of pieces([data], 300)) kept.push(piece)
+  assert.deepEqual(Buffer.concat(kept), data)
+  assert.equal(PIECE_BYTES, 4 * 1024 * 1024, 'another size uploads every session again')
   const names = await cut([data], 300)
   assert.equal(names.length, 4)
   assert.deepEqual(await cut([data.subarray(0, 1), data.subarray(1, 650), Buffer.alloc(0), data.subarray(650)], 300), names)
@@ -353,6 +386,7 @@ test('a manifest is refused when it is cut off, changed, or in the place of anot
   await assert.rejects(openManifest(file, { device: B, number: 8 }, KEYS), code('swapped'))
   // Whoever has the key and still writes nonsense (a bug) is stopped as well.
   const sealed = async text => seal(Buffer.from(text), { kind: 'manifest', path: manifestPath(A, 8), keys: KEYS })
+  await assert.rejects(openManifest(await sealed('{"title":"private words'), { device: A, number: 8 }, KEYS), error => code('altered')(error) && !inspect(error).includes('private'), 'what is inside stays out of every log')
   for (const text of ['no JSON', 'null', '{}', JSON.stringify(manifest(9)), JSON.stringify(manifest(8, { device: { id: B, name: 'x' } }))]) await assert.rejects(openManifest(await sealed(text), { device: A, number: 8 }, KEYS), code('altered'), text)
 })
 
@@ -404,17 +438,31 @@ test('a number is used once, and a second PC with the same id is noticed', () =>
 })
 
 test('a content goes after 30 days without a manifest that names it, and not while one cannot be read', () => {
+  assert.equal(KEEP_UNUSED_MS, 30 * 24 * 60 * 60_000)
   const [used, old, fresh] = [BLOB_NAME, F, G]
   const NOW = 1_780_000_000_000
   const state = { blobs: [used, old, fresh], manifests: [MANIFEST], complete: true, now: NOW }
   assert.deepEqual([...namedBlobs(MANIFEST)], [used])
-  const first = sweep({ ...state, unusedSince: {} })
-  assert.deepEqual(first, { remove: [], unusedSince: { [old]: NOW, [fresh]: NOW } })
-  const unusedSince = { [old]: NOW - KEEP_UNUSED_MS, [fresh]: NOW - KEEP_UNUSED_MS + 1, [used]: 0 }
-  assert.deepEqual(sweep({ ...state, unusedSince }).remove, [old])
-  assert.deepEqual(sweep({ ...state, unusedSince, complete: false }), { remove: [], unusedSince })
-  assert.equal(used in sweep({ ...state, unusedSince }).unusedSince, false, 'named again: its time starts anew')
-  assert.deepEqual(sweep({ ...state, unusedSince: { [old]: NOW + 1e9 } }).unusedSince[old], NOW, 'a clock that was ahead')
+  assert.deepEqual(sweep({ ...state, unused: {} }), { remove: [], unused: { at: NOW, for: { [old]: 0, [fresh]: 0 } } })
+  const unused = { at: NOW - 1000, for: { [old]: KEEP_UNUSED_MS - 1000, [fresh]: KEEP_UNUSED_MS - 1001, [used]: KEEP_UNUSED_MS } }
+  const later = sweep({ ...state, unused })
+  assert.deepEqual(later.remove, [old])
+  assert.deepEqual(sweep({ ...state, unused, complete: false }), { remove: [], unused })
+  assert.equal(used in later.unused.for, false, 'named again: its time starts anew')
+})
+
+test('a clock that is wrong once lets no content go early, and keeps none for ever', () => {
+  const NOW = 1_780_000_000_000, DAY = 24 * 60 * 60_000
+  const look = (unused, now) => sweep({ blobs: [F], manifests: [MANIFEST], complete: true, unused, now })
+  const { unused } = look({}, NOW)
+  for (const wrong of [0, NOW - 400 * DAY, NOW + 400 * DAY]) {
+    const during = look(unused, wrong)
+    assert.deepEqual(during.remove, [], 'while it is wrong')
+    let state = look(during.unused, NOW + DAY), days = 1
+    assert.deepEqual(state.remove, [], 'when it is right again')
+    while (state.remove.length === 0 && days < 40) state = look(state.unused, NOW + ++days * DAY)
+    assert.ok(days >= 29 && days <= 32, `gone after ${days} days`)
+  }
 })
 
 // ---- versions ----
@@ -466,4 +514,5 @@ test('of the versions of three PCs only those stay that no other one contains', 
   // The same content reached twice: one version that knows both, otherwise the next change would look like a conflict.
   const [both] = newest([v({ [A]: 2 }, F, 'A'), v({ [A]: 1, [B]: 1 }, F, 'B')])
   assert.deepEqual(both.clock, { [A]: 2, [B]: 1 })
+  assert.equal(newest([v({ [A]: 1 }, F, 'A'), v({ [A]: 1, [B]: 1 }, F, 'B')])[0].from, 'B')
 })
