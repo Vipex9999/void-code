@@ -1,0 +1,40 @@
+diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
+index 5bb0fe658700788800fc6876f7e61af1a0230e17..1120f58f62d94db38c0991fc0df6d1b286e2538a 100644
+--- a/apps/desktop/src/window/DesktopWindow.ts
++++ b/apps/desktop/src/window/DesktopWindow.ts
+@@ -957,20 +957,24 @@ export const make = Effect.gen(function* () {
+           });
+     if (altMenuTap) {
+       window.on("blur", altMenuTap.reset);
+-      // A focused Browser page receives the keys instead of the app page.
+-      window.webContents.on("did-attach-webview", (_event, contents) => {
+-        contents.on("before-input-event", (_inputEvent, input) => {
+-          // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
+-          if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+-            return;
+-          }
+-          altMenuTap.onKey(input);
+-        });
++    }
++    // A focused Browser page receives the keys instead of the app page.
++    window.webContents.on("did-attach-webview", (_event, contents) => {
++      contents.on("before-input-event", (inputEvent, input) => {
++        // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
++        if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
++          return;
++        }
++        quitShortcutHandler(inputEvent, input);
++        if (window.isDestroyed()) return;
++        altMenuTap?.onKey(input);
++      });
++      if (altMenuTap) {
+         contents.on("input-event", (_inputEvent, input) => {
+           if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
+         });
+-      });
+-    }
++      }
++    });
+     window.webContents.on("before-input-event", (event, input) => {
+       quitShortcutHandler(event, input);
+       if (window.isDestroyed()) return;

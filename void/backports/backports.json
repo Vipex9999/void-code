@@ -1050,6 +1050,167 @@
         "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0075",
+      "pr": 59129,
+      "commit": "db6b8872a3154325ff7c94b2a9a07cab0984d6d7",
+      "kind": "fix",
+      "title": "fix(server): keep worktrees still used by another thread",
+      "why": "A worktree is no longer deleted while another thread still uses it.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/workspace/TaskFolders.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0076",
+      "pr": 59228,
+      "commit": "9fee7d719ee68d7f3378a1bb1bd2b6572fbaff14",
+      "kind": "fix",
+      "title": "fix(server): MCP apps keep structuredContent and _meta when their tool result is large",
+      "why": "Interactive MCP views stay complete with large results too.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/WireProjection.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0077",
+      "pr": 45883,
+      "commit": "e9a553a553e02127d74e1d5f3f0e06204e61596a",
+      "kind": "fix",
+      "title": "fix(desktop): Google sign-in in browser tabs gets past the email step again",
+      "why": "Signing in to Google in the built-in browser gets past the email step again.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/preview/BrowserSession.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0078",
+      "pr": 59510,
+      "commit": "d200741650d8d950092d94b084fd959aaf6676e6",
+      "kind": "fix",
+      "title": "fix(workflows): keep daily schedules on their original weekdays",
+      "why": "Daily workflow schedules keep the weekdays chosen for them.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/workflows/Workflows.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0079",
+      "pr": 59669,
+      "commit": "5fe5051d1c5be5b34d53947cc05a8738fcc3c050",
+      "kind": "fix",
+      "title": "fix(server): Antigravity messages with over 30 MiB of images no longer fail",
+      "why": "Messages to Antigravity with very many or very large images no longer fail.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/acp/AntigravityAcpSupport.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0080",
+      "pr": 59680,
+      "commit": "4f9dc9106ae8bb76948de934d5f2c8bf7b3c42d6",
+      "kind": "fix",
+      "title": "fix(server): preserve interval edits during Run now",
+      "why": "Changing the interval during \"Run now\" keeps the newly saved time.",
+      "needs": [
+        "0056"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0081",
+      "pr": 59766,
+      "commit": "d8366ec9fa1cac1717e7a28a7d762f233297bced",
+      "kind": "fix",
+      "title": "fix(desktop): handle Cmd/Ctrl+Q quit shortcut while Browser webview is focused",
+      "why": "Ctrl+Q also works when the built-in browser has the focus.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/window/DesktopWindow.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0082",
+      "pr": 60177,
+      "commit": "777a0bd410fb8fbdf36f46dfb2f06c5701dae100",
+      "kind": "fix",
+      "title": "fix(server): a server stop during a scheduled dispatch no longer loses the run",
+      "why": "A run of a scheduled task is no longer lost when the app closes just as it starts.",
+      "needs": [
+        "0056"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0083",
+      "pr": 60406,
+      "commit": "49742bc81dbb0f45f14c69ce6b77a4d9642a1cc0",
+      "kind": "fix",
+      "title": "fix(server): send an unstarted first message after a planned restart",
+      "why": "The first message of a new thread no longer stays in the queue when the app restarts, for example for an update.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/runtimeLayer.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0084",
+      "pr": 60441,
+      "commit": "35157334e32f9468bcd821d7af77b04241b1ade7",
+      "kind": "fix",
+      "title": "fix(server): show live reasoning during long paragraphs",
+      "why": "The thinking display keeps moving during very long paragraphs.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/assistantStreaming.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0085",
+      "pr": 60539,
+      "commit": "abedb259b67960b7d64666882e94a2b5fb943548",
+      "kind": "fix",
+      "title": "fix(server): an in-turn stream retry no longer leaves its partial reply behind",
+      "why": "When Claude has to start an answer again after a connection error, the broken-off text no longer stays there twice.",
+      "needs": [
+        "0018"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

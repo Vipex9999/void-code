@@ -1,0 +1,80 @@
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts
+index 6503fea7cdfd49fd691c36b2558ec907b3d2c704..ab6b65c5f2c2420326a1710ec51b73c757754bc7 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts
+@@ -1,6 +1,6 @@
+ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import { expect, it } from "@effect/vitest";
+-import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
++import { ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
+ import * as Deferred from "effect/Deferred";
+ import * as Effect from "effect/Effect";
+ import * as Fiber from "effect/Fiber";
+@@ -99,6 +99,67 @@ it.effect.each([
+   ),
+ );
+ 
++it.effect("keeps an interval edited during Run now", () =>
++  Effect.gen(function* () {
++    const entered = yield* Deferred.make<void>();
++    const release = yield* Deferred.make<void>();
++    const layer = ScheduledTaskService.layer.pipe(
++      Layer.provide(
++        Layer.merge(
++          dependencies,
++          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
++            launch: () =>
++              Deferred.succeed(entered, undefined).pipe(
++                Effect.andThen(Deferred.await(release)),
++                Effect.as({
++                  threadId: ThreadId.make("thread:manual-interval"),
++                  resumed: false,
++                } as never),
++              ),
++            isNonGitProject: () => Effect.succeed(false),
++          }),
++        ),
++      ),
++    );
++
++    yield* TestClock.setTime(Date.parse("2026-07-01T12:00:00.000Z"));
++    yield* Effect.gen(function* () {
++      const service = yield* ScheduledTaskService.ScheduledTaskService;
++      const original = yield* decodeInput({
++        ...input,
++        schedule: { type: "interval", everyMs: 10 * 60_000 },
++      });
++      const { task } = yield* service.upsert(original);
++      yield* TestClock.adjust("10 seconds");
++      const manual = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
++      yield* Deferred.await(entered);
++
++      yield* TestClock.adjust("1 minute");
++      const edited = yield* service.upsert({
++        ...original,
++        id: task.id,
++        schedule: { type: "interval", everyMs: 4 * 60_000 },
++      });
++      expect(edited.task.nextRunAt).toBe("2026-07-01T12:05:10.000Z");
++
++      yield* TestClock.adjust("2 minutes");
++      yield* Deferred.succeed(release, undefined);
++      const completed = yield* Fiber.join(manual);
++      expect(completed.task.lastRunStatus).toBe("succeeded");
++      expect(completed.task.nextRunAt).toBe(edited.task.nextRunAt);
++      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(edited.task.nextRunAt);
++
++      // A regular manual run still starts a fresh interval when no schedule edit intervened.
++      yield* TestClock.adjust("30 seconds");
++      const unchanged = yield* service.runNow({ id: task.id });
++      expect(unchanged.task.nextRunAt).toBe("2026-07-01T12:07:40.000Z");
++    }).pipe(Effect.provide(layer));
++  }).pipe(
++    Effect.provideService(ServerActivation, Effect.never),
++    Effect.provide(SqlitePersistence.layerMemory),
++  ),
++);
++
+ it.effect.each([
+   { from: "2026-03-07T23:30:00.000Z", expected: "2026-03-08T13:00:00.000Z" },
+   { from: "2026-10-31T23:30:00.000Z", expected: "2026-11-01T14:00:00.000Z" },

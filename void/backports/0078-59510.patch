@@ -1,0 +1,17 @@
+diff --git a/apps/server/src/workflows/triggers.ts b/apps/server/src/workflows/triggers.ts
+index f7058a741320f26360ee3b4716f6493cc27e9142..0e5992987e9c9065ce01b0dc2522ccdf19854988 100644
+--- a/apps/server/src/workflows/triggers.ts
++++ b/apps/server/src/workflows/triggers.ts
+@@ -113,7 +113,11 @@ export const daily = (
+     kind: "schedule",
+     // From what the schedule reads, not how it was written: `"9:00"` and `"09:00"` are one time.
+     id: dailyId(time, days),
+-    schedule: { type: "fixed_time", timeOfDay, ...(weekdays === undefined ? {} : { weekdays }) },
++    schedule: {
++      type: "fixed_time",
++      timeOfDay,
++      ...(weekdays === undefined ? {} : { weekdays: days }),
++    },
+   };
+ };
+ 
