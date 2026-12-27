@@ -35,7 +35,13 @@ const AFTER = voidPlacedItems(BEFORE, SETTINGS_SECTION_LABELS);
 const TABS = VOID_AREAS.flatMap((area) => area.tabs);
 const PATHS: readonly string[] = TABS.map((tab) => tab.path);
 /** Every setting with the page it had in T3 Code and the one it has now. */
-const PLACED = BEFORE.map((item, index) => ({ id: item.id, from: item.to, to: AFTER[index]!.to }));
+const PLACED = BEFORE.map((item, index) => ({
+  id: item.id,
+  // What a link to the setting names: some are found at the section around them.
+  anchor: item.targetId ?? item.id,
+  from: item.to,
+  to: AFTER[index]!.to,
+}));
 const MOVED = PLACED.filter(({ from, to }) => from !== to);
 
 describe("the menu", () => {
@@ -157,8 +163,10 @@ describe("the search and old links", () => {
   });
 
   it("bring an old link to the row's new page, and leave one that is still right", () => {
-    for (const { id, from, to } of PLACED) {
-      expect(movedSettingsPath(from, id), `${from}#${id}`).toBe(from === to ? null : to);
+    for (const { id, anchor, from, to } of PLACED) {
+      for (const hash of new Set([id, anchor])) {
+        expect(movedSettingsPath(from, hash), `${from}#${hash}`).toBe(from === to ? null : to);
+      }
     }
   });
 
