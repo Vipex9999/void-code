@@ -268,6 +268,16 @@ namespace VoidCode.ComputerUse
                         refs.Remember(back);
                         Is(back.Ref == 9001, "a number is never given twice: " + back.Ref);
                     } },
+                { "what is on every list keeps its number, however many others come and go", () =>
+                    {
+                        var refs = new ElementRefs();
+                        for (int i = 0; i < 9000; i++)
+                        {
+                            if (i % 100 == 0) refs.Remember(new ElementInfo { Id = "menu", Role = "menuitem" });
+                            refs.Remember(new ElementInfo { Id = "1." + i, Role = "button" });
+                        }
+                        Is(refs.Get("e1") != null && refs.Get("e1").Id == "menu", "e1");
+                    } },
                 { "names in one line, without icons and invisible marks", () =>
                     {
                         Same(Labels.Clean("  Save\r\n\tthe \u200Bfile \uE74E "), "Save the file");
@@ -312,6 +322,16 @@ namespace VoidCode.ComputerUse
                         No(result, "several");
                         Is(result.Candidates.Count == 2 && result.Element == null, result.Candidates.Count + " candidates");
                     } },
+                { "two with one name, one of them partly covered: a click could reach both, so none is chosen", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        window.Add("button", "Save", 500, 400);
+                        desk.Window(Dialog, 530, 390, 40, 50);
+                        desk.Windows.Reverse();
+                        No(desk.Name("Save"), "several");
+                        Is(!desk.Look().Covered(desk.Read().Found(false)[3]), "still on the list");
+                    } },
                 { "a dialog's button counts, not the one with the same name in the window it blocks", () =>
                     {
                         Part window;
@@ -343,6 +363,16 @@ namespace VoidCode.ComputerUse
                         var silent = desk.Read();
                         silent.Silent.Add(Dialog);
                         No(desk.Look().Named(silent, "Cancel", ""), "unsure");
+                    } },
+                { "a holder without a place that was not opened: there may be another one in it", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        window.Add("group", "", 0, 0, 0, 0).Add("button", "Save", 500, 400);
+                        No(desk.Name("Save"), "several");
+                        long time = 0;
+                        desk.BeforeChildren = e => time += 300;
+                        No(desk.Look().Named(desk.Read(() => time), "Save", ""), "unsure");
                     } },
 
                 // ---- never a wrong click ----
@@ -379,6 +409,22 @@ namespace VoidCode.ComputerUse
                         desk.Pause = () => window.Inside[0].Gone = true;
                         No(desk.Name("Save"), "gone");
                     } },
+                { "something that changes between the two looks is not clicked", () =>
+                    {
+                        Part window;
+                        var desk = Plain(out window);
+                        var save = window.Inside[0];
+                        desk.Pause = () => save.Info.Name = "Delete";
+                        var changed = desk.Name("Save");
+                        No(changed, "changed");
+                        Same(Names(changed.Candidates), "button Delete");
+                        save.Info.Name = "Save";
+                        desk.Pause = () => save.Info.Enabled = false;
+                        No(desk.Name("Save"), "disabled");
+                        save.Info.Enabled = true;
+                        desk.Pause = () => save.Info.Offscreen = true;
+                        No(desk.Name("Save"), "offscreen");
+                    } },
                 { "covered by another window or another element: no click, and what is there", () =>
                     {
                         Part window;
@@ -389,6 +435,14 @@ namespace VoidCode.ComputerUse
                         No(result, "covered");
                         Is(result.By.Window == Dialog, "by");
                         Is(desk.Look().Covered(desk.Read().Found(false)[0]), "not on the list");
+                        // Also when Windows says nothing about what is on top, or still names the button below.
+                        var save = desk.Copy(window.Inside[0]);
+                        foreach (var said in new[] { null, save })
+                        {
+                            desk.SaysAt = point => said;
+                            No(desk.Name("Save"), "covered");
+                        }
+                        desk.SaysAt = null;
                         desk.Windows.Remove(other);
                         window.Add("pane", "Please wait", 100, 380, 400, 60);
                         result = desk.Name("Save");

@@ -176,7 +176,7 @@ namespace VoidCode.ComputerUse
         readonly List<Node> roots = new List<Node>();
         readonly HashSet<string> seen = new HashSet<string>();
         readonly Queue<Node> visible = new Queue<Node>(), offscreen = new Queue<Node>();
-        bool closed, complete, deeper;
+        bool closed, complete, unread;
         int nodes, calls;
 
         /// Windows whose app does not answer; what is in them is unknown.
@@ -209,7 +209,13 @@ namespace VoidCode.ComputerUse
                     }
                     else
                     {
-                        if (offscreen.Count == 0 || clock() >= OffscreenMs || nodes >= MaxNodes) { complete = !deeper; return; }
+                        if (offscreen.Count == 0 || clock() >= OffscreenMs || nodes >= MaxNodes)
+                        {
+                            // A holder that names no place at all can have visible parts: one that was not opened may hide some.
+                            foreach (var left in offscreen) unread |= left.Info.Frame.IsEmpty;
+                            complete = !unread;
+                            return;
+                        }
                         node = offscreen.Dequeue();
                     }
                     calls++;
@@ -230,7 +236,7 @@ namespace VoidCode.ComputerUse
                         if (child.Visible.IsEmpty || !child.Visible.IntersectsWith(source.Screen)) child.Offscreen = true;
                         var next = Add(node, child);
                         if (!Roles.Open(child.Role, node.Info.Role)) continue;
-                        if (next.Depth >= MaxDepth) { deeper = true; continue; }
+                        if (next.Depth >= MaxDepth) { unread = true; continue; }
                         (child.Offscreen ? offscreen : visible).Enqueue(next);
                     }
                 }
@@ -330,7 +336,9 @@ namespace VoidCode.ComputerUse
     {
         const int Most = 2000; // each keeps something alive in its app
         readonly Dictionary<string, ElementInfo> byId = new Dictionary<string, ElementInfo>();
-        readonly SortedDictionary<int, KeyValuePair<string, ElementInfo>> byRef = new SortedDictionary<int, KeyValuePair<string, ElementInfo>>();
+        readonly Dictionary<int, KeyValuePair<string, ElementInfo>> byRef = new Dictionary<int, KeyValuePair<string, ElementInfo>>();
+        readonly Dictionary<int, long> named = new Dictionary<int, long>(); // when each was last on a list
+        long now;
         int last;
 
         public void Remember(ElementInfo e)
@@ -343,14 +351,16 @@ namespace VoidCode.ComputerUse
                 e.Ref = id != null && byId.TryGetValue(id, out known) ? known.Ref : ++last;
                 if (id != null) byId[id] = e;
                 byRef[e.Ref] = new KeyValuePair<string, ElementInfo>(id, e);
+                named[e.Ref] = ++now;
                 if (byRef.Count <= Most) return;
-                // The oldest numbers go: what they meant was last on a list long ago, or is still there and gets a new one.
-                var old = new List<int>();
-                foreach (var entry in byRef) { if (old.Count >= Most / 5) break; if (entry.Key != e.Ref) old.Add(entry.Key); }
-                foreach (int gone in old)
+                // Those go that were not on a list for the longest time.
+                var old = new List<int>(byRef.Keys);
+                old.Sort((a, b) => named[a].CompareTo(named[b]));
+                foreach (int gone in old.GetRange(0, Most / 5))
                 {
                     string key = byRef[gone].Key;
                     byRef.Remove(gone);
+                    named.Remove(gone);
                     if (key != null) byId.Remove(key);
                 }
             }
@@ -415,14 +425,16 @@ namespace VoidCode.ComputerUse
         {
             var now = known == null ? null : source.Refresh(known);
             if (now == null) return No("gone");
-            // Lists fill their rows with other content, and buttons change what they do.
-            if (now.Role != known.Role || Labels.Key(now.Name) != Labels.Key(known.Name))
-            {
-                var changed = No("changed", now);
-                changed.Candidates.Add(now);
-                return changed;
-            }
-            return Check(now);
+            return Changed(known, now) ?? Check(now);
+        }
+
+        /// Lists fill their rows with other content, and buttons change what they do.
+        static Located Changed(ElementInfo before, ElementInfo now)
+        {
+            if (now.Role == before.Role && Labels.Key(now.Name) == Labels.Key(before.Name)) return null;
+            var changed = No("changed", now);
+            changed.Candidates.Add(now);
+            return changed;
         }
 
         public Located Named(TreeRead windows, string name, string role)
@@ -453,20 +465,27 @@ namespace VoidCode.ComputerUse
         /// Of several with one name only those count that a click could reach: a dialog's "OK", not the one below it.
         bool CanBeClicked(ElementInfo e) { return e.WindowEnabled && !Covered(e); }
 
-        /// Another window is over the middle of it.
-        public bool Covered(ElementInfo e) { return source.WindowAt(Middle(Shown(e))) != e.Window; }
+        /// Another window is over it, wherever a click would go.
+        public bool Covered(ElementInfo e) { return !Points(Shown(e)).Exists(point => source.WindowAt(point) == e.Window); }
 
         Rectangle Shown(ElementInfo e) { return Rectangle.Intersect(e.Visible, source.Screen); }
         static Point Middle(Rectangle r) { return new Point(r.X + r.Width / 2, r.Y + r.Height / 2); }
 
+        Located Refused(ElementInfo e)
+        {
+            if (!e.Enabled || !e.WindowEnabled) return No("disabled", e);
+            return e.Offscreen || Shown(e).IsEmpty ? No("offscreen", e) : null;
+        }
+
         Located Check(ElementInfo target)
         {
-            if (!target.Enabled || !target.WindowEnabled) return No("disabled", target);
-            if (target.Offscreen || Shown(target).IsEmpty) return No("offscreen", target);
+            var refused = Refused(target);
+            if (refused != null) return refused;
             pause(StillMs);
             var now = source.Refresh(target);
             if (now == null) return No("gone", target);
-            if (now.Frame != target.Frame) return No("moving", now);
+            refused = Changed(target, now) ?? (now.Frame != target.Frame ? No("moving", now) : Refused(now));
+            if (refused != null) return refused;
             Located covered = null;
             foreach (var point in Points(Shown(target)))
             {

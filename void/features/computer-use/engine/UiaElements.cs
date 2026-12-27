@@ -377,9 +377,9 @@ namespace VoidCode.ComputerUse
                 if (Labels.Key(name).Length == 0) throw new Exception("no element given");
                 hwnds = NamedWindows(r);
             }
-            Located result = null;
-            string value = null;
-            bool byPlace = false;
+            Located located = null;
+            string text = null;
+            bool sawByPlace = false;
             Action work = () =>
             {
                 var locator = new Locator(source, Thread.Sleep, window =>
@@ -403,14 +403,17 @@ namespace VoidCode.ComputerUse
                     ReadWindows(source, tree, hwnds, clock);
                     answer = locator.Named(tree, name, Str(r, "role", ""));
                 }
-                if (answer.Element != null && answer.Reason == null && Bool(r, "value")) value = source.Value(answer.Element, ValueLength);
-                byPlace = locator.WentByPlace;
-                result = answer;
+                if (answer.Element != null && answer.Reason == null && Bool(r, "value")) text = source.Value(answer.Element, ValueLength);
+                sawByPlace = locator.WentByPlace;
+                located = answer;
             };
             bool done = false;
             try { done = LookAside(source, work); }
             finally { if (!done) tree.Close(); }
-            if (!done) result = new Located { Reason = "silent", Element = known, Complete = false };
+            // An answer that comes after the time was up may arrive while this one is written: it does not count.
+            var result = done ? located : new Located { Reason = "silent", Element = known, Complete = false };
+            string value = done ? text : null;
+            bool byPlace = done && sawByPlace;
 
             var line = Line(result.Element) ?? Obj();
             line["found"] = result.Reason == null;
