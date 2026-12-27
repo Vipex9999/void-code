@@ -34,6 +34,7 @@ import {
   ProviderSessionId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -663,11 +664,11 @@ const writeChanges = Effect.fn("VoidSyncImport.writeChanges")(function* (
         .join(", ")}`,
     );
     const names = sql.literal(columns.join(", "));
-    let batch: Array<VoidSyncRow> = [];
+    let batch: Array<Record<string, unknown>> = [];
     let size = 0;
     const store = Effect.suspend(() => {
-      if (batch.length === 0) return Effect.void;
       const taken = batch;
+      if (!Arr.isArrayNonEmpty(taken)) return Effect.void;
       batch = [];
       size = 0;
       return Effect.andThen(sql`INSERT INTO ${sql(table)} ${sql.insert(taken)} ${upsert}`, slice);

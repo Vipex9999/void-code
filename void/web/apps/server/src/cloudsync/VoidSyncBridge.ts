@@ -74,18 +74,22 @@ export interface VoidSyncBridgePackage
 }
 
 /** Why something was not done, as `reason` and `detail`. Anything else is a fault. */
-export class VoidSyncBridgeRefused extends Error {
-  override readonly name = "VoidSyncBridgeRefused";
-  readonly threadId: string;
-  readonly reason: string;
-  readonly detail: string | null;
-  constructor(refused: VoidSyncExportRefused | VoidSyncImportRefused) {
-    super(refused.message);
-    this.threadId = refused.threadId;
-    this.reason = refused.reason;
-    this.detail = refused.detail;
-  }
-}
+export class VoidSyncBridgeRefused extends Schema.TaggedError<VoidSyncBridgeRefused>()(
+  "VoidSyncBridgeRefused",
+  {
+    threadId: Schema.String,
+    reason: Schema.String,
+    detail: Schema.NullOr(Schema.String),
+    message: Schema.String,
+  },
+) {}
+const refusedAs = ({
+  threadId,
+  reason,
+  detail,
+  message,
+}: VoidSyncExportRefused | VoidSyncImportRefused) =>
+  new VoidSyncBridgeRefused({ threadId, reason, detail, message });
 
 export interface VoidSyncBridge {
   /** The migration this PC's database is at. Packages of a newer one are refused. */
@@ -143,7 +147,7 @@ const make = Effect.gen(function* () {
     if (Exit.isSuccess(exit)) return exit.value;
     signal?.throwIfAborted();
     const cause = Cause.squash(exit.cause);
-    if (isRefused(cause)) throw new VoidSyncBridgeRefused(cause);
+    if (isRefused(cause)) throw refusedAs(cause);
     throw isExtensionFailed(cause) ? cause.cause : cause;
   };
 

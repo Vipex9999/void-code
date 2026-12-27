@@ -30,13 +30,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   VOID_SYNC_FAILURE,
+  VOID_SYNC_MARK,
   VOID_SYNC_NEVER,
   VOID_SYNC_PROJECT_COLUMNS,
   VOID_SYNC_PROJECTS,
   VOID_SYNC_PULL_REQUEST,
   VOID_SYNC_REBUILT,
+  VOID_SYNC_SCHEMA,
   VOID_SYNC_TABLES,
   VOID_SYNC_THREADS,
+  VOID_SYNC_UPGRADES,
   voidSyncCleanRow,
   voidSyncContent,
   type VoidSyncRow,
@@ -166,6 +169,20 @@ it.layer(layerDatabase)("the lists of Cloud Sync", (it) => {
     }),
   );
 
+  it.effect("belong to the newest migration, or say what each later one does to older rows", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const later = yield* sql<{ readonly id: number }>`
+        SELECT migration_id AS id FROM effect_sql_migrations WHERE migration_id >= ${VOID_SYNC_SCHEMA}
+        ORDER BY migration_id
+      `;
+      assert.deepEqual(
+        later.map(({ id }) => id),
+        [VOID_SYNC_SCHEMA, ...VOID_SYNC_UPGRADES.keys()],
+      );
+    }),
+  );
+
   it.effect("start with the thread, which the search index asks for", () =>
     Effect.sync(() => assert.equal(VOID_SYNC_TABLES[0]!.table, VOID_SYNC_THREADS)),
   );
@@ -282,6 +299,16 @@ describe("a row that leaves this PC", () => {
       ...row({ id: "c1", status: "missing" }),
       status: "missing",
     });
+  });
+
+  it("takes along no trace of having been brought in", () => {
+    const thread = (nativeThreadRef: unknown) =>
+      clean(`${V2}provider_threads`, { id: "p1", nativeThreadRef })?.nativeThreadRef;
+    const ref = { driver: "claudeAgent", nativeId: "s1", strength: "strong" };
+    assert.deepEqual(thread({ ...ref, fingerprint: VOID_SYNC_MARK }), ref);
+    // One T3 Code wrote itself is not ours to take out.
+    assert.deepEqual(thread({ ...ref, fingerprint: "f1" }), { ...ref, fingerprint: "f1" });
+    assert.isNull(thread(null));
   });
 
   it("does not watch a pull request there as well", () => {

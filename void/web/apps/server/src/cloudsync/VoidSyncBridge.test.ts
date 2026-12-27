@@ -1,0 +1,353 @@
+/**
+ * What the extension reaches the server with, called the way it calls it: through the object in the
+ * process, with promises and plain values. The PCs are scripted and all data is invented.
+ */
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../config.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import {
+  layer,
+  VOID_SYNC_BRIDGE,
+  type VoidSyncBridge,
+  VoidSyncBridgeRefused,
+} from "./VoidSyncBridge.ts";
+import type { VoidSyncSection } from "./VoidSyncExport.ts";
+import { VOID_SYNC_SCHEMA } from "./VoidSyncTables.ts";
+import {
+  addProject,
+  allRows,
+  copySessions,
+  effectsDone,
+  foldersOf,
+  forkThreadId,
+  layerSource,
+  mainThreadId,
+  makePc,
+  onPc,
+  type Pc,
+  projectId,
+  type Row,
+  run,
+  sendMessage,
+  Source,
+} from "./VoidSyncTestkit.ts";
+
+const NOTHING_KNOWN = {
+  repositoryIdentity: null,
+  faviconPath: null,
+  repositoryIdentityResolved: false,
+};
+const there = () => Reflect.get(globalThis, VOID_SYNC_BRIDGE) as VoidSyncBridge | undefined;
+/** The projects of the real server. Only what it shows of a folder and its Git is left out. */
+const layerProjects = RuntimeLayer.layerProjectService.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.succeed(WorkspacePaths.WorkspacePaths, {
+        normalizeWorkspaceRoot: (folder) => Effect.succeed(folder),
+        resolveRelativePathWithinRoot: () => Effect.die("unused"),
+      }),
+      Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+        peek: () => Effect.succeed(NOTHING_KNOWN),
+        getAvailable: () => Effect.succeed(NOTHING_KNOWN),
+        request: () => Effect.void,
+        invalidate: () => Effect.void,
+        subscribeChanges: Effect.never,
+      }),
+      ServerSettings.layerTest(),
+    ),
+  ),
+);
+const startBridge = (pc: Pc) =>
+  Layer.build(
+    Layer.fresh(layer).pipe(
+      Layer.provide(layerProjects),
+      Layer.provide(Layer.succeed(ServerConfig.ServerConfig, pc.config)),
+    ),
+  );
+/** Runs `use` with the bridge of this PC's server. */
+const withBridge = <A, E, R>(pc: Pc, use: (bridge: VoidSyncBridge) => Effect.Effect<A, E, R>) =>
+  onPc(
+    pc,
+    Effect.scoped(startBridge(pc).pipe(Effect.andThen(Effect.suspend(() => use(there()!))))),
+  );
+const failure = (promise: () => Promise<unknown>) =>
+  Effect.promise(() =>
+    promise().then(
+      () => assert.fail("was done"),
+      (error: unknown) => error,
+    ),
+  );
+const refusal = (promise: () => Promise<unknown>) =>
+  failure(promise).pipe(
+    Effect.map((error) => {
+      assert.instanceOf(error, VoidSyncBridgeRefused);
+      const { threadId, reason, detail } = error as VoidSyncBridgeRefused;
+      return { threadId, reason, detail };
+    }),
+  );
+/** The folders of a PC as the extension gives them, without anything of Effect. */
+const places = (pc: Pc) => {
+  const { fromPackage } = foldersOf(pc);
+  return {
+    fromPackage,
+    place: async () => ({
+      keepsFolder: false,
+      toPackage: (_table: string, row: Row) =>
+        Object.fromEntries(
+          Object.entries(row).map(([key, value]) => [
+            key,
+            typeof value === "string" ? value.replaceAll(pc.workspace, "<here>") : value,
+          ]),
+        ),
+    }),
+  };
+};
+const take = (bridge: VoidSyncBridge, pc: Pc, threadId: string) =>
+  Effect.promise(async () => {
+    const sections: Array<VoidSyncSection> = [];
+    const header = await bridge.exportThread({
+      threadId,
+      place: places(pc).place,
+      onSection: async (section) => void sections.push(section),
+    });
+    return { header, sections: sections.map(({ text }) => text) };
+  });
+
+// One after the other: they share the place in the process.
+it.layer(layerSource, { excludeTestServices: true, timeout: "60 seconds" })(
+  "the bridge of Cloud Sync",
+  (it) => {
+    it.effect("is there while the server runs, and changes nothing by being there", () =>
+      Effect.gen(function* () {
+        const { pc } = yield* Source;
+        assert.isUndefined(there());
+        yield* onPc(
+          pc,
+          Effect.gen(function* () {
+            yield* effectsDone;
+            const before = yield* allRows;
+            const old = yield* Scope.make();
+            yield* startBridge(pc).pipe(Scope.provide(old));
+            const first = there();
+            assert.isDefined(first);
+            assert.deepEqual(yield* allRows, before);
+            // A server that starts while the old one still stops keeps its own.
+            const next = yield* Scope.make();
+            yield* startBridge(pc).pipe(Scope.provide(next));
+            assert.notStrictEqual(there(), first);
+            const second = there();
+            yield* Scope.close(old, Exit.void);
+            assert.strictEqual(there(), second);
+            yield* Scope.close(next, Exit.void);
+            assert.isUndefined(there());
+            assert.notInclude(Reflect.ownKeys(globalThis), VOID_SYNC_BRIDGE);
+          }),
+        );
+      }),
+    );
+
+    it.effect("carries a thread to another PC and says what is there", () =>
+      Effect.gen(function* () {
+        const source = yield* Source;
+        const exported = yield* withBridge(source.pc, (bridge) =>
+          Effect.gen(function* () {
+            yield* effectsDone;
+            const listed = yield* Effect.promise(() => bridge.listThreads());
+            assert.sameMembers(
+              listed.map(({ threadId }) => threadId),
+              [mainThreadId, forkThreadId],
+            );
+            for (const { threadId, projectId: project, revision, deleted } of listed) {
+              assert.equal(project, projectId);
+              assert.isFalse(deleted);
+              assert.equal(yield* Effect.promise(() => bridge.revision(threadId)), revision);
+              assert.isNull(yield* Effect.promise(() => bridge.quietState(threadId)));
+            }
+            return yield* take(bridge, source.pc, mainThreadId);
+          }),
+        );
+        const pc = yield* makePc("bridge");
+        yield* copySessions(source.main, pc);
+        yield* withBridge(pc, (bridge) =>
+          Effect.gen(function* () {
+            assert.equal(yield* Effect.promise(() => bridge.schema()), VOID_SYNC_SCHEMA);
+            assert.deepEqual(yield* Effect.promise(() => bridge.listThreads()), []);
+            yield* addProject(pc);
+            const steps: Array<string> = [];
+            const result = yield* Effect.promise(() =>
+              bridge.applyPackage({
+                ...exported,
+                ...places(pc),
+                projectId,
+                base: null,
+                placeFiles: async () => void steps.push("files placed"),
+                placeSessions: async () => void steps.push("sessions placed"),
+                onStep: (step) => void steps.push(step),
+              }),
+            );
+            assert.equal(result.threadId, mainThreadId);
+            assert.isTrue(result.same);
+            assert.deepEqual(steps, [
+              "checked",
+              "files placed",
+              "files",
+              "quiet",
+              "written",
+              "sessions placed",
+              "sessions",
+            ]);
+            assert.equal(
+              yield* Effect.promise(() => bridge.revision(mainThreadId)),
+              result.revision,
+            );
+            const again = yield* take(bridge, pc, mainThreadId);
+            assert.equal(again.header.fingerprint, exported.header.fingerprint);
+
+            // The run came from the other PC, one made here did not.
+            const sql = yield* SqlClient.SqlClient;
+            const latest = Effect.map(
+              sql<{ readonly run_id: string }>`
+              SELECT run_id FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${mainThreadId} ORDER BY ordinal DESC LIMIT 1
+            `,
+              ([row]) => row!.run_id,
+            );
+            assert.isTrue(bridge.isMuted(mainThreadId, yield* latest));
+            yield* run(mainThreadId, sendMessage(mainThreadId, "And here?"));
+            assert.isFalse(bridge.isMuted(mainThreadId, yield* latest));
+            assert.isFalse(bridge.isMuted(mainThreadId, null));
+            yield* effectsDone;
+
+            // The message opened a session, and after the detach the next one opens another.
+            const opened = pc.claude.opened.length;
+            yield* Effect.promise(() => bridge.detach(mainThreadId));
+            yield* run(mainThreadId, sendMessage(mainThreadId, "Still here?"));
+            assert.lengthOf(pc.claude.opened, opened + 1);
+          }),
+        );
+      }),
+    );
+
+    it.effect("says why something was not done, and hands the extension's own errors back", () =>
+      Effect.gen(function* () {
+        const source = yield* Source;
+        const exported = yield* withBridge(source.pc, (bridge) =>
+          effectsDone.pipe(Effect.andThen(take(bridge, source.pc, mainThreadId))),
+        );
+        const pc = yield* makePc("bridge-refused");
+        yield* withBridge(pc, (bridge) =>
+          Effect.gen(function* () {
+            const unknown = { threadId: "nowhere", reason: "unknown", detail: null };
+            const { place } = places(pc);
+            assert.deepEqual(yield* Effect.promise(() => bridge.quietState("nowhere")), {
+              reason: "unknown",
+              detail: null,
+            });
+            assert.deepEqual(
+              yield* refusal(() => bridge.exportThread({ threadId: "nowhere", place })),
+              unknown,
+            );
+            assert.deepEqual(yield* refusal(() => bridge.detach("nowhere")), unknown);
+
+            const options = { ...exported, ...places(pc), projectId, base: null };
+            const refused = yield* refusal(() => bridge.applyPackage(options));
+            assert.equal(refused.reason, "project_missing");
+            assert.equal(refused.threadId, mainThreadId);
+
+            yield* addProject(pc);
+            const before = yield* allRows;
+            const full = new Error("the disk is full");
+            for (const broken of [
+              { placeFiles: () => Promise.reject(full) },
+              {
+                placeFiles: () => {
+                  throw full;
+                },
+              },
+              {
+                onStep: (step: string) => {
+                  if (step === "quiet") throw full;
+                },
+              },
+            ]) {
+              assert.strictEqual(
+                yield* failure(() => bridge.applyPackage({ ...options, ...broken })),
+                full,
+              );
+            }
+
+            // Stopped by the extension, before and in the middle of it.
+            const reason = new Error("switched off");
+            assert.strictEqual(
+              yield* failure(() =>
+                bridge.applyPackage({ ...options, signal: AbortSignal.abort(reason) }),
+              ),
+              reason,
+            );
+            const stop = new AbortController();
+            assert.strictEqual(
+              yield* failure(() =>
+                bridge.applyPackage({
+                  ...options,
+                  signal: stop.signal,
+                  onStep: (step) => {
+                    if (step === "files") stop.abort(reason);
+                  },
+                }),
+              ),
+              reason,
+            );
+            assert.deepEqual(yield* allRows, before);
+            // Nothing is left locked by it.
+            assert.isTrue((yield* Effect.promise(() => bridge.applyPackage(options))).same);
+          }),
+        );
+      }),
+    );
+
+    it.effect("knows who looks at a thread and finds or makes the project of a folder", () =>
+      Effect.gen(function* () {
+        const source = yield* Source;
+        const pc = yield* makePc("bridge-project");
+        yield* withBridge(source.pc, (bridge) =>
+          Effect.gen(function* () {
+            const viewers = yield* ThreadViewers.ThreadViewers;
+            const viewed = () => Effect.promise(() => bridge.isViewed(mainThreadId));
+            assert.isFalse(yield* viewed());
+            const sub = source.threadIds.find((id) => id !== mainThreadId && id !== forkThreadId)!;
+            for (const threadId of [mainThreadId, sub]) {
+              const during = viewers.view(threadId).pipe(Effect.andThen(viewed()), Effect.scoped);
+              assert.isTrue(yield* during);
+            }
+            assert.isFalse(yield* viewed());
+          }),
+        );
+        yield* withBridge(pc, (bridge) =>
+          Effect.gen(function* () {
+            const project = { folder: pc.workspace, title: "From PC A" };
+            const made = yield* Effect.promise(() => bridge.ensureProject(project));
+            assert.isTrue(made.created);
+            assert.deepEqual(
+              yield* Effect.promise(() => bridge.ensureProject({ ...project, title: "Other" })),
+              { projectId: made.projectId, created: false },
+            );
+            const sql = yield* SqlClient.SqlClient;
+            assert.deepEqual(yield* sql`SELECT project_id, title FROM projection_projects`, [
+              { project_id: made.projectId, title: "From PC A" },
+            ]);
+          }),
+        );
+      }),
+    );
+  },
+);
