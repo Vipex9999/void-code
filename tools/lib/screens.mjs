@@ -28,6 +28,8 @@ export const VIEWS = [
   { id: 'computer-use', hash: '#/settings/computer-use', voidPage: true },
   { id: 'telegram', hash: '#/settings/telegram', voidPage: true },
   { id: 'token-optimizer', hash: '#/settings/token-optimizer', voidPage: true },
+  // No entry in the menu leads there yet, so it is opened by its address.
+  { id: 'skills', hash: '#/settings/skills', voidPage: true },
   { id: 'void-about', hash: '#/settings/void-about', voidPage: true },
   // setup: the extension's setup window, opened on its page (data-void-open-setup-details).
   { id: 'setup-token-optimizer', hash: '#/settings/token-optimizer', voidPage: true, setup: 'token-optimizer' },

@@ -197,7 +197,8 @@ try {
   const engineCheck = cuBuilt?.checks?.find(c => c.id === 'engine')
   check('the Computer Use engine builds on Windows', engineCheck?.state === 'ok', `${cuBuilt?.operation?.phase} ${(cuBuilt?.operation?.log ?? []).slice(-3).join(' / ')}`)
   const selftest = cuBuilt?.checks?.find(c => c.id === 'selftest')
-  console.log(`INFO Computer Use self-test: ${selftest?.state} ${JSON.stringify(selftest?.detail ?? null)} ${JSON.stringify(selftest?.notes ?? [])}`)
+  // The real engine starts, counts the screens, takes a picture and waits for a quiet screen (service.mjs, selfTest).
+  check('the Computer Use engine passes its self-test', selftest?.state === 'ok', `${selftest?.state} ${JSON.stringify(selftest?.detail ?? null)} ${JSON.stringify(selftest?.notes ?? [])}`)
   await new Promise(r => setTimeout(r, 1500))
   await shot('extensions.png')
   check('the extensions page shows no scope sentence', !(await js(scopeSentence)))
@@ -248,6 +249,11 @@ try {
       check(`the page of ${page} opens`, shown)
       check(`the page of ${page} shows no scope sentence`, !(await js(scopeSentence)))
     }
+    // Skills & Plugins: the host reads this copy's folders, which hold no skill, and the page shows both lists.
+    await js(`location.hash = '#/settings/skills'`)
+    const skills = await until('opening Skills & Plugins', () => js(`(() => { const p = document.querySelector('[data-void-skills]'); const tabs = p?.querySelectorAll('[role=tab]').length; return tabs ? { tabs, state: p.querySelector('[data-void-skills-state]')?.dataset.voidSkillsState ?? null } : null })()`), 20_000).catch(() => null)
+    check('Skills & Plugins lists the skills of this computer, here none', skills?.tabs === 2 && skills.state === 'empty', JSON.stringify(skills ?? await js(`document.querySelector('[data-void-skills]')?.innerText.slice(0, 200) ?? null`)))
+    check('Skills & Plugins shows no scope sentence', !(await js(scopeSentence)))
     // Z6, Z5: About Void Code names this version; Void Code sends no usage data, so there is no switch for it.
     await js(`location.hash = '#/settings/void-about'`)
     const about = await until('opening About Void Code', () => js(`(() => { const v = document.querySelector('[data-void-about-version]'); return v && v.dataset.voidAboutVersion ? { version: v.dataset.voidAboutVersion, usage: document.querySelector('[data-void-usage-data]')?.dataset.voidUsageData } : null })()`), 20_000).catch(() => null)
