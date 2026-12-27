@@ -5,6 +5,7 @@ import { assertOutsideRealFolders, home, root, voidHome } from './lib/isolate.mj
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs, { writeFileSync } from 'node:fs'
+import { link, open } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -38,6 +39,13 @@ test("a write in one of the user's real folders throws before it happens", () =>
     assert.throws(() => fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT), /user's own folder/)
     assert.throws(() => fs.promises.open(file, 'w'), /user's own folder/)
     assert.throws(() => fs.open(file, 'r+', () => {}), /user's own folder/)
+    // By name too, and with a number for the mode: this is how a module writes a file it only then puts in place.
+    for (const mode of ['w', 'wx', 'a', 'r+', fs.constants.O_RDWR]) assert.throws(() => open(file, mode), /user's own folder/, String(mode))
+    // A second name for a file: neither one there, nor one here for the user's own file.
+    for (const make of [fs.linkSync, fs.promises.link, link]) {
+      assert.throws(() => make(path.join(root, 'nothing'), file), /user's own folder/)
+      assert.throws(() => make(file, path.join(root, 'second-name')), /user's own folder/)
+    }
     assert.throws(() => fs.mkdtempSync(file), /user's own folder/)
     assert.equal(fs.existsSync(file), false)
   }
@@ -92,12 +100,14 @@ test("a write through a link that is there already throws, with a throwaway fold
   assert.deepEqual(fs.readdirSync(real), [])
 })
 
-test('reading is allowed and changes nothing', () => {
+test('reading is allowed and changes nothing', async () => {
   // A file that is not there: the answer comes from the disk, not from the check.
   const file = path.join(account, '.agents', 'void-test-must-not-exist')
   assert.throws(() => fs.openSync(file, 'r'), { code: 'ENOENT' })
   assert.throws(() => fs.openSync(file), { code: 'ENOENT' })
   assert.throws(() => fs.readFileSync(file), { code: 'ENOENT' })
+  await assert.rejects(open(file, 'r'), { code: 'ENOENT' })
+  await assert.rejects(open(file), { code: 'ENOENT' })
   assert.equal(fs.existsSync(file), false)
   const own = path.join(root, 'own')
   fs.writeFileSync(own, 'x')
