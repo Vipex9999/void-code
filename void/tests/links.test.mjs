@@ -383,11 +383,13 @@ function loadInApp({ platform = 'win32', base } = {}) {
   return app.setAsDefaultProtocolClient !== set
 }
 
-test('in the app it is active on Windows only, and never in a test copy', () => {
+test('in the app it is active on Windows and Linux, and never in a test copy', () => {
   assert.equal(loadInApp(), true)
   assert.equal(loadInApp({ base: '' }), true)
   assert.equal(loadInApp({ base: '34860' }), false)
   assert.equal(loadInApp({ base: 'nonsense' }), false, 'also with an unusable block')
-  assert.equal(loadInApp({ platform: 'linux' }), false)
+  assert.equal(loadInApp({ platform: 'linux' }), true)
+  assert.equal(loadInApp({ platform: 'linux', base: '34860' }), false)
+  assert.equal(loadInApp({ platform: 'darwin' }), false)
   assert.ok(!fs.existsSync(path.join(voidHome, 'void', 'links')), 'loading alone writes nothing')
 })
