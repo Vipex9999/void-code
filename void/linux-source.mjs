@@ -39,6 +39,8 @@ function packages(edit) {
     ['      executableName: "t3code",\n', `      executableName: "${PROGRAM}",\n`],
     ['      maintainer: "T3 Tools <hello@t3.codes>",\n      protocols: [\n        {\n          name: "T3 Code",\n          schemes: ["t3code", "t3code-dev"],\n',
       '      maintainer: "Void Code <void-code@users.noreply.github.com>",\n      protocols: [\n        {\n          name: "Void Code",\n          schemes: ["voidcode"],\n'],
+    // The .deb names this one; on Windows it stands in no place anybody sees, and stays as it is there.
+    ['    license: "MIT",\n    homepage: ', '    license: options.platform === "linux" ? "Void Code License" : "MIT",\n    homepage: '],
     ['          StartupWMClass: "com.t3tools.T3Code",\n', `          StartupWMClass: "${DESKTOP_ID}",\n`],
     ['          updateChannel === "nightly" ? "T3-Code-Nightly-${arch}.${ext}" : "T3-Code-${arch}.${ext}",\n',
       '          updateChannel === "nightly"\n            ? "Void-Code-Nightly-${arch}.${ext}"\n            : "Void-Code-${arch}.${ext}",\n'],
