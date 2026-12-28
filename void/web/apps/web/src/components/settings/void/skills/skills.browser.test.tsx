@@ -544,6 +544,53 @@ describe("discovering skills", () => {
     await expect.element(text("2 hits")).toBeVisible();
   });
 
+  it("gets a skill from a link: which one, where it names several, and then the same look first", async () => {
+    const several = fixtures["POST /v1/skills/discover/preview (a link that names several)"];
+    using host = discover({
+      "POST discover/preview": (body) =>
+        "path" in (body as object)
+          ? { ...report, name: "star-map", from: { ...report.from, source: "link" } }
+          : several,
+      "POST discover/install": fixtures["POST /v1/skills/discover/install"],
+    });
+    await using _screen = await render(<SkillsPanel desktop tab="discover" />);
+    await page.getByRole("button", { name: "GitHub link …" }).click();
+    const field = dialog.getByRole("textbox", { name: "Link to the skill on GitHub" });
+    await field.fill("https://example.com/a/b");
+    await expect.element(button("Look")).toBeDisabled();
+    await field.fill(" https://github.com/night-sky/skills ");
+    await button("Look").click();
+    await expect.element(text("There are 2 skills behind this link.")).toBeVisible();
+    const link = "https://github.com/night-sky/skills";
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({ link });
+    expect(button("Install").query()).toBeNull();
+    await button("skills/star-map").click();
+    await expect.element(text("Install star-map?")).toBeVisible();
+    await expect.element(text("Not in Void Code's list")).toBeVisible();
+    expect(host.asks("POST discover/preview")[1]?.body).toEqual({ link, path: "skills/star-map" });
+    expect(host.asks("POST discover/install")).toEqual([]);
+    await button("Install").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(host.toasts[0]).toMatchObject({ title: "star-map is installed" });
+  });
+
+  it("takes a link that was pasted into the search, and says what is wrong with it", async () => {
+    using host = discover({ "POST discover/preview": { ok: false, error: "no-skill-there" } });
+    await using _screen = await render(
+      <SkillsPanel desktop tab="discover" query="github.com/night-sky/empty" />,
+    );
+    await page.getByRole("button", { name: "Paste link …" }).click();
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Link to the skill on GitHub" }))
+      .toHaveValue("github.com/night-sky/empty");
+    await button("Look").click();
+    await expect.element(text("There is no skill behind this link")).toBeVisible();
+    await expect.element(button("Install")).toBeDisabled();
+    await button("Other link").click();
+    await expect.element(button("Look")).toBeEnabled();
+    expect(host.asks("POST discover/preview")).toHaveLength(1);
+  });
+
   it("starts a thread with what was looked for", async () => {
     using _host = discover();
     const prompts: string[] = [];

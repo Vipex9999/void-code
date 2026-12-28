@@ -120,6 +120,7 @@ test('the list of harmful ones only grows, and no stranger can put one of our ma
   assert.deepEqual(foreign, ['evil/one', 'anthropics/skills'])
   assert.deepEqual([foreignRepos(null), foreignRepos({ revoked: 'x' })], [[], []])
   const { list, odd } = nextRevoked([{ repos: ['old/one'], skills: ['a/b/c'], sums: [] }, null, { repos: ['our/own'], skills: [], sums: ['f'.repeat(64)] }], foreign, NOW)
+  assert.match(list.about, /Nous Research, MIT License/)
   assert.deepEqual([list.repos, list.skills, list.sums, list.at, odd], [['evil/one', 'old/one', 'our/own'], ['a/b/c'], ['f'.repeat(64)], NOW, ['anthropics/skills']])
 })
 
@@ -128,4 +129,21 @@ test('the report names what to pass on, and nothing in it can write anything els
   const text = reportText({ ...run, odd: [] }, NOW)
   assert.match(text, /## Has to be looked at \(1\)\n\n- `anthropics\/skills\/skills\/a@[0-9a-f]{12}`: scripts\n/)
   assert.doesNotMatch(text, /^## Fine/m)
+})
+
+test('the daily run writes to a branch of its own and nowhere else, and what it reads never meets its key', () => {
+  const text = fs.readFileSync(path.join(import.meta.dirname, '../../.github/workflows/skills-catalog.yml'), 'utf8')
+  const [head, build, publish] = text.split(/^  (?:build|publish):$/m)
+  assert.match(head, /^permissions: \{\}$/m)
+  assert.match(build, /permissions:\n {6}contents: read\n/)
+  assert.doesNotMatch(build, /contents: write|github\.token|secrets\./)
+  assert.match(publish, /permissions:\n {6}contents: write\n/)
+  // The one that may write runs nothing of the repository and nothing it was handed.
+  assert.doesNotMatch(publish, /actions\/checkout|node |npm |npx /)
+  const pushes = text.match(/git push.*/g)
+  assert.deepEqual(pushes, ['git push -q origin "HEAD:refs/heads/$BRANCH"'])
+  assert.doesNotMatch(text, /--force|gh release|pull_request/)
+  // What somebody types in never becomes part of a script.
+  for (const line of text.split('\n')) if (/\$\{\{/.test(line)) assert.doesNotMatch(line, /^\s+(?:run:|git |node |echo )/, line)
+  assert.match(text, /BRANCH: \$\{\{ github\.ref == 'refs\/heads\/void' && 'skills-catalog' \|\| 'probe\/skills-catalog' \}\}/)
 })

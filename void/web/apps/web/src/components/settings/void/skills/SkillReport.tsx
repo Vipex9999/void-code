@@ -124,6 +124,10 @@ export function Look({ report, by }: { readonly report: Report; readonly by: str
           >
             <Findings findings={stops} />
           </Found>
+        ) : from.source === "link" ? (
+          <Found icon={InfoIcon} title={gt`Not in Void Code's list`} action={null}>
+            {gt`Nobody has chosen this skill for you. Only install it if you trust its maker.`}
+          </Found>
         ) : null}
         {scripts.length > 0 ? (
           <Found

@@ -3,7 +3,7 @@
 //
 //   catalog/skills.json    { version, at, skills: [{ repo, path, commit, date, name, description, license, notes, files }] }
 //                          files: [[path, size, sha256], …]; notes: the codes of check.mjs that are worth a word before
-//                          anybody looks closer; comes with the app, a newer one from the net once a day
+//                          anybody looks closer; comes with the app, a newer one from the net once a day (daily.mjs)
 //   catalog/texts.json     { "<repo>/<path>": { c, de: [title, sentence, words], en: [title, sentence] } }, only with the app
 //
 // A list from the net is read as if a stranger had written it: which makers there are stands here and in no list, and an

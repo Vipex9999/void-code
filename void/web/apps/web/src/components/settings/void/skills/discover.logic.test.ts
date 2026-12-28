@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   githubUrl,
   hereAs,
+  looksLikeLink,
   markWords,
   missingCount,
   scriptLanguage,
@@ -124,4 +125,27 @@ it("leads to the very version on GitHub, whatever a path is called", () => {
   expect(githubUrl({ repo: "a/b", path: "", commit })).toBe(
     `https://github.com/a/b/tree/${commit}`,
   );
+});
+
+describe("a pasted link", () => {
+  it("is told from words and from other addresses", () => {
+    for (const link of [
+      "https://github.com/a/b",
+      " github.com/a/b/tree/main/skills/x ",
+      "https://raw.githubusercontent.com/a/b/main/SKILL.md",
+    ])
+      expect(looksLikeLink(link), link).toBe(true);
+    for (const text of [
+      "",
+      "merge pdfs",
+      "https://github.com",
+      "https://github.com/a",
+      "http://github.com/a/b",
+      "https://github.com.evil.example/a/b",
+      "https://evil.example/github.com/a/b",
+      "https://github.com@evil.example/a/b",
+      "https://github.com/a/b and more",
+    ])
+      expect(looksLikeLink(text), text).toBe(false);
+  });
 });

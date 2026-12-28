@@ -18,6 +18,7 @@
 //   <data>/backup/updated/ skills as they were before a newer version took their place
 //   <data>/staging/        copies being made; only ever copies, so what an ended run left there can go
 //   <data>/looked-at/      skills from the net that somebody is looking at before installing them (install.mjs)
+//   <data>/list/           the newest lists of skills to discover and of harmful ones (daily.mjs)
 //   <data>/list/           the newest list of skills to install, and of harmful ones (catalog.mjs)
 //
 // Only one Void Code server works here: the one that holds the port of the extension host.
@@ -581,5 +582,5 @@ export function createStore({ dir, fs = nodeFs, retry = RETRY, now = Date.now, l
     return run
   }
 
-  return { dir, fs, steps, now, log, there, treeHash, hasLinksOut, stage, keepCopy, keepBlob, readBlob, keepFile, editJson, peek, load, save, append, ledger, transaction, recover, queue }
+  return { dir, fs, steps, now, log, there, writeWhole, treeHash, hasLinksOut, stage, keepCopy, keepBlob, readBlob, keepFile, editJson, peek, load, save, append, ledger, transaction, recover, queue }
 }

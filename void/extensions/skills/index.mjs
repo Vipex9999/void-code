@@ -34,6 +34,7 @@ import { createAntigravity } from './antigravity.mjs'
 import { CATEGORIES, createCatalog } from './catalog.mjs'
 import { createChanges } from './change.mjs'
 import { createClaude } from './claude.mjs'
+import { createDaily } from './daily.mjs'
 import { createEditor } from './edit.mjs'
 import { createFetcher } from './fetch.mjs'
 import { createInstaller } from './install.mjs'
@@ -44,6 +45,8 @@ import { createUsage } from './usage.mjs'
 
 // The page asks every few seconds, and far more often while skills are being taken over.
 const FRESH_MS = 10_000
+/** The first look for newer lists after a start, when the app has other things to do, and how often it is thought of. */
+const DAILY = { first: 2 * 60_000, again: 60 * 60_000 }
 const STATUS = { 'unknown-id': 404, 'bad-request': 400, failed: 500 }
 
 /** Opens a folder in the file manager. */
@@ -62,14 +65,31 @@ export function openFolder(folder, { platform = process.platform, spawn = nodeSp
   })
 }
 
-export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS, fetcher = createFetcher(), revoked = shippedRevoked(), catalog = createCatalog() } = {}) {
+export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS, fetcher = createFetcher(), revoked = shippedRevoked(), catalog = createCatalog(), branch, daily = DAILY } = {}) {
   usage ??= createUsage({ projects: path.join(places.claude, 'projects'), file: path.join(places.data, 'usage.json') })
   store ??= createStore({ dir: places.data })
   claude ??= createClaude({ store, places })
   antigravity ??= createAntigravity({ store, places })
 
   const scan = async () => readLibrary({ places, env, usage: await usage.counts() })
-  const isRevoked = revokedBy(revoked)
+  let onLists = revokedBy(revoked)
+  const isRevoked = skill => onLists(skill)
+  const lists = createDaily({
+    store,
+    fetcher,
+    ...(branch ? { branch } : {}),
+    onList: list => catalog.take(list),
+    onRevoked(list) {
+      onLists = revokedBy(revoked, list)
+    },
+  })
+  /** Newer lists; what turns out to be harmful is switched off at once, whether anybody looks or not. */
+  let started = false
+  async function refresh() {
+    if (!started || !(await lists.refresh())) return
+    forget()
+    await library()
+  }
   const changes = createChanges({ store, places, claude, antigravity, scan, isRevoked })
   const editor = createEditor({ store, changes })
   const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find: catalog.find })
@@ -204,6 +224,8 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       return changing(async () => following(await changes.setup(choices)))
     },
     'GET discover': async (_, query) => {
+      // Nobody waits for it: the list that is there does until then.
+      void refresh().catch(error => store.log(`lists: ${error.message}`))
       const category = query.get('category') || null
       need(category === null || CATEGORIES.includes(category))
       return { ok: true, ...catalog.discover({ query: query.get('q') ?? '', category, language: query.get('lang') === 'de' ? 'de' : 'en', isRevoked }) }
@@ -234,6 +256,17 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
     'POST setup/undo': () => changing(async () => following(await changes.undoSetup())),
   }
 
+  /** Without a skill from the net there is nothing to be warned about, and nobody is asked. */
+  async function thinkOfLists() {
+    try {
+      const { found } = await library()
+      if ([...found.values()].some(entry => entry.from)) await refresh()
+    } catch (error) {
+      store.log(`lists: ${error.message}`)
+    }
+  }
+  const timers = []
+
   return {
     /** [status, payload] for a request the extension host passes on, or null when it is not ours. */
     async handle(method, parts, body, query = new URLSearchParams()) {
@@ -254,11 +287,18 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       try {
         await changes.start()
         await installer.start()
+        await lists.start()
+        started = true
+        timers.push(setTimeout(thinkOfLists, daily.first).unref(), setInterval(thinkOfLists, daily.again).unref())
       } catch (error) {
         console.error('[void] skills:', error)
       }
       forget()
     },
-    stop: () => usage.stop(),
+    stop() {
+      started = false
+      for (const timer of timers.splice(0)) clearTimeout(timer)
+      usage.stop()
+    },
   }
 }

@@ -1,7 +1,7 @@
 // Void Code: the tab "Discover": skills one can install, found by what somebody types. Installing always leads through
 // the window that shows a skill first (InstallDialog.tsx).
 import { useGT, useLocale, useMessages } from "gt-react";
-import { BookOpenIcon, ChevronRightIcon, PenToolIcon, SearchIcon } from "lucide-react";
+import { BookOpenIcon, ChevronRightIcon, LinkIcon, PenToolIcon, SearchIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "../../../ui/button";
@@ -13,6 +13,7 @@ import { SettingsGroup } from "../../SettingsGroup";
 import {
   DISCOVER_CATEGORIES,
   hereAs,
+  looksLikeLink,
   type DiscoverAnswer,
   type DiscoverCategory,
 } from "./discover.logic";
@@ -60,20 +61,29 @@ export function DiscoverPanel({
         .slice(0, 3)
     : [];
 
+  // Somebody may paste the link where they search.
+  const fromLink = () => setRequest({ link: looksLikeLink(query) ? query.trim() : "" });
+
   return (
     <>
-      <InputGroup>
-        <InputGroupAddon>
-          <SearchIcon aria-hidden />
-        </InputGroupAddon>
-        <InputGroupInput
-          type="search"
-          aria-label={gt`Search skills to install`}
-          placeholder={gt`What should your agent be able to do? For example: merge PDFs`}
-          value={query}
-          onChange={(event) => onQuery(event.target.value)}
-        />
-      </InputGroup>
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="min-w-52 flex-1">
+          <InputGroupAddon>
+            <SearchIcon aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label={gt`Search skills to install`}
+            placeholder={gt`What should your agent be able to do? For example: merge PDFs`}
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+          />
+        </InputGroup>
+        <Button variant="outline" disabled={locked} onClick={fromLink}>
+          <LinkIcon />
+          {gt`GitHub link …`}
+        </Button>
+      </div>
       <div className="flex flex-wrap gap-1 px-1" role="group" aria-label={gt`Categories`}>
         {[null, ...DISCOVER_CATEGORIES].map((entry) => (
           <Toggle
@@ -147,31 +157,44 @@ export function DiscoverPanel({
           ))}
         </Section>
       )}
-      {!asked || onStartThread === undefined ? null : (
+      {!asked ? null : (
         <Section title={gt`Not what you need?`}>
           <DiscoverLine
-            icon={PenToolIcon}
-            title={gt`Have one made`}
+            icon={LinkIcon}
+            title={gt`Get a skill from GitHub`}
             action={
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  onStartThread(
-                    [
-                      gt`Write a new skill for me and put it into Void Code's library: a folder of its own in .agents/skills in my user folder.`,
-                      gt`It should be able to do this: ${{ wish: query.trim() }}`,
-                      gt`Ask me first about anything that is unclear.`,
-                    ].join("\n\n"),
-                  )
-                }
-              >
-                {gt`Open thread`}
+              <Button size="xs" variant="outline" disabled={locked} onClick={fromLink}>
+                {gt`Paste link …`}
               </Button>
             }
           >
-            {gt`Say in a new thread what the skill should do. Your agent writes it.`}
+            {gt`Paste the link to a skill. Void Code checks it more strictly than the ones in the list.`}
           </DiscoverLine>
+          {onStartThread === undefined ? null : (
+            <DiscoverLine
+              icon={PenToolIcon}
+              title={gt`Have one made`}
+              action={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    onStartThread(
+                      [
+                        gt`Write a new skill for me and put it into Void Code's library: a folder of its own in .agents/skills in my user folder.`,
+                        gt`It should be able to do this: ${{ wish: query.trim() }}`,
+                        gt`Ask me first about anything that is unclear.`,
+                      ].join("\n\n"),
+                    )
+                  }
+                >
+                  {gt`Open thread`}
+                </Button>
+              }
+            >
+              {gt`Say in a new thread what the skill should do. Your agent writes it.`}
+            </DiscoverLine>
+          )}
         </Section>
       )}
       <InstallDialog

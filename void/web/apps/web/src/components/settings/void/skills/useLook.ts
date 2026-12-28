@@ -11,12 +11,20 @@ export type Looked =
   | { readonly state: "failed"; readonly error: string }
   /** There is no newer version of it. */
   | { readonly state: "up-to-date" }
+  /** The link names several skills: their folders. */
+  | { readonly state: "several"; readonly choices: readonly string[] }
   | { readonly state: "ready"; readonly report: Report };
 
-type LookAnswer = Report | { readonly upToDate: true };
+type LookAnswer = Report | { readonly upToDate: true } | { readonly choices: readonly string[] };
 
-/** `request`: a skill of the list (`id`), or one that is here and may have a newer version (`update`). Read once. */
-export function useLook(request: { readonly id: string } | { readonly update: string }) {
+export type LookRequest =
+  | { readonly id: string }
+  | { readonly update: string }
+  /** `path`: which one, where the link names several. */
+  | { readonly link: string; readonly path?: string };
+
+/** `request`: a skill of the list, behind a link, or one that is here and may have a newer version. Read once. */
+export function useLook(request: LookRequest) {
   const [looked, setLooked] = useState<Looked>({ state: "loading" });
   // What the service keeps for this look.
   const token = useRef<string | null>(null);
@@ -41,7 +49,9 @@ export function useLook(request: { readonly id: string } | { readonly update: st
         ? { state: "failed", error: answer.error }
         : "upToDate" in answer
           ? { state: "up-to-date" }
-          : { state: "ready", report: answer },
+          : "choices" in answer
+            ? { state: "several", choices: answer.choices }
+            : { state: "ready", report: answer },
     );
   });
 

@@ -195,6 +195,12 @@ export function markWords(
   return pieces;
 }
 
+/** Something that may be a link to GitHub; the service looks closer (fetch.mjs, readLink). */
+export const looksLikeLink = (text: string) =>
+  /^\s*(?:https:\/\/)?(?:www\.)?(?:github\.com|raw\.githubusercontent\.com)\/[^\s/]+\/[^\s/]+\S*\s*$/i.test(
+    text,
+  );
+
 /** Where to read a skill on GitHub: at exactly the version meant, or the newest. */
 export function githubUrl({
   repo,

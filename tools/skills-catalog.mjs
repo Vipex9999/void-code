@@ -176,13 +176,14 @@ export function nextList({ old, seen, makers, isRevoked, now, take = new Set(), 
 /** The repositories another project's list names, whatever else it says about them. */
 export const foreignRepos = value => (Array.isArray(value?.revoked) ? value.revoked.map(entry => entry?.repo).filter(isRepo).map(repo => repo.toLowerCase()) : [])
 
+const ABOUT = `Repositories whose skills were found to steal passwords and keys. Most of them come from ${HERMES.file} of ${HERMES.repo}, Copyright (c) 2025 Nous Research, MIT License.`
 /** The list of harmful ones only ever grows. A maker of our own list is never put on it by somebody else's. */
 export function nextRevoked(lists, foreign, now) {
   const all = field => [...new Set(lists.flatMap(list => list?.[field] ?? []))]
   const ours = new Set(Object.keys(MAKERS).map(repo => repo.toLowerCase()))
   const odd = foreign.filter(repo => ours.has(repo))
   const repos = [...new Set([...all('repos'), ...foreign.filter(repo => !ours.has(repo))])].sort()
-  return { list: { version: 1, at: now, repos, skills: all('skills').sort(), sums: all('sums').sort() }, odd }
+  return { list: { version: 1, at: now, about: ABOUT, repos, skills: all('skills').sort(), sums: all('sums').sort() }, odd }
 }
 
 const TITLES = { taken: 'New in the list', look: 'Has to be looked at', waiting: 'Waits until', left: 'Not in the list', gone: 'No longer there', failed: 'Could not be read' }
