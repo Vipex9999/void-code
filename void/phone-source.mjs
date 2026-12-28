@@ -54,6 +54,7 @@ export function applyPhone({ edit, editAll, edits, missing, touched, root, probe
   links(edit, editAll)
   names(edit, editAll)
   privacy(edit)
+  pairing(edit)
   files({ edits, missing, touched, root, probe })
 }
 
@@ -176,6 +177,45 @@ function privacy(edit) {
   edit(`${M}/src/i18n/I18nProvider.tsx`,
     ['import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";', 'import { resolveLocaleSelection, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";'],
     ['    ? (preferences.value.language ?? DEFAULT_LOCALE)\n    : DEFAULT_LOCALE;', '    ? (preferences.value.language ?? SYSTEM_LANGUAGE)\n    : SYSTEM_LANGUAGE;'])
+}
+
+/**
+ * Pairing: a QR code from the computer comes first, T3 Connect second. The codes stay T3 Code's: used once, gone after
+ * five minutes, and a link from elsewhere still cannot fill in the phone's form.
+ */
+function pairing(edit) {
+  const signIn = 'gt`Sign in to ${{ product: "T3 Connect" }}`'
+  edit(`${M}/src/features/connection/WelcomeRouteScreen.tsx`,
+    [`  const signIn = ${signIn};\n  const pair = gt\`Connect locally instead\`;`,
+      '  const signIn = gt`Or sign in to ${{ product: "T3 Connect" }}`;\n  const pair = gt`Connect to your computer`;'],
+    // The name stays on one line.
+    ['{gt`Welcome to ${{ product: "T3 Code" }}`}', '{gt`Welcome to ${{ product: "Void\\u00a0Code" }}`}'],
+    ['{gt`Sign in once to connect to all your computers.`}', '{gt`Show a code on your computer and scan it here.`}'],
+    ['            accessibilityLabel={signIn}\n            onPress={() => navigation.navigate("SettingsAuth")}',
+      '            accessibilityLabel={pair}\n            accessibilityHint={gt`Pair with a QR code or address`}\n            onPress={() => navigation.navigate("ConnectionsNew", { mode: "direct" })}'],
+    ['              {signIn}\n            </Text>\n            <SymbolView name="arrow.right"', '              {pair}\n            </Text>\n            <SymbolView name="arrow.right"'],
+    ['            accessibilityLabel={pair}\n            accessibilityHint={gt`Pair with a QR code or address`}\n            onPress={() => navigation.navigate("ConnectionsNew", { mode: "direct" })}\n            className="mt-1.5',
+      '            accessibilityLabel={signIn}\n            onPress={() => navigation.navigate("SettingsAuth")}\n            className="mt-1.5'],
+    ['              {pair}\n            </Text>\n          </Pressable>\n        </WelcomeIntro>', '              {signIn}\n            </Text>\n          </Pressable>\n        </WelcomeIntro>'])
+  // On Android the picture's white status bar stayed for every page after it, unreadable on a light one. The page itself
+  // asks for white while it is open.
+  edit(`${M}/src/Stack.tsx`,
+    ['        animation: "none",\n        statusBarStyle: "light",\n', '        animation: "none",\n        ...(Platform.OS === "ios" ? { statusBarStyle: "light" } : {}),\n'])
+  edit(`${M}/src/features/connection/ConnectionsNewRouteScreen.tsx`,
+    ['  const signInFirst = showSignIn && !routeFor && !routePairingUrl;\n', '  // Void Code: scanning comes first, whoever is signed in.\n  const signInFirst = false as boolean;\n'],
+    ['gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`', 'gt`On your computer: Settings → Connections → Sharing & access`'])
+
+  // The computer's side: the address on T3 Connect as one more way, and one line on where each of them works.
+  const settings = 'apps/web/src/components/settings'
+  edit(`${settings}/ConnectionsSettings.tsx`,
+    ['import { ITEM_ROW_CLASSNAME } from "./itemRows";\n', 'import { ITEM_ROW_CLASSNAME } from "./itemRows";\nimport { usePhoneEndpoints } from "../void/VoidPhonePairing";\n'],
+    ['    : visibleDesktopNetworkAdvertisedEndpoints;\n', '    : visibleDesktopNetworkAdvertisedEndpoints;\n  const phoneEndpoints = usePhoneEndpoints(visibleDesktopAdvertisedEndpoints, isPrimaryAccess);\n'],
+    ['      endpoints={visibleDesktopAdvertisedEndpoints}\n', '      endpoints={phoneEndpoints}\n'])
+  edit(`${settings}/AuthorizedClientsSettings.tsx`,
+    ['import { SharedTooltipTrigger } from "../ui/shared-tooltip";\n', 'import { SharedTooltipTrigger } from "../ui/shared-tooltip";\nimport { VoidPhoneWayHint } from "../void/VoidPhonePairing";\nimport { CONNECT_ID } from "../void/voidPhonePairing";\n'],
+    ['        detail: endpointShareHint(endpoint, url, m),\n', '        detail: endpoint.id === CONNECT_ID ? gt`To try out` : endpointShareHint(endpoint, url, m),\n'],
+    ['              </div>\n            ) : null}\n            <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">\n',
+      '              </div>\n            ) : null}\n            <VoidPhoneWayHint option={selectedQrOption} url={qrPairingUrl} />\n            <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">\n'])
 }
 
 const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)])

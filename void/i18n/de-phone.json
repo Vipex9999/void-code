@@ -8,5 +8,9 @@
   "It asks GitHub whether a newer Void Code is out. If you sign in to {service}, that service sees your account and which of your computers you connect to.": "Sie fragt GitHub, ob es ein neueres Void Code gibt. Meldest du dich bei {service} an, sieht dieser Dienst dein Konto und mit welchen deiner Computer du dich verbindest.",
   "On GitHub": "Auf GitHub",
   "Licenses and notices": "Lizenzen und Hinweise",
-  "Project page": "Projektseite"
+  "Project page": "Projektseite",
+  "Show a code on your computer and scan it here.": "Lass dir am Computer einen Code anzeigen und scanne ihn hier.",
+  "Connect to your computer": "Mit deinem Computer verbinden",
+  "Or sign in to {product}": "Oder bei {product} anmelden",
+  "On your computer: Settings → Connections → Sharing & access": "Am Computer: Einstellungen → Verbindungen → Freigabe & Zugriff"
 }
