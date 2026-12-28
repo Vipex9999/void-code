@@ -14,6 +14,9 @@ const EXTENSIONS = ['computer-use', 'telegram', 'cloud-sync', 'token-optimizer']
 // "Gemini CLI" is a product name; the Claude CLI is just "Claude" in the window.
 const TECH = /\b(?:python|venv|plugins?|hooks?|mcp|winget|csc|dpapi|json|toml|userdata)\b|~\/|\b(?<!Gemini[ -])CLI\b|\bT3\b/i
 
+// On Linux the user installs Python, with the system's own tools, so there its name has to be said.
+const SAID_ON_PURPOSE = new Set(['Python 3 is missing. Install it with your package manager.', 'Python 3 fehlt. Installiere es über deine Paketverwaltung.'])
+
 /** The English and German of every title, description and detail written as t('…', '…') in an extension. */
 function mainTexts(file) {
   const source = fs.readFileSync(file, 'utf8')
@@ -32,7 +35,7 @@ test('no technical words in the main texts of the setup steps', () => {
   for (const file of EXTENSIONS) {
     for (const text of mainTexts(file)) {
       for (const lang of ['en', 'de']) {
-        if (TECH.test(text[lang])) found.push(`${path.basename(path.dirname(file))} ${text.field} (${lang}): ${text[lang]}`)
+        if (TECH.test(text[lang]) && !SAID_ON_PURPOSE.has(text[lang])) found.push(`${path.basename(path.dirname(file))} ${text.field} (${lang}): ${text[lang]}`)
       }
     }
   }
