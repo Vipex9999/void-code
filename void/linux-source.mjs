@@ -2,8 +2,8 @@
 // apply-source.mjs). With T3 Code's names both apps would share one start menu entry, one icon and one script that opens
 // links. T3 Code's own tests of these places change along with them.
 //
-// Not here, on purpose: the window's origin t3code://app (electron/ElectronProtocol.ts), and the helpers that take
-// pictures of windows, which still carry T3 Code's names beside ours.
+// Not here, on purpose: the window's origin t3code://app (electron/ElectronProtocol.ts), and com.t3tools.SnapShot, the
+// address people with Niri have in their own configuration (snapShot/linuxCaptureSession.ts).
 import fs from 'node:fs'
 
 const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -16,11 +16,16 @@ export const COPYRIGHT = 'apps/desktop/resources/linux/copyright'
 /** The oldest glibc the packages ask for: Ubuntu 22.04 has 2.35, Debian 12 has 2.36. */
 export const GLIBC = '2.34'
 
+/** Void Code's extension for GNOME: its id and its address on D-Bus. */
+export const GNOME_EXTENSION = 'snap-shot@voidcode.vpex.dev'
+export const GNOME_SERVICE = 'VoidCodeSnapShot'
+
 const BUILD = 'scripts/build-desktop-artifact.ts'
 
 export function applyLinux(edit, editAll) {
   packages(edit)
   desktop(edit)
+  captureHelpers(edit)
   tests(edit, editAll)
 }
 
@@ -85,13 +90,54 @@ function desktop(edit) {
     ['          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;\n', '          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ??\n          programForLinks(process.execPath);\n'],
     ['import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\n', 'import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\nimport { programForLinks } from "./voidProgramForLinks.ts";\n'],
     ['            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),\n', '            scheme: "voidcode",\n'])
-  // The GNOME extension hands a picture of a window only to programs it knows, by their desktop id. T3 Code's names
-  // stay: both apps bring the same extension, and whichever installed it serves both.
-  edit('apps/desktop/gnome-extension/captureService.js',
-    ['export const CLIENT_NAMES = [\n', `export const CLIENT_NAMES = [\n  "${DESKTOP_ID}.SnapShot",\n  "${DESKTOP_ID}.Development.SnapShot",\n`])
+}
+
+// The helpers that take a picture of the window in use. The app puts them into the user's folders, where T3 Code's lie
+// under T3 Code's names: with those, the app started last would replace the other one's, and GNOME, which knows one
+// extension per id, would serve only one of them. Both sides of every name change together.
+function captureHelpers(edit) {
+  const SNAP = 'apps/desktop/src/snapShot', GNOME = 'apps/desktop/gnome-extension'
+  // Windows and macOS keep the folder they have.
+  edit('apps/desktop/src/compileCache.ts',
+    ['        ? process.env.XDG_CACHE_HOME || NodePath.join(NodeOS.homedir(), ".cache")\n        : NodeOS.tmpdir();\n    const directory = NodePath.join(cacheRoot, "t3code", "compile-cache");\n',
+      '        ? NodePath.join(\n            process.env.XDG_CACHE_HOME || NodePath.join(NodeOS.homedir(), ".cache"),\n            "void-code",\n          )\n        : NodePath.join(NodeOS.tmpdir(), "t3code");\n    const directory = NodePath.join(cacheRoot, "compile-cache");\n'])
+  edit(`${SNAP}/HyprlandSnapShot.ts`,
+    ['  return NodePath.join(paths.dataHome, "t3code", "hyprland-capture", HYPRLAND_CAPTURE_EXECUTABLE);\n',
+      '  return NodePath.join(\n    paths.dataHome,\n    "void-code",\n    "hyprland-capture",\n    HYPRLAND_CAPTURE_EXECUTABLE,\n  );\n'])
+  edit(`${SNAP}/KdeSnapShot.ts`,
+    ['const DESKTOP_FILE = "com.t3tools.T3Code.KdeCapture.desktop";\n', `const DESKTOP_FILE = "${DESKTOP_ID}.KdeCapture.desktop";\n`],
+    ['const MARKER = "X-T3Code-Capture-Helper=true";\n', 'const MARKER = "X-VoidCode-Capture-Helper=true";\n'],
+    ['NodePath.join(paths.dataHome, "t3code", "kde-capture"', 'NodePath.join(paths.dataHome, "void-code", "kde-capture"'],
+    ['    "Name=T3 Code SnapShots",\n', '    "Name=Void Code SnapShots",\n'])
+  edit(`${SNAP}/GnomeCaptureSetup.ts`, ['NodePath.join(dataHome, "t3code", "extension-backups")', 'NodePath.join(dataHome, "void-code", "extension-backups")'])
+  edit(`${SNAP}/LinuxSnapShot.ts`,
+    ['const EXTENSION = "org.gnome.Shell.Extensions.T3SnapShot";\n', `const EXTENSION = "org.gnome.Shell.Extensions.${GNOME_SERVICE}";\n`],
+    ['const EXTENSION_PATH = "/org/gnome/Shell/Extensions/T3SnapShot";\n', `const EXTENSION_PATH = "/org/gnome/Shell/Extensions/${GNOME_SERVICE}";\n`])
+  edit(`${GNOME}/bundle.json`, ['  "uuid": "snap-shot@t3.codes",\n', `  "uuid": "${GNOME_EXTENSION}",\n`])
+  edit(`${GNOME}/metadata.json`,
+    ['  "uuid": "snap-shot@t3.codes",\n  "name": "T3 Code SnapShots",\n  "description": "Allows T3 Code to capture the focused window, identify it for optional accessibility text, and animate it into T3 Code. ',
+      `  "uuid": "${GNOME_EXTENSION}",\n  "name": "Void Code SnapShots",\n  "description": "Allows Void Code to capture the focused window, identify it for optional accessibility text, and animate it into Void Code. `],
+    ['  "url": "https://github.com/pingdotgg/t3code"\n', '  "url": "https://github.com/Vipex9999/void-code"\n'])
+  // The extension hands a picture only to programs it knows, by their desktop id: Void Code's gives none to T3 Code.
+  edit(`${GNOME}/captureService.js`,
+    ['  "com.t3tools.T3Code.SnapShot",\n  "com.t3tools.T3Code.Development.SnapShot",\n', `  "${DESKTOP_ID}.SnapShot",\n  "${DESKTOP_ID}.Development.SnapShot",\n`],
+    ['"Only T3 Code may request a snapshot."', '"Only Void Code may request a snapshot."'])
+  edit(`${GNOME}/captureFeedback.js`, ['"T3 Code\'s window is not available for activation."', '"Void Code\'s window is not available for activation."'])
+  edit(`${GNOME}/extension.js`,
+    ['const NAME = "org.gnome.Shell.Extensions.T3SnapShot";\n', `const NAME = "org.gnome.Shell.Extensions.${GNOME_SERVICE}";\n`],
+    ['const PATH = "/org/gnome/Shell/Extensions/T3SnapShot";\n', `const PATH = "/org/gnome/Shell/Extensions/${GNOME_SERVICE}";\n`],
+    ['export default class T3SnapShotExtension extends', 'export default class VoidCodeSnapShotExtension extends'])
+  // What the two small programs answer when something goes wrong; the app shows it.
+  edit('native/kde-snap-shot/src/main.rs', ['"KDE could not identify the T3 Code window to activate"', '"KDE could not identify the Void Code window to activate"'])
+  edit('native/hyprland-snap-shot/src/ipc.rs',
+    ['"More than one T3 Code window matches the capture destination."', '"More than one Void Code window matches the capture destination."'],
+    ['"Hyprland could not focus T3 Code."', '"Hyprland could not focus Void Code."'],
+    ['    let not_visible = "T3 Code did not become visible.";\n', '    let not_visible = "Void Code did not become visible.";\n'],
+    ['            "T3 Code did not become visible."\n', '            "Void Code did not become visible."\n'])
 }
 
 function tests(edit, editAll) {
+  edit('apps/desktop/gnome-extension/captureService.test.js', ['rejects.toThrow("Only T3 Code");', 'rejects.toThrow("Only Void Code");'])
   editAll('apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts',
     ['com.t3tools.T3Code', DESKTOP_ID], ['x-scheme-handler/t3code', 'x-scheme-handler/voidcode'], ['scheme: "t3code"', 'scheme: "voidcode"'])
   editAll('apps/desktop/src/app/DesktopPreReadyPlatform.test.ts',
