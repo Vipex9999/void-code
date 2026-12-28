@@ -46,16 +46,21 @@ const mine = async app => {
   await app.editor.save('library:pdf', `${markdown}Mine.\n`, hash)
 }
 const undo = async app => app.editor.undo((await app.store.ledger()).findLast(line => line.kind === 'updated').id)
+// What no system does differently is left to the others on Windows: all of it at once there took so much of the release's
+// machine that other files ran out of their time.
+const elsewhere = process.platform !== 'win32' || process.env.VOID_TEST_ALL_CUTS
 await cutOffEach(import.meta.url, {
   'a new one': { parts: ['bread'], app: discover, change: install('pdf') },
-  'a new one, over two disks': { parts: ['bread'], app: discover, otherDisk: twoDisks, change: install('pdf') },
   'instead of one in the library': { parts: ['bread'], app: discover, change: install('bread', 'library:bread') },
-  'instead of one in the library, over two disks': { parts: ['bread'], app: discover, otherDisk: twoDisks, change: install('bread', 'library:bread') },
   'what claude.ai has as well': { parts: ['cloud'], app: discover, change: install('docx') },
-  'the one before comes back': { parts: ['bread'], app: discover, before: old, change: back },
   'a newer version': { parts: ['bread'], app: versions, before: having(), change: update() },
-  'a newer version, over two disks': { parts: ['bread'], app: versions, otherDisk: twoDisks, before: having(), change: update() },
-  'a newer version of one that is off': { parts: ['bread'], app: versions, before: having(off), change: update() },
-  'a newer version instead of what the user changed': { parts: ['bread'], app: versions, before: having(mine), change: update(true) },
   'back to the version before': { parts: ['bread'], app: versions, before: having(update()), change: undo },
+  ...(elsewhere && {
+    'a new one, over two disks': { parts: ['bread'], app: discover, otherDisk: twoDisks, change: install('pdf') },
+    'instead of one in the library, over two disks': { parts: ['bread'], app: discover, otherDisk: twoDisks, change: install('bread', 'library:bread') },
+    'the one before comes back': { parts: ['bread'], app: discover, before: old, change: back },
+    'a newer version, over two disks': { parts: ['bread'], app: versions, otherDisk: twoDisks, before: having(), change: update() },
+    'a newer version of one that is off': { parts: ['bread'], app: versions, before: having(off), change: update() },
+    'a newer version instead of what the user changed': { parts: ['bread'], app: versions, before: having(mine), change: update(true) },
+  }),
 })

@@ -34,9 +34,9 @@ test('tiny and empty files come through, though they are larger packed than plai
 test('anything but the very file that was looked at is refused', async () => {
   const github = await smallGithub({ 'maker/tools': repo(pdf) })
   const entry = github.entry('maker/tools', 'skills/pdf')
-  const answers = (code, work) => {
+  const answers = (code, work, patience) => {
     github.answer = (url, res) => url.endsWith('SKILL.md') && (work(res), true)
-    return fails(github.fetcher({ patience: { one: 300, all: 2000 } }).listed(entry), code)
+    return fails(github.fetcher(patience && { patience }).listed(entry), code)
   }
   const right = Buffer.from(pdf['skills/pdf/SKILL.md'])
   const other = Buffer.from(right)
@@ -62,8 +62,9 @@ test('anything but the very file that was looked at is refused', async () => {
   await answers('github-failed', res => res.writeHead(206).end(right))
   // A line that is cut, an answer that never comes, one that never ends.
   await answers('offline', res => { res.writeHead(200, { 'Content-Length': right.length }).write(right.subarray(0, 9)); setTimeout(() => res.destroy(), 20) })
-  await answers('offline', () => {})
-  await answers('offline', res => res.writeHead(200).write('-'))
+  const short = { one: 300, all: 2000 }
+  await answers('offline', () => {}, short)
+  await answers('offline', res => res.writeHead(200).write('-'), short)
 })
 
 test('no connection at all is told apart from everything else', async () => {
