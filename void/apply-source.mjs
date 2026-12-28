@@ -179,7 +179,13 @@ edit('apps/web/src/components/chat/ChatComposer.tsx',
   ['import { ReadAloudBar } from "./ReadAloudBar";\n',
     'import { ReadAloudBar } from "./ReadAloudBar";\nimport { VoidSignInNotice } from "../void/VoidSignInNotice";\nimport { VoidTaskDock } from "../void/VoidTaskDock";\nimport { VoidTokenBar } from "../void/VoidTokenBar";\n'],
   ['      <ComposerBanner.Dock>\n',
-    '      <VoidTokenBar\n        threadId={routeKind === "server" ? routeThreadRef.threadId : null}\n        instanceId={selectedModelSelection.instanceId}\n        model={selectedModelSelection.model}\n      />\n      <ComposerBanner.Dock>\n'],
+    '      <VoidTokenBar\n        threadId={routeKind === "server" ? routeThreadRef.threadId : null}\n        instanceId={selectedModelSelection.instanceId}\n        model={selectedModelSelection.model}\n        contextTokens={contextTokens}\n        contextWindow={contextWindow}\n      />\n      <ComposerBanner.Dock>\n'],
+  // The context figures come from the chat, the same the card beside it shows: two numbers, so the composer, which is
+  // memoized, renders again only when they change.
+  ['  reportedModelSelection?: ModelSelection | null;\n  activeProjectId: ProjectId | null;\n',
+    '  reportedModelSelection?: ModelSelection | null;\n  contextTokens: number | null;\n  contextWindow: number | null;\n  activeProjectId: ProjectId | null;\n'],
+  ['    reportedModelSelection,\n    activeProjectId,\n',
+    '    reportedModelSelection,\n    contextTokens,\n    contextWindow,\n    activeProjectId,\n'],
   ['          <ReadAloudBar />\n',
     '          <VoidSignInNotice environmentId={environmentId} status={selectedProviderEntry?.snapshot ?? null} />\n          <VoidTaskDock threadRef={routeKind === "server" ? routeThreadRef : null} />\n          <ReadAloudBar />\n'])
 // V11, the start screen of a new thread, from the Token Optimizer's bar (void/web/…/void/VoidTokenBar.tsx): the figure
@@ -195,7 +201,32 @@ edit('apps/web/src/components/ChatView.tsx',
   ['import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";\n',
     'import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";\nimport { VoidStartLimits } from "./void/VoidTokenBar";\n'],
   ['                      {isDraftHeroState && composerBannerItems.length > 0 ? (\n',
-    '                      {isDraftHeroState ? <VoidStartLimits /> : null}\n                      {isDraftHeroState && composerBannerItems.length > 0 ? (\n'])
+    '                      {isDraftHeroState ? <VoidStartLimits /> : null}\n                      {isDraftHeroState && composerBannerItems.length > 0 ? (\n'],
+  ['                                reportedModelSelection={reportedModelSelection}\n',
+    '                                reportedModelSelection={reportedModelSelection}\n                                contextTokens={activeContextWindow?.usedTokens ?? null}\n                                contextWindow={activeContextWindow?.maxTokens ?? null}\n'])
+// One name per limit, as in the token bar (void/web/…/void/voidLimitName.ts): "5 h" instead of "Session".
+edit('apps/web/src/components/chat/ThreadDetailsUsage.tsx',
+  ['import { UsageAccessDialog } from "../usage/UsageAccessDialog";\n',
+    'import { UsageAccessDialog } from "../usage/UsageAccessDialog";\nimport { voidLimitName } from "../void/voidLimitName";\n'],
+  ['  const timeLeft = paceRemainingPercent(window, now);\n',
+    '  const timeLeft = paceRemainingPercent(window, now);\n  const name = voidLimitName(gt, window);\n'],
+  ['      label={window.label}\n      fill={displayed}\n      tone={limitTone(left)}\n      tick={timeLeft',
+    '      label={name}\n      fill={displayed}\n      tone={limitTone(left)}\n      tick={timeLeft'],
+  ['              ? gt`${{ label: window.label }}: ${{ used: displayed }}% used`\n              : gt`${{ label: window.label }}: ${{ left }}% left`}\n          </span>\n          {details',
+    '              ? gt`${{ label: name }}: ${{ used: displayed }}% used`\n              : gt`${{ label: name }}: ${{ left }}% left`}\n          </span>\n          {details'],
+  ['  const accounts = window.members.length;\n',
+    '  const accounts = window.members.length;\n  const name = voidLimitName(gt, {\n    label: window.label,\n    windowDurationMins: window.members[0]?.window.windowDurationMins,\n  });\n'],
+  ['      label={window.label}\n      fill={displayed}\n      tone={limitTone(left)}\n      tick={\n',
+    '      label={name}\n      fill={displayed}\n      tone={limitTone(left)}\n      tick={\n'],
+  ['                ? gt`${{ label: window.label }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`\n                : gt`${{ label: window.label }}: ${{ used: displayed }}% used`\n',
+    '                ? gt`${{ label: name }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`\n                : gt`${{ label: name }}: ${{ used: displayed }}% used`\n'],
+  ['                ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`\n                : gt`${{ label: window.label }}: ${{ left }}% left`}\n',
+    '                ? gt`${{ label: name }}: ${{ left }}% left across ${{ accounts }} accounts`\n                : gt`${{ label: name }}: ${{ left }}% left`}\n'])
+edit('apps/web/src/components/usage/UsageLimits.tsx',
+  ['import { useClientSettings', 'import { voidLimitName } from "../void/voidLimitName";\nimport { useClientSettings'],
+  ['  const label = window.label;\n', '  const label = voidLimitName(gt, window);\n'],
+  ['<span className="truncate text-muted-foreground">{window.label}</span>',
+    '<span className="truncate text-muted-foreground">{voidLimitName(gt, window)}</span>'])
 // V13: "… is not signed in" needs the user, so it sits in that stack on top of the task list (VoidSignInNotice, for the
 // provider the composer sends with) instead of over the first message. The banner above the chat leaves that case out;
 // every other provider state keeps its banner there.

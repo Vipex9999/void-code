@@ -8,14 +8,15 @@ import {
   compactTokens,
   figureFor,
   figurePose,
+  leadingLimit,
   periodOf,
   pillChips,
   rankChips,
   resolveView,
   staleLimitsInstance,
-  stepCount,
   warningKey,
   warningOf,
+  withLiveContext,
 } from "./voidTokenBar";
 
 const NOW = 1_800_000_000_000;
@@ -285,32 +286,82 @@ describe("values and warnings", () => {
   });
 });
 
+describe("the context of the open thread", () => {
+  it("is what T3 Code counts, so the bar and the card beside the chat say the same", () => {
+    const v = withLiveContext(view(), { usedTokens: 250_000, maxTokens: 1_000_000 });
+    expect(v?.context).toEqual({ pct: 25, tokens: 250_000, window: 1_000_000 });
+    // The warning about a cold cache counts the same tokens.
+    const cold = { ...v!, working: false, cache: { expiresAt: NOW - 1 } };
+    expect(warningOf(cold, NOW)).toMatchObject({ kind: "cold", stake: 250_000 });
+  });
+
+  it("stays the service's while T3 Code has none", () => {
+    const v = view();
+    expect(withLiveContext(v, { usedTokens: null, maxTokens: null })).toBe(v);
+    expect(withLiveContext(v, { usedTokens: 34_000, maxTokens: null })).toBe(v);
+    expect(withLiveContext(null, { usedTokens: 1, maxTokens: 2 })).toBeNull();
+  });
+});
+
+const withLimits = (five: number | null, week: number) =>
+  view({
+    limits: {
+      ...claudeLimits,
+      windows: [
+        ...(five === null ? [] : [{ id: "fiveHour", kind: "session", mins: 300, pct: five }]),
+        { id: "week", kind: "weekly", mins: 10080, pct: week },
+      ],
+    },
+  });
+
+describe("the limit that always stays", () => {
+  it.each([
+    [12, 41, "limit:fiveHour"],
+    [12, 79, "limit:fiveHour"],
+    [12, 80, "limit:week"],
+    [85, 82, "limit:fiveHour"],
+    [82, 85, "limit:week"],
+    [null, 10, "limit:week"],
+  ])("5 h at %s, week at %s: %s", (five, week, id) => {
+    const v = withLimits(five, week);
+    const chips = chipsOf(v, NOW);
+    expect(leadingLimit(chips)).toBe(id);
+    expect(rankChips(chips, warningOf(v, NOW))[0]?.id).toBe(id);
+  });
+
+  it("is the balance where there are no limits, and nothing where nobody reports any", () => {
+    const paid = view({ limits: { kind: "balance", balance: { usd: 4 } } });
+    expect(leadingLimit(chipsOf(paid, NOW))).toBe("balance");
+    expect(leadingLimit(chipsOf(view({ limits: { kind: "none" } }), NOW))).toBeNull();
+  });
+});
+
 describe("rank and width", () => {
-  it("ranks context, week, cache, quality, 5 h when nothing warns", () => {
+  it("ranks the leading limit, context, cache, week, quality when nothing warns", () => {
     expect(rankChips(chipsOf(view(), NOW), null).map((c) => c.id)).toEqual([
-      "context",
-      "limit:week",
-      "cache",
-      "quality",
       "limit:fiveHour",
+      "context",
+      "cache",
+      "limit:week",
+      "quality",
     ]);
   });
 
-  it("puts what warns first, where it stays", () => {
+  it("puts what warns right after the leading limit", () => {
     const v = view({ quality: { score: 62 } });
     const ranked = rankChips(chipsOf(v, NOW), warningOf(v, NOW));
-    expect(ranked[0]?.id).toBe("quality");
+    expect(ranked.map((c) => c.id).slice(0, 2)).toEqual(["limit:fiveHour", "quality"]);
     const pill = pillChips(chipsOf(v, NOW), warningOf(v, NOW));
-    expect(pill.find((c) => c.id === "quality")?.prio).toBe(1);
+    expect(pill.find((c) => c.id === "quality")?.prio).toBe(2);
   });
 
   it("shows the pill in the steady order quality, context, cache, 5 h, week", () => {
     expect(pillChips(chipsOf(view(), NOW), null).map((c) => [c.id, c.prio])).toEqual([
-      ["quality", 4],
-      ["context", 1],
+      ["quality", 5],
+      ["context", 2],
       ["cache", 3],
-      ["limit:fiveHour", 5],
-      ["limit:week", 2],
+      ["limit:fiveHour", 1],
+      ["limit:week", 4],
     ]);
   });
 
@@ -327,12 +378,6 @@ describe("rank and width", () => {
       },
     });
     expect(pillChips(chipsOf(many, NOW), null)).toHaveLength(5);
-  });
-
-  it("drops the least important value at each width step", () => {
-    expect([600, 521, 520, 421, 420, 321, 320, 221, 220, 120].map(stepCount)).toEqual([
-      5, 5, 4, 4, 3, 3, 2, 2, 1, 1,
-    ]);
   });
 });
 
@@ -354,7 +399,12 @@ describe("helpers", () => {
   });
 
   it("writes tokens and the last minutes short", () => {
-    expect([900, 52_000, 1_250_000].map(compactTokens)).toEqual(["900", "52K", "1.3M"]);
+    expect([900, 52_000, 1_000_000, 1_250_000].map(compactTokens)).toEqual([
+      "900",
+      "52K",
+      "1M",
+      "1.3M",
+    ]);
     expect(clockLeft(192_000)).toBe("3:12");
   });
 });

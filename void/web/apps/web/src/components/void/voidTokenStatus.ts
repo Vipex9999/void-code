@@ -22,7 +22,8 @@ const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let picturesLoading = false;
 
-function publish(next: Partial<TokenStatusSnapshot>) {
+/** Hands new figures to every part that shows them; a test hands in invented ones, as nothing is read outside the app. */
+export function publish(next: Partial<TokenStatusSnapshot>) {
   snapshot = { ...snapshot, ...next };
   for (const listener of listeners) listener();
 }

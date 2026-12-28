@@ -4,6 +4,7 @@
 // Optimizer extension (voidTokenStatus.ts); the rules live in voidTokenBar.ts.
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useLocale } from "gt-react";
+import { XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { observeResize } from "../../lib/observeResize";
@@ -19,6 +20,7 @@ import {
   type Warning,
   CACHE_WARNING_MS,
   LIMITS_STALE_MS,
+  QUALITY_FLOOR,
   cacheLeftMs,
   chipsOf,
   clockLeft,
@@ -33,6 +35,7 @@ import {
   warningKey,
   warningOf,
   windowsOf,
+  withLiveContext,
 } from "./voidTokenBar";
 import { VOID_REFRESH_LIMITS_EVENT } from "./voidLimitsRefresh";
 import { setPickedModel, usePickedModel, useTokenStatus } from "./voidTokenStatus";
@@ -54,11 +57,11 @@ const hiddenWarnings = new Set<string>();
 const BUBBLE_OUT_MS = 180;
 type GT = ReturnType<typeof useGT>;
 
-function Ring({ pct, tone, size = 17 }: { pct: number | null; tone: Tone; size?: number }) {
+function Ring({ pct, tone }: { pct: number | null; tone: Tone }) {
   const c = 2 * Math.PI * 6;
   const p = Math.max(0, Math.min(100, pct ?? 0));
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden className="shrink-0">
+    <svg width={17} height={17} viewBox="0 0 16 16" aria-hidden className="shrink-0">
       <circle cx={8} cy={8} r={6} fill="none" stroke={TRACK} strokeWidth={2.6} />
       {p > 0 ? (
         <circle
@@ -79,9 +82,9 @@ function Ring({ pct, tone, size = 17 }: { pct: number | null; tone: Tone; size?:
   );
 }
 
-function Badge({ text, tone, size = 17 }: { text: string; tone: Tone; size?: number }) {
+function Badge({ text, tone }: { text: string; tone: Tone }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden className="shrink-0">
+    <svg width={17} height={17} viewBox="0 0 16 16" aria-hidden className="shrink-0">
       <rect x={0.5} y={0.5} width={15} height={15} rx={4} fill={TONE[tone]} />
       <text
         x={8}
@@ -128,12 +131,13 @@ function useFormat() {
 }
 type Format = ReturnType<typeof useFormat>;
 
-/** 12 min, 1 h 5 min. */
+/** 12 min, 1 h, 1 h 5 min, 45 h: a full hour without its "0 min", and past ten hours the minutes say nothing. */
 function span(gt: GT, ms: number): string {
-  const minutes = Math.max(0, Math.round(ms / 60000));
-  return minutes < 60
-    ? gt`${{ minutes }} min`
-    : gt`${{ hours: Math.floor(minutes / 60) }} h ${{ minutes: minutes % 60 }} min`;
+  const total = Math.max(0, Math.round(ms / 60000));
+  if (total < 60) return gt`${{ minutes: total }} min`;
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  return minutes === 0 || hours >= 10 ? gt`${{ hours }} h` : gt`${{ hours }} h ${{ minutes }} min`;
 }
 
 const money = (n: number | null | undefined) =>
@@ -184,124 +188,142 @@ interface Worded {
   readonly icon: ReactNode;
   readonly value: string;
   readonly label: string;
-  readonly explain: readonly string[];
-  readonly source?: string;
+  /** The details' own name for it, when there is room for more than the pill's word. */
+  readonly title?: string;
+  /** What the details say below the value. */
+  readonly lines: readonly string[];
 }
 
-function wordChip(gt: GT, chip: Chip, view: BarView, f: Format, now: number, big = false): Worded {
+function wordChip(gt: GT, chip: Chip, view: BarView, f: Format, now: number): Worded {
   const { pct, clock } = f;
-  const size = big ? 22 : 17;
+  const ring = <Ring pct={chip.pct} tone={chip.tone} />;
   if (chip.id === "quality") {
     const q = view.quality ?? null;
     return {
-      icon: <Badge text={chip.grade ?? "–"} tone={chip.tone} size={size} />,
+      icon: <Badge text={chip.grade ?? "–"} tone={chip.tone} />,
       value: q ? String(q.score) : "--",
       label: gt`Quality`,
-      explain: q
+      lines: q
         ? [
-            gt`Grade ${{ grade: chip.grade ?? "" }}, ${{ score: q.score }} of 100. How well the context is used right now; below 70 cleaning up or a new thread usually helps.`,
+            q.score < QUALITY_FLOOR
+              ? gt`Cleaning up or a new thread helps.`
+              : gt`The context is used well.`,
+            ...(q.ageS && q.ageS > 300
+              ? [gt`Measured ${{ span: span(gt, q.ageS * 1000) }} ago.`]
+              : []),
           ]
-        : [gt`Not measured yet. Token Optimizer scores the session after a few turns.`],
-      ...(q?.ageS && q.ageS > 300
-        ? { source: gt`Measured ${{ span: span(gt, q.ageS * 1000) }} ago.` }
-        : {}),
+        : [gt`Measured after a few turns.`],
     };
   }
   if (chip.id === "context") {
     const cx = view.context ?? null;
     return {
-      icon: <Ring pct={chip.pct} tone={chip.tone} size={size} />,
+      icon: ring,
       value: cx ? pct(cx.pct) : "--",
       label: gt`Context`,
-      explain: cx
+      lines: cx
         ? [
-            cx.tokens && cx.window
-              ? gt`${{ pct: pct(cx.pct) }} of the context window is filled (${{ used: compactTokens(cx.tokens) }} of ${{ size: compactTokens(cx.window) }} tokens). Above about 80% quality tends to drop.`
-              : gt`${{ pct: pct(cx.pct) }} of the context window is filled. Above about 80% quality tends to drop.`,
+            ...(cx.tokens != null && cx.window
+              ? [
+                  gt`${{ used: compactTokens(cx.tokens) }} of ${{ size: compactTokens(cx.window) }} tokens`,
+                ]
+              : []),
+            ...(cx.pct >= 60 ? [gt`Above about 80% quality drops.`] : []),
           ]
-        : [
-            view.isNew
-              ? gt`Nothing sent in this thread yet.`
-              : gt`No context figures for this thread yet.`,
-          ],
+        : [view.isNew ? gt`Nothing sent yet.` : gt`No figures for this thread yet.`],
     };
   }
   if (chip.id === "cache") {
     const left = cacheLeftMs(view, now);
     const hit = view.cacheHit ?? null;
-    const hitLine = hit
-      ? gt`${{ pct: pct(hit.pct) }} of the last input came from the cache (${{ cached: compactTokens(hit.cached) }} of ${{ input: compactTokens(hit.input) }} tokens).`
-      : null;
+    const hitLine = hit ? [gt`${{ pct: pct(hit.pct) }} of the last input came from it.`] : [];
     if (left !== null) {
       return {
-        icon: <Ring pct={chip.pct} tone={chip.tone} size={size} />,
+        icon: ring,
         value: left <= 0 ? gt`cold` : left <= CACHE_WARNING_MS ? clockLeft(left) : span(gt, left),
         label: gt`Cache`,
-        explain: [
-          left > 0
-            ? gt`The prompt cache stays warm for about ${{ span: span(gt, left) }} (estimated from the last reply).`
-            : gt`The prompt cache has probably expired; the next message re-reads the whole context at full price.`,
-          ...(hitLine ? [hitLine] : []),
+        lines: [
+          left > 0 && view.cache
+            ? gt`Warm until ${{ when: clock(view.cache.expiresAt) }}.`
+            : gt`The next message re-reads everything at full price.`,
+          ...hitLine,
         ],
-        ...(left > 0 && view.cache
-          ? { source: gt`Warm until ${{ when: clock(view.cache.expiresAt) }}.` }
-          : {}),
       };
     }
     return {
-      icon: <Ring pct={chip.pct} tone={chip.tone} size={size} />,
+      icon: ring,
       value: hit ? pct(hit.pct) : "--",
       label: hit ? gt`Cache hit` : gt`Cache`,
-      explain: hit
+      lines: hit
         ? [
-            hitLine ?? "",
-            gt`${{ provider: view.provider ?? view.modelName ?? "" }} does not report how long the cache stays warm.`,
+            ...hitLine,
+            gt`${{ provider: view.provider ?? view.modelName ?? "" }} does not say how long it stays warm.`,
           ]
-        : [gt`The cache clock starts after the first reply.`],
+        : [gt`Starts after the first reply.`],
     };
   }
   if (chip.id === "balance") {
     const b = view.limits.balance ?? null;
     return {
-      icon: <Ring pct={null} tone={chip.tone} size={size} />,
+      icon: <Ring pct={null} tone={chip.tone} />,
       value: money(b?.usd),
       label: gt`Balance`,
-      explain: [
-        gt`Balance: ${{ money: money(b?.usd) }}.`,
-        gt`Billed per token; there are no time limits.`,
-      ],
-      ...(b?.at ? { source: gt`Read ${{ when: clock(b.at) }}.` } : {}),
+      lines: [gt`Billed per token; there are no time limits.`],
     };
   }
   const w = chip.window!;
   const lim = view.limits;
   const period = periodOf(w);
-  const label =
-    w.scope && w.scope !== lim.family
-      ? `${periodLabel(gt, period)} · ${w.scope}`
-      : periodLabel(gt, period);
-  const stale = lim.checkedAt ? now - lim.checkedAt > LIMITS_STALE_MS : false;
-  const source =
-    lim.source === "codex-files"
-      ? lim.checkedAt
-        ? gt`From Codex's own session files, as of ${{ when: clock(lim.checkedAt) }}.`
-        : gt`From Codex's own session files.`
-      : lim.checkedAt
-        ? `${gt`As of the limit check at ${{ when: clock(lim.checkedAt) }}.`}${stale ? ` ${gt`A fresh reading is on its way.`}` : ""}`
-        : undefined;
+  const scoped = (text: string) =>
+    w.scope && w.scope !== lim.family ? `${text} · ${w.scope}` : text;
   return {
-    icon: <Ring pct={chip.pct} tone={chip.tone} size={size} />,
+    icon: ring,
     value: chip.pct === null ? "--" : pct(chip.pct),
-    label,
-    explain:
+    label: scoped(periodLabel(gt, period)),
+    title: scoped(limitName(gt, period)),
+    lines:
       chip.pct === null
-        ? [gt`${{ name: windowTitle(gt, w, lim.family) }}: not reported yet.`]
-        : [
-            gt`${{ name: windowTitle(gt, w, lim.family) }}: ${{ pct: pct(w.pct) }} used.`,
-            ...(w.resetsAt ? [gt`Renews ${{ when: clock(w.resetsAt) }}.`] : []),
-          ],
-    ...(source ? { source } : {}),
+        ? [gt`Not reported yet.`]
+        : w.resetsAt
+          ? [gt`Renews ${{ when: clock(w.resetsAt) }}.`]
+          : [],
   };
+}
+
+/** When the limits were read, for the heading above them. */
+function limitsAsOf(gt: GT, view: BarView, f: Format, now: number): string | null {
+  const lim = view.limits;
+  const at = lim.kind === "balance" ? lim.balance?.at : lim.checkedAt;
+  if (!at) return null;
+  if (lim.kind === "limits" && lim.source !== "codex-files" && now - at > LIMITS_STALE_MS)
+    return gt`Being read again`;
+  return gt`As of ${{ when: f.clock(at) }}`;
+}
+
+/** One value in the details. */
+function Tile({ chip, worded }: { readonly chip: Chip; readonly worded: Worded }) {
+  return (
+    <div data-vtb="tile" data-void-token-tile={chip.id}>
+      <div data-vtb="label">{worded.title ?? worded.label}</div>
+      <div data-vtb="value">
+        <b>{worded.value}</b>
+        {chip.id === "quality" ? worded.icon : null}
+      </div>
+      {chip.id === "balance" ? null : (
+        <div data-vtb="meter" aria-hidden>
+          <i
+            style={{
+              width: `${Math.max(0, Math.min(100, chip.pct ?? 0))}%`,
+              background: TONE[chip.tone],
+            }}
+          />
+        </div>
+      )}
+      {worded.lines.map((text) => (
+        <p key={text}>{text}</p>
+      ))}
+    </div>
+  );
 }
 
 function wordWarning(gt: GT, warning: Warning, f: Format): { text: string; action: string | null } {
@@ -389,10 +411,15 @@ export function VoidTokenBar({
   threadId,
   instanceId,
   model,
+  contextTokens,
+  contextWindow,
 }: {
   readonly threadId: string | null;
   readonly instanceId: string | null;
   readonly model: string | null;
+  /** The open thread's context as the card beside the chat shows it. */
+  readonly contextTokens: number | null;
+  readonly contextWindow: number | null;
 }) {
   const gt = useGT();
   const f = useFormat();
@@ -408,7 +435,12 @@ export function VoidTokenBar({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const enabled = status !== null && status.enabled !== false;
-  const view = enabled ? resolveView(status, threadId, { instanceId, model }) : null;
+  const view = enabled
+    ? withLiveContext(resolveView(status, threadId, { instanceId, model }), {
+        usedTokens: contextTokens,
+        maxTokens: contextWindow,
+      })
+    : null;
   const warning = warningOf(view, now);
 
   // The start screen has no picker of its own: it shows the model this composer holds.
@@ -441,8 +473,8 @@ export function VoidTokenBar({
     window.dispatchEvent(new CustomEvent(VOID_REFRESH_LIMITS_EVENT, { detail: { instance } }));
   }, [staleAsk]);
 
-  // Values fit whole or not at all: past the width steps, the least important goes first.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the pill in the DOM after the width steps
+  // Values fit whole or not at all: the least important goes first, the leading limit stays.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the pill in the DOM
   useLayoutEffect(() => {
     const el = pillRef.current;
     if (!el || pillKey === "") return;
@@ -549,9 +581,7 @@ export function VoidTokenBar({
           : `${gt`New thread · ${{ model: view.modelName ?? view.provider ?? "" }}.`} ${gt`Quality is scored for Claude only.`}`
         : !view.scored
           ? `${gt`${{ model: view.modelName ?? "" }} via ${{ provider: view.provider ?? "" }}.`} ${gt`Quality is scored for Claude only.`}`
-          : (view.details?.compactions ?? 0) > 0
-            ? `${gt`All clear.`} ${gt`Compacted ${{ count: view.details?.compactions ?? 0 }}× so far.`}`
-            : gt`All clear.`));
+          : gt`All clear.`));
 
   const actionButton = action ? (
     <button
@@ -567,19 +597,33 @@ export function VoidTokenBar({
 
   const facts = (() => {
     const d = view.details;
-    const parts: string[] = [];
-    if (d?.startedAt) parts.push(gt`Session for ${{ span: span(gt, now - d.startedAt) }}`);
-    if (d?.toolCalls != null) parts.push(gt`${{ count: d.toolCalls }} tool calls`);
-    if (d?.compactions) parts.push(gt`Compacted ${{ count: d.compactions }}×`);
-    if (d?.checkpointAt) parts.push(gt`Checkpoint ${{ span: span(gt, now - d.checkpointAt) }} ago`);
     const tk = view.tokens;
-    if (tk) {
-      parts.push(
-        gt`Last reply: ${{ input: compactTokens(tk.input) }} in, ${{ output: compactTokens(tk.output ?? 0) }} out`,
-      );
-    }
-    return parts.length ? parts.join(" · ") : gt`No session yet.`;
+    const list: { name: string; value: string }[] = [];
+    if (d?.startedAt) list.push({ name: gt`Session`, value: span(gt, now - d.startedAt) });
+    if (d?.toolCalls != null) list.push({ name: gt`Tool calls`, value: String(d.toolCalls) });
+    if (d?.compactions) list.push({ name: gt`Compacted`, value: `${d.compactions}×` });
+    if (d?.checkpointAt)
+      list.push({
+        name: gt`Checkpoint`,
+        value: gt`${{ span: span(gt, now - d.checkpointAt) }} ago`,
+      });
+    if (tk)
+      list.push({
+        name: gt`Last reply`,
+        value: gt`${{ input: compactTokens(tk.input) }} in, ${{ output: compactTokens(tk.output ?? 0) }} out`,
+      });
+    return list;
   })();
+  const isLimit = (chip: Chip) => chip.window !== undefined || chip.id === "balance";
+  const groups = [
+    { id: "thread", title: gt`This thread`, aside: null, chips: chips.filter((c) => !isLimit(c)) },
+    {
+      id: "limits",
+      title: view.limits.kind === "balance" ? gt`Account` : gt`Limits`,
+      aside: limitsAsOf(gt, view, f, now),
+      chips: chips.filter(isLimit),
+    },
+  ].filter((group) => group.chips.length > 0);
 
   const limitsNote =
     view.limits.kind === "none"
@@ -612,45 +656,53 @@ export function VoidTokenBar({
               <div data-vtb="big">
                 <Figure view={view} pose={pose} rawPose={rawPose} mood={mood} pictures={pictures} />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div data-vtb="who">
                   {view.modelName ?? view.provider ?? ""}
-                  {view.provider && view.modelName ? <span> · {view.provider}</span> : null}
+                  {view.provider && view.modelName && !view.modelName.startsWith(view.provider) ? (
+                    <span> · {view.provider}</span>
+                  ) : null}
                 </div>
                 <div data-vtb="say">{say}</div>
               </div>
               {actionButton}
-            </div>
-            <div data-vtb="grid">
-              {chips.map((chip) => {
-                const w = wordChip(gt, chip, view, f, now, true);
-                return (
-                  <div key={chip.id} data-vtb="tile" data-void-token-tile={chip.id}>
-                    <div className="shrink-0 pt-0.5">{w.icon}</div>
-                    <div className="min-w-0">
-                      <b>{w.value}</b>
-                      <span data-vtb="label">{w.label}</span>
-                      {w.explain.filter(Boolean).map((text) => (
-                        <p key={text}>{text}</p>
-                      ))}
-                      {w.source ? <p data-vtb="src">{w.source}</p> : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {limitsNote ? <p data-vtb="facts">{limitsNote}</p> : null}
-            <div data-vtb="facts">{facts}</div>
-            <div data-vtb="foot">
               <button
                 type="button"
+                data-vtb="close"
+                aria-label={gt`Close`}
                 onClick={() => {
                   setOpen(false);
                   triggerRef.current?.focus();
                 }}
               >
-                {gt`Close`}
+                <XIcon className="size-3.5" aria-hidden />
               </button>
+            </div>
+            {groups.map((group) => (
+              <section key={group.id} data-vtb="group">
+                <div data-vtb="title">
+                  <h3>{group.title}</h3>
+                  {group.aside ? <span>{group.aside}</span> : null}
+                </div>
+                <div data-vtb="grid">
+                  {group.chips.map((chip) => (
+                    <Tile key={chip.id} chip={chip} worded={wordChip(gt, chip, view, f, now)} />
+                  ))}
+                </div>
+              </section>
+            ))}
+            {limitsNote ? <p data-vtb="note">{limitsNote}</p> : null}
+            {facts.length > 0 ? (
+              <dl data-vtb="facts">
+                {facts.map((fact) => (
+                  <div key={fact.name}>
+                    <dt>{fact.name}</dt>
+                    <dd>{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            <div data-vtb="foot">
               <button
                 type="button"
                 data-void-token-settings="true"
