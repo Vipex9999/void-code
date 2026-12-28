@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createCatalog } from '../extensions/skills/catalog.mjs'
 import { createSkills } from '../extensions/skills/index.mjs'
 import { SkillsError } from '../extensions/skills/state.mjs'
 import { MIT, skillMd, smallGithub } from './lib/small-github.mjs'
@@ -255,7 +256,7 @@ test('what was looked at does not pile up, and is gone after an hour and with th
 test('over its address: a skill that turns out to be harmful is switched off by itself and stays off', async () => {
   const places = world('bread')
   const usage = { counted: { at: 1 }, refresh: async () => {}, counts: async () => ({ at: 1, skill: () => ({ uses: 0, lastUsedAt: null }), plugin: () => 0 }), stop() {} }
-  const service = revoked => createSkills({ places, env: {}, usage, freshMs: 0, fetcher: github.fetcher(), revoked, find })
+  const service = revoked => createSkills({ places, env: {}, usage, freshMs: 0, fetcher: github.fetcher(), revoked, catalog: createCatalog({ shipped: { at: 1, skills: new Map(['pdf', 'docx'].map(name => [id(name), github.entry(REPO, `skills/${name}`, { name, description: '', notes: [] })])) }, texts: {} }) })
   const ask = (skills, method, route, body) => skills.handle(method, `v1/skills${route.split('?')[0]}`.split('/'), body, new URLSearchParams(route.split('?')[1] ?? ''))
   const good = service({ repos: [], skills: [], sums: [] })
   for (const body of [{}, { id: 1 }, { id: id('pdf'), link: REPO }, { link: REPO, path: 7 }]) assert.deepEqual(await ask(good, 'POST', '/discover/preview', body), [400, { ok: false, error: 'bad-request' }])

@@ -15,6 +15,8 @@
 // POST /v1/skills/setup         { choices: [{ id, action, keep? }] }: adopt, keep, off or hide; followed through "operation"
 // POST /v1/skills/setup/later | undo
 //
+// GET  /v1/skills/discover          ?q=…&category=…&lang=de: the skills one can install (catalog.mjs): what fits the words,
+//                                   what is in a category, or a few to start with
 // POST /v1/skills/discover/preview  { id }, or { link, path? }: loads and looks through a skill from the net (install.mjs);
 //                                   { choices } when a link names several
 // GET  /v1/skills/discover/file     ?token=…&path=…: the text of one of its files
@@ -26,6 +28,7 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import path from 'node:path'
 import { createAntigravity } from './antigravity.mjs'
+import { CATEGORIES, createCatalog } from './catalog.mjs'
 import { createChanges } from './change.mjs'
 import { createClaude } from './claude.mjs'
 import { createEditor } from './edit.mjs'
@@ -56,7 +59,7 @@ export function openFolder(folder, { platform = process.platform, spawn = nodeSp
   })
 }
 
-export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS, fetcher = createFetcher(), revoked = shippedRevoked(), find = async () => null } = {}) {
+export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS, fetcher = createFetcher(), revoked = shippedRevoked(), catalog = createCatalog() } = {}) {
   usage ??= createUsage({ projects: path.join(places.claude, 'projects'), file: path.join(places.data, 'usage.json') })
   store ??= createStore({ dir: places.data })
   claude ??= createClaude({ store, places })
@@ -66,7 +69,7 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
   const isRevoked = revokedBy(revoked)
   const changes = createChanges({ store, places, claude, antigravity, scan, isRevoked })
   const editor = createEditor({ store, changes })
-  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find })
+  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find: catalog.find })
 
   // Looking at everything takes a moment, so the answer is kept for a few seconds: until something changes here, and
   // no longer when the uses were counted anew. Changes made elsewhere show after those seconds.
@@ -122,8 +125,11 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
     // Without this the page would say "being counted" for ever.
     if (usage.failed) problems.push({ source: 'usage', name: 'usage.json', code: 'usage-failed' })
     if (changes.connectProblem) problems.push({ source: 'antigravity', name: 'skills.json', code: 'not-connected' })
-    return { ...view, operation: changes.operation, problems }
+    return { ...view, skills: view.skills.map(withMaker), operation: changes.operation, problems }
   }
+
+  /** Who made it, for one that came from the net; `by` is null for makers our list does not know. */
+  const withMaker = skill => (skill.origin ? { ...skill, origin: { ...skill.origin, by: catalog.by(skill.origin.repo) } } : skill)
 
   async function item(id) {
     const { found } = await library()
@@ -134,7 +140,7 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       const skill = view.skills.find(entry => entry.id === id)
       if (!skill) throw new SkillsError('unknown-id')
       const read = await readItem(found.get(id))
-      return { ok: true, skill, ...read, history: await editor.history(id, skill.editable ? read.hash : null) }
+      return { ok: true, skill: withMaker(skill), ...read, history: await editor.history(id, skill.editable ? read.hash : null) }
     })
   }
 
@@ -192,6 +198,11 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
     'POST setup': ({ choices }) => {
       need(Array.isArray(choices), choices?.length <= 5000)
       return changing(async () => following(await changes.setup(choices)))
+    },
+    'GET discover': async (_, query) => {
+      const category = query.get('category') || null
+      need(category === null || CATEGORIES.includes(category))
+      return { ok: true, ...catalog.discover({ query: query.get('q') ?? '', category, language: query.get('lang') === 'de' ? 'de' : 'en', isRevoked }) }
     },
     'POST discover/preview': async ({ id, link, path: chosen }) => {
       need(isText(id) !== isText(link), chosen === undefined || isText(chosen))

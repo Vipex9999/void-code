@@ -65,8 +65,10 @@ export function checkNames(files) {
   return found.result()
 }
 
+/** Every character that cannot be seen, or that belongs to nobody. */
+export const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/gu
 /** A name for the window: what cannot be seen in it is written out. */
-export const printable = text => String(text).slice(0, LIMITS.path).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/gu, char => `<U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`)
+export const printable = text => String(text).slice(0, LIMITS.path).replace(UNSEEN, char => `<U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`)
 
 // ---- what a file is ----
 
