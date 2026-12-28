@@ -401,6 +401,11 @@ edit('apps/server/src/cli/feedback.ts',
   ['    if (agentFeedback.mode === "off") return yield* new FeedbackOffError({});\n',
     '    if ((true as boolean) || agentFeedback.mode === "off") return yield* new FeedbackOffError({});\n'])
 
+// The desktop app hands its server what to start as through a pipe. T3 Code waits one second for it; on a slow or busy PC
+// that is over too soon, and the server starts as a web server: the browser opens and the app never leaves its first picture.
+edit('apps/server/src/cli/config.ts',
+  ['readBootstrapEnvelope(DesktopBackendBootstrap, bootstrapFd)\n', 'readBootstrapEnvelope(DesktopBackendBootstrap, bootstrapFd, { timeoutMs: 30_000 })\n'])
+
 // "New in Void Code": once after an update, next to T3 Code's own dialog hosts. Beside it, VoidLimitsRefresh:
 // the Token Optimizer bar's ask for fresh usage limits goes to T3 Code's own limit refresh.
 // The import sits under CommandPalette's: T3 Code 0.1.15 moved the dialog hosts' imports (LazyRootDialogs).
