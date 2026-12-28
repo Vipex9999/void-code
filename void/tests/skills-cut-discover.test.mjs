@@ -6,7 +6,17 @@ import { MIT, skillMd, smallGithub } from './lib/small-github.mjs'
 import { cutOffEach, twoDisks } from './lib/skills-world.mjs'
 
 const github = await smallGithub({ 'maker/tools': { files: { LICENSE: MIT, ...Object.fromEntries(['pdf', 'bread', 'stamps', 'docx'].flatMap(name => [[`skills/${name}/SKILL.md`, skillMd(name)], [`skills/${name}/scripts/run.py`, 'print(1)\n']])) } } })
-const discover = { fetcher: github.fetcher(), find: async id => github.entry('maker/tools', id) }
+// Loaded once: it is the disk that fails here, and hundreds of runs at a time are more than a small server takes on Windows.
+const once = from => {
+  const loaded = new Map()
+  const fetcher = from.fetcher()
+  return entry => {
+    const key = `${entry.commit}/${entry.path}`
+    if (!loaded.has(key)) loaded.set(key, fetcher.listed(entry))
+    return loaded.get(key)
+  }
+}
+const discover = { fetcher: { listed: once(github) }, find: async id => github.entry('maker/tools', id) }
 const install = (name, ...replace) => async app => {
   const { token } = await app.installer.look({ id: `skills/${name}` })
   await app.installer.install(token, replace)
@@ -18,7 +28,8 @@ const old = async app => {
 }
 // A newer version of one that is here, with a file whose name is only spelled differently.
 const later = await smallGithub({ 'maker/tools': { commit: 'b'.repeat(40), files: { LICENSE: MIT, 'skills/pdf/SKILL.md': skillMd('pdf', '', '# Newer\n'), 'skills/pdf/scripts/RUN.py': 'print(1)\n', 'skills/pdf/FORMS.md': 'forms\n' } } })
-const versions = { fetcher: { listed: entry => (entry.commit === later.commitOf('maker/tools') ? later : github).fetcher().listed(entry) }, find: async id => ({ ...(versions.newer ? later : github).entry('maker/tools', id.replace('maker/tools/', '')), name: 'pdf' }) }
+const [before, after] = [once(github), once(later)]
+const versions = { fetcher: { listed: entry => (entry.commit === later.commitOf('maker/tools') ? after : before)(entry) }, find: async id => ({ ...(versions.newer ? later : github).entry('maker/tools', id.replace('maker/tools/', '')), name: 'pdf' }) }
 const having = (...then) => async app => {
   versions.newer = false
   await install('pdf')(app)
