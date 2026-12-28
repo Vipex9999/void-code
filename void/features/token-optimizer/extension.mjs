@@ -486,8 +486,8 @@ export default {
       id: LIMITS_OPTION,
       label: { en: 'Limits in the usage views', de: 'Limits in den Nutzungsansichten' },
       description: {
-        en: 'Adds Void Code as a usage source (Settings → Agents → Providers → Usage providers), so the limits only Void Code can read, such as Codex\'s from its session files, also show on the Usage page and in the thread details. While there are none to show, the Usage page says "Void Code: No accounts reported." If you remove or switch off the source there, it stays that way; the check "Limits in the usage views" can restore it. Switching this or Token Optimizer off removes the source again. Do that before you uninstall Void Code; otherwise the source stays behind in your settings and shows "Could not read the HTTP quota source."',
-        de: 'Trägt Void Code als Nutzungsquelle ein (Einstellungen → Agenten → Anbieter → Nutzungsanbieter), damit die Limits, die nur Void Code lesen kann, etwa die von Codex aus seinen Sitzungsdateien, auch auf der Seite „Nutzung“ und in den Thread-Details erscheinen. Solange es keine gibt, steht dort „Void Code: Keine Konten gemeldet.“ Entfernst du die Quelle dort oder schaltest du sie aus, bleibt das so; die Prüfung „Limits in den Nutzungsansichten“ kann sie wiederherstellen. Schaltest du diese Option oder Token Optimizer aus, wird die Quelle wieder entfernt. Mach das, bevor du Void Code deinstallierst; sonst bleibt die Quelle in deinen Einstellungen zurück und zeigt „Could not read the HTTP quota source.“',
+        en: 'Shows limits that only Void Code can read, such as those of Codex, on the Usage page and in the thread details too. For this it enters itself as a usage provider (Settings → Agents → Providers). Switch it off before you uninstall Void Code, so that no empty entry stays behind.',
+        de: 'Zeigt Limits, die nur Void Code lesen kann, etwa die von Codex, auch auf der Seite „Nutzung“ und in den Thread-Details. Dafür trägt es sich als Nutzungsanbieter ein (Einstellungen → Agenten → Anbieter). Schalte es aus, bevor du Void Code deinstallierst, damit kein leerer Eintrag zurückbleibt.',
       },
       default: false,
     },

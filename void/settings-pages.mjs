@@ -29,6 +29,8 @@ export const VOID_SEARCH = [
   { id: 'computer-use', page: 'computer-use', title: 'Computer Use', terms: ['screen mouse keyboard control apps', FEATURE_TERMS] },
   { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote quiet hours night notifications', FEATURE_TERMS] },
   { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings', FEATURE_TERMS] },
+  { id: 'void-thread-card-limits', page: 'token-optimizer', title: 'Limits in the card beside the chat', terms: ['usage quota allowance 5 hour weekly remaining top right thread details panel'] },
+  { id: 'void-thread-card-context', page: 'token-optimizer', title: 'Context window in the card beside the chat', terms: ['context tokens full top right thread details panel'] },
   { id: 'void-about', page: 'void-about', title: 'About Void Code', terms: ["version licenses source code what's new changes"] },
 ]
 
@@ -40,9 +42,13 @@ export const VOID_FOLDER_SEARCH = [
   { id: 'void-move-folders', title: 'Move existing folders', terms: ['move relocate project folders data folder'] },
 ]
 
-/** Every text these hand to msg(), for add-texts.mjs. */
+/** Settings → Chat → Usage display: what T3 Code's switch does, said for both positions (void/settings-source.mjs). */
+export const USAGE_BARS_TEXT = 'Off: the bars show what is left of a limit. On: they show what is already used.'
+
+/** Every text of ours that void/*-source.mjs write into T3 Code's settings files, for add-texts.mjs. */
 export const voidSettingsTexts = () => [
   ...VOID_PAGES.map(page => page.label),
   ...VOID_SEARCH.flatMap(item => [item.title, ...item.terms]),
   ...VOID_FOLDER_SEARCH.flatMap(item => [item.title, ...item.terms]),
+  USAGE_BARS_TEXT,
 ]

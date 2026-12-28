@@ -115,6 +115,21 @@ describe("a setting for the whole computer", () => {
   });
 });
 
+describe("the limits in the card beside the chat", () => {
+  it("are switched where one looks for limits, and T3 Code's own row knows", async () => {
+    const { app, router } = await openSettings("/settings/token-optimizer");
+    await using _app = app;
+    const limits = page.getByRole("switch", { name: "Limits in the card beside the chat" });
+    await expect.element(limits).not.toBeChecked();
+    await limits.click();
+    await expect.element(limits).toBeChecked();
+    await router.navigate({ to: "/settings/chat" });
+    await expect
+      .element(page.getByRole("button", { name: /^Thread details: 12 of 15 on$/ }))
+      .toBeVisible();
+  });
+});
+
 describe("the quiet sentences", () => {
   const sentences: Readonly<Record<VoidSeeAlsoId, readonly [VoidViewPath, string]>> = {
     "phone-notifications": ["/settings/general", "/settings/telegram"],

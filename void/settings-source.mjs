@@ -1,7 +1,7 @@
 // Void Code: the settings menu. Read by apply-source.mjs, which calls it with its edit(). Our pages and search entries are
 // data in settings-pages.mjs, the areas and tabs in void/web/…/settings/void/voidSettingsPlaces.ts; everything that puts
 // them into T3 Code's files is here.
-import { VOID_PAGES, VOID_SEARCH } from './settings-pages.mjs'
+import { USAGE_BARS_TEXT, VOID_PAGES, VOID_SEARCH } from './settings-pages.mjs'
 
 // What T3 Code has in SettingsSidebarNav.tsx where our areas come: its list of pages, and which of them is active on a page
 // opened from another one.
@@ -236,6 +236,15 @@ export const Route = createFileRoute("/_chat/settings/worktrees")({
           }
         />
         </VoidWholeComputerGroup>
+`])
+
+  // What the switch does, in both positions: "instead of draining the remaining allowance" left people guessing.
+  edit('apps/web/src/components/settings/SettingsPanels.tsx',
+    [`            <T>
+              Fill usage limit bars from 0% to 100% used instead of draining the remaining
+              allowance.
+            </T>
+`, `            <T>${USAGE_BARS_TEXT}</T>
 `])
 
   // The filter behind views made of several of T3 Code's pages (void/web/…/settings/void/VoidSettingsView.tsx). T3 Code's

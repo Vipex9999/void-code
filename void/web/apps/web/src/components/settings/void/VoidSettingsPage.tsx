@@ -11,6 +11,7 @@ import {
 } from "./voidSettingsPlaces";
 import { VoidSeeAlso } from "./VoidSeeAlso";
 import { VoidSettingsView, type VoidSettingsPart } from "./VoidSettingsView";
+import { VoidThreadCardSection } from "./VoidThreadCardSection";
 
 export function VoidSettingsPage<P extends VoidViewPath>({
   path,
@@ -27,6 +28,7 @@ export function VoidSettingsPage<P extends VoidViewPath>({
         // The same panel can be there twice.
         const id = String(index);
         if ("seeAlso" in part) return { id, panel: <VoidSeeAlso id={part.seeAlso} /> };
+        if ("section" in part) return { id, panel: <VoidThreadCardSection /> };
         return { id, panel: byName[part.panel], ...(part.rule ? { rule: part.rule } : {}) };
       })}
     />
