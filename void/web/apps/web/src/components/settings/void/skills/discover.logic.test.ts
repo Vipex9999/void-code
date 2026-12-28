@@ -32,6 +32,7 @@ const skill = (id: string, origin: Partial<NonNullable<Skill["origin"]>> | null 
     date: 1,
     license: "MIT",
     by: "Makers",
+    update: null,
     ...origin,
   },
 });

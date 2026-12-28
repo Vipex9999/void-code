@@ -46,7 +46,18 @@
         "sizeBytes": 2400,
         "editable": true,
         "duplicateOf": null,
-        "origin": null
+        "origin": {
+          "source": "list",
+          "repo": "allotment/skills",
+          "path": "skills/garden-planner",
+          "date": 1793923200000,
+          "license": "MIT",
+          "by": "Allotment",
+          "update": {
+            "date": 1794614400000,
+            "skipped": false
+          }
+        }
       },
       {
         "id": "library:robot-arm",
@@ -103,7 +114,8 @@
           "path": "star-map",
           "date": 1794600000000,
           "license": "MIT",
-          "by": null
+          "by": null,
+          "update": null
         }
       },
       {
@@ -1333,7 +1345,8 @@
     "agents": ["Claude", "Codex", "Antigravity"],
     "inTheWay": [],
     "cloud": null,
-    "others": []
+    "others": [],
+    "update": null
   },
   "POST /v1/skills/discover/preview (with something to know, and one of that name is there)": {
     "ok": true,
@@ -1496,7 +1509,8 @@
       }
     ],
     "cloud": true,
-    "others": ["codex:pdf"]
+    "others": ["codex:pdf"],
+    "update": null
   },
   "POST /v1/skills/discover/preview (stopped, nothing to install)": {
     "ok": true,
@@ -1560,7 +1574,8 @@
     "agents": ["Claude"],
     "inTheWay": [],
     "cloud": null,
-    "others": []
+    "others": [],
+    "update": null
   },
   "POST /v1/skills/discover/preview (a link that names several)": {
     "ok": true,
@@ -1585,6 +1600,249 @@
     "error": "looked-too-long"
   },
   "POST /v1/skills/discover/forget": {
+    "ok": true
+  },
+  "POST /v1/skills/discover/preview (a newer version of one that is here)": {
+    "ok": true,
+    "token": "9d41c0b7e25a4f1188c3a6d0f27be954",
+    "name": "garden-planner",
+    "description": "Plans a vegetable bed over the year.",
+    "from": {
+      "source": "list",
+      "repo": "allotment/skills",
+      "path": "skills/garden-planner",
+      "commit": "5c1e8f0a7b3d92461f0c8e7d6b5a493827160fed",
+      "date": 1794614400000
+    },
+    "license": "MIT",
+    "files": [
+      {
+        "path": "FROST.md",
+        "size": 640
+      },
+      {
+        "path": "SKILL.md",
+        "size": 2210
+      },
+      {
+        "path": "beds/rotation.md",
+        "size": 1480
+      }
+    ],
+    "tokens": 11,
+    "tools": [],
+    "scripts": [],
+    "stops": [],
+    "notes": [],
+    "agents": ["Claude", "Codex", "Antigravity"],
+    "inTheWay": [],
+    "cloud": null,
+    "others": [],
+    "update": {
+      "id": "library:garden-planner",
+      "date": 1793923200000,
+      "yours": false,
+      "files": [
+        {
+          "path": "FROST.md",
+          "was": "frost.md",
+          "kind": "renamed"
+        },
+        {
+          "path": "SKILL.md",
+          "was": "SKILL.md",
+          "kind": "changed"
+        }
+      ],
+      "scripts": [],
+      "tools": [],
+      "notes": []
+    }
+  },
+  "POST /v1/skills/discover/preview (a newer version with a new script, of one the user changed)": {
+    "ok": true,
+    "token": "9d41c0b7e25a4f1188c3a6d0f27be954",
+    "name": "garden-planner",
+    "description": "Plans a vegetable bed over the year.",
+    "from": {
+      "source": "list",
+      "repo": "allotment/skills",
+      "path": "skills/garden-planner",
+      "commit": "5c1e8f0a7b3d92461f0c8e7d6b5a493827160fed",
+      "date": 1794614400000
+    },
+    "license": "MIT",
+    "files": [
+      {
+        "path": "FROST.md",
+        "size": 640
+      },
+      {
+        "path": "SKILL.md",
+        "size": 2210
+      },
+      {
+        "path": "beds/rotation.md",
+        "size": 1480
+      },
+      {
+        "path": "scripts/sun.py",
+        "size": 900
+      }
+    ],
+    "tokens": 11,
+    "tools": ["Bash(python:*)"],
+    "scripts": [
+      {
+        "path": "scripts/sun.py",
+        "language": "Python"
+      }
+    ],
+    "stops": [],
+    "notes": [
+      {
+        "code": "allowed-tools",
+        "count": 1,
+        "places": [
+          {
+            "file": "SKILL.md",
+            "line": 4
+          }
+        ]
+      },
+      {
+        "code": "scripts",
+        "count": 1,
+        "places": [
+          {
+            "file": "scripts/sun.py",
+            "line": null
+          }
+        ]
+      }
+    ],
+    "agents": ["Claude", "Codex", "Antigravity"],
+    "inTheWay": [],
+    "cloud": null,
+    "others": [],
+    "update": {
+      "id": "library:garden-planner",
+      "date": 1793923200000,
+      "yours": true,
+      "files": [
+        {
+          "path": "FROST.md",
+          "was": "frost.md",
+          "kind": "renamed"
+        },
+        {
+          "path": "SKILL.md",
+          "was": "SKILL.md",
+          "kind": "changed"
+        },
+        {
+          "path": "scripts/sun.py",
+          "was": null,
+          "kind": "added"
+        }
+      ],
+      "scripts": ["scripts/sun.py"],
+      "tools": ["Bash(python:*)"],
+      "notes": ["allowed-tools"]
+    }
+  },
+  "POST /v1/skills/discover/preview (a newer version that is stopped)": {
+    "ok": true,
+    "token": null,
+    "name": "garden-planner",
+    "description": "Plans a vegetable bed over the year.",
+    "from": {
+      "source": "list",
+      "repo": "allotment/skills",
+      "path": "skills/garden-planner",
+      "commit": "5c1e8f0a7b3d92461f0c8e7d6b5a493827160fed",
+      "date": 1794614400000
+    },
+    "license": "MIT",
+    "files": [
+      {
+        "path": "FROST.md",
+        "size": 640
+      },
+      {
+        "path": "SKILL.md",
+        "size": 2210
+      },
+      {
+        "path": "beds/rotation.md",
+        "size": 1480
+      }
+    ],
+    "tokens": 11,
+    "tools": [],
+    "scripts": [],
+    "stops": [
+      {
+        "code": "hidden-text",
+        "count": 1,
+        "places": [
+          {
+            "file": "SKILL.md",
+            "line": 12
+          }
+        ]
+      }
+    ],
+    "notes": [],
+    "agents": ["Claude", "Codex", "Antigravity"],
+    "inTheWay": [],
+    "cloud": null,
+    "others": [],
+    "update": {
+      "id": "library:garden-planner",
+      "date": 1793923200000,
+      "yours": false,
+      "files": [
+        {
+          "path": "FROST.md",
+          "was": "frost.md",
+          "kind": "renamed"
+        },
+        {
+          "path": "SKILL.md",
+          "was": "SKILL.md",
+          "kind": "changed"
+        }
+      ],
+      "scripts": [],
+      "tools": [],
+      "notes": []
+    }
+  },
+  "POST /v1/skills/discover/preview (there is no newer version)": {
+    "ok": true,
+    "upToDate": true
+  },
+  "GET /v1/skills/discover/file?token=…&path=SKILL.md (of the newer version)": {
+    "ok": true,
+    "text": "---\nname: garden-planner\ndescription: Plans a vegetable bed over the year.\n---\n\n# Garden planner\n\nAsk for the size of the bed.\nAsk for the first and the last frost, see FROST.md.\nWrite the plan as a table.\nLeave a third of the bed empty.\n",
+    "cut": false
+  },
+  "GET /v1/skills/discover/file?token=…&path=SKILL.md&old=1": {
+    "ok": true,
+    "text": "---\nname: garden-planner\ndescription: Plans a vegetable bed over the year.\n---\n\n# Garden planner\n\nAsk for the size of the bed.\nAsk for the last frost, see frost.md.\nWrite the plan as a table.\n",
+    "cut": false
+  },
+  "POST /v1/skills/discover/update": {
+    "ok": true,
+    "id": "library:garden-planner",
+    "changeId": "c7"
+  },
+  "POST /v1/skills/discover/update (the user changed it, status 409)": {
+    "ok": false,
+    "error": "changed-by-you"
+  },
+  "POST /v1/skills/discover/skip": {
     "ok": true
   }
 }

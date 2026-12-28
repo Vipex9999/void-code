@@ -5,15 +5,20 @@
 //   install   the very files that were looked at, by that token: a checked copy into staging/, and from there into the
 //             library in one transaction of state.mjs. Nothing is loaded a second time, and nothing in it is ever run.
 //
+//   update    the same for a newer version of one that is here: look({ update }) says what is different, and update() puts
+//             the whole folder in the place of the old one, which goes to backup/updated/ and can come back. What the
+//             user changed is never replaced without a word about it.
+//
 // A skill of the same name is never overwritten: without the user's word it is in the way, and with it that one goes to
 // the archive in the same transaction. What lies in Claude's copies from claude.ai stays there, switched off.
 //
 // state.json remembers where a skill came from, beside what else it says about it:
-//   origin  { source: "list" | "link", repo, path, ref, commit, date, license, hash, scripts, at }
-//     hash: the folder as it came, so that a later look can tell what the user changed; scripts: whether it had any
+//   origin  { source: "list" | "link", repo, path, ref, commit, date, license, hash, scripts, at, skipped? }
+//     hash: the folder as it came, so that a later look can tell what the user changed; scripts: whether it had any;
+//     skipped: the hash of a newer version the user doesn't want
 import crypto from 'node:crypto'
 import path from 'node:path'
-import { checkSkill, isPlainPath, noteOf, textOf } from './check.mjs'
+import { LIMITS, checkSkill, isPlainPath, noteOf, textOf } from './check.mjs'
 import { readLink } from './fetch.mjs'
 import { CLOUD_PREFIX } from './library.mjs'
 import { SkillsError, hashOfFiles } from './state.mjs'
@@ -31,7 +36,8 @@ const sha256 = content => crypto.createHash('sha256').update(content).digest('he
  */
 export function createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find, now = Date.now }) {
   const folder = path.join(store.dir, 'looked-at')
-  /** token -> { at, place, hash, name, origin, files } */
+  const updated = path.join(store.dir, 'backup', 'updated')
+  /** token -> { at, place, hash, name, origin, files, update } */
   const looked = new Map()
 
   async function forget(token) {
@@ -96,9 +102,84 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     return { ...(await fetcher.linked({ repo: read.repo, rest: [found.commit, ...chosen.split('/')] })), source: 'link', ref: found.ref }
   }
 
-  /** Looks at a skill of the list (`id`) or behind a link (`link`, and `path` where it names several). */
+  /** Every file in a folder, links left out: [{ path, content }]. */
+  async function filesIn(at, name = '') {
+    const files = []
+    for (const entry of await store.fs.readdir(at, { withFileTypes: true })) {
+      const inner = name ? `${name}/${entry.name}` : entry.name
+      if (entry.isDirectory()) files.push(...(await filesIn(path.join(at, entry.name), inner)))
+      else if (entry.isFile()) files.push({ path: inner, content: await store.fs.readFile(path.join(at, entry.name)) })
+    }
+    return files
+  }
+
+  /** A skill from the net as it lies here now: { id, name, real, origin, hash, files, yours }. */
+  async function installed(id) {
+    const { found } = await scan()
+    const entry = changes.known(found, id)
+    const origin = (await store.load()).skills[id]?.origin
+    if (!entry.from || !origin?.hash) throw new SkillsError('unknown-id')
+    if (!entry.editable) throw new SkillsError('not-editable')
+    const hash = await store.treeHash(entry.real)
+    return { id, name: entry.name, real: entry.real, origin, hash, files: await filesIn(entry.real), yours: hash !== origin.hash }
+  }
+
+  /** The version that is out there now, null when it is the one that came the last time or an older one. */
+  async function newest({ origin }) {
+    const { source, repo, path: from, ref } = origin
+    if (isRevoked({ repo, path: from })) throw new SkillsError('revoked')
+    if (source === 'list') {
+      const entry = await find(`${repo}/${from}`)
+      if (!entry) throw new SkillsError('not-in-list')
+      const same = hashOfFiles(entry.files.map(([file, , sum]) => ({ path: file, sum }))) === origin.hash
+      return same || entry.date < origin.date ? null : load({ id: `${repo}/${from}` })
+    }
+    const found = await fetcher.linked({ repo, rest: [...(ref ?? 'HEAD').split('/'), ...from.split('/').filter(Boolean)] })
+    if (found.choices || found.path !== from) throw new SkillsError('no-skill-there')
+    return { ...found, source, ref }
+  }
+
+  /** What a newer version changes, new scripts and rights on their own: they are what somebody has to see first. */
+  async function difference(old, files, checked) {
+    const sums = list => new Map(list.map(file => [file.path, sha256(file.content)]))
+    const [was, is] = [sums(old.files), sums(files)]
+    const gone = new Set([...was.keys()].filter(file => !is.has(file)))
+    const changed = []
+    for (const [file, sum] of is) {
+      if (was.get(file) === sum) continue
+      if (was.has(file)) changed.push({ path: file, was: file, kind: 'changed' })
+      else {
+        // The same under another name, or another spelling of the name, which is one and the same file on Windows.
+        const before = [...gone].find(other => was.get(other) === sum) ?? [...gone].find(other => nameKey(other) === nameKey(file))
+        if (before !== undefined) gone.delete(before)
+        changed.push(before === undefined ? { path: file, was: null, kind: 'added' } : { path: file, was: before, kind: 'renamed' })
+      }
+    }
+    for (const file of gone) changed.push({ path: file, was: file, kind: 'removed' })
+    const small = old.files.length <= LIMITS.files && old.files.reduce((sum, file) => sum + file.content.length, 0) <= LIMITS.total
+    const before = small ? await checkSkill({ files: old.files, folder: null, source: 'list' }) : { scripts: [], notes: [], skill: { tools: [] } }
+    const renamed = new Set(changed.filter(({ kind }) => kind === 'renamed').map(file => file.path))
+    const known = new Set(before.scripts.map(script => script.path))
+    return {
+      id: old.id,
+      date: old.origin.date,
+      yours: old.yours,
+      files: changed.sort((a, b) => (a.path < b.path ? -1 : 1)),
+      scripts: checked.scripts.map(script => script.path).filter(file => !known.has(file) && !renamed.has(file)),
+      tools: checked.skill.tools.filter(tool => !before.skill.tools.includes(tool)),
+      // Also what was there before, when there is more of it.
+      notes: checked.notes.filter(({ code, count }) => code !== 'scripts' && count > (before.notes.find(note => note.code === code)?.count ?? 0)).map(({ code }) => code),
+    }
+  }
+
+  /**
+   * Looks at a skill of the list (`id`), behind a link (`link`, and `path` where it names several), or at the newer version
+   * of one that is here (`update`, its id); { upToDate: true } when there is none.
+   */
   async function look(request) {
-    const got = await load(request)
+    const old = typeof request.update === 'string' ? await store.queue(() => installed(request.update)) : null
+    const got = old ? await newest(old) : await load(request)
+    if (got === null) return { upToDate: true }
     if (got.choices) return { choices: got.choices }
     const { repo, commit, date, ref, path: from, source, files } = got
     const checked = files ? await checkSkill({ files, folder: got.folder, source }) : { ...got.names, skill: { name: got.folder ?? repo.split('/')[1], description: '', license: null, tools: [] }, scripts: [] }
@@ -106,7 +187,10 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     if (isRevoked({ repo, path: from, hash })) throw new SkillsError('revoked')
     if (source === 'link' && files && !got.license) checked.notes.push(noteOf('no-license'))
     const { name } = checked.skill
-    const { inTheWay, cloud, others } = await store.queue(async () => {
+    if (old && hash === old.origin.hash) return { upToDate: true }
+    // Another name would be another skill beside this one.
+    if (old && files && name !== old.name) throw new SkillsError('renamed')
+    const { inTheWay, cloud, others } = old ? { inTheWay: [], cloud: null, others: [] } : await store.queue(async () => {
       const near = neighbours((await scan()).found, name)
       return { ...near, inTheWay: await Promise.all(near.inTheWay.map(async entry => ({ id: entry.id, link: entry.link, same: hash !== null && (await store.treeHash(entry.real)) === hash }))) }
     })
@@ -126,10 +210,11 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
       inTheWay,
       cloud: cloud ? cloud.on : null,
       others: others.map(({ id }) => id),
+      update: old && (await difference(old, files ?? [], checked)),
     }
     if (report.stops.length > 0) return report
     const { token, place } = await put(name, files)
-    looked.set(token, { at: now(), place, hash, name, origin: { source, repo, path: from, ref, commit, date, license: got.license, hash, scripts: checked.scripts.length > 0 }, files: new Set(files.map(file => file.path)) })
+    looked.set(token, { at: now(), place, hash, name, origin: { source, repo, path: from, ref, commit, date, license: got.license, hash, scripts: checked.scripts.length > 0 }, files: new Set(files.map(file => file.path)), update: old && { id: old.id, hash: old.hash, yours: old.yours, before: old.origin, real: old.real, files: new Set(old.files.map(file => file.path)) } })
     for (const [old, entry] of looked) if (looked.size > KEPT || now() - entry.at > KEPT_MS) await forget(old)
     return { ...report, token }
   }
@@ -140,11 +225,12 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     return entry
   }
 
-  /** The text of one file that was looked at, as it is going to be installed; null for a picture or the like. */
-  async function read(token, file) {
+  /** The text of one file that was looked at, as it is going to be installed; null for a picture or the like. `old`: as it is here now. */
+  async function read(token, file, { old = false } = {}) {
     const entry = known(token)
-    if (!entry.files.has(file)) throw new SkillsError('unknown-id')
-    const content = await store.fs.readFile(path.join(entry.place, ...file.split('/')))
+    const from = old ? { files: entry.update?.files, place: entry.update?.real } : entry
+    if (!from.files?.has(file)) throw new SkillsError('unknown-id')
+    const content = await store.fs.readFile(path.join(from.place, ...file.split('/')))
     const text = textOf(content)
     return { text: text?.slice(0, SHOWN) ?? null, cut: (text?.length ?? 0) > SHOWN }
   }
@@ -160,6 +246,7 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
   /** `replace`: the ids of the skills of the same name the user gives up for it. */
   async function install(token, replace = []) {
     const entry = known(token)
+    if (entry.update) throw new SkillsError('name-taken', entry.name)
     const { name } = entry
     let { found } = await changes.ready()
     const { inTheWay, cloud } = neighbours(found, name)
@@ -205,10 +292,56 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     return { id, changeId }
   }
 
+  /** `mine`: the user knows that what they changed themselves goes to the backup with the old version. */
+  async function update(token, mine = false) {
+    const entry = known(token)
+    if (!entry.update) throw new SkillsError('unknown-id')
+    const { id, hash, yours, before } = entry.update
+    const { found } = await changes.ready()
+    const there = changes.known(found, id)
+    if (!there.editable) throw new SkillsError('not-editable')
+    const now = await store.treeHash(there.real)
+    if (now !== hash || (await store.load()).skills[id]?.origin?.hash !== before.hash) throw new SkillsError('changed', id)
+    if (yours && !mine) throw new SkillsError('changed-by-you')
+    await store.keepCopy(there.real, there.name)
+    const plan = changes.createPlan()
+    const copy = await staged(entry)
+    // The folder as a whole: on Windows a file can't take the place of one that only spells its name differently.
+    const kept = await plan.free(updated, `${there.name}-${new Date(store.now()).toISOString().slice(0, 10)}`)
+    await plan.move(there.folder, kept)
+    await plan.move(copy.folder, there.folder, copy.hash)
+    const changeId = await store.transaction({
+      steps: plan.steps,
+      commit: next => changes.setRecord(next, id, { ...next.skills[id], origin: { ...entry.origin, at: store.now() } }),
+      change: { kind: 'updated', skill: id, before: now, after: copy.hash, folder: path.basename(kept), origin: before, commit: entry.origin.commit },
+    })
+    await forget(token)
+    return { id, changeId }
+  }
+
+  /** Stays with the version that is here; a still newer one is offered again. */
+  async function skip(token) {
+    const entry = known(token)
+    if (!entry.update) throw new SkillsError('unknown-id')
+    const { id, before } = entry.update
+    await changes.ready()
+    await store.transaction({
+      steps: [],
+      commit(next) {
+        const record = next.skills[id]
+        if (record?.origin?.hash !== before.hash) throw new SkillsError('changed', id)
+        changes.setRecord(next, id, { ...record, origin: { ...record.origin, skipped: entry.hash } })
+      },
+    })
+    await forget(token)
+  }
+
   return {
     look,
     read,
     forget,
+    update: (token, mine) => changes.change(() => update(token, mine)),
+    skip: token => changes.change(() => skip(token)),
     install: (token, replace) => changes.change(() => install(token, replace)),
     /** At the start: nobody is looking at anything any more. */
     async start() {

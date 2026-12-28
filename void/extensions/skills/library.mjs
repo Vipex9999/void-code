@@ -581,7 +581,7 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
     const origin = record(skill.id).origin
     skill.origin = isObject(origin) && typeof origin.repo === 'string' && typeof origin.path === 'string' ? pick(origin, ['source', 'repo', 'path', 'date', 'license']) : null
     const other = skill.source === 'library' ? own(lock, skill.name) : null
-    skill.from = skill.origin ? pick(origin, ['repo', 'path', 'hash', 'scripts']) : typeof other?.source === 'string' ? { repo: other.source, path: String(other.skillPath ?? '').replace(/\/?SKILL\.md$/, ''), hash: null, scripts: null } : null
+    skill.from = skill.origin ? pick(origin, ['repo', 'path', 'hash', 'scripts', 'source', 'date', 'skipped']) : typeof other?.source === 'string' ? { repo: other.source, path: String(other.skillPath ?? '').replace(/\/?SKILL\.md$/, ''), hash: null, scripts: null } : null
   }
 
   const plugins = await readPlugins(places, settings, account, problems)

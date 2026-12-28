@@ -51,6 +51,7 @@ const CHANGING: ReadonlySet<string> = new Set([
   "/undo",
   "/archive",
   "/discover/install",
+  "/discover/update",
 ]);
 
 // The last answer, kept while the app runs: opening the page again shows it at once, and the host's answer

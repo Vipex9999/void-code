@@ -13,6 +13,7 @@ import path from 'node:path'
 import { FREE, LIMITS, checkNames, isPlainPath, isSkillName, UNSEEN } from './check.mjs'
 import { isCommit } from './fetch.mjs'
 import { createSearch } from './search.mjs'
+import { hashOfFiles } from './state.mjs'
 
 /** Whose skills are in the list: { by, roots, category }. `roots`: where in the repository they lie. */
 export const MAKERS = {
@@ -104,12 +105,25 @@ export function createCatalog({ shipped = shippedCatalog(), texts = shippedTexts
     return search
   }
 
+  const hashes = new WeakMap()
+  /** What the folder of an entry would be called by the store. */
+  function hashOf(entry) {
+    if (!hashes.has(entry)) hashes.set(entry, hashOfFiles(entry.files.map(([file, , sum]) => ({ path: file, sum }))))
+    return hashes.get(entry)
+  }
+
   return {
     get at() {
       return list.at
     },
     find: async id => list.skills.get(id) ?? null,
     by: repo => (Object.hasOwn(MAKERS, repo) ? MAKERS[repo].by : null),
+    /** The newer version of a skill that came from the list, { date, skipped }, or null. `from`: its origin. */
+    update(from, isRevoked = () => false) {
+      const entry = from.source === 'list' ? list.skills.get(`${from.repo}/${from.path}`) : undefined
+      if (!entry || typeof from.hash !== 'string' || hashOf(entry) === from.hash || entry.date < from.date || isRevoked(entry)) return null
+      return { date: entry.date, skipped: from.skipped === hashOf(entry) }
+    },
     /** Takes a newer list; whether it did. */
     take(newer) {
       if (!newer || newer.at <= list.at) return false

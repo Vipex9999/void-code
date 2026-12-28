@@ -79,6 +79,34 @@ export interface Report {
   readonly cloud: boolean | null;
   /** Skills of the same name in other programs. */
   readonly others: readonly string[];
+  /** What is different, for a newer version of one that is here. */
+  readonly update: SkillUpdate | null;
+}
+
+export interface FileChange {
+  readonly path: string;
+  /** What it is called here now; null: it is new. */
+  readonly was: string | null;
+  readonly kind: "changed" | "added" | "renamed" | "removed";
+}
+
+export interface SkillUpdate {
+  readonly id: string;
+  /** Of the version that is here. */
+  readonly date: number | null;
+  /** The user changed it themselves. */
+  readonly yours: boolean;
+  readonly files: readonly FileChange[];
+  /** What is new and has to be seen first: scripts, tools without asking, codes of the check. */
+  readonly scripts: readonly string[];
+  readonly tools: readonly string[];
+  readonly notes: readonly string[];
+}
+
+/** The text of a file of a skill from the net; null: it is a picture or something like it. */
+export interface FileAnswer {
+  readonly text: string | null;
+  readonly cut: boolean;
 }
 
 const key = (name: string) => name.normalize("NFC").toLowerCase();
@@ -167,12 +195,12 @@ export function markWords(
   return pieces;
 }
 
-/** Where to read a skill on GitHub, at exactly the version meant. */
+/** Where to read a skill on GitHub: at exactly the version meant, or the newest. */
 export function githubUrl({
   repo,
   path,
-  commit,
-}: Pick<Report["from"], "repo" | "path" | "commit">) {
+  commit = "HEAD",
+}: Pick<Report["from"], "repo" | "path"> & { readonly commit?: string }) {
   const place = path === "" ? "" : `/${path.split("/").map(encodeURIComponent).join("/")}`;
   return `https://github.com/${repo}/tree/${commit}${place}`;
 }

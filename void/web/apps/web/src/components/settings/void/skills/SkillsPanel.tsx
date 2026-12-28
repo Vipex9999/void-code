@@ -2,7 +2,7 @@
 // frame and knows nothing of the menu around it; its route does that (routes/_chat.settings.skills.tsx).
 import { Tabs } from "@base-ui/react/tabs";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { BookOpenIcon, CompassIcon, SearchIcon } from "lucide-react";
+import { BookOpenIcon, CompassIcon, DownloadIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -33,6 +33,7 @@ import {
   sortProblems,
   sourcesOf,
   visibleSkills,
+  withNewVersion,
   type SkillFilter,
   type SkillProblem,
   type SkillSort,
@@ -41,11 +42,12 @@ import {
 import { skillErrorText, skillProblemText, sourceName, tokensText } from "./skillTexts";
 import { SkillsSetupDialog } from "./SkillsSetupDialog";
 import { TurnOffUnused } from "./TurnOffUnusedDialog";
+import { UpdateReview } from "./UpdateReview";
 import { useDiscover } from "./useDiscover";
 import { useHideInVoid, type HideInVoid } from "./useHideInVoid";
 import { useSkillActions, type SkillActions } from "./useSkillActions";
 import { useSkillMenuRefresh } from "./useSkillMenuRefresh";
-import { useSkills } from "./useSkills";
+import { useSkills, type SkillsHandle } from "./useSkills";
 import { useSkillsSetup, type SkillsSetup } from "./useSkillsSetup";
 
 const TAB =
@@ -167,6 +169,7 @@ export function SkillsPanel({
               view={view}
               actions={actions}
               hiding={hiding}
+              change={handle.change}
               onDetails={setDetails}
               onDiscover={discover}
             />
@@ -423,9 +426,11 @@ function SkillsList({
   view,
   actions,
   hiding,
+  change,
   onDetails,
   onDiscover,
 }: ListProps & {
+  readonly change: SkillsHandle["change"];
   readonly onDetails: (id: string) => void;
   /** Goes on with the search among the skills one can install. */
   readonly onDiscover: (query: string) => void;
@@ -434,10 +439,17 @@ function SkillsList({
   const m = useMessages();
   const locale = useLocale();
   const [filter, setFilter] = useState<SkillFilter>({ query: "", source: "all", sort: "used" });
+  // The skill whose newer version is shown below its row, and whether only those that have one are listed.
+  const [reviewed, setReviewed] = useState<string | null>(null);
+  const [asked, setNewOnly] = useState(false);
+  const news = withNewVersion(view.skills);
+  const newOnly = asked && news.length > 0;
   const sources = sourcesOf(view.skills);
   // The last skill of the chosen source may have gone in the meantime.
   const source = sources.some((entry) => entry.source === filter.source) ? filter.source : "all";
-  const shown = visibleSkills(view.skills, { ...filter, source }, locale);
+  const shown = newOnly
+    ? visibleSkills(news, { query: "", source: "all", sort: filter.sort }, locale)
+    : visibleSkills(view.skills, { ...filter, source }, locale);
   const summary = skillsSummary(view.skills, hiding.hidden);
   const counting = isCounting(view);
   const sortNames: Readonly<Record<SkillSort, string>> = {
@@ -467,6 +479,32 @@ function SkillsList({
 
   return (
     <>
+      {news.length === 0 ? null : (
+        <SettingsGroup>
+          <VoidNotice
+            placement="settings"
+            icon={<DownloadIcon />}
+            action={
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setNewOnly(!newOnly);
+                  setReviewed(newOnly || news.length > 1 ? null : news[0]!.id);
+                }}
+              >
+                {newOnly ? gt`Show all skills` : news.length === 1 ? gt`Look` : gt`Show only these`}
+              </Button>
+            }
+          >
+            <span className="text-foreground">
+              {news.length === 1
+                ? gt`There is a new version of 1 skill.`
+                : gt`There is a new version of ${{ count: news.length }} skills.`}
+            </span>
+          </VoidNotice>
+        </SettingsGroup>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <InputGroup className="min-w-52 flex-1">
           <InputGroupAddon>
@@ -477,12 +515,18 @@ function SkillsList({
             aria-label={gt`Search skills`}
             placeholder={gt`Search skills`}
             value={filter.query}
-            onChange={(event) => setFilter({ ...filter, query: event.target.value })}
+            onChange={(event) => {
+              setNewOnly(false);
+              setFilter({ ...filter, query: event.target.value });
+            }}
           />
         </InputGroup>
         <Select
           value={source}
-          onValueChange={(value) => setFilter({ ...filter, source: value ?? "all" })}
+          onValueChange={(value) => {
+            setNewOnly(false);
+            setFilter({ ...filter, source: value ?? "all" });
+          }}
         >
           <SelectTrigger className="w-auto min-w-0">
             <span className="text-muted-foreground max-sm:sr-only">{gt`Origin:`}</span>
@@ -559,6 +603,18 @@ function SkillsList({
               onShare={(on) => void actions.share(skill.id, on)}
               onOpenFolder={() => void actions.openFolder(skill.id)}
               onDetails={() => onDetails(skill.id)}
+              onReview={() => setReviewed(skill.id)}
+              below={
+                reviewed === skill.id ? (
+                  <UpdateReview
+                    id={skill.id}
+                    name={skill.name}
+                    change={change}
+                    locked={isTakingOver(view)}
+                    onClose={() => setReviewed(null)}
+                  />
+                ) : null
+              }
             />
           ))}
         </SettingsGroup>

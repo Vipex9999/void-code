@@ -234,7 +234,12 @@ export const twoDisks = file => (path.resolve(file).includes(`${path.sep}.void${
  * change has to go through when it is made again. `before(app)` comes first and is not cut off. `app`: more for open().
  */
 export async function cutOffAnywhere({ parts, before = () => {}, change, otherDisk = null, app = {} }) {
-  const look = async places => ({ tree: picture(places, { empty: false }), flags: flags(await open(places).view()) })
+  const look = async places => {
+    const { view, found } = await open(places).scan()
+    // A skill that is switched off lies in Void Code's folder, outside the picture: its text, and the version it is said to be.
+    const texts = Object.fromEntries([...found].filter(([, entry]) => entry.real).map(([id, entry]) => [id, [fs.readFileSync(path.join(entry.real, 'SKILL.md'), 'utf8'), entry.from?.hash]]))
+    return { tree: picture(places, { empty: false }), flags: flags(view), texts }
+  }
   const prepare = async () => {
     const places = world(...parts)
     await before(open(places, { ...app, fs: shakyDisk({ otherDisk }).fs }))

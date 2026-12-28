@@ -18,8 +18,11 @@
 // GET  /v1/skills/discover          ?q=…&category=…&lang=de: the skills one can install (catalog.mjs): what fits the words,
 //                                   what is in a category, or a few to start with
 // POST /v1/skills/discover/preview  { id }, or { link, path? }: loads and looks through a skill from the net (install.mjs);
-//                                   { choices } when a link names several
-// GET  /v1/skills/discover/file     ?token=…&path=…: the text of one of its files
+//                                   { choices } when a link names several. { update: id }: the newer version of one that
+//                                   is here, with what is different, or { upToDate }
+// GET  /v1/skills/discover/file     ?token=…&path=…&old=1: the text of one of its files; `old`: as it is here now
+// POST /v1/skills/discover/update   { token, mine? }: `mine`: also when the user changed the skill themselves
+// POST /v1/skills/discover/skip     { token }: stays with the version that is here
 // POST /v1/skills/discover/install  { token, replace? }: exactly what was looked at
 // POST /v1/skills/discover/forget   { token }
 //
@@ -125,11 +128,11 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
     // Without this the page would say "being counted" for ever.
     if (usage.failed) problems.push({ source: 'usage', name: 'usage.json', code: 'usage-failed' })
     if (changes.connectProblem) problems.push({ source: 'antigravity', name: 'skills.json', code: 'not-connected' })
-    return { ...view, skills: view.skills.map(withMaker), operation: changes.operation, problems }
+    return { ...view, skills: view.skills.map(skill => withMaker(skill, found)), operation: changes.operation, problems }
   }
 
-  /** Who made it, for one that came from the net; `by` is null for makers our list does not know. */
-  const withMaker = skill => (skill.origin ? { ...skill, origin: { ...skill.origin, by: catalog.by(skill.origin.repo) } } : skill)
+  /** Who made it, for one that came from the net (null for makers our list does not know), and whether there is a newer version. */
+  const withMaker = (skill, found) => (skill.origin ? { ...skill, origin: { ...skill.origin, by: catalog.by(skill.origin.repo), update: catalog.update(found.get(skill.id).from, isRevoked) } } : skill)
 
   async function item(id) {
     const { found } = await library()
@@ -140,7 +143,8 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       const skill = view.skills.find(entry => entry.id === id)
       if (!skill) throw new SkillsError('unknown-id')
       const read = await readItem(found.get(id))
-      return { ok: true, skill: withMaker(skill), ...read, history: await editor.history(id, skill.editable ? read.hash : null) }
+      const tree = skill.editable && skill.origin ? await store.treeHash(found.get(id).real) : null
+      return { ok: true, skill: withMaker(skill, found), ...read, history: await editor.history(id, skill.editable ? read.hash : null, tree) }
     })
   }
 
@@ -204,11 +208,19 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       need(category === null || CATEGORIES.includes(category))
       return { ok: true, ...catalog.discover({ query: query.get('q') ?? '', category, language: query.get('lang') === 'de' ? 'de' : 'en', isRevoked }) }
     },
-    'POST discover/preview': async ({ id, link, path: chosen }) => {
-      need(isText(id) !== isText(link), chosen === undefined || isText(chosen))
-      return { ok: true, ...(await installer.look({ id, link, path: chosen })) }
+    'POST discover/preview': async ({ id, link, path: chosen, update }) => {
+      need([id, link, update].filter(isText).length === 1, chosen === undefined || isText(chosen))
+      return { ok: true, ...(await installer.look({ id, link, path: chosen, update })) }
     },
-    'GET discover/file': async (_, query) => ({ ok: true, ...(await installer.read(query.get('token'), query.get('path'))) }),
+    'GET discover/file': async (_, query) => ({ ok: true, ...(await installer.read(query.get('token'), query.get('path'), { old: query.get('old') === '1' })) }),
+    'POST discover/update': ({ token, mine = false }) => {
+      need(isText(token), typeof mine === 'boolean')
+      return changing(async () => ({ ok: true, ...(await installer.update(token, mine)) }))
+    },
+    'POST discover/skip': ({ token }) => {
+      need(isText(token))
+      return changing(async () => (await installer.skip(token), { ok: true }))
+    },
     'POST discover/install': ({ token, replace = [] }) => {
       need(isText(token), Array.isArray(replace), replace?.every?.(isText))
       return changing(async () => ({ ok: true, ...(await installer.install(token, replace)) }))

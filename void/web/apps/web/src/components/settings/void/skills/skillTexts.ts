@@ -62,6 +62,8 @@ const ERROR_TEXTS: Readonly<Record<string, Text>> = {
   "read-only": msg`The drive is write-protected.`,
   "name-taken": msg`There is already a skill with this name in that place.`,
   "name-too-long": msg`The path would be too long for this computer.`,
+  "changed-by-you": msg`You changed this skill yourself, so it was not replaced.`,
+  renamed: msg`The newer version has another name. Install it as a skill of its own.`,
   changed: msg`It was changed in the meantime, so nothing was overwritten.`,
   "not-text": msg`The file is not plain text, so it can't be edited here.`,
   empty: msg`A skill needs a text.`,
@@ -157,6 +159,7 @@ const HISTORY_TEXTS: Readonly<Record<string, Text>> = {
   archived: msg`Archived`,
   restored: msg`Brought back`,
   installed: msg`Installed`,
+  updated: msg`Updated`,
 };
 
 export const historyText = (kind: string, resolve: MessageResolver = m): string =>

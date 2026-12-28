@@ -51,6 +51,7 @@ test('looking at a skill changes nothing and says everything there is to say', a
     inTheWay: [],
     cloud: null,
     others: [],
+    update: null,
   })
   assert.deepEqual(await installer.read(token, 'scripts/merge.py'), { text: 'print("ä")\n', cut: false })
   assert.deepEqual(await installer.read(token, 'logo.png'), { text: null, cut: false })

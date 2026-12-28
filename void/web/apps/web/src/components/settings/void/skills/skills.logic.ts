@@ -46,7 +46,13 @@ export interface SkillOrigin {
   readonly license: string | null;
   /** Its maker, where Void Code's list knows one. */
   readonly by: string | null;
+  /** The newer version in Void Code's list; `skipped`: the user stays with the one that is here. */
+  readonly update: { readonly date: number; readonly skipped: boolean } | null;
 }
+
+/** The skills there is news of: a newer version nobody has decided about. */
+export const withNewVersion = (skills: readonly Skill[]) =>
+  skills.filter(({ origin }) => origin !== null && origin.update?.skipped === false);
 
 /** Who a skill from the net is by: its maker, or whose repository it is. */
 export const makerOf = ({ by, repo }: Pick<SkillOrigin, "by" | "repo">) =>

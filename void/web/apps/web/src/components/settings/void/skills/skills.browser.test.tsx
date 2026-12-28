@@ -8,7 +8,7 @@ import { toastManager } from "../../../ui/toast";
 import fixtures from "./fixtures/skills.json";
 import { SkillsPanel } from "./SkillsPanel";
 
-type Answer = object | ((body: unknown) => object);
+type Answer = object | ((body: unknown, url: URL) => object);
 
 // The question about taking the skills over is already answered; its own tests ask it again.
 const open = fixtures["GET /v1/skills"];
@@ -30,7 +30,7 @@ function service(initial: Readonly<Record<string, Answer>> = { "GET ": first }) 
     asked.push({ route, body });
     const answer = answers[route];
     if (!answer) throw new TypeError("Failed to fetch");
-    return Response.json(typeof answer === "function" ? answer(body) : answer);
+    return Response.json(typeof answer === "function" ? answer(body, url) : answer);
   });
   return {
     answers,
@@ -567,6 +567,163 @@ describe("discovering skills", () => {
       await expect.element(button("Replace")).toBeVisible();
       expect(document.documentElement.scrollWidth).toBe(320);
       expect(dialog.element().scrollWidth).toBeLessThanOrEqual(320);
+    } finally {
+      await page.viewport(1280, 900);
+    }
+  });
+});
+
+describe("a newer version of a skill", () => {
+  const PREVIEW = "POST /v1/skills/discover/preview";
+  const newer = fixtures[`${PREVIEW} (a newer version of one that is here)`];
+  const own = fixtures[`${PREVIEW} (a newer version with a new script, of one the user changed)`];
+  const stopped = fixtures[`${PREVIEW} (a newer version that is stopped)`];
+  const review = page.getByRole("region", { name: "New version of garden-planner" });
+  const button = (name: string) => review.getByRole("button", { name, exact: true });
+  const news = text("There is a new version of 1 skill.");
+  const updating = (preview: object, more: Readonly<Record<string, Answer>> = {}) =>
+    service({
+      "GET ": first,
+      "POST discover/preview": preview,
+      "GET discover/file": (_body, url) =>
+        url.searchParams.get("path") === "SKILL.md"
+          ? url.searchParams.get("old") === "1"
+            ? fixtures["GET /v1/skills/discover/file?token=…&path=SKILL.md&old=1"]
+            : fixtures["GET /v1/skills/discover/file?token=…&path=SKILL.md (of the newer version)"]
+          : { ok: true, text: "print(1)\n", cut: false },
+      "POST discover/forget": fixtures["POST /v1/skills/discover/forget"],
+      ...more,
+    });
+  /** The list once the newer version is here, or the user stays with theirs. */
+  const settled = (update: object | null) => ({
+    ...first,
+    skills: first.skills.map((skill) =>
+      skill.id === "library:garden-planner"
+        ? { ...skill, origin: { ...skill.origin, update } }
+        : skill,
+    ),
+  });
+  const look = async () => {
+    const screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "Look", exact: true }).click();
+    return screen;
+  };
+
+  it("shows every line that changes before anything is replaced", async () => {
+    using host = updating(newer);
+    host.answers["POST discover/update"] = () => {
+      host.answers["GET "] = settled(null);
+      return fixtures["POST /v1/skills/discover/update"];
+    };
+    await using _screen = await look();
+    await expect.element(text("1 shown")).toBeInTheDocument();
+    await expect
+      .element(text("2 files changed · no new scripts · check found nothing"))
+      .toBeVisible();
+    await expect.element(text("Ask for the first and the last frost, see FROST.md.")).toBeVisible();
+    await expect.element(text("Ask for the last frost, see frost.md.")).toBeVisible();
+    await expect.element(text("Leave a third of the bed empty.")).toBeVisible();
+    await expect.element(button("frost.md → FROST.md renamed")).toBeVisible();
+    await expect.element(text("The text is the same.")).toBeVisible();
+    // What is the same further away is left out.
+    expect(text("Garden planner").query()).toBeNull();
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({
+      update: "library:garden-planner",
+    });
+    expect(host.asks("POST discover/update")).toEqual([]);
+    await button("Update").click();
+    await expect.element(review).not.toBeInTheDocument();
+    expect(host.asks("POST discover/update")[0]?.body).toEqual({ token: newer.token, mine: false });
+    expect(host.toasts[0]).toMatchObject({
+      type: "success",
+      title: "garden-planner is up to date",
+    });
+    await expect.element(news).not.toBeInTheDocument();
+    await expect.element(text("19 shown")).toBeInTheDocument();
+    expect(host.asks("POST discover/forget")).toEqual([]);
+  });
+
+  it("can wait, and then lets go of what was loaded", async () => {
+    using host = updating(newer);
+    await using _screen = await look();
+    await button("Later").click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST discover/forget")[0]?.body).toEqual({ token: newer.token }),
+    );
+    await expect.element(news).toBeVisible();
+    await page.getByRole("button", { name: "Show all skills" }).click();
+    await expect.element(text("19 shown")).toBeInTheDocument();
+  });
+
+  it("never replaces what the user changed without their word, and names new scripts first", async () => {
+    using host = updating(own, {
+      "POST discover/update": fixtures["POST /v1/skills/discover/update"],
+      "POST discover/skip": () => {
+        host.answers["GET "] = settled({ date: newer.from.date, skipped: true });
+        return fixtures["POST /v1/skills/discover/skip"];
+      },
+    });
+    await using _screen = await look();
+    await expect.element(text("You changed this skill yourself.")).toBeVisible();
+    await expect.element(text("1 new script")).toBeVisible();
+    await expect
+      .element(text("Your agent may use some tools for it without asking."))
+      .toBeVisible();
+    await expect.element(text("Without asking: Bash(python:*)")).toBeVisible();
+    await expect.element(text("print(1)")).toBeVisible();
+    expect(button("Update").query()).toBeNull();
+    await button("Take the new one").click();
+    await expect.element(review).not.toBeInTheDocument();
+    expect(host.asks("POST discover/update")[0]?.body).toEqual({ token: own.token, mine: true });
+    await page.getByRole("button", { name: "new version", exact: true }).click();
+    await button("Keep mine").click();
+    await expect.element(news).not.toBeInTheDocument();
+    expect(host.asks("POST discover/skip")[0]?.body).toEqual({ token: own.token });
+    expect(host.asks("POST discover/update")).toHaveLength(1);
+  });
+
+  it("looks again when the skill was changed in the meantime", async () => {
+    using host = updating(newer, {
+      "POST discover/update":
+        fixtures["POST /v1/skills/discover/update (the user changed it, status 409)"],
+    });
+    await using _screen = await look();
+    await expect.element(button("Update")).toBeEnabled();
+    host.answers["POST discover/preview"] = own;
+    await button("Update").click();
+    await expect.element(text("so it was not replaced")).toBeVisible();
+    await expect.element(button("Keep mine")).toBeEnabled();
+    expect(host.toasts).toEqual([]);
+  });
+
+  it("offers no newer version the check stopped", async () => {
+    using _host = updating(stopped);
+    await using _screen = await look();
+    await expect.element(text("Void Code doesn't install the new version")).toBeVisible();
+    await expect.element(text("It holds characters nobody can see.")).toBeVisible();
+    await expect.element(text("Your version stays as it is.")).toBeVisible();
+    expect(button("Update").query()).toBeNull();
+  });
+
+  it("asks about a skill from a link only when told to", async () => {
+    using host = updating(fixtures[`${PREVIEW} (there is no newer version)`]);
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(news).toBeVisible();
+    expect(host.asks("POST discover/preview")).toEqual([]);
+    await page.getByRole("button", { name: "More for star-map" }).click();
+    await page.getByRole("menuitem", { name: "Look for a new version" }).click();
+    await expect.element(text("You have the newest version.")).toBeVisible();
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({ update: "library:star-map" });
+  });
+
+  it("fits into a narrow window", async () => {
+    using _host = updating(own);
+    await page.viewport(320, 700);
+    try {
+      await using _screen = await look();
+      await expect.element(button("Take the new one")).toBeVisible();
+      await expect.element(text("print(1)")).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBe(320);
     } finally {
       await page.viewport(1280, 900);
     }

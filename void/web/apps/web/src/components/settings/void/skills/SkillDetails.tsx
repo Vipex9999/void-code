@@ -1,7 +1,7 @@
 // Void Code: one skill in full: its text to read and to edit, its files, and what was changed on it. Saving names the
 // text it started from, so a change made elsewhere in the meantime is never overwritten.
 import { useGT, useLocale, useMessages } from "gt-react";
-import { ArchiveIcon, FolderOpenIcon, PencilIcon } from "lucide-react";
+import { ArchiveIcon, ExternalLinkIcon, FolderOpenIcon, PencilIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import ChatMarkdown from "../../../ChatMarkdown";
@@ -29,7 +29,8 @@ import {
   type SkillItem,
 } from "./SkillDetails.logic";
 import { Question } from "./Question";
-import { isTakingOver, type SkillsView } from "./skills.logic";
+import { githubUrl } from "./discover.logic";
+import { isTakingOver, makerOf, type SkillsView } from "./skills.logic";
 import {
   historyText,
   skillErrorText,
@@ -123,6 +124,9 @@ function Details({
   const item = loaded.state === "ready" ? loaded.item : null;
   const skill = item?.skill ?? listed;
   const locked = busy || isTakingOver(view);
+  const date = skill?.origin?.date ?? null;
+  const asOf =
+    date === null ? null : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
 
   const edit = (text: string | null) => {
     setDraft(text);
@@ -172,6 +176,26 @@ function Details({
               sizeText(skill.sizeBytes, locale),
               gt`${{ tokens: tokensText(skill.tokens, locale, m) }} per new thread`,
             ].join(" · ")}
+          </p>
+        ) : null}
+        {skill?.origin ? (
+          <p className="text-muted-foreground text-xs">
+            {[
+              gt`by ${{ name: makerOf(skill.origin) }}`,
+              asOf === null ? null : gt`as of ${{ date: asOf }}`,
+            ]
+              .filter((fact) => fact !== null)
+              .join(" · ")}
+            {" · "}
+            <a
+              href={githubUrl(skill.origin)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline"
+            >
+              {gt`${{ repository: skill.origin.repo }} on GitHub`}
+              <ExternalLinkIcon aria-hidden className="size-3" />
+            </a>
           </p>
         ) : null}
       </DialogHeader>

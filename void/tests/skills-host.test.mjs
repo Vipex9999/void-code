@@ -160,7 +160,37 @@ test('discovering: every answer in the form of its example, and nothing is insta
   likeExample(installed, 'POST /v1/skills/discover/install')
   const [, view] = await ask('/v1/skills')
   const { origin } = view.skills.find(entry => entry.id === 'library:pdf')
-  assert.equal(shape({ ...origin, by: 'x' }), shape({ ...fixtures['GET /v1/skills'].skills.find(entry => entry.origin).origin, by: 'x' }))
+  const example = fixtures['GET /v1/skills'].skills.find(entry => entry.origin?.update).origin
+  assert.equal(shape({ ...origin, by: 'x' }), shape({ ...example, by: 'x', update: null }))
+
+  // A newer version of it.
+  likeExample((await ask('/v1/skills/discover/preview', { update: 'library:pdf' }))[1], `${EXAMPLE} (there is no newer version)`)
+  Object.assign(github.repos['makers/skills'], { commit: 'd'.repeat(40), date: '2026-12-01' })
+  github.repos['makers/skills'].files['skills/pdf/SKILL.md'] = skillMd('pdf', 'allowed-tools: Read\n', '# Newer\n')
+  const newer = { ...entry, ...github.entry('makers/skills', 'skills/pdf', { date: Date.parse('2026-12-01') }) }
+  catalog.take({ at: 6, skills: new Map([[id, newer]]) })
+  const news = (await ask('/v1/skills'))[1].skills.find(entry => entry.id === 'library:pdf').origin
+  assert.equal(shape({ ...news, by: 'x' }), shape({ ...example, by: 'x' }))
+  assert.equal((await ask('/v1/skills/item?id=library%3Apdf'))[1].skill.origin.update.date, newer.date)
+  const look = async () => (await ask('/v1/skills/discover/preview', { update: 'library:pdf' }))[1]
+  const update = await look()
+  likeExample(update, `${EXAMPLE} (a newer version of one that is here)`)
+  assert.equal(shape(update.update), shape(fixtures[`${EXAMPLE} (a newer version of one that is here)`].update))
+  likeExample((await ask(`/v1/skills/discover/file?token=${update.token}&path=SKILL.md&old=1`))[1], 'GET /v1/skills/discover/file?token=…&path=SKILL.md&old=1')
+  for (const body of [{}, { token: 5 }, { token: update.token, mine: 'yes' }]) assert.equal((await ask('/v1/skills/discover/update', body))[0], 400)
+  for (const body of [{}, { token: 5 }]) assert.equal((await ask('/v1/skills/discover/skip', body))[0], 400)
+  likeExample((await ask('/v1/skills/discover/skip', { token: update.token }))[1], 'POST /v1/skills/discover/skip')
+  assert.equal((await ask('/v1/skills'))[1].skills.find(entry => entry.id === 'library:pdf').origin.update.skipped, true)
+  const text = path.join(places.library, 'pdf', 'SKILL.md')
+  const before = fs.readFileSync(text)
+  fs.appendFileSync(text, 'mine')
+  const { token } = await look()
+  assert.deepEqual(await ask('/v1/skills/discover/update', { token }), [409, fixtures['POST /v1/skills/discover/update (the user changed it, status 409)']])
+  fs.writeFileSync(text, before)
+  likeExample((await ask('/v1/skills/discover/update', { token: (await look()).token }))[1], 'POST /v1/skills/discover/update')
+  const { history } = (await ask('/v1/skills/item?id=library%3Apdf'))[1]
+  assert.deepEqual([history[0].kind, history[0].canUndo], ['updated', true])
+
   likeExample((await ask('/v1/skills/discover/forget', { token: 'x' }))[1], 'POST /v1/skills/discover/forget')
   github.answer = (url, res) => (res.destroy(), true)
   assert.deepEqual(await ask('/v1/skills/discover/preview', { id }), [409, fixtures[`${EXAMPLE} (no connection, status 409)`]])
