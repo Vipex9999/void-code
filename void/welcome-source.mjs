@@ -1,7 +1,8 @@
 // The first start (used by apply-source.mjs). T3 Code's Welcome page greets a new user as Void Code (VoidWelcome.tsx in
 // void/web/…/void/); the page itself, its guided setup of the agents and its import stay T3 Code's. When it is done, the
 // list "First steps" stands at the bottom of the sidebar (VoidFirstSteps.tsx), with examples for a first task under the
-// start screen's field (VoidExampleTasks.tsx).
+// start screen's field (VoidExampleTasks.tsx). Two of its steps open a window of their own: the tour (VoidTour.tsx) and
+// "Pick features" (VoidPickFeatures.tsx).
 const WELCOME = 'apps/web/src/components/onboarding/WelcomePage.tsx'
 
 export function applyWelcome(edit) {
@@ -38,7 +39,14 @@ export function applyWelcome(edit) {
     ['import { SharedTooltipTrigger } from "../ui/shared-tooltip";\n',
       'import { SharedTooltipTrigger } from "../ui/shared-tooltip";\nimport { VoidFirstSteps } from "../void/VoidFirstSteps";\n'],
     ['      </div>\n      <SidebarUtilityMenu />\n    </SidebarFooter>\n',
-      '      </div>\n      <VoidFirstSteps />\n      <SidebarUtilityMenu />\n    </SidebarFooter>\n'])
+      '      </div>\n      <VoidFirstSteps />\n      <SidebarUtilityMenu />\n    </SidebarFooter>\n'],
+    // The tour points at this button; everything else it shows has a name of T3 Code's already (voidTour.ts).
+    ['            icon={<SettingsIcon />}\n', '            icon={<SettingsIcon data-void-tour="settings" />}\n'])
+  // The two windows, beside "New in Void Code" (apply-source.mjs).
+  edit('apps/web/src/routes/__root.tsx',
+    ['import { VoidWhatsNew } from "../components/void/VoidWhatsNew";\n',
+      'import { VoidWhatsNew } from "../components/void/VoidWhatsNew";\nimport { VoidGuide } from "../components/void/VoidGuide";\n'],
+    ['      <VoidWhatsNew />\n', '      <VoidWhatsNew />\n      <VoidGuide />\n'])
   // The examples, below the line with the limits (apply-source.mjs). A notice of T3 Code takes their place too.
   edit('apps/web/src/components/ChatView.tsx',
     ['import { VoidStartLimits } from "./void/VoidTokenBar";\n',
