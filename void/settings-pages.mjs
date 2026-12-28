@@ -25,7 +25,7 @@ const FEATURE_TERMS = 'extensions add-ons features'
 
 /** The id is also the id of the section on the page, so a search hit jumps there and lights it up. */
 export const VOID_SEARCH = [
-  { id: 'skills', page: 'skills', title: 'Skills & plugins', terms: ['skills plugins library abilities', FEATURE_TERMS] },
+  { id: 'skills', page: 'skills', title: 'Skills & plugins', terms: ['skills plugins library abilities discover install', FEATURE_TERMS] },
   { id: 'computer-use', page: 'computer-use', title: 'Computer Use', terms: ['screen mouse keyboard control apps', FEATURE_TERMS] },
   { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote quiet hours night notifications', FEATURE_TERMS] },
   { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings', FEATURE_TERMS] },

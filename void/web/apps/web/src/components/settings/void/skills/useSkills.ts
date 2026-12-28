@@ -24,7 +24,8 @@ async function ask<T>(path: string, init?: RequestInit): Promise<SkillsAnswer<T>
 /** Reads one of the smaller answers, such as `/setup` or `/item?id=…`. */
 export const getSkills = <T>(path: string) => ask<T>(path);
 
-const send = <T>(path: string, body: unknown) =>
+/** Asks for something with a body. What changes the user's skills goes through `change` instead. */
+export const sendSkills = <T>(path: string, body: unknown) =>
   ask<T>(path, {
     method: "POST",
     // text/plain keeps the request "simple", so the window sends it without a CORS preflight.
@@ -43,7 +44,14 @@ export interface SkillsHandle {
 }
 
 /** What the agents' own lists of skills notice. Taking over goes on after its answer, see `takingOver`. */
-const CHANGING: ReadonlySet<string> = new Set(["/switch", "/share", "/save", "/undo", "/archive"]);
+const CHANGING: ReadonlySet<string> = new Set([
+  "/switch",
+  "/share",
+  "/save",
+  "/undo",
+  "/archive",
+  "/discover/install",
+]);
 
 // The last answer, kept while the app runs: opening the page again shows it at once, and the host's answer
 // follows in a moment.
@@ -79,7 +87,7 @@ export function useSkills(active: boolean, onChanged: () => void): SkillsHandle 
   });
 
   const change = useStableCallback(async (path: string, body: unknown = {}) => {
-    const answer = await send(path, body);
+    const answer = await sendSkills(path, body);
     shown.current = Math.max(shown.current, asked.current);
     await refresh();
     if (answer.ok && CHANGING.has(path)) onChanged();

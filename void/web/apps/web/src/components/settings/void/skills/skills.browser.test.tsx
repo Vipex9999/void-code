@@ -362,6 +362,217 @@ describe("archived skills", () => {
   });
 });
 
+describe("discovering skills", () => {
+  const start = fixtures["GET /v1/skills/discover?q=&lang=en"];
+  const hits = fixtures["GET /v1/skills/discover?q=pdf&lang=en"];
+  const report = fixtures["POST /v1/skills/discover/preview"];
+  const inTheWay =
+    fixtures[
+      "POST /v1/skills/discover/preview (with something to know, and one of that name is there)"
+    ];
+  const file = fixtures["GET /v1/skills/discover/file?token=…&path=SKILL.md"];
+  const forgotten = fixtures["POST /v1/skills/discover/forget"];
+  const search = page.getByRole("searchbox", { name: "Search skills to install" });
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  const [pdf] = start.skills;
+  const discover = (more: Readonly<Record<string, Answer>> = {}) =>
+    service({
+      "GET ": first,
+      "GET discover": start,
+      "GET discover/file": file,
+      "POST discover/forget": forgotten,
+      "POST discover/preview": report,
+      ...more,
+    });
+  const lookAt = async (props: Partial<Parameters<typeof SkillsPanel>[0]> = {}) => {
+    const screen = await render(<SkillsPanel desktop tab="discover" {...props} />);
+    await page.getByRole("button", { name: `Install ${pdf!.title}`, exact: true }).click();
+    return screen;
+  };
+
+  it("offers a few to start with, and says which ones are there", async () => {
+    using _host = discover();
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("tab", { name: "Discover" }).click();
+    await expect.element(text("Good to start with")).toBeVisible();
+    // docx is there as claude.ai's copy.
+    await expect.element(text("There already, from claude.ai")).toBeVisible();
+    const docx = start.skills.find(({ name }) => name === "docx")!;
+    expect(
+      page.getByRole("button", { name: `Install ${docx.title}`, exact: true }).query(),
+    ).toBeNull();
+  });
+
+  it("searches on this computer alone, and shows what of it is there", async () => {
+    using host = discover();
+    await using _screen = await render(<SkillsPanel desktop tab="discover" />);
+    await expect.element(text("Good to start with")).toBeVisible();
+    host.answers["GET discover"] = hits;
+    await search.fill("bird pdf");
+    await expect.element(text("2 hits")).toBeVisible();
+    await expect.element(text("What you type stays here")).toBeVisible();
+    host.answers["GET discover"] = { ...hits, found: 0, skills: [] };
+    await search.fill("bird");
+    await expect.element(text("There is nothing for this yet.")).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "You have already" })).toBeVisible();
+    await page.getByRole("button", { name: "Show bird-calls", exact: true }).first().click();
+    await expect.element(dialog).toBeVisible();
+    // Every question went to Void Code's own service; the stand-in for the net answers nothing else.
+    expect(host.asks("GET discover").length).toBeGreaterThan(1);
+  });
+
+  it("installs only after it was looked at, and exactly that", async () => {
+    using host = discover();
+    host.answers["POST discover/install"] = () => {
+      host.answers["GET "] = {
+        ...first,
+        skills: [
+          ...first.skills,
+          {
+            ...first.skills[0]!,
+            id: "library:pdf",
+            name: "pdf",
+            origin: { ...pdf, source: "list", license: "Apache-2.0" },
+          },
+        ],
+      };
+      return fixtures["POST /v1/skills/discover/install"];
+    };
+    await using _screen = await lookAt();
+    await expect.element(text("Installing starts nothing")).toBeVisible();
+    await expect.element(text("Check found nothing")).toBeVisible();
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({ id: pdf!.id });
+    expect(host.asks("POST discover/install")).toEqual([]);
+    await button("Install").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(host.asks("POST discover/install")[0]?.body).toEqual({
+      token: report.token,
+      replace: [],
+    });
+    expect(host.toasts[0]).toMatchObject({
+      type: "success",
+      title: `${pdf!.title} is installed`,
+    });
+    await expect.element(text("Installed")).toBeVisible();
+    expect(host.asks("POST discover/forget")).toEqual([]);
+  });
+
+  it("shows a file as plain text and draws nothing in it", async () => {
+    using _host = discover();
+    await using _screen = await lookAt();
+    await button("Read the instructions").click();
+    await expect.element(text("<b>Start here.</b>")).toBeVisible();
+    expect(dialog.element().querySelector("b, script, iframe, img")).toBeNull();
+  });
+
+  it("lets go of what was looked at when the window closes without installing", async () => {
+    using host = discover();
+    await using _screen = await lookAt();
+    await expect.element(button("Install")).toBeEnabled();
+    await button("Cancel").click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST discover/forget")[0]?.body).toEqual({ token: report.token }),
+    );
+    expect(host.asks("POST discover/install")).toEqual([]);
+  });
+
+  it("replaces a skill of the same name only by name, and says where the old one goes", async () => {
+    using host = discover({
+      "POST discover/preview": inTheWay,
+      "POST discover/install": fixtures["POST /v1/skills/discover/install"],
+    });
+    await using _screen = await lookAt();
+    await expect.element(text("yours goes to the archive")).toBeVisible();
+    await expect.element(text("It needs a key or an account of a service.")).toBeVisible();
+    await expect.element(text("Without asking: Bash(git:*), Read")).toBeVisible();
+    expect(button("Install").query()).toBeNull();
+    await button("Replace").click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST discover/install")[0]?.body).toEqual({
+        token: inTheWay.token,
+        replace: ["library:tide-table"],
+      }),
+    );
+  });
+
+  it("offers no way to install what the check stopped", async () => {
+    using _host = discover({
+      "POST discover/preview":
+        fixtures["POST /v1/skills/discover/preview (stopped, nothing to install)"],
+    });
+    await using _screen = await lookAt();
+    await expect.element(text("Void Code doesn't install this skill")).toBeVisible();
+    await expect.element(text("It holds a program.")).toBeVisible();
+    await expect.element(text("SKILL.md, line 12")).toBeVisible();
+    expect(button("Install").query()).toBeNull();
+    expect(button("Replace").query()).toBeNull();
+    expect(text("Check passed").query()).toBeNull();
+  });
+
+  it("says when GitHub can't be reached, and tries again on request", async () => {
+    using host = discover({
+      "POST discover/preview":
+        fixtures["POST /v1/skills/discover/preview (no connection, status 409)"],
+    });
+    await using _screen = await lookAt();
+    await expect.element(text("There is no connection to GitHub")).toBeVisible();
+    await expect.element(button("Install")).toBeDisabled();
+    host.answers["POST discover/preview"] = report;
+    await button("Try again").click();
+    await expect.element(button("Install")).toBeEnabled();
+  });
+
+  it("looks again when it was looked at too long ago", async () => {
+    using host = discover({
+      "POST discover/install":
+        fixtures["POST /v1/skills/discover/install (looked at too long ago, status 409)"],
+    });
+    await using _screen = await lookAt();
+    await button("Install").click();
+    await expect.element(text("You looked at it a while ago")).toBeVisible();
+    await vi.waitFor(() => expect(host.asks("POST discover/preview")).toHaveLength(2));
+    await expect.element(button("Install")).toBeEnabled();
+  });
+
+  it("takes a search along from the list of skills", async () => {
+    using _host = discover({ "GET discover": hits });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("searchbox", { name: "Search skills" }).fill("pdf");
+    await page.getByRole("button", { name: "2 more to install" }).click();
+    await expect.element(search).toHaveValue("pdf");
+    await expect.element(text("2 hits")).toBeVisible();
+  });
+
+  it("starts a thread with what was looked for", async () => {
+    using _host = discover();
+    const prompts: string[] = [];
+    await using _screen = await render(
+      <SkillsPanel
+        desktop
+        tab="discover"
+        query="water my plants"
+        onStartThread={(prompt) => void prompts.push(prompt)}
+      />,
+    );
+    await page.getByRole("button", { name: "Open thread" }).click();
+    expect(prompts[0]).toContain("It should be able to do this: water my plants");
+  });
+
+  it("fits into a narrow window", async () => {
+    using _host = discover({ "POST discover/preview": inTheWay });
+    await page.viewport(320, 700);
+    try {
+      await using _screen = await lookAt();
+      await expect.element(button("Replace")).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBe(320);
+      expect(dialog.element().scrollWidth).toBeLessThanOrEqual(320);
+    } finally {
+      await page.viewport(1280, 900);
+    }
+  });
+});
+
 describe("taking skills over", () => {
   const proposal = fixtures["GET /v1/skills/setup"];
   const started = fixtures["POST /v1/skills/setup"];

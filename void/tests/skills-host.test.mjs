@@ -10,8 +10,10 @@ import http from 'node:http'
 import path from 'node:path'
 import { createHost, listen, windowOrigin } from '../extensions/host.mjs'
 import { createSkills, openFolder } from '../extensions/skills/index.mjs'
+import { createCatalog } from '../extensions/skills/catalog.mjs'
 import { createClaude } from '../extensions/skills/claude.mjs'
 import { createStore } from '../extensions/skills/state.mjs'
+import { MIT, skillMd, smallGithub } from './lib/small-github.mjs'
 import { fakeClaude, picture, shakyDisk, signIn, skill, world, write } from './lib/skills-world.mjs'
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'web/apps/web/src/components/settings/void/skills/fixtures/skills.json'), 'utf8'))
@@ -123,6 +125,45 @@ test('every route answers in the form of its example', async () => {
   assert.ok((await settled()).skills.some(s => s.id === id))
   assert.deepEqual((await ask('/v1/skills/setup', { choices: [] }))[1], fixtures['POST /v1/skills/setup (nothing chosen)'])
   assert.deepEqual(await ask('/v1/skills/setup/undo', {}), [409, { ok: false, error: 'nothing-to-undo' }])
+})
+
+test('discovering: every answer in the form of its example, and nothing is installed that was not looked at', async () => {
+  const github = await smallGithub({
+    'makers/skills': { files: { 'skills/pdf/SKILL.md': skillMd('pdf', 'allowed-tools: Read\n'), 'skills/pdf/scripts/merge.py': 'print(1)\n', 'skills/pdf/LICENSE.txt': MIT, 'skills/maps/SKILL.md': skillMd('maps'), 'skills/maps/sky.exe': Buffer.from('MZ\0\0'), 'skills/tides/SKILL.md': skillMd('tides') } },
+  })
+  const id = 'makers/skills/skills/pdf'
+  const entry = { ...github.entry('makers/skills', 'skills/pdf'), name: 'pdf', description: 'Does things with pdf.', notes: ['scripts'] }
+  const catalog = createCatalog({ shipped: { at: 5, skills: new Map([[id, entry]]) }, texts: {} })
+  const { ask, places } = await start(world('bread'), { catalog, fetcher: github.fetcher() })
+  const EXAMPLE = 'POST /v1/skills/discover/preview'
+  const [, found] = await ask('/v1/skills/discover?q=pdf&lang=en')
+  likeExample(found, 'GET /v1/skills/discover?q=pdf&lang=en')
+  assert.equal(shape(found.skills[0]), shape(fixtures['GET /v1/skills/discover?q=pdf&lang=en'].skills[0]))
+  assert.equal((await ask('/v1/skills/discover?category=nothing'))[0], 400)
+  const [, report] = await ask('/v1/skills/discover/preview', { id })
+  likeExample(report, EXAMPLE)
+  assert.equal(shape(report.files[0]), shape(fixtures[EXAMPLE].files[0]))
+  assert.equal(shape(report.scripts[0]), shape(fixtures[EXAMPLE].scripts[0]))
+  const known = fixtures[`${EXAMPLE} (with something to know, and one of that name is there)`]
+  assert.equal(shape(report.notes.find(note => note.code === 'allowed-tools')), shape(known.notes.find(note => note.code === 'allowed-tools')))
+  likeExample((await ask('/v1/skills/discover/preview', { link: 'https://github.com/makers/skills' }))[1], `${EXAMPLE} (a link that names several)`)
+  const [, stopped] = await ask('/v1/skills/discover/preview', { link: 'https://github.com/makers/skills/tree/main/skills/maps' })
+  likeExample(stopped, `${EXAMPLE} (stopped, nothing to install)`)
+  assert.equal(shape(stopped.stops[0]), shape(fixtures[`${EXAMPLE} (stopped, nothing to install)`].stops[0]))
+  likeExample((await ask(`/v1/skills/discover/file?token=${report.token}&path=SKILL.md`))[1], 'GET /v1/skills/discover/file?token=…&path=SKILL.md')
+  for (const file of ['../SKILL.md', path.join(places.library, 'bread', 'SKILL.md'), '']) assert.deepEqual(await ask(`/v1/skills/discover/file?token=${report.token}&path=${encodeURIComponent(file)}`), [404, { ok: false, error: 'unknown-id' }], file)
+  const late = 'POST /v1/skills/discover/install (looked at too long ago, status 409)'
+  for (const token of ['nothing', '../../x', '__proto__']) assert.deepEqual(await ask('/v1/skills/discover/install', { token }), [409, fixtures[late]], token)
+  for (const body of [{}, { token: 5 }, { token: report.token, replace: 'x' }]) assert.equal((await ask('/v1/skills/discover/install', body))[0], 400)
+  for (const body of [{}, { id, link: 'x' }, { id, path: 5 }]) assert.equal((await ask('/v1/skills/discover/preview', body))[0], 400)
+  const [, installed] = await ask('/v1/skills/discover/install', { token: report.token })
+  likeExample(installed, 'POST /v1/skills/discover/install')
+  const [, view] = await ask('/v1/skills')
+  const { origin } = view.skills.find(entry => entry.id === 'library:pdf')
+  assert.equal(shape({ ...origin, by: 'x' }), shape({ ...fixtures['GET /v1/skills'].skills.find(entry => entry.origin).origin, by: 'x' }))
+  likeExample((await ask('/v1/skills/discover/forget', { token: 'x' }))[1], 'POST /v1/skills/discover/forget')
+  github.answer = (url, res) => (res.destroy(), true)
+  assert.deepEqual(await ask('/v1/skills/discover/preview', { id }), [409, fixtures[`${EXAMPLE} (no connection, status 409)`]])
 })
 
 test('while skills are being taken over nothing else is changed, and the list from before is served at once', async () => {

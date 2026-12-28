@@ -1,6 +1,6 @@
 // Void Code: one skill in the list: its name, where it comes from, one line on what it is for, how often Claude used
 // it, a menu and the switch.
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { EllipsisIcon, FileTextIcon, FolderOpenIcon, Undo2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -16,7 +16,7 @@ import {
 } from "../../../ui/menu";
 import { Switch } from "../../../ui/switch";
 import { canHide } from "./HideInVoid";
-import { isKeptOutOfClaude, usageOf, type Skill } from "./skills.logic";
+import { isKeptOutOfClaude, makerOf, usageOf, type Skill } from "./skills.logic";
 import { sourceName, splitSkillId, usageLines } from "./skillTexts";
 
 /** The parts a skill and a plugin share: text at the left, two short lines, then the controls. */
@@ -106,16 +106,18 @@ export function SkillRow({
   readonly onDetails: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const on = pending ?? skill.on;
   const busy = locked || pending !== undefined;
   const facts = [
-    sourceName(skill.source),
+    sourceName(skill.source, m),
+    skill.origin ? gt`by ${{ name: makerOf(skill.origin) }}` : null,
     skill.source === "library" && !skill.shared ? gt`not in Claude` : null,
     isKeptOutOfClaude(skill) ? gt`off in Claude's settings` : null,
     hidden ? gt`hidden in Void Code` : null,
     skill.duplicateOf
-      ? gt`also in ${{ source: sourceName(splitSkillId(skill.duplicateOf).source) }}`
+      ? gt`also in ${{ source: sourceName(splitSkillId(skill.duplicateOf).source, m) }}`
       : null,
   ].filter((fact): fact is string => fact !== null);
 
@@ -133,7 +135,7 @@ export function SkillRow({
       }
       facts={facts}
       description={skill.description}
-      lines={usageLines(usageOf(skill, counting), skill.tokens, now, locale)}
+      lines={usageLines(usageOf(skill, counting), skill.tokens, now, locale, m)}
       off={!on}
     >
       <Menu>

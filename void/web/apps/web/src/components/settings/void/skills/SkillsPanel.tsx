@@ -1,8 +1,8 @@
 // Void Code: Skills & Plugins, every skill and Claude plugin on this computer in one place. The panel draws no page
 // frame and knows nothing of the menu around it; its route does that (routes/_chat.settings.skills.tsx).
 import { Tabs } from "@base-ui/react/tabs";
-import { useGT, useLocale } from "gt-react";
-import { BookOpenIcon, SearchIcon } from "lucide-react";
+import { useGT, useLocale, useMessages } from "gt-react";
+import { BookOpenIcon, CompassIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -18,6 +18,8 @@ import { VoidNotice } from "../../../void/ui/VoidNotice";
 import { SettingsGroup } from "../../SettingsGroup";
 import { SettingsUnavailableGroup } from "../../settingsLayout";
 import { ArchivedSkills } from "./ArchivedSkills";
+import { missingCount } from "./discover.logic";
+import { DiscoverPanel, type StartThread } from "./DiscoverPanel";
 import { PluginRow } from "./PluginRow";
 import { Question } from "./Question";
 import { SkillDetails } from "./SkillDetails";
@@ -39,33 +41,59 @@ import {
 import { skillErrorText, skillProblemText, sourceName, tokensText } from "./skillTexts";
 import { SkillsSetupDialog } from "./SkillsSetupDialog";
 import { TurnOffUnused } from "./TurnOffUnusedDialog";
+import { useDiscover } from "./useDiscover";
 import { useHideInVoid, type HideInVoid } from "./useHideInVoid";
 import { useSkillActions, type SkillActions } from "./useSkillActions";
 import { useSkillMenuRefresh } from "./useSkillMenuRefresh";
-import { useSkills, type SkillsHandle } from "./useSkills";
+import { useSkills } from "./useSkills";
 import { useSkillsSetup, type SkillsSetup } from "./useSkillsSetup";
 
 const TAB =
   "-mb-px flex cursor-pointer items-baseline gap-1.5 border-transparent border-b-2 px-0.5 pb-2 font-medium text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-active:border-void-gold-foreground data-active:text-foreground";
+
+export type SkillsTab = "skills" | "discover" | "plugins";
 
 /** The service answers the desktop app only; a browser says so instead (`desktop` differs in tests alone). */
 export function SkillsPanel({
   desktop = isElectron,
   setup: asked = false,
   onSetupClose,
+  tab: firstTab = "skills",
+  query: firstQuery = "",
+  onTab,
+  onStartThread,
 }: {
   readonly desktop?: boolean;
   /** Opened to take skills over (?setup=skills). */
   readonly setup?: boolean;
   readonly onSetupClose?: () => void;
+  /** Where the page opens, and what is searched for there (?tab=discover&q=…). */
+  readonly tab?: SkillsTab;
+  readonly query?: string;
+  readonly onTab?: (tab: SkillsTab) => void;
+  /** Opens a new thread with these words in it. */
+  readonly onStartThread?: StartThread | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const refreshMenu = useSkillMenuRefresh();
   const handle = useSkills(desktop, refreshMenu);
   const actions = useSkillActions(handle);
   const { view, problem } = handle;
   const hiding = useHideInVoid(view?.skills ?? [], refreshMenu);
   const setup = useSkillsSetup(handle, hiding, asked, onSetupClose);
+  const [tab, setTab] = useState<SkillsTab>(firstTab);
+  const [wanted, setWanted] = useState(firstQuery);
+  // The skill whose details are open; every tab can open them.
+  const [details, setDetails] = useState<string | null>(null);
+  const turnTo = (next: SkillsTab) => {
+    setTab(next);
+    onTab?.(next);
+  };
+  const discover = (query: string) => {
+    setWanted(query);
+    turnTo("discover");
+  };
 
   return (
     <section className="space-y-4" aria-labelledby="void-skills-title" data-void-skills="">
@@ -110,16 +138,23 @@ export function SkillsPanel({
                 </Button>
               }
             >
-              {skillErrorText(problem)}
+              {skillErrorText(problem, m)}
             </VoidNotice>
           </SettingsGroup>
         )
       ) : (
-        <Tabs.Root defaultValue="skills" className="space-y-3">
-          <Tabs.List className="flex gap-5 border-border/60 border-b px-3 sm:px-4">
+        <Tabs.Root
+          value={tab}
+          onValueChange={(value) => turnTo(value as SkillsTab)}
+          className="space-y-3"
+        >
+          <Tabs.List className="flex gap-5 border-border/60 border-b px-3 max-[24rem]:gap-3 max-[24rem]:px-1 sm:px-4">
             <Tabs.Tab value="skills" className={TAB}>
               {gt`Skills`}
               <Count of={view.skills.length} />
+            </Tabs.Tab>
+            <Tabs.Tab value="discover" className={TAB}>
+              {gt`Discover`}
             </Tabs.Tab>
             <Tabs.Tab value="plugins" className={TAB}>
               {gt`Plugins`}
@@ -128,8 +163,24 @@ export function SkillsPanel({
           </Tabs.List>
           <Notices view={view} problem={problem} setup={setup} />
           <Tabs.Panel value="skills" className="space-y-3 outline-none">
-            <SkillsList view={view} actions={actions} hiding={hiding} change={handle.change} />
+            <SkillsList
+              view={view}
+              actions={actions}
+              hiding={hiding}
+              onDetails={setDetails}
+              onDiscover={discover}
+            />
             <ArchivedSkills view={view} actions={actions} />
+          </Tabs.Panel>
+          <Tabs.Panel value="discover" className="space-y-3 outline-none">
+            <DiscoverPanel
+              view={view}
+              query={wanted}
+              onQuery={setWanted}
+              change={handle.change}
+              onShow={setDetails}
+              onStartThread={onStartThread}
+            />
           </Tabs.Panel>
           <Tabs.Panel value="plugins" className="space-y-3 outline-none">
             <PluginsList view={view} actions={actions} hiding={hiding} />
@@ -139,6 +190,13 @@ export function SkillsPanel({
           </p>
           <TakenOver setup={setup} view={view} />
           <OtherProblems problems={sortProblems(view.problems).others} />
+          <SkillDetails
+            id={details}
+            view={view}
+            actions={actions}
+            change={handle.change}
+            onClose={() => setDetails(null)}
+          />
           <SkillsSetupDialog setup={setup} view={view} problem={problem} hidden={hiding.hidden} />
         </Tabs.Root>
       )}
@@ -147,7 +205,11 @@ export function SkillsPanel({
 }
 
 function Count({ of }: { readonly of: number }) {
-  return <span className="font-normal text-muted-foreground text-xs tabular-nums">{of}</span>;
+  return (
+    <span className="font-normal text-muted-foreground text-xs tabular-nums max-[24rem]:hidden">
+      {of}
+    </span>
+  );
 }
 
 function LoadingRows() {
@@ -182,6 +244,7 @@ function Notices({
   readonly setup: SkillsSetup;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { step } = setup;
   const undoing = "operation" in step && step.operation.kind === "undo";
   const progress =
@@ -195,8 +258,8 @@ function Notices({
           : gt`Your skills have been taken over.`
         : null;
   const lines = [
-    ...(problem === null ? [] : [skillErrorText(problem)]),
-    ...sortProblems(view.problems).urgent.map((entry) => skillProblemText(entry)),
+    ...(problem === null ? [] : [skillErrorText(problem, m)]),
+    ...sortProblems(view.problems).urgent.map((entry) => skillProblemText(entry, m)),
   ];
   if (lines.length === 0 && progress === null) return null;
   return (
@@ -257,6 +320,7 @@ function TakenOver({ setup, view }: { readonly setup: SkillsSetup; readonly view
 
 function OtherProblems({ problems }: { readonly problems: readonly SkillProblem[] }) {
   const gt = useGT();
+  const m = useMessages();
   if (problems.length === 0) return null;
   return (
     <Collapsible className="mx-3 sm:mx-4">
@@ -267,7 +331,7 @@ function OtherProblems({ problems }: { readonly problems: readonly SkillProblem[
         <ul className="space-y-1 pt-1.5 text-muted-foreground text-xs [overflow-wrap:anywhere]">
           {problems.map((problem) => (
             <li key={`${problem.source}:${problem.name}:${problem.code}`}>
-              {skillProblemText(problem)}
+              {skillProblemText(problem, m)}
             </li>
           ))}
         </ul>
@@ -309,6 +373,7 @@ interface ListProps {
 
 function PluginsList({ view, actions, hiding }: ListProps) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const counting = isCounting(view);
   const on = view.plugins.filter((plugin) => plugin.on);
@@ -333,6 +398,7 @@ function PluginsList({ view, actions, hiding }: ListProps) {
           tokens: tokensText(
             on.reduce((sum, plugin) => sum + plugin.tokens, 0),
             locale,
+            m,
           ),
         }} per new thread`}
       </ListSummary>
@@ -357,11 +423,16 @@ function SkillsList({
   view,
   actions,
   hiding,
-  change,
-}: ListProps & { readonly change: SkillsHandle["change"] }) {
+  onDetails,
+  onDiscover,
+}: ListProps & {
+  readonly onDetails: (id: string) => void;
+  /** Goes on with the search among the skills one can install. */
+  readonly onDiscover: (query: string) => void;
+}) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
-  const [details, setDetails] = useState<string | null>(null);
   const [filter, setFilter] = useState<SkillFilter>({ query: "", source: "all", sort: "used" });
   const sources = sourcesOf(view.skills);
   // The last skill of the chosen source may have gone in the meantime.
@@ -376,7 +447,7 @@ function SkillsList({
     tokens: gt`Most tokens`,
   };
   const sourceLabel = (value: SkillFilter["source"]) =>
-    value === "all" ? gt({ context: "every origin of a skill" })`All` : sourceName(value);
+    value === "all" ? gt({ context: "every origin of a skill" })`All` : sourceName(value, m);
 
   if (view.skills.length === 0)
     return (
@@ -386,6 +457,10 @@ function SkillsList({
           <EmptyDescription>
             {gt`Skills from Claude, Codex, Antigravity, Gemini CLI and OpenCode show up here by themselves.`}
           </EmptyDescription>
+          <Button className="mt-4" size="xs" variant="outline" onClick={() => onDiscover("")}>
+            <CompassIcon />
+            {gt`Discover skills`}
+          </Button>
         </EmptyHeader>
       </Empty>
     );
@@ -417,7 +492,7 @@ function SkillsList({
             <SelectItem value="all">{sourceLabel("all")}</SelectItem>
             {sources.map((entry) => (
               <SelectItem key={entry.source} value={entry.source}>
-                {sourceName(entry.source)}
+                {sourceName(entry.source, m)}
                 <span className="ms-auto ps-4 text-muted-foreground tabular-nums">
                   {entry.count}
                 </span>
@@ -448,7 +523,7 @@ function SkillsList({
       >
         {gt`${{ on: summary.on }} of ${{ total: summary.total }} on`}
         {" · "}
-        {gt`in Claude ${{ tokens: tokensText(summary.tokens, locale) }} per new thread`}
+        {gt`in Claude ${{ tokens: tokensText(summary.tokens, locale, m) }} per new thread`}
       </ListSummary>
       <p role="status" className="sr-only">
         {gt`${{ count: shown.length }} shown`}
@@ -483,18 +558,38 @@ function SkillsList({
               onSwitch={(on) => void actions.turn([skill.id], on)}
               onShare={(on) => void actions.share(skill.id, on)}
               onOpenFolder={() => void actions.openFolder(skill.id)}
-              onDetails={() => setDetails(skill.id)}
+              onDetails={() => onDetails(skill.id)}
             />
           ))}
         </SettingsGroup>
       )}
-      <SkillDetails
-        id={details}
-        view={view}
-        actions={actions}
-        change={change}
-        onClose={() => setDetails(null)}
-      />
+      <MoreToInstall view={view} query={filter.query} onDiscover={onDiscover} />
     </>
+  );
+}
+
+/** What was searched for can also be found among the skills one can install. */
+function MoreToInstall({
+  view,
+  query,
+  onDiscover,
+}: {
+  readonly view: SkillsView;
+  readonly query: string;
+  readonly onDiscover: (query: string) => void;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const asked = query.trim().length >= 3;
+  const { answer } = useDiscover({ active: asked, query, locale });
+  const count = answer === null ? 0 : missingCount(answer, view.skills);
+  if (!asked || count === 0) return null;
+  return (
+    <p className="px-3 sm:px-4">
+      <Button size="xs" variant="outline" onClick={() => onDiscover(query)}>
+        <CompassIcon />
+        {count === 1 ? gt`1 more to install` : gt`${{ count }} more to install`}
+      </Button>
+    </p>
   );
 }

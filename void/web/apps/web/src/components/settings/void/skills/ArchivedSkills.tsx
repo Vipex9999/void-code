@@ -1,6 +1,6 @@
 // Void Code: the skills that were put away, in a quiet place below the list and closed until asked for. Each one can
 // be brought back or looked at in its folder; nothing here deletes anything.
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { ChevronDownIcon, FolderOpenIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -19,6 +19,7 @@ export function ArchivedSkills({
   readonly actions: SkillActions;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   // Which one is on its way back: a second click must not ask for it again.
   const [bringing, setBringing] = useState<string | null>(null);
@@ -47,8 +48,8 @@ export function ArchivedSkills({
                 </p>
                 <p className="text-muted-foreground text-xs leading-normal">
                   {[
-                    sourceName(source),
-                    gt`archived ${{ when: whenText(at, view.scannedAt, locale) }}`,
+                    sourceName(source, m),
+                    gt`archived ${{ when: whenText(at, view.scannedAt, locale, m) }}`,
                   ].join(" · ")}
                 </p>
               </div>

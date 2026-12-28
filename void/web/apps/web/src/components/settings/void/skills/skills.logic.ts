@@ -33,7 +33,24 @@ export interface Skill {
   readonly editable: boolean;
   /** The id of another skill of the same name. */
   readonly duplicateOf: string | null;
+  /** Where it came from, for one that was installed from the net. */
+  readonly origin: SkillOrigin | null;
 }
+
+export interface SkillOrigin {
+  readonly source: "list" | "link";
+  readonly repo: string;
+  readonly path: string;
+  /** Of the version that is here. */
+  readonly date: number | null;
+  readonly license: string | null;
+  /** Its maker, where Void Code's list knows one. */
+  readonly by: string | null;
+}
+
+/** Who a skill from the net is by: its maker, or whose repository it is. */
+export const makerOf = ({ by, repo }: Pick<SkillOrigin, "by" | "repo">) =>
+  by ?? repo.split("/")[0]!;
 
 export interface SkillPlugin {
   readonly id: string;

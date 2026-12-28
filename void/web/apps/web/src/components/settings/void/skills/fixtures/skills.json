@@ -97,7 +97,14 @@
         "sizeBytes": 2400,
         "editable": true,
         "duplicateOf": null,
-        "origin": null
+        "origin": {
+          "source": "link",
+          "repo": "night-sky/skills",
+          "path": "star-map",
+          "date": 1794600000000,
+          "license": "MIT",
+          "by": null
+        }
       },
       {
         "id": "library:tide-table",
@@ -1059,5 +1066,525 @@
       "startedAt": 1798199998000,
       "finishedAt": null
     }
+  },
+  "GET /v1/skills/discover?q=&lang=en": {
+    "ok": true,
+    "at": 1798488933705,
+    "count": 631,
+    "makers": 14,
+    "found": 7,
+    "skills": [
+      {
+        "id": "anthropics/skills/skills/pdf",
+        "name": "pdf",
+        "title": "PDF files",
+        "text": "Merges and splits PDFs, fills in forms and reads text from scans.",
+        "by": "Anthropic",
+        "repo": "anthropics/skills",
+        "path": "skills/pdf",
+        "category": "documents",
+        "notes": ["scripts"],
+        "date": 1797968997000,
+        "english": false
+      },
+      {
+        "id": "anthropics/skills/skills/docx",
+        "name": "docx",
+        "title": "Word documents",
+        "text": "Writes and edits letters, reports and templates in Word.",
+        "by": "Anthropic",
+        "repo": "anthropics/skills",
+        "path": "skills/docx",
+        "category": "documents",
+        "notes": ["scripts"],
+        "date": 1797968997000,
+        "english": false
+      },
+      {
+        "id": "anthropics/skills/skills/xlsx",
+        "name": "xlsx",
+        "title": "Excel spreadsheets",
+        "text": "Makes and repairs spreadsheets, calculates and draws charts.",
+        "by": "Anthropic",
+        "repo": "anthropics/skills",
+        "path": "skills/xlsx",
+        "category": "documents",
+        "notes": ["scripts"],
+        "date": 1797968997000,
+        "english": false
+      },
+      {
+        "id": "anthropics/skills/skills/pptx",
+        "name": "pptx",
+        "title": "Presentations",
+        "text": "Builds slide decks and changes PowerPoint files you have.",
+        "by": "Anthropic",
+        "repo": "anthropics/skills",
+        "path": "skills/pptx",
+        "category": "documents",
+        "notes": ["scripts"],
+        "date": 1797968997000,
+        "english": false
+      },
+      {
+        "id": "anthropics/skills/skills/frontend-design",
+        "name": "frontend-design",
+        "title": "Beautiful interfaces",
+        "text": "Designs websites and apps that don't look like a template.",
+        "by": "Anthropic",
+        "repo": "anthropics/skills",
+        "path": "skills/frontend-design",
+        "category": "design",
+        "notes": [],
+        "date": 1797968997000,
+        "english": false
+      },
+      {
+        "id": "obsidianmd/obsidian-skills/plugins/obsidian/skills/obsidian-markdown",
+        "name": "obsidian-markdown",
+        "title": "Obsidian notes",
+        "text": "Writes notes with links, callouts and properties the way Obsidian reads them.",
+        "by": "Obsidian",
+        "repo": "obsidianmd/obsidian-skills",
+        "path": "plugins/obsidian/skills/obsidian-markdown",
+        "category": "notes",
+        "notes": [],
+        "date": 1797270654000,
+        "english": false
+      },
+      {
+        "id": "openai/skills/skills/.curated/transcribe",
+        "name": "transcribe",
+        "title": "Audio to text",
+        "text": "Turns recordings into text and tells the speakers apart.",
+        "by": "OpenAI",
+        "repo": "openai/skills",
+        "path": "skills/.curated/transcribe",
+        "category": "media",
+        "notes": ["needs-key", "scripts"],
+        "date": 1782268572000,
+        "english": false
+      }
+    ]
+  },
+  "GET /v1/skills/discover?q=pdf&lang=en": {
+    "ok": true,
+    "at": 1798488933705,
+    "count": 631,
+    "makers": 14,
+    "found": 2,
+    "skills": [
+      {
+        "id": "anthropics/skills/skills/pdf",
+        "name": "pdf",
+        "title": "PDF files",
+        "text": "Merges and splits PDFs, fills in forms and reads text from scans.",
+        "by": "Anthropic",
+        "repo": "anthropics/skills",
+        "path": "skills/pdf",
+        "category": "documents",
+        "notes": ["scripts"],
+        "date": 1797968997000,
+        "english": false
+      },
+      {
+        "id": "openai/skills/skills/.curated/pdf",
+        "name": "pdf",
+        "title": "PDFs with an eye on layout",
+        "text": "Makes and reads PDFs and checks every page as a picture.",
+        "by": "OpenAI",
+        "repo": "openai/skills",
+        "path": "skills/.curated/pdf",
+        "category": "documents",
+        "notes": [],
+        "date": 1782268572000,
+        "english": false
+      }
+    ]
+  },
+  "POST /v1/skills/discover/preview": {
+    "ok": true,
+    "token": "3f0c9a4be2d15f7788a1c0de4b5f6a71",
+    "name": "pdf",
+    "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+    "from": {
+      "source": "list",
+      "repo": "anthropics/skills",
+      "path": "skills/pdf",
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
+      "date": 1797968997000
+    },
+    "license": "Apache-2.0",
+    "files": [
+      {
+        "path": "FORMS.md",
+        "size": 11857
+      },
+      {
+        "path": "LICENSE.txt",
+        "size": 11357
+      },
+      {
+        "path": "REFERENCE.md",
+        "size": 16724
+      },
+      {
+        "path": "SKILL.md",
+        "size": 8058
+      },
+      {
+        "path": "scripts/check_bounding_boxes.py",
+        "size": 2774
+      },
+      {
+        "path": "scripts/check_fillable_fields.py",
+        "size": 268
+      },
+      {
+        "path": "scripts/convert_pdf_to_images.py",
+        "size": 1008
+      },
+      {
+        "path": "scripts/create_validation_image.py",
+        "size": 1258
+      },
+      {
+        "path": "scripts/extract_form_field_info.py",
+        "size": 4300
+      },
+      {
+        "path": "scripts/extract_form_structure.py",
+        "size": 3945
+      },
+      {
+        "path": "scripts/fill_fillable_fields.py",
+        "size": 3819
+      },
+      {
+        "path": "scripts/fill_pdf_form_with_annotations.py",
+        "size": 3235
+      }
+    ],
+    "tokens": 110,
+    "tools": [],
+    "scripts": [
+      {
+        "path": "scripts/check_bounding_boxes.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/check_fillable_fields.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/convert_pdf_to_images.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/create_validation_image.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/extract_form_field_info.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/extract_form_structure.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/fill_fillable_fields.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/fill_pdf_form_with_annotations.py",
+        "language": "Python"
+      }
+    ],
+    "stops": [],
+    "notes": [
+      {
+        "code": "scripts",
+        "count": 8,
+        "places": [
+          {
+            "file": "scripts/check_bounding_boxes.py",
+            "line": null
+          },
+          {
+            "file": "scripts/check_fillable_fields.py",
+            "line": null
+          },
+          {
+            "file": "scripts/convert_pdf_to_images.py",
+            "line": null
+          },
+          {
+            "file": "scripts/create_validation_image.py",
+            "line": null
+          },
+          {
+            "file": "scripts/extract_form_field_info.py",
+            "line": null
+          }
+        ]
+      }
+    ],
+    "agents": ["Claude", "Codex", "Antigravity"],
+    "inTheWay": [],
+    "cloud": null,
+    "others": []
+  },
+  "POST /v1/skills/discover/preview (with something to know, and one of that name is there)": {
+    "ok": true,
+    "token": "3f0c9a4be2d15f7788a1c0de4b5f6a71",
+    "name": "pdf",
+    "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+    "from": {
+      "source": "list",
+      "repo": "anthropics/skills",
+      "path": "skills/pdf",
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
+      "date": 1797968997000
+    },
+    "license": "Apache-2.0",
+    "files": [
+      {
+        "path": "FORMS.md",
+        "size": 11857
+      },
+      {
+        "path": "LICENSE.txt",
+        "size": 11357
+      },
+      {
+        "path": "REFERENCE.md",
+        "size": 16724
+      },
+      {
+        "path": "SKILL.md",
+        "size": 8058
+      },
+      {
+        "path": "scripts/check_bounding_boxes.py",
+        "size": 2774
+      },
+      {
+        "path": "scripts/check_fillable_fields.py",
+        "size": 268
+      },
+      {
+        "path": "scripts/convert_pdf_to_images.py",
+        "size": 1008
+      },
+      {
+        "path": "scripts/create_validation_image.py",
+        "size": 1258
+      },
+      {
+        "path": "scripts/extract_form_field_info.py",
+        "size": 4300
+      },
+      {
+        "path": "scripts/extract_form_structure.py",
+        "size": 3945
+      },
+      {
+        "path": "scripts/fill_fillable_fields.py",
+        "size": 3819
+      },
+      {
+        "path": "scripts/fill_pdf_form_with_annotations.py",
+        "size": 3235
+      }
+    ],
+    "tokens": 110,
+    "tools": ["Bash(git:*)", "Read"],
+    "scripts": [
+      {
+        "path": "scripts/check_bounding_boxes.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/check_fillable_fields.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/convert_pdf_to_images.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/create_validation_image.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/extract_form_field_info.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/extract_form_structure.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/fill_fillable_fields.py",
+        "language": "Python"
+      },
+      {
+        "path": "scripts/fill_pdf_form_with_annotations.py",
+        "language": "Python"
+      }
+    ],
+    "stops": [],
+    "notes": [
+      {
+        "code": "needs-key",
+        "count": 2,
+        "places": [
+          {
+            "file": "SKILL.md",
+            "line": 14
+          },
+          {
+            "file": "scripts/convert_pdf_to_images.py",
+            "line": 8
+          }
+        ]
+      },
+      {
+        "code": "allowed-tools",
+        "count": 1,
+        "places": [
+          {
+            "file": "SKILL.md",
+            "line": 4
+          }
+        ]
+      },
+      {
+        "code": "scripts",
+        "count": 8,
+        "places": [
+          {
+            "file": "scripts/check_bounding_boxes.py",
+            "line": null
+          },
+          {
+            "file": "scripts/check_fillable_fields.py",
+            "line": null
+          },
+          {
+            "file": "scripts/convert_pdf_to_images.py",
+            "line": null
+          },
+          {
+            "file": "scripts/create_validation_image.py",
+            "line": null
+          },
+          {
+            "file": "scripts/extract_form_field_info.py",
+            "line": null
+          }
+        ]
+      }
+    ],
+    "agents": ["Claude", "Codex", "Antigravity"],
+    "inTheWay": [
+      {
+        "id": "library:tide-table",
+        "link": false,
+        "same": false
+      }
+    ],
+    "cloud": true,
+    "others": ["codex:pdf"]
+  },
+  "POST /v1/skills/discover/preview (stopped, nothing to install)": {
+    "ok": true,
+    "token": null,
+    "name": "star-map",
+    "description": "Draws a map of the night sky.",
+    "from": {
+      "source": "link",
+      "repo": "night-sky/skills",
+      "path": "star-map",
+      "commit": "b2f6a90c4d1e8f7a6b5c4d3e2f1a0b9c8d7e6f5a",
+      "date": 1797900000000
+    },
+    "license": null,
+    "files": [
+      {
+        "path": "SKILL.md",
+        "size": 812
+      },
+      {
+        "path": "bin/sky.exe",
+        "size": 48128
+      }
+    ],
+    "tokens": 9,
+    "tools": [],
+    "scripts": [],
+    "stops": [
+      {
+        "code": "program",
+        "count": 1,
+        "places": [
+          {
+            "file": "bin/sky.exe",
+            "line": null
+          }
+        ]
+      },
+      {
+        "code": "hidden-text",
+        "count": 2,
+        "places": [
+          {
+            "file": "SKILL.md",
+            "line": 12
+          },
+          {
+            "file": "SKILL.md",
+            "line": 30
+          }
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "code": "no-license",
+        "count": 1,
+        "places": []
+      }
+    ],
+    "agents": ["Claude"],
+    "inTheWay": [],
+    "cloud": null,
+    "others": []
+  },
+  "POST /v1/skills/discover/preview (a link that names several)": {
+    "ok": true,
+    "choices": ["skills/star-map", "skills/tide-table"]
+  },
+  "POST /v1/skills/discover/preview (no connection, status 409)": {
+    "ok": false,
+    "error": "offline"
+  },
+  "GET /v1/skills/discover/file?token=…&path=SKILL.md": {
+    "ok": true,
+    "text": "---\nname: pdf\ndescription: Everything about PDF files.\n---\n\n# PDF\n\n<b>Start here.</b>\n",
+    "cut": false
+  },
+  "POST /v1/skills/discover/install": {
+    "ok": true,
+    "id": "library:pdf",
+    "changeId": "c6"
+  },
+  "POST /v1/skills/discover/install (looked at too long ago, status 409)": {
+    "ok": false,
+    "error": "looked-too-long"
+  },
+  "POST /v1/skills/discover/forget": {
+    "ok": true
   }
 }

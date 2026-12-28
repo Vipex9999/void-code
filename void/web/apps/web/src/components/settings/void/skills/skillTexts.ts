@@ -4,6 +4,7 @@
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../../../i18n/messages";
+import type { DiscoverCategory } from "./discover.logic";
 import { roughTokens, whenOf, type SkillSource, type Usage } from "./skills.logic";
 
 type Text = string | Msg;
@@ -24,6 +25,24 @@ export function sourceName(source: string, resolve: MessageResolver = m): string
     ? resolve(SOURCE_NAMES[source as SkillSource])
     : source;
 }
+
+const CATEGORY_NAMES: Readonly<Record<DiscoverCategory, Text>> = {
+  documents: msg({ context: "category of skills" })`Documents`,
+  design: msg({ context: "category of skills" })`Design`,
+  notes: msg({ context: "category of skills" })`Notes`,
+  media: msg({ context: "category of skills" })`Pictures & sound`,
+  code: msg({ context: "category of skills" })`Programming`,
+  cloud: msg({ context: "category of skills" })`Cloud`,
+};
+
+/** null: every category. */
+export const categoryName = (
+  category: DiscoverCategory | null,
+  resolve: MessageResolver = m,
+): string =>
+  resolve(
+    category === null ? msg({ context: "category of skills" })`All` : CATEGORY_NAMES[category],
+  );
 
 /** "claude-own:bird-calls" as its two halves. A name can hold a colon, a source cannot. */
 export function splitSkillId(id: string): { readonly source: string; readonly name: string } {
@@ -105,8 +124,7 @@ const PROBLEM_TEXTS: Readonly<Record<string, (name: string, source: string) => T
   "change-unfinished": () =>
     msg`A change couldn't be taken back yet. Close programs that have a skill open; Void Code then tries again by itself.`,
   "usage-failed": () => msg`The uses couldn't be counted. Void Code tries again later.`,
-  revoked: (name) =>
-    msg`${{ name }} was reported as harmful and is off now. Nothing used it.`,
+  revoked: (name) => msg`${{ name }} was reported as harmful and is off now. Nothing used it.`,
   "revoked-used": (name) =>
     msg`${{ name }} was reported as harmful and is off now. Change your passwords on another device.`,
   "revoked-still-on": (name) =>
@@ -143,6 +161,40 @@ const HISTORY_TEXTS: Readonly<Record<string, Text>> = {
 
 export const historyText = (kind: string, resolve: MessageResolver = m): string =>
   Object.hasOwn(HISTORY_TEXTS, kind) ? resolve(HISTORY_TEXTS[kind]!) : kind;
+
+/** What the check of a skill from the net found. The same words serve for what stops it and for what is worth knowing. */
+const CHECK_TEXTS: Readonly<Record<string, Text>> = {
+  "too-many-files": msg`It has too many files.`,
+  "too-big": msg`It is too large.`,
+  "bad-path": msg`A file name leads out of its folder or can't be used on every computer.`,
+  link: msg`It holds links to other places.`,
+  "bundled-packages": msg`It brings packages of other programs along.`,
+  "self-starting": msg`It holds files that other programs start by themselves.`,
+  "nested-skill": msg`There is another skill inside it.`,
+  program: msg`It holds a program.`,
+  archive: msg`It holds a packed file nobody can look into here.`,
+  "unknown-file": msg`It holds a file Void Code can't read.`,
+  "text-too-long": msg`One of its files is too long to be checked.`,
+  "hidden-text": msg`It holds characters nobody can see.`,
+  "hidden-code": msg`It holds code that is disguised or packed.`,
+  "fetch-and-run": msg`It downloads something and starts it right away.`,
+  "runs-packages": msg`It downloads packages and starts them right away.`,
+  "agent-files": msg`It mentions or changes the settings of your agents.`,
+  "turns-off-asking": msg`It lets an agent act without asking you.`,
+  stays: msg`It sets up something that keeps running on your computer.`,
+  "reads-secrets": msg`It works with stored passwords or keys.`,
+  "needs-key": msg`It needs a key or an account of a service.`,
+  "runs-on-load": msg`It would start commands as soon as an agent reads it.`,
+  "no-skill": msg`It has no valid SKILL.md.`,
+  hooks: msg`It wants to start by itself while your agent works.`,
+  "bad-name": msg`Its name doesn't match its folder.`,
+  "allowed-tools": msg`Your agent may use some tools for it without asking.`,
+  scripts: msg`It holds scripts.`,
+  "no-license": msg`There is no licence with it, so it is open what you may do with it.`,
+};
+
+export const checkText = (code: string, resolve: MessageResolver = m): string =>
+  Object.hasOwn(CHECK_TEXTS, code) ? resolve(CHECK_TEXTS[code]!) : code;
 
 /** Why taking over leaves something as it is. */
 const KEPT_REASONS: Readonly<Record<string, Text>> = {
