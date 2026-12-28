@@ -2,6 +2,7 @@
   "extension": "extension.mjs",
   "panel": "cloud-sync",
   "port": 24864,
+  "platforms": ["win32"],
   "name": "Cloud Sync",
   "description": {
     "en": "Takes your threads from one PC to the other, through a cloud of your own: a folder of OneDrive, Google Drive or Dropbox, a Nextcloud or another server. Everything is encrypted on this PC before it leaves, with a password only you know. Nothing goes through a server of Void Code.",

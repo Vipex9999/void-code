@@ -68,10 +68,13 @@ function show(turn: number, extensions: readonly ExtensionView[] | null) {
           extensions,
           unreachable: false,
           switches: new Map(
-            extensions.map((extension) => [
-              extension.id,
-              switchState(extension, shared.switches.get(extension.id)),
-            ]),
+            // One that is not there on this system has no switch, so nothing says "off" about it.
+            extensions
+              .filter((extension) => !extension.unsupported)
+              .map((extension) => [
+                extension.id,
+                switchState(extension, shared.switches.get(extension.id)),
+              ]),
           ),
         };
   setClock();

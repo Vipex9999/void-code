@@ -132,6 +132,29 @@ describe("the page of a feature", () => {
     expect(words(row("Everything is in place")!)).not.toContain("Claude did not answer.");
   });
 
+  it.each(["computer-use", "telegram", "cloud-sync"] as const)(
+    "has one line and a locked switch where the system does not have it yet: %s",
+    async (id) => {
+      using _services = fakeServices(
+        withChange(id, {
+          enabled: false,
+          ready: false,
+          unsupported: true,
+          checks: [],
+          options: [],
+          actions: [],
+        }),
+      );
+      await using _screen = await open(id);
+      await expect.element(page.getByText("Not available on Linux yet")).toBeVisible();
+      const { name } = FEATURES[id];
+      expect(outline()).toEqual([`# ${name}`, name]);
+      await expect.element(page.getByRole("switch")).toBeDisabled();
+      expect(document.querySelector('[data-void-status="quiet"]')).not.toBeNull();
+      expect(document.querySelector('[data-void-icon="off"]')).not.toBeNull();
+    },
+  );
+
   it("says why it did not load", async () => {
     using _services = fakeServices(
       withChange("computer-use", {

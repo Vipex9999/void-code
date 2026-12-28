@@ -141,4 +141,17 @@ describe("useExtensions", () => {
       expect(screen.container.textContent).toBe("one: no answermenu: nothing"),
     );
   });
+
+  it("has no switch in the menu for a feature that is not there on this system", async () => {
+    using host = hostByHand();
+    await using screen = await render(
+      <>
+        <Page name="one" />
+        <Menu />
+      </>,
+    );
+    const absent = extension({ enabled: false, ready: false, unsupported: true });
+    await act(async () => host.waiting[0]!.answer({ ok: true, extensions: [absent] }));
+    await vi.waitFor(() => expect(screen.container.textContent).toBe("one: offmenu: nothing"));
+  });
 });

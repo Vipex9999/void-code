@@ -165,7 +165,12 @@ export function ExtensionSwitch({
   return (
     <Switch
       checked={extension.enabled || wizardOpen}
-      disabled={switching || extensionBusy(extension) || extension.loadError !== null}
+      disabled={
+        switching ||
+        extensionBusy(extension) ||
+        extension.loadError !== null ||
+        extension.unsupported === true
+      }
       aria-label={gt`Turn on ${{ name: extension.name }}`}
       onCheckedChange={(checked) => void turn(Boolean(checked))}
     />
