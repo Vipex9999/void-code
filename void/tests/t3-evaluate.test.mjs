@@ -466,7 +466,7 @@ test('release.yml: the failure report never wakes "issue → fix" nor the evalua
   assert.doesNotMatch(report, /title="Void Code could not be built/)
   assert.match(report, /title="T3-Auswertung für \$\{LATEST:-die neueste T3-Version\} fehlgeschlagen"/)
   assert.doesNotMatch(report, /--label/)
-  assert.match(report, /needs: \[check, monitor, build, smoke, update, publish, evaluate, remind\]/)
+  assert.match(report, /needs: \[check, monitor, build, smoke, update, cloud-sync, publish, evaluate, remind\]/)
   const publish = WORKFLOW.slice(WORKFLOW.indexOf('\n  publish:\n'), WORKFLOW.indexOf('\n  keepalive:\n'))
   assert.match(publish, /t3-evaluate\.mjs settle --tag "\$TAG" --version "\$VERSION"/)
   const evaluate = WORKFLOW.slice(WORKFLOW.indexOf('\n  evaluate:\n'), WORKFLOW.indexOf('\n  remind:\n'))
@@ -474,7 +474,7 @@ test('release.yml: the failure report never wakes "issue → fix" nor the evalua
   assert.match(evaluate, /apply-source\.mjs t3 --probe/)
   assert.match(evaluate, /git clone -q --filter=blob:none --no-checkout/)
   assert.doesNotMatch(evaluate, /contents: write/)
-  for (const job of ['monitor', 'build', 'smoke', 'update']) {
+  for (const job of ['monitor', 'build', 'smoke', 'update', 'cloud-sync']) {
     const text = WORKFLOW.slice(WORKFLOW.indexOf(`\n  ${job}:\n`))
     assert.match(text.slice(0, 400), job === 'monitor' ? /if: needs\.check\.outputs\.build == 'true'/ : /needs: \[check, (monitor|build)\]/)
   }

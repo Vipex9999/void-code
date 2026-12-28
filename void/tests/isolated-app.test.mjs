@@ -10,6 +10,7 @@ import path from 'node:path'
 
 delete process.env.GITHUB_ACTIONS
 const { isolatedEnv, realAppState, realAppChanges, LINKS } = await import('../../tools/lib/isolated-app.mjs')
+const { SERVICES } = await import('../extensions/ports.mjs')
 
 const write = (file, value) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -39,6 +40,9 @@ test('the copy gets folders of its own, and none of the variables that name the 
   assert.notEqual(env.VOIDCODE_PROFILE, 'void-code')
   assert.match(env.VOID_PORT_BASE, /^\d+$/)
   assert.notEqual(copy.ports.base, 24860)
+  // One for each service of void/extensions/ports.mjs, or two of them would meet on the user's PC.
+  const { base, ...services } = copy.ports
+  assert.deepEqual(services, Object.fromEntries(Object.entries(SERVICES).map(([name, at]) => [name, base + at])))
   assert.equal(env.VOIDCODE_DISABLE_AUTO_UPDATE, 'true')
   assert.ok(!fs.existsSync(copy.legacyT3))
 })

@@ -144,6 +144,7 @@ export function canRunSetup(extension: ExtensionView): boolean {
 export const EXTENSION_PAGES = {
   "computer-use": "/settings/computer-use",
   telegram: "/settings/telegram",
+  "cloud-sync": "/settings/cloud-sync",
   "token-optimizer": "/settings/token-optimizer",
 } as const;
 

@@ -48,9 +48,9 @@ const PLACED = BEFORE.map((item, index) => ({
 const MOVED = PLACED.filter(({ from, to }) => from !== to);
 
 describe("the menu", () => {
-  it("has seven areas with 28 tabs, two of them more where a server offers what they are for", () => {
+  it("has seven areas with 29 tabs, two of them more where a server offers what they are for", () => {
     expect(VOID_AREAS).toHaveLength(7);
-    expect(TABS.filter((tab) => tab.needs === undefined)).toHaveLength(28);
+    expect(TABS.filter((tab) => tab.needs === undefined)).toHaveLength(29);
     expect(TABS.flatMap((tab) => (tab.needs ? [tab.path] : []))).toEqual([
       "/settings/tools",
       "/settings/secrets",
@@ -296,6 +296,22 @@ describe("the search and old links", () => {
         "Energie sparen",
         "wach",
       ],
+      "cloud-sync": [
+        "sync",
+        "second pc",
+        "laptop",
+        "backup",
+        "abgleichen",
+        "Abgleich",
+        "zweiter PC",
+        "OneDrive",
+        "Google Drive",
+        "Dropbox",
+        "Nextcloud",
+        "Sicherung",
+        "Threads sichern",
+        "synchronisieren",
+      ],
       "void-about": ["what's new", "changes", "Neuigkeiten", "Neuerungen"],
       "thread-notifications": ["mute", "stumm", "Benachrichtigungen", "Meldungen"],
       "notifications-only-when-needed": ["silent", "lautlos", "weniger Meldungen", "nicht stören"],
@@ -311,7 +327,7 @@ describe("the search and old links", () => {
   });
 
   it("find Void Code's own features by the word for the former overview", () => {
-    const features = ["skills", "computer-use", "telegram", "token-optimizer"];
+    const features = ["skills", "computer-use", "telegram", "cloud-sync", "token-optimizer"];
     for (const query of ["extensions", "add-ons"]) {
       expect(searchSettings(query).map((item) => item.id)).toEqual(
         expect.arrayContaining(features),

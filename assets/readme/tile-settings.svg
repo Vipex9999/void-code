@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="270" height="156" viewBox="0 0 270 156" role="img" aria-label="Easy to find: Settings that know everyday words" font-family="Segoe UI,system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif">
-<title>Easy to find: Settings that know everyday words</title>
-<style>.f{animation:f .5s 3s ease-out both}@keyframes f{from{opacity:0;transform:translateY(-5px)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
-<rect x=".5" y=".5" width="269" height="155" rx="11.5" fill="#101013" stroke="#33333b"/>
-<rect x="62" y="15" width="146" height="25" rx="7" fill="#1b1b20" stroke="#5fd3cc" stroke-width="1.4"/><g transform="translate(71 21) scale(0.5417)" fill="none" stroke="#5fd3cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g><text x="91" y="31.6" font-size="11" fill="#f4f4f6">phone</text><g class="f"><rect x="62" y="47" width="146" height="41" rx="7" fill="#1b1b20" stroke="#33333b"/><text x="74" y="64" font-size="11" fill="#f4f4f6" font-weight="600">Telegram Remote</text><text x="74" y="79" font-size="10" fill="#a5a5af">Connections</text></g>
-<path d="M.5 104h269" stroke="#33333b"/>
-<g transform="translate(15 113) scale(0.625)" fill="none" stroke="#5fd3cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g><text x="37" y="125.5" font-size="14" fill="#f4f4f6" font-weight="600">Easy to find</text><text x="15" y="144.5" font-size="12" fill="#a5a5af">Settings that know everyday words</text>
-</svg>

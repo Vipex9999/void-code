@@ -13,9 +13,13 @@
 //     onEnabledChange(ctx, on)  optional
 //     options: [{ id, label, description, default }]   on/off settings shown with the extension (texts { en, de })
 //     onOptionChange(ctx, id, value)                    optional
+//     onTakeOver(ctx)           optional: this server takes over from another one that answered until now, so the
+//                               switches may not be as they were at start(); once
 // ctx: id, folder, paths, enabled(), option(id), text, run, findPython, findClaude, addToPath, readJson, writeJson,
-//      copyFolder, compareVersions, marketplace { name, root(), put(entry), ensureInClaude(claude, onLine) },
+//      enabledNow() (the switch as it is stored, for a server that waits until another one is gone), copyFolder, compareVersions, marketplace { name, root(), put(entry), ensureInClaude(claude, onLine) },
 //      claudeJson(claude, args, onLine), claudePlugin(claude, id)
+// feature.json "unreleased": true is a part that is still being built. It is started and answers under its own name, but
+// no list has it: no settings page, no news.
 // The host adds the `setup` step: run the fixing step of every check that is not in place, in order.
 // One failing extension never stops the app or the other extensions, and one that hangs never holds them up: start() and
 // checks() have a time limit (LIMITS). Checks that take too long say so and are tried again later, up to MAX_HANGING times;
@@ -125,6 +129,8 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     if (stored && typeof stored.extensions === 'object' && stored.extensions) state.extensions = stored.extensions
   }
   const entries = new Map()
+  /** What the window may list. */
+  const released = () => [...entries.values()].filter(({ meta }) => meta.unreleased !== true)
   let loading = null
   // The user did something with the extension (switched it on, set it up, ran a step, changed an option). The switch
   // alone cannot tell: everyone gets a stored switch value on first start, and one switched off again looks the same.
@@ -139,6 +145,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     folder,
     paths: { ...runtime.paths, data: path.join(runtime.paths.void, id) },
     enabled: () => state.extensions[id]?.enabled === true,
+    enabledNow: () => runtime.readJson(stateFile, state)?.extensions?.[id]?.enabled === true,
     option: optionId => optionValue(id, optionId),
     text: runtime.text,
     run: runtime.run,
@@ -334,6 +341,15 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     return { ok: true }
   }
 
+  /** Another server answered until now. Whoever has to know hears it after its own start. */
+  async function takeOver() {
+    reloadState()
+    await Promise.all([...entries.values()].map(async entry => {
+      await entry.loaded
+      if (entry.mod?.onTakeOver) await putIntoEffect(entry, () => entry.mod.onTakeOver(entry.ctx))
+    }))
+  }
+
   /** Tells the extension about a change. One that hangs (or fails) there never keeps the page without an answer. */
   async function putIntoEffect(entry, work) {
     const told = (async () => work())().catch(error => console.error(`[void] extension ${entry.meta.id}:`, error))
@@ -478,8 +494,9 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
    */
   async function isNewToUser(id) {
     const entry = entries.get(id)
-    await entry?.loaded
-    if (!entry?.mod) return false
+    if (!entry || entry.meta.unreleased === true) return false
+    await entry.loaded
+    if (!entry.mod) return false
     const stored = state.extensions[id] ?? {}
     if (stored.enabled === true || stored.used === true || stored.options) return false
     if (stored.addedAt) return true
@@ -502,8 +519,8 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     }
     if (parts[0] !== 'v1' || parts[1] !== 'extensions') return [404, { ok: false, error: 'not-found' }]
     if (parts.length === 2 && method === 'GET') {
-      await Promise.all([...entries.values()].map(knownChecks))
-      return [200, { ok: true, extensions: [...entries.values()].map(view) }]
+      await Promise.all(released().map(knownChecks))
+      return [200, { ok: true, extensions: released().map(view) }]
     }
     const entry = entries.get(parts[2] ?? '')
     if (!entry) return [404, { ok: false, error: 'unknown-extension' }]
@@ -533,9 +550,9 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
   }
 
   /** Runs every extension's checks that are not fresh, so the page has them when it opens. */
-  const warmUp = () => Promise.all([...entries.values()].map(e => refreshChecks(e)))
+  const warmUp = () => Promise.all(released().map(e => refreshChecks(e)))
 
-  return { load, handle, entries, state, reloadState, isNewToUser, warmUp }
+  return { load, handle, entries, state, reloadState, takeOver, isNewToUser, warmUp }
 }
 
 /** An { en, de } text from feature.json, or null. */
@@ -596,10 +613,17 @@ export function listen(host, port = PORT, { retryMs } = {}) {
   })
   server.listen(port, '127.0.0.1')
   server.unref()
-  server.once('listening', () => note(`answers on port ${server.address()?.port}`))
+  let waited = false
+  server.once('listening', () => {
+    note(`answers on port ${server.address()?.port}`)
+    if (waited) void host.takeOver?.()
+  })
   return waitForPort(server, port, {
     retryMs,
-    onBusy: error => note(`port ${port} is not free (${error?.code}); waiting for it`),
+    onBusy: error => {
+      waited = true
+      note(`port ${port} is not free (${error?.code}); waiting for it`)
+    },
     onWait: () => host.reloadState?.(),
   })
 }

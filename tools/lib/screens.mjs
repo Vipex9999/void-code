@@ -29,6 +29,7 @@ export const VIEWS = [
   // Void Code's own pages.
   { id: 'computer-use', hash: '#/settings/computer-use', voidPage: true },
   { id: 'telegram', hash: '#/settings/telegram', voidPage: true },
+  { id: 'cloud-sync', hash: '#/settings/cloud-sync', voidPage: true },
   { id: 'token-optimizer', hash: '#/settings/token-optimizer', voidPage: true },
   { id: 'skills', hash: '#/settings/skills', voidPage: true },
   { id: 'void-about', hash: '#/settings/void-about', voidPage: true },
@@ -36,6 +37,7 @@ export const VIEWS = [
   { id: 'setup-token-optimizer', hash: '#/settings/token-optimizer', voidPage: true, setup: 'token-optimizer' },
   { id: 'setup-computer-use', hash: '#/settings/computer-use', voidPage: true, setup: 'computer-use' },
   { id: 'setup-telegram', hash: '#/settings/telegram', voidPage: true, setup: 'telegram' },
+  { id: 'setup-cloud-sync', hash: '#/settings/cloud-sync', voidPage: true, setup: 'cloud-sync' },
 ]
 
 export function shotName(view, width) {

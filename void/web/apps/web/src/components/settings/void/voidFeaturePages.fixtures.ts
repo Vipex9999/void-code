@@ -117,6 +117,33 @@ export const FEATURES: Readonly<Record<ExtensionPageId, ExtensionView>> = {
       },
     ],
   },
+  "cloud-sync": {
+    ...nothingRuns,
+    id: "cloud-sync",
+    builtIn: true,
+    icon: "cloud",
+    panel: "cloud-sync",
+    name: "Cloud Sync",
+    summary: {
+      en: "Your threads on several PCs. They lie encrypted in your own cloud, and you go on where you left off.",
+      de: "Deine Threads auf mehreren PCs. Sie liegen verschlüsselt in deiner eigenen Cloud, und du machst dort weiter, wo du aufgehört hast.",
+    },
+    description: {
+      en: "Takes your threads from one PC to the other, through a cloud of your own: a folder of OneDrive, Google Drive or Dropbox, a Nextcloud or another server. Everything is encrypted on this PC before it leaves, with a password only you know. Nothing goes through a server of Void Code.",
+      de: "Bringt deine Threads von einem PC auf den anderen, über deine eigene Cloud: einen Ordner von OneDrive, Google Drive oder Dropbox, eine Nextcloud oder einen anderen Server. Alles wird schon auf diesem PC verschlüsselt, mit einem Passwort, das nur du kennst. Nichts geht über einen Server von Void Code.",
+    },
+    author: ME,
+    license: { name: "Void Code License" },
+    homepage: "https://example.com/void-code",
+    version: "1.0.0",
+    enabled: true,
+    ready: true,
+    checks: [
+      { id: "cloud", title: { en: "Your cloud", de: "Deine Cloud" }, required: false, state: "ok" },
+    ],
+    options: [],
+    actions: [],
+  },
   "token-optimizer": {
     ...nothingRuns,
     id: "token-optimizer",

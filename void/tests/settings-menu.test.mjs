@@ -32,7 +32,7 @@ function fakeMenu({ hidden = ['/settings/tools', '/settings/secrets'], areas = A
 test('the menu is read from the app: seven areas, every page once', () => {
   assert.deepEqual(AREAS.map(area => area.id), ['general', 'appearance', 'chat', 'agents', 'projects', 'connections', 'system'])
   assert.equal(new Set(paths).size, paths.length)
-  assert.equal(AREAS.flatMap(area => area.tabs).filter(tab => !tab.needs).length, 28)
+  assert.equal(AREAS.flatMap(area => area.tabs).filter(tab => !tab.needs).length, 29)
   assert.throws(() => menuOf('export const OTHER = []'), /VOID_AREAS/)
   for (const page of OWN_PAGES) assert.ok(paths.includes(page), page)
 })
@@ -48,7 +48,7 @@ test('old links lead to tabs, from addresses that are none any more or that a se
 test('the walk finds nothing wrong in a menu as it should be', async () => {
   const seen = await walkAreas(fakeMenu(), { ms: 300 })
   assert.deepEqual(menuProblems(seen), [])
-  assert.equal(seen.flatMap(area => area.tabs).length, 28)
+  assert.equal(seen.flatMap(area => area.tabs).length, 29)
   assert.deepEqual(menuProblems(await walkAreas(fakeMenu({ hidden: [] }), { ms: 300 })), [])
 })
 

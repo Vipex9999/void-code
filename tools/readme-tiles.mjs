@@ -17,6 +17,7 @@ const FONT = 'Segoe UI,system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif
 const SYMBOLS = {
   pointer: '<path d="M14 4.1 12 6"/><path d="m5.1 8-2.9-.8"/><path d="m6 12-1.9 2"/><path d="M7.2 2.2 8 5.1"/><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"/>',
   send: '<path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
   gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
   blocks: '<path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1"/>',
   moon: '<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>',
@@ -56,6 +57,20 @@ export const TILES = [
     }),
   },
   {
+    id: 'cloud-sync', name: 'Cloud Sync', line: 'Your threads on every PC', to: '#cloud-sync', icon: 'cloud', colour: 'teal',
+    draw: (c, d) => {
+      const pc = x => window_(x, 42, 78, 46) + `<circle cx="${x + 10}" cy="51" r="2" fill="${INK.dim}"/><circle cx="${x + 17}" cy="51" r="2" fill="${INK.dim}"/>` + bar(x + 10, 62, 46)
+      return {
+        css: `.u{animation:u 1.8s ${d}s ease-in-out both}@keyframes u{0%{opacity:0;transform:translate(-70px,53px)}20%{opacity:1;transform:translate(-70px,53px)}50%{opacity:1;transform:none}80%{opacity:1;transform:translate(70px,53px)}to{opacity:0;transform:translate(70px,53px)}}.n{animation:n .4s ${at(d + 1.4)}s ease-out both}@keyframes n{from{opacity:0}}`,
+        art: `<path d="M65 38V31a7 7 0 0 1 7-7h34M164 24h34a7 7 0 0 1 7 7v7" fill="none" stroke="${INK.dim}" stroke-width="1.4" stroke-dasharray="3 4" stroke-linecap="round"/>`
+          + pc(26) + pc(166) + bar(36, 74, 58, c) + `<g class="n">${bar(176, 74, 58, c)}</g>`
+          + `<g fill="${INK.back}">${symbol('cloud', 111, 0, 48, c).replace('fill="none"', '').replace('stroke-width="2"', 'stroke-width="1"')}</g>`
+          + `<g class="u" opacity="0"><rect x="126" y="21" width="18" height="5" rx="2.5" fill="#fff"/></g>`
+          + `<rect x="129.5" y="24" width="11" height="8.5" rx="2" fill="${c}"/><path d="M132 24v-2.4a3 3 0 0 1 6 0V24" fill="none" stroke="${c}" stroke-width="1.5"/>`,
+      }
+    },
+  },
+  {
     id: 'token-optimizer', name: 'Token Optimizer', line: 'See limits before you hit them', to: '#token-optimizer', icon: 'gauge', colour: 'coral',
     draw: (c, d) => {
       const ring = (x, share, value, label, i) => `<g transform="translate(${x} 41) rotate(-90)" fill="none" stroke-width="5"><circle r="19" stroke="#2b2b33"/><circle class="g${i}" r="19" stroke="${c}" stroke-linecap="round" pathLength="100" stroke-dasharray="${share} 100"/></g>`
@@ -91,6 +106,8 @@ export const TILES = [
   },
   {
     id: 'settings', name: 'Easy to find', line: 'Settings that know everyday words', to: '#everything-where-you-look-for-it', icon: 'search', colour: 'teal',
+    // Only its symbol, for the heading: with six tiles three, two or one stand side by side and none is left over.
+    hidden: true,
     draw: (c, d) => ({
       css: `.f{animation:f .5s ${at(d + 0.4)}s ease-out both}@keyframes f{from{opacity:0;transform:translateY(-5px)}}`,
       art: `<rect x="62" y="15" width="146" height="25" rx="7" fill="${INK.panel}" stroke="${c}" stroke-width="1.4"/>` + symbol('search', 71, 21, 13, c) + text(91, 31.6, 11, INK.bright, 'phone')
@@ -123,14 +140,14 @@ export function mark({ name, icon, colour }) {
 }
 
 export function pictures() {
-  return Object.fromEntries(TILES.flatMap((t, i) => [[`tile-${t.id}.svg`, tile(t, i)], [`row-${t.id}.svg`, row(t)], [`icon-${t.id}.svg`, mark(t)]]))
+  return Object.fromEntries(TILES.flatMap((t, i) => [...(t.hidden ? [] : [[`tile-${t.id}.svg`, tile(t, i)], [`row-${t.id}.svg`, row(t)]]), [`icon-${t.id}.svg`, mark(t)]]))
 }
 
 /** The heading as it stands in the README. In a <picture>, GitHub does not make the symbol a link to its own file. */
 export const heading = (id, name) => `### <picture><img src="${DIR}/icon-${id}.svg" width="30" align="center" alt="" /></picture>${name}`
 
 /** The tiles as they stand in the README: pictures of a fixed width, so three, two or one stand side by side. */
-export const grid = () => ['<p align="center">', ...TILES.map(t =>
+export const grid = () => ['<p align="center">', ...TILES.filter(t => !t.hidden).map(t =>
   `  <a href="${t.to}"><picture><source media="(max-width: 600px)" srcset="${DIR}/row-${t.id}.svg" /><img src="${DIR}/tile-${t.id}.svg" width="270" alt="${escape(t.name)}: ${t.line}" /></picture></a>`), '</p>'].join('\n')
 
 export const START = '<!-- tiles:start · made by tools/readme-tiles.mjs, do not edit by hand -->'

@@ -1,5 +1,5 @@
 // Telegram: the T3 client (lib/t3client.mjs) against an in-process fake of T3's server and CLI
-// (fixtures/telegram/fake-t3.mjs). No network beyond 127.0.0.1 with ephemeral ports, never 24860-24863.
+// (fixtures/telegram/fake-t3.mjs). No network beyond 127.0.0.1 with ephemeral ports, never 24860-24864.
 import './lib/isolate.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

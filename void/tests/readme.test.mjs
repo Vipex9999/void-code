@@ -12,7 +12,8 @@ const features = loadFeatures()
 
 test('every extension describes itself for the README', () => {
   const dir = path.join(ROOT, 'void/features')
-  const ids = fs.readdirSync(dir).filter(id => fs.existsSync(path.join(dir, id, 'feature.json')))
+  const meta = id => JSON.parse(fs.readFileSync(path.join(dir, id, 'feature.json'), 'utf8'))
+  const ids = fs.readdirSync(dir).filter(id => fs.existsSync(path.join(dir, id, 'feature.json')) && !meta(id).unreleased)
   assert.deepEqual(features.map(f => f.id).sort(), ids.sort(), 'an extension without a "readme" block in its feature.json')
   for (const { id, readme } of features) {
     assert.equal(typeof readme.text, 'string', id)
@@ -21,6 +22,19 @@ test('every extension describes itself for the README', () => {
       assert.ok(item.src && item.alt && item.caption, `${id}: readme.media needs src, alt and caption`)
       for (const src of [item.src, item.avif, item.still].filter(Boolean)) assert.ok(fs.existsSync(path.join(ROOT, src)), `${id}: ${src} is missing`)
     }
+  }
+})
+
+test('a part that is not finished yet shows up nowhere', () => {
+  // "unreleased": true: its files are in the repository and its tests run, the app starts it with its switch off, and
+  // nothing lists it (extensions/host.mjs): no page ("panel"), no text about it. Its "name" goes into the settings
+  // search, so until the release that is only the app's own.
+  const dir = path.join(ROOT, 'void/features')
+  for (const id of fs.readdirSync(dir)) {
+    const { unreleased, ...meta } = JSON.parse(fs.readFileSync(path.join(dir, id, 'feature.json'), 'utf8'))
+    if (!unreleased) continue
+    assert.deepEqual(Object.keys(meta).filter(key => !['extension', 'port'].includes(key)).sort(), ['license', 'name'], id)
+    assert.equal(meta.name, 'Void Code', id)
   }
 })
 
@@ -64,7 +78,7 @@ test('the tiles and symbols are up to date, and every extension has its own', ()
     assert.doesNotMatch(svg, /<script|<foreignObject|(?:href|src)=|url\(http/, `${name}: GitHub shows only the picture itself`)
     if (svg.includes('animation:')) assert.match(svg, /prefers-reduced-motion/, name)
   }
-  assert.deepEqual(features.map(f => f.id).filter(id => !TILES.some(t => t.id === id)), [], 'an extension without a tile in tools/readme-tiles.mjs')
+  assert.deepEqual(features.map(f => f.id).filter(id => !TILES.some(t => t.id === id && !t.hidden)), [], 'an extension without a tile in tools/readme-tiles.mjs')
 })
 
 // GitHub's own rule for the link of a heading: lower case, spaces to hyphens (also one after a picture), other signs dropped.

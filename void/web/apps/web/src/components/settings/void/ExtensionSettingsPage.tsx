@@ -1,6 +1,7 @@
-// Void Code: the settings page of one feature: Computer Use, Telegram Remote, Token Optimizer. Built from T3 Code's
-// sections and rows like every other page: first the switch, then the feature's settings while it is on, then the setup
-// with what takes the feature out again. Telegram Remote brings its own settings (TelegramSettingsPanel).
+// Void Code: the settings page of one feature: Computer Use, Telegram Remote, Cloud Sync, Token Optimizer. Built from
+// T3 Code's sections and rows like every other page: first the switch, then the feature's settings while it is on, then
+// the setup with what takes the feature out again. Telegram Remote and Cloud Sync bring their own settings
+// (extensionParts.tsx).
 import { useGT, useLocale } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -21,13 +22,20 @@ import {
   useExtensionSetup,
   useExtensionsUnavailable,
 } from "./extensionParts";
-import { hostText, rowActions, type ExtensionPageId, type ExtensionView } from "./extensions.logic";
+import {
+  blockingCheck,
+  hostText,
+  rowActions,
+  type ExtensionPageId,
+  type ExtensionView,
+} from "./extensions.logic";
 import { useExtensions, type ExtensionsHandle } from "./useExtensions";
 
 // The name the page has before the host answers; the host's own name wins once it is there.
 const PAGE_NAMES: Readonly<Record<ExtensionPageId, string>> = {
   "computer-use": "Computer Use",
   telegram: "Telegram Remote",
+  "cloud-sync": "Cloud Sync",
   "token-optimizer": "Token Optimizer",
 };
 
@@ -146,8 +154,10 @@ function FeatureSettings({
   );
 
   // A feature that did not load has nothing to set up; its line above says why.
+  const nothingToSetUp =
+    extension.builtIn && (loadError || (panel?.ownSetup && blockingCheck(extension) === null));
   const setupSection = (offeredAbove = false) =>
-    loadError && extension.builtIn ? null : (
+    nothingToSetUp ? null : (
       <VoidSection title={gt`Setup`}>
         {loadError ? null : (
           <SetupRow

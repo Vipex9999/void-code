@@ -24,7 +24,7 @@ export const OLD_LINKS = [
 ]
 
 /** Void Code's own pages. */
-export const OWN_PAGES = ['/settings/skills', '/settings/computer-use', '/settings/telegram', '/settings/token-optimizer', '/settings/void-about']
+export const OWN_PAGES = ['/settings/skills', '/settings/computer-use', '/settings/telegram', '/settings/cloud-sync', '/settings/token-optimizer', '/settings/void-about']
 /** The word our features no longer go by, in the window's two languages. */
 export const EXTENSION_WORD = /[^\n]{0,40}(?:Erweiterung|\bExtensions?\b)[^\n]{0,40}/i
 

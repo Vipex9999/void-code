@@ -33,10 +33,10 @@
 <p align="center">
   <a href="#computer-use"><picture><source media="(max-width: 600px)" srcset="assets/readme/row-computer-use.svg" /><img src="assets/readme/tile-computer-use.svg" width="270" alt="Computer Use: Agents work in your desktop apps" /></picture></a>
   <a href="#telegram-remote"><picture><source media="(max-width: 600px)" srcset="assets/readme/row-telegram.svg" /><img src="assets/readme/tile-telegram.svg" width="270" alt="Telegram Remote: Answer from your phone" /></picture></a>
+  <a href="#cloud-sync"><picture><source media="(max-width: 600px)" srcset="assets/readme/row-cloud-sync.svg" /><img src="assets/readme/tile-cloud-sync.svg" width="270" alt="Cloud Sync: Your threads on every PC" /></picture></a>
   <a href="#token-optimizer"><picture><source media="(max-width: 600px)" srcset="assets/readme/row-token-optimizer.svg" /><img src="assets/readme/tile-token-optimizer.svg" width="270" alt="Token Optimizer: See limits before you hit them" /></picture></a>
   <a href="#skills--plugins"><picture><source media="(max-width: 600px)" srcset="assets/readme/row-skills.svg" /><img src="assets/readme/tile-skills.svg" width="270" alt="Skills &amp; plugins: All of them on one page" /></picture></a>
   <a href="#small-things-that-add-up"><picture><source media="(max-width: 600px)" srcset="assets/readme/row-keeps-working.svg" /><img src="assets/readme/tile-keeps-working.svg" width="270" alt="Keeps working: Even with the window closed" /></picture></a>
-  <a href="#everything-where-you-look-for-it"><picture><source media="(max-width: 600px)" srcset="assets/readme/row-settings.svg" /><img src="assets/readme/tile-settings.svg" width="270" alt="Easy to find: Settings that know everyday words" /></picture></a>
 </p>
 <!-- tiles:end -->
 
@@ -99,6 +99,22 @@ Questions, approvals, plans and finished runs of every thread reach you on Teleg
 
 </details>
 
+### <picture><img src="assets/readme/icon-cloud-sync.svg" width="30" align="center" alt="" /></picture>Cloud Sync
+
+Start a thread on one PC and go on with it on the other. Your threads travel encrypted through a cloud that is already yours. This is the first version: it runs when you press **Sync now**, not by itself yet.
+
+- **Your cloud, not ours.** A folder of OneDrive, Google Drive, Dropbox or any other program that keeps a folder in sync, your Nextcloud with a sign-in in the browser, or another server that speaks WebDAV. There is no account and no server of Void Code in between.
+- **Readable only for you.** Everything is encrypted on your PC before it leaves, with a password only you know. The cloud sees neither titles nor messages. Without the password nobody gets in again, we included. You can set another one on any PC that is connected, and the others go on without entering it.
+- **The whole thread.** Messages, pictures, attachments and side chats come along. Claude goes on with its whole memory, the other agents catch up on the latest part of the conversation. A thread without a project brings the files of its own folder too, except keys, Git data and finished builds. Project folders and folders you chose yourself do not come along: they stay on each PC and come from Git as usual.
+
+<details>
+<summary><strong>More about Cloud Sync</strong></summary>
+
+- **Nothing gets lost.** Did you go on with the same thread on both PCs? Then both versions stay, the other one as a thread of its own with the name of the PC and the time. Before the first fetch Void Code makes a safety copy, and before a new start in the cloud it shows what only lies there and fetches it if you like.
+- **You decide what comes.** Save everything or only some projects, see beforehand how much it is, tick the threads to fetch, and say which folder a project has on this PC. You can pause a run, and one that was cut off goes on where it stopped.
+
+</details>
+
 ### <picture><img src="assets/readme/icon-token-optimizer.svg" width="30" align="center" alt="" /></picture>Token Optimizer
 
 A small bar on the edge of the prompt shows a figure for the model of the open thread and its context, prompt cache and usage limits, whatever the provider, plus Token Optimizer's quality score in Claude threads. A tap on the figure opens the details.
@@ -138,8 +154,8 @@ them, with your Claude plugins, on one page.
 ### <picture><img src="assets/readme/icon-settings.svg" width="30" align="center" alt="" /></picture>Everything where you look for it
 
 The settings have seven areas instead of a long list, and a search that knows everyday words. Computer Use is under
-*Agents*, Telegram Remote under *Connections*, Token Optimizer under *Chat → Usage display*. Turning one on walks you
-through what it needs. A golden dot at a tab says that it is on.
+*Agents*, Telegram Remote and Cloud Sync under *Connections*, Token Optimizer under *Chat → Usage display*. Turning one
+on walks you through what it needs. A golden dot at a tab says that it is on.
 
 <p align="center"><img src="assets/settings.webp" alt="The settings of Void Code with the areas General, Appearance, Chat, Agents, Projects & Git, Connections and System. Agents is open at Computer Use, which is switched on" width="100%" /></p>
 

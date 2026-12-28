@@ -1,9 +1,10 @@
 // Starts a packaged Void Code on Windows against throwaway folders and checks what a user would see:
 // the seeded thread opens, the wordmark and names are ours, Settings has its seven areas with their tabs, the switch
-// of Token Optimizer works there, the token bar above the composer follows the switch, opens its details and fits every state in three
-// widths (<out dir>/bar), and the start screen shows the picked model's figure and limits (<out dir>/start). At the
-// end it photographs the main views in three widths into <out dir>/screens (Z2, compared by tools/compare-screens.mjs)
-// and reads their text for English left in German and German in English (Z3, tools/lib/screens.mjs).
+// of Token Optimizer works there, the window reaches the service of Cloud Sync, the token bar above the composer
+// follows the switch, opens its details and fits every state in three widths (<out dir>/bar), and the start screen
+// shows the picked model's figure and limits (<out dir>/start). At the end it photographs the main views in three
+// widths into <out dir>/screens (Z2, compared by tools/compare-screens.mjs) and reads their text for English left in
+// German and German in English (Z3, tools/lib/screens.mjs).
 // On its way through all pages of Settings it notes every row (<out dir>/settings-rows.json), so that
 // tools/compare-settings.mjs can tell whether a change to the menu lost a setting.
 // VOID_UNTRANSLATED names the build's list of texts without German.
@@ -29,8 +30,8 @@ fs.mkdirSync(outDir, { recursive: true })
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-smoke-'))
 const realBefore = realAppState()
 const { env, voidHome, userdata, ports, isolatedPorts } = await isolatedEnv(root)
-const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`
-console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 3}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
+const EXT = `http://127.0.0.1:${ports.extensions}`, BAR = `http://127.0.0.1:${ports.bar}`, CU = `http://127.0.0.1:${ports.computerUse}`, CLOUD = `http://127.0.0.1:${ports.cloudSync}`
+console.log(`INFO services of the test copy: ${ports.base}-${ports.base + 4}${isolatedPorts ? ' (own block, the standard ports are blocked for its window)' : ''}`)
 fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
 // The copy's thread gets an agent's task list, so the pictures show where it goes (V1, V2).
 let taskListAdded = false
@@ -195,6 +196,10 @@ try {
   const hosted = await service(`${EXT}/v1/extensions`)
   // Found by id: the list is sorted by folder name, and more extensions come along.
   const byId = (list, id) => list?.extensions?.find(e => e.id === id)
+  const cloudSync = async on => {
+    const answer = await service(`${EXT}/v1/extensions/cloud-sync/enabled`, { method: 'POST', body: JSON.stringify({ enabled: on }) }, 60_000)
+    if (answer.error) console.log(`INFO switching Cloud Sync ${on ? 'on' : 'off'}: ${answer.error}`)
+  }
   check('extension host answers', hosted.ok && byId(hosted, 'token-optimizer'), JSON.stringify(hosted).slice(0, 200))
   // Computer Use: listed and off, its service answers, and its engine builds with the C# compiler of Windows.
   const computerUse = byId(hosted, 'computer-use')
@@ -264,10 +269,35 @@ try {
   }
   {
     // V7, V6: each feature's own page, opened through the menu.
-    for (const page of ['computer-use', 'telegram', 'token-optimizer']) {
+    for (const page of ['computer-use', 'telegram', 'cloud-sync', 'token-optimizer']) {
       await openTab(js, `/settings/${page}`)
       const shown = await until(`opening the page of ${page}`, () => js(`!!document.querySelector('[data-void-extension-page="${page}"]')`), 15_000).catch(() => false)
       check(`the page of ${page} opens`, shown)
+    }
+    {
+      // Cloud Sync answers only Void Code's own window, by the headers Chromium puts on its questions. So the window
+      // itself asks here, for the state and with an order: a look at an empty folder of this run, which writes nothing.
+      check('Cloud Sync is listed and off by default', byId(await service(`${EXT}/v1/extensions`), 'cloud-sync')?.enabled === false)
+      await cloudSync(true)
+      const inWindow = (path, init) => js(`fetch(${JSON.stringify(`${CLOUD}/v1/cloud-sync/${path}`)}, ${JSON.stringify(init ?? {})}).then(async r => ({ status: r.status, ...(await r.json()) }), e => ({ error: String(e) }))`)
+      let state = null
+      await until('Cloud Sync answering the window', async () => (state = await inWindow('state'))?.state === 'ready', 30_000).catch(() => false)
+      check('the window reaches the service of Cloud Sync', state?.ok && state.state === 'ready' && state.connected === false, JSON.stringify(state).slice(0, 300))
+      const folder = path.join(root, 'cloud')
+      fs.mkdirSync(folder)
+      const looked = await inWindow('look', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ access: { kind: 'folder', folder } }) })
+      check('and may give it orders', looked?.ok && looked.vault === false && fs.readdirSync(folder).length === 0, JSON.stringify(looked).slice(0, 300))
+      const stranger = await ask(`${CLOUD}/v1/cloud-sync/state`, { headers: { Origin: 'http://127.0.0.1:8080' } }).then(({ status }) => status, error => String(error?.message ?? error))
+      check('another page in a browser gets nothing from it', stranger === 403, String(stranger))
+      await openTab(js, '/settings/cloud-sync')
+      const offered = `document.querySelector('[data-void-cloud-status="not_connected"] button')`
+      check('its page offers the setup', await until('the page of Cloud Sync', () => js(`!!${offered}`), 20_000).catch(() => false))
+      await js(`${offered}?.click()`)
+      check('and the setup asks which cloud', await until('the setup of Cloud Sync', () => js(`document.querySelector('[data-void-setup="cloud-sync"]')?.closest('[role=dialog]').querySelectorAll('[role=radio]').length >= 3`), 20_000).catch(() => false))
+      await shot('cloud-sync-setup.png')
+      for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+      await new Promise(r => setTimeout(r, 900))
+      // It stays on for the pictures below, so they show it at work.
     }
     // Skills & Plugins, under Agents: the host reads this copy's folders, which hold no skill, and the page shows both lists.
     await openTab(js, '/settings/skills')
@@ -643,6 +673,8 @@ try {
       }
     }
   }
+  await cloudSync(false)
+  check('Cloud Sync is silent again once it is off', await until('Cloud Sync going silent', async () => Boolean((await service(`${CLOUD}/v1/cloud-sync/state`)).error), 15_000).catch(() => false))
   await cdp('Emulation.clearDeviceMetricsOverride')
   check('pictures of the main views in three widths', pictures > 0 && missing.length === 0, `${pictures} pictures${missing.length ? `, no picture: ${missing.join(', ')}` : ''}${skipped.length ? `, skipped (not there yet): ${skipped.join(', ')}` : ''}`)
   check(LANG === 'de' ? 'no English left on Void Code pages or in server texts' : 'no German on Void Code pages', failures.length === 0, failures.slice(0, 6).join(' | '))

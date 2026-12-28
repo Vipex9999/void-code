@@ -749,3 +749,41 @@ test("the host's log: short, on this computer, and without the paths a program w
   assert.match(text, /plain \(pid \d+\): ended with 0 after/)
   assert.ok(!text.includes('secret place') && !text.includes('before it is open'))
 })
+
+test('a part that is still being built is started and can be switched, and no list has it', async () => {
+  const { root, host } = fixture(DEMO, { features: [{ id: 'demo', extension: 'extension.mjs', name: 'Void Code', unreleased: true }] })
+  await host.load()
+  assert.deepEqual((await host.handle('GET', '/v1/extensions'))[1].extensions, [])
+  assert.equal(await host.isNewToUser('demo'), false)
+  await host.warmUp()
+  assert.equal(host.entries.get('demo').checks, null)
+  const state = () => JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')).extensions.demo
+  assert.equal(state().enabled, false)
+  globalThis.demo.installed = true
+  const [, { extension }] = await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: true })
+  assert.equal(extension.enabled, true)
+  assert.equal(state().enabled, true)
+  await host.handle('POST', '/v1/extensions/demo/enabled', { enabled: false })
+})
+
+test('a server that waited for another one tells its extensions how the switches are now', async () => {
+  const source = `export default {
+  start: ctx => { globalThis.takeOver = { ctx, seen: [] } },
+  onTakeOver: ctx => { globalThis.takeOver.seen.push(ctx.enabled()) },
+}`
+  const { root, host } = fixture(source)
+  await host.load()
+  const other = createServer().listen(0, '127.0.0.1')
+  await new Promise(r => other.once('listening', r))
+  const server = listen(host, other.address().port, { retryMs: 20 })
+  await new Promise(r => setTimeout(r, 60))
+  // Another server on this PC answered, and there the user has turned the switch.
+  fs.writeFileSync(path.join(root, 'state.json'), JSON.stringify({ version: 1, extensions: { demo: { enabled: true } } }))
+  const { ctx, seen } = globalThis.takeOver
+  assert.deepEqual([ctx.enabled(), ctx.enabledNow(), seen], [false, true, []])
+  other.close()
+  await new Promise(r => server.once('listening', r))
+  for (let i = 0; i < 50 && seen.length === 0; i++) await new Promise(r => setTimeout(r, 5))
+  assert.deepEqual(seen, [true])
+  await new Promise(r => server.close(r))
+})

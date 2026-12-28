@@ -416,6 +416,7 @@ applyFolders(edit)
 applyIdentity(edit, editAll)
 applyNames(edit)
 applyInstaller(edit)
+;(await import('./sync-source.mjs')).applySync(edit) // Cloud Sync in the server (void/sync-source.mjs)
 
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.
 const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])

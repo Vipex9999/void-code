@@ -2,6 +2,7 @@
 // settings and of its setup, and the setup dialog.
 import { useGT, useLocale } from "gt-react";
 import {
+  CloudIcon,
   ExternalLinkIcon,
   GaugeIcon,
   type LucideIcon,
@@ -17,6 +18,8 @@ import { Spinner } from "../../ui/spinner";
 import { Switch } from "../../ui/switch";
 import { toastManager } from "../../ui/toast";
 import { SettingsRow } from "../settingsLayout";
+import { CloudSyncSettingsPanel } from "./CloudSyncSettingsPanel";
+import { CloudSyncSetupWizard } from "./CloudSyncSetupWizard";
 import { ExtensionSetupDialog } from "./ExtensionSetupDialog";
 import {
   blockingCheck,
@@ -48,11 +51,18 @@ export interface ExtensionPanel {
     kind: string;
     onClose: (customize?: boolean) => void;
   }>;
+  /** Its settings say themselves whether it is set up. The page's last section only comes when something else is missing. */
+  readonly ownSetup?: boolean;
 }
 
 // The panels this window knows, by the name in feature.json. Static imports only: the window is one bundle.
 const PANELS: Readonly<Record<string, ExtensionPanel>> = {
   telegram: { Settings: TelegramSettingsPanel, Setup: TelegramSetupWizard },
+  "cloud-sync": {
+    Settings: CloudSyncSettingsPanel,
+    Setup: CloudSyncSetupWizard,
+    ownSetup: true,
+  },
 };
 
 /** Own keys only, so a name like "constructor" never picks up something of Object. */
@@ -66,6 +76,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   "mouse-pointer": MousePointerIcon,
   send: SendIcon,
   gauge: GaugeIcon,
+  cloud: CloudIcon,
 };
 
 export function extensionIcon(extension: Pick<ExtensionView, "icon">): LucideIcon {

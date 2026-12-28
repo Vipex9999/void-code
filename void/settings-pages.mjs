@@ -16,6 +16,7 @@ export const VOID_PAGES = [
   { path: 'skills', label: 'Skills & plugins', icon: 'BookOpenIcon' },
   { path: 'computer-use', label: 'Computer Use', icon: 'MousePointerIcon', feature: 'computer-use' },
   { path: 'telegram', label: 'Telegram Remote', icon: 'SendIcon', feature: 'telegram' },
+  { path: 'cloud-sync', label: 'Cloud Sync', icon: 'CloudIcon', feature: 'cloud-sync' },
   { path: 'token-optimizer', label: 'Token Optimizer', icon: 'GaugeIcon', feature: 'token-optimizer' },
   { path: 'void-about', label: 'About Void Code', icon: 'InfoIcon' },
 ]
@@ -28,6 +29,7 @@ export const VOID_SEARCH = [
   { id: 'skills', page: 'skills', title: 'Skills & plugins', terms: ['skills plugins library abilities', FEATURE_TERMS] },
   { id: 'computer-use', page: 'computer-use', title: 'Computer Use', terms: ['screen mouse keyboard control apps', FEATURE_TERMS] },
   { id: 'telegram', page: 'telegram', title: 'Telegram Remote', terms: ['phone mobile bot messages remote quiet hours night notifications', FEATURE_TERMS] },
+  { id: 'cloud-sync', page: 'cloud-sync', title: 'Cloud Sync', terms: ['sync synchronize second pc other computer laptop onedrive google drive dropbox icloud nextcloud webdav', 'backup back up save restore move threads chats', FEATURE_TERMS] },
   { id: 'token-optimizer', page: 'token-optimizer', title: 'Token Optimizer', terms: ['tokens context cache limits bar savings', FEATURE_TERMS] },
   { id: 'void-thread-card-limits', page: 'token-optimizer', title: 'Limits in the card beside the chat', terms: ['usage quota allowance 5 hour weekly remaining top right thread details panel'] },
   { id: 'void-thread-card-context', page: 'token-optimizer', title: 'Context window in the card beside the chat', terms: ['context tokens full top right thread details panel'] },

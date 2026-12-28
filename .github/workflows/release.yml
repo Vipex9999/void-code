@@ -24,6 +24,10 @@ on:
         description: "Only evaluate T3 Code, build nothing"
         type: boolean
         default: false
+      cloud_sync_large:
+        description: "Also measure Cloud Sync with 300 threads and 30,000 messages"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -362,6 +366,11 @@ jobs:
           (cd apps/server && vp test run src/orchestration-v2/runtimeLayer.test.ts)
           # The two folders of our own run whole, so a new test there needs no change here.
           (cd apps/web && vp test run --project unit src/session-logic.test.ts src/void-plugin-notices.test.ts src/components/settings/settingsSearch.test.ts src/components/settings/settingsScopeNavigation.test.ts src/components/chat/voidComputerCard.test.ts src/components/chat/MessagesTimeline.logic.test.ts src/components/chat/ProviderStatusBanner.test.ts src/components/settings/providerStatus.test.ts src/components/void/ src/components/settings/void/)
+          # Cloud Sync: its part in the server with a real database, together with the engine and the service from our own
+          # folder, and T3 Code's files that ask it (void/sync-source.mjs).
+          (export VOID_OVERLAY="$PWD/../overlay/void"; cd apps/server && vp test run src/cloudsync)
+          (cd apps/server && vp test run src/relay src/orchestration-v2/ProviderTurnStartWorkspace.test.ts src/serverRuntimeStartup.test.ts)
+          (cd apps/web && vp test run --project unit src/components/ThreadNotificationCoordinator.logic.test.ts src/components/backgroundThreadAnnouncement.test.ts)
           # T3 Code's hints that name a way through the settings: rename-texts.mjs moves them to our menu, in the code and
           # in the tests that quote them.
           vp test run packages/client-runtime/src/voice-input/environment.test.ts
@@ -374,7 +383,7 @@ jobs:
           # skills and the settings. New test files of these parts are picked up by their names, and a part without tests
           # yet does not stop the others. Job windows-tests runs every test file on Windows too.
           shopt -s nullglob
-          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs ../overlay/void/tests/native-probes.test.mjs)
+          own=(../overlay/void/tests/move*.test.mjs ../overlay/void/tests/home*.test.mjs ../overlay/void/tests/links*.test.mjs ../overlay/void/tests/registrations*.test.mjs ../overlay/void/tests/old-home.test.mjs ../overlay/void/tests/void-home.test.mjs ../overlay/void/tests/installer.test.mjs ../overlay/void/tests/isolat*.test.mjs ../overlay/void/tests/names.test.mjs ../overlay/void/tests/telegram-*.test.mjs ../overlay/void/tests/computer-use*.test.mjs ../overlay/void/tests/skills*.test.mjs ../overlay/void/tests/compare-settings*.test.mjs ../overlay/void/tests/umlaut*.test.mjs ../overlay/void/tests/native-probes.test.mjs ../overlay/void/tests/cloud-sync*.test.mjs)
           shopt -u nullglob
           T3_CHECKOUT="$PWD" node --test --import ../overlay/void/tests/lib/ends.mjs "${own[@]}"
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
@@ -394,7 +403,7 @@ jobs:
           # had prepared for them. It would prepare the ones only our pages use in the middle of the run and load every
           # page anew, which fails them all, so it starts afresh.
           rm -rf apps/web/node_modules/.vite
-          (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/settings/LinkEnvironmentDialog.browser.test.tsx src/components/Sidebar.browser.test.tsx)
+          (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/cloudSync.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/settings/LinkEnvironmentDialog.browser.test.tsx src/components/Sidebar.browser.test.tsx)
           # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
           # of the sed, which would also change a log line its test waits for.
           (cd apps/server && vp test run src/orchestration-v2/Adapters/AcpAdapterV2.test.ts -t '^(?!.*projects ACP v2 fidelity updates into first-class orchestration items)')
@@ -403,10 +412,10 @@ jobs:
           # 0.1.16 its lint config names the "effecttsgo" plugin, which only the Effect build of Oxlint knows. Never before
           # the web tests above: they write the route table, without which links to our own pages count as wrong types.
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
-          $LINT apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
+          $LINT apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.cloud-sync.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
           # The T3 Code files our anchors change (format stays T3 Code's: an inserted line may be longer than its width).
           $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/settingsSearch.test.ts apps/web/src/routes/_chat.settings.general.tsx apps/web/src/routes/_chat.settings.appearance.tsx apps/web/src/routes/_chat.settings.chat.tsx apps/web/src/routes/_chat.settings.threads.tsx apps/web/src/routes/_chat.settings.worktrees.tsx apps/web/src/routes/_chat.settings.access.tsx apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx apps/web/src/components/settings/SettingsBreadcrumb.tsx apps/web/src/components/CommandPaletteSettingsItems.tsx apps/web/src/routes/_chat.settings.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/settings/LabsSettingsPanel.tsx apps/web/src/components/settings/settingsLayout.tsx apps/web/src/components/settings/AdvancedSettings.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/components/settings/WorktreesSettings.tsx
-          vp fmt --check apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
+          vp fmt --check apps/server/src/cloudsync apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.cloud-sync.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
       - name: Build
         working-directory: src
         run: |
@@ -740,9 +749,43 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Two Void Codes beside each other with one cloud folder: saving, fetching, going on, power cuts, a WebDAV server.
+  cloud-sync:
+    name: ${{ matrix.size == 'large' && 'Cloud Sync with many threads' || 'Cloud Sync between two PCs' }}
+    needs: [check, build]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        size: ${{ inputs.cloud_sync_large && fromJSON('["usual", "large"]') || fromJSON('["usual"]') }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        with: { name: fixture, path: fixture }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: Two PCs, one cloud
+        shell: bash
+        run: |
+          7z x -y -oapp installer/*.exe > /dev/null
+          7z x -y -oapp/win 'app/$PLUGINSDIR/app-64.7z' > /dev/null
+          node tools/cloud-sync-two-pcs.mjs "app/win/Void Code.exe" fixture/statev2.sqlite cloud-sync-out ${{ matrix.size }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cloud-sync-${{ matrix.size }}
+          path: cloud-sync-out
+          retention-days: 7
+          if-no-files-found: ignore
+
   publish:
     name: Publish
-    needs: [check, build, windows-tests, windows-fixes, smoke, update]
+    needs: [check, build, windows-tests, windows-fixes, smoke, update, cloud-sync]
     # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
     if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
@@ -854,7 +897,7 @@ jobs:
 
   report:
     name: Report a failure
-    needs: [check, monitor, build, smoke, update, publish, evaluate, remind]
+    needs: [check, monitor, build, smoke, update, cloud-sync, publish, evaluate, remind]
     # Only the automatic runs (schedule, or clock.yml through the bot) open an issue. A manual run or re-run
     # is watched by whoever started it. Automatic runs build nothing any more, so what fails there is the evaluation;
     # its title must never start with "Void Code could not be built" (that sets off the "issue → fix" thread) and it

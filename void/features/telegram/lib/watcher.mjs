@@ -468,9 +468,11 @@ export function createKvMemory(store, key = 'watch.runs') {
  * @param {Function|object} [deps.log]
  * @param {ReturnType<typeof createMemory>} [deps.memory]
  * @param {(threadId: string) => string[]} [deps.seed]  request keys the store still has open for a thread
+ * @param {(threadId: string, runId: string) => boolean} [deps.isMuted]  a run that Cloud Sync brought from another PC,
+ *   where it was reported already
  * @param {Partial<typeof DEFAULT_WATCHER_TIMING>} [deps.timing]
  */
-export function createWatcher({ t3, clock = globalThis, log, memory = createMemory(), seed = null, timing = {} } = {}) {
+export function createWatcher({ t3, clock = globalThis, log, memory = createMemory(), seed = null, isMuted = () => false, timing = {} } = {}) {
   if (!t3 || typeof t3.onShell !== 'function' || typeof t3.getThreadProjection !== 'function') {
     throw new TypeError('watcher: t3 client with onShell and getThreadProjection required')
   }
@@ -829,6 +831,9 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
    * only while we are watching the thread — when a new run id is already terminal (it started and ended between two
    * updates or during a downtime we remember). `guard` marks finishes that must not repeat one already reported; a
    * same-run finish has none, because a run resumed after a usage limit legitimately ends a second time.
+   *
+   * A run that ended on another PC and came with Cloud Sync looks like that last case and is no news. The server knows
+   * which ones it brought since it started; for one from before that, the thread counts as visited when the run ended.
    */
   function trackRun(st, shell, info, first) {
     const id = info.runId
@@ -866,7 +871,9 @@ export function createWatcher({ t3, clock = globalThis, log, memory = createMemo
       if (info.live) {
         if (!first && !wake) started = { runId: id, startedAt: shellStart }
       } else if (watching && TERMINAL.has(info.status) && !wake) {
-        finishes.push({ runId: id, status: info.status, vanished: false, guard: true, startedAt: shellStart, completedAt: toMs(shell.latestRunCompletedAt), wake, late })
+        const completedAt = toMs(shell.latestRunCompletedAt)
+        const seen = late && completedAt != null && (toMs(shell.lastVisitedAt) ?? -Infinity) >= completedAt
+        if (!seen && !isMuted(st.id, id)) finishes.push({ runId: id, status: info.status, vanished: false, guard: true, startedAt: shellStart, completedAt, wake, late })
       }
       return { run, finishes, started, adopted, resumed: null }
     }

@@ -27,7 +27,7 @@ test('the environment of a test names only throwaway folders', () => {
 test("the ports of the user's own app can neither be taken nor asked", async () => {
   // On nothing first: should the check ever be gone, no port is touched and nothing below runs.
   for (const target of [net.Server.prototype.listen, net.Socket.prototype.connect]) {
-    for (const args of [[24862, '127.0.0.1'], [{ port: 24860 }], [[{ port: '24863' }, null]]]) assert.throws(() => target.apply(null, args), /user's own app/)
+    for (const args of [[24862, '127.0.0.1'], [{ port: 24860 }], [[{ port: '24863' }, null]], [24864]]) assert.throws(() => target.apply(null, args), /user's own app/)
   }
   assert.throws(() => http.createServer().listen(24862, '127.0.0.1'), /user's own app/)
   await assert.rejects(fetch('http://127.0.0.1:24861/'), error => /user's own app/.test(error.cause?.message))
