@@ -142,6 +142,7 @@ export function openState(dir) {
     },
     begin: (name, value = true) => { sql('INSERT INTO work VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value').run(name, JSON.stringify(value)) },
     finish: name => { sql('DELETE FROM work WHERE name = ?').run(name) },
+    finishAll: start => { sql('DELETE FROM work WHERE substr(name, 1, length(?1)) = ?1').run(start) },
     allBegun: () => sql('SELECT * FROM work ORDER BY name').all().map(({ name, value }) => ({ name, value: JSON.parse(value) })),
 
     /** Another cloud: what was agreed with the old one means nothing there. */

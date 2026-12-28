@@ -13,9 +13,12 @@
 //   GET  clouds           { folders: [{ name, folder }] }: folders on this PC that a cloud program keeps in sync
 //   POST login            { address, localHttp? } → { url } for the browser; state.login says how it goes on
 //   POST login/cancel     no longer waits, and gives back what it got
-//   POST look             { access } → { vault }: whether another PC has set up this cloud already. Changes nothing
-//   POST connect          { access, password, deviceName, replaceVault? } → { created }. access: { kind: 'folder', folder },
+//   POST look             { access } → { vault, known, changed, twins }: whether another PC has set up this cloud already,
+//                         whether this one has its key, whether the password was changed since, and other folders with
+//                         the name of Cloud Sync beside it. Changes nothing
+//   POST connect          { access, password, deviceName, replaceVault?, unseen? } → { created }. access: { kind: 'folder', folder },
 //                         { kind: 'webdav', address, name, password, localHttp? } or { kind: 'nextcloud' } after the login
+//   POST password         { password }: another one for the cloud this PC is connected with
 //   POST disconnect       → { passwordRemoved }
 //   POST selection        { all: true } or { projects: [id, null for the threads without a project] }
 //   POST project          { id, folder: string|null, projectId? }
@@ -269,14 +272,14 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     return way ?? fail('invalid', 'not a way into a cloud')
   }
 
-  async function connect({ access, password, deviceName, replaceVault }) {
+  async function connect({ access, password, deviceName, replaceVault, unseen }) {
     const found = idle()
     if (typeof password !== 'string') fail('invalid', 'a password is needed')
     const way = wayInto(access)
     const used = way.login ? login : null
     if (used) used.used = true
     try {
-      const { created } = await found.connect({ access: way, password, deviceName, replaceVault: replaceVault === true })
+      const { created } = await found.connect({ access: way, password, deviceName, replaceVault: replaceVault === true, unseen: unseen === true })
       say('connected')
       // The engine has it now.
       if (used) clearTimeout(used.timer)
@@ -304,6 +307,8 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       cloud: status?.cloud ?? null,
       device: status?.device ? { name: status.device.name } : { name: os.hostname() },
       selection: status?.selection ?? { all: true },
+      twins: status?.twins ?? [],
+      passwordOpen: status?.passwordOpen ?? false,
       running: status?.running ?? null,
       unfinished: status?.unfinished ? { kind: status.unfinished.kind, paused: status.unfinished.paused === true, failed: status.unfinished.failed ?? null } : null,
       report: summary(status?.report ?? null),
@@ -330,10 +335,17 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     'POST login': beginLogin,
     'POST login/cancel': () => dropLogin(),
     'POST look': async ({ access }) => {
-      const { vault } = await idle().look({ access: wayInto(access) })
-      return { vault }
+      const { vault, known, changed, twins } = await idle().look({ access: wayInto(access) })
+      return { vault, known, changed, twins }
     },
     'POST connect': connect,
+    'POST password': async ({ password }) => {
+      const found = idle()
+      if (typeof password !== 'string') fail('invalid', 'a password is needed')
+      if (!found.status().connected) fail('not_connected', 'no cloud is set up on this PC')
+      await found.changePassword({ password })
+      say('the password was changed')
+    },
     'POST disconnect': async () => {
       dropLogin()
       preview = null

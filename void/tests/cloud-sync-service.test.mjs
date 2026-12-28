@@ -149,10 +149,10 @@ test('the way of a user: connect, save, fetch on the second PC, a conflict, the 
   assert.deepEqual(await a.refused('connect', { ...join(base), password: 'zu kurz' }), [409, 'weak_password', 'string'])
   // Whether to ask for a new password or for the one of the other PC.
   const { access } = join(base)
-  assert.deepEqual(await a.post('look', { access }), { ok: true, vault: false })
+  assert.deepEqual(await a.post('look', { access }), { ok: true, vault: false, known: false, changed: false, twins: [] })
   assert.deepEqual(fs.readdirSync(access.folder), [])
   assert.equal((await a.post('connect', join(base, { deviceName: 'Laptop' }))).created, true)
-  assert.deepEqual(await b.post('look', { access }), { ok: true, vault: true })
+  assert.deepEqual(await b.post('look', { access }), { ok: true, vault: true, known: false, changed: false, twins: [] })
   assert.equal((await b.get('state')).connected, false)
   assert.deepEqual(await b.refused('look', { access: { kind: 'folder', folder: path.join(base, 'nowhere') } }), [409, 'offline', 'string'])
   const { connected, cloud, device } = await a.get('state')
@@ -563,7 +563,7 @@ test('the login of a Nextcloud: the browser, cancelling it, connecting, and taki
   await app.post('login', { address: fake.url, localHttp: true })
   fake.login.grant = {}
   await stands('granted')
-  assert.deepEqual(await app.post('look', { access: how.access }), { ok: true, vault: false })
+  assert.deepEqual(await app.post('look', { access: how.access }), { ok: true, vault: false, known: false, changed: false, twins: [] })
   assert.deepEqual(await app.refused('connect', { ...how, password: 'kurz' }), [409, 'weak_password', 'string'])
   await stands('granted')
   // Cancelled while it connects: the password goes back when nothing came of it, and not from under a cloud that is set up.
@@ -643,6 +643,38 @@ test('whoever has lost the password can begin anew, and the other PC comes along
   assert.deepEqual(Object.keys(laptop.titles()).sort(), ['thread:1', 'thread:2'])
   await b.run('sync')
   assert.deepEqual(Object.keys(home.titles()).sort(), ['thread:1', 'thread:2'])
+})
+
+test('another password from the window: checked, never repeated, and refused where no cloud is', async () => {
+  const base = world()
+  const [laptop, home] = [pcOf(base, 'Laptop'), pcOf(base, 'Heim-PC')]
+  laptop.life.start()
+  home.life.start()
+  const a = start(laptop), b = start(home)
+  await Promise.all([a.turn(), b.turn()])
+  await Promise.all([a.ready(), b.ready()])
+  const next = 'das ganz neue Passwort'
+  assert.deepEqual(await a.refused('password', { password: next }), [409, 'not_connected', 'string'])
+  await a.post('connect', join(base, { deviceName: 'Laptop' }))
+  laptop.say('thread:1', 'Hallo')
+  await a.run('save')
+  assert.deepEqual(await a.refused('password'), [400, 'invalid', 'string'])
+  assert.deepEqual(await a.refused('password', { password: 'zu kurz' }), [409, 'weak_password', 'string'])
+  await a.post('password', { password: next })
+  const { passwordOpen, twins, running } = await a.get('state')
+  assert.deepEqual([passwordOpen, twins, running], [false, [], null])
+  assert.deepEqual(await b.refused('connect', join(base)), [409, 'wrong_password', 'string'])
+  await b.post('connect', join(base, { password: next, deviceName: 'Heim-PC' }))
+  await b.run('fetch')
+  assert.deepEqual(home.titles(), laptop.titles())
+  // A new start behind the back of who has saved meanwhile is refused with a sentence.
+  home.say('thread:2', 'eben erst')
+  await b.run('save')
+  const anew = join(base, { password: 'noch eine lange Passphrase', deviceName: 'Laptop', replaceVault: true })
+  assert.deepEqual(await a.refused('connect', anew), [409, 'more_came', 'string'])
+  assert.equal((await a.post('connect', { ...anew, unseen: true })).created, true)
+  const said = [...a.seen, ...b.seen, fs.readFileSync(LOG, 'utf8')].join('\n')
+  for (const secret of [next, PASSWORD, 'noch eine lange Passphrase']) assert.ok(!said.includes(secret))
 })
 
 test('after connecting anew nobody reads of the refused sign-in before, and the run that is open goes on', async () => {

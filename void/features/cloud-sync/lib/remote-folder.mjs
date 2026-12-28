@@ -11,7 +11,8 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { CloudSyncError, fail } from './crypto.mjs'
-import { checkedFolder, checkedPath, cloudError, isOurFolder, mostBytes, ROOT_FOLDER } from './remote.mjs'
+import { VAULT_FILE } from './vault.mjs'
+import { checkedFolder, checkedPath, cloudError, isOurFolder, mostBytes, ROOT_FOLDER, TWIN_FOLDER } from './remote.mjs'
 
 const AT_ONCE = 2
 /** The folders we make are two deep; more is not ours, or a link in a circle. */
@@ -207,6 +208,21 @@ export function createFolderRemote({ folder: chosen, signal, timeoutMs = 120_000
       return put(go, place, bytes, true)
     }),
     remove: async place => { await inTurn(go => patiently(go, () => orNull(() => fs.unlink(at(checkedPath(place)))))) },
+    // Only one with our files in it: somebody may call a folder like that.
+    twins: async () => {
+      const isTwin = async place => (await Promise.all([VAULT_FILE, 'devices'].map(name => fs.stat(path.join(place, name)).catch(() => null)))).some(Boolean)
+      return inTurn(async go => {
+        const names = (await fs.readdir(folder)).filter(name => TWIN_FOLDER.test(name)).sort()
+        const found = []
+        for (const name of names) {
+          go()
+          if (await isTwin(path.join(folder, name))) found.push(name)
+        }
+        // Chosen itself, it would get another one of ours inside.
+        const own = path.basename(folder)
+        return TWIN_FOLDER.test(own) && await isTwin(folder) ? [own, ...found] : found
+      }).catch(() => [])
+    },
     close() {},
   }
 }

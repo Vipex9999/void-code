@@ -1056,6 +1056,237 @@ both('starting anew where one may write but not delete what others have put ther
   await assertSame(a, b)
 })
 
+const codes = report => report.warnings.map(({ code }) => code)
+const vaultOf = w => path.join(w.cloud, 'Void Code', 'vault.json')
+
+both('another password: who is connected stays so and hears of it once, and only the new one opens the cloud', async w => {
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  // Nobody has to know the old one, and one that is too short changes nothing.
+  await assert.rejects(a.engine.changePassword({ password: 'kurz' }), { code: 'weak_password' })
+  assert.equal(a.engine.status().passwordOpen, false)
+  await a.engine.changePassword({ password: 'eine ganz neue Passphrase' })
+  assert.deepEqual([a.engine.status().running, a.engine.status().passwordOpen], [null, false])
+  assert.deepEqual(codes(await a.run('sync')), [])
+  b.say('thread:1', 'weiter am Heim-PC')
+  // Only looking says nothing yet, or the page would never hear of it.
+  assert.deepEqual(codes((await b.engine.preview('fetch')).report), [])
+  const told = await b.run('sync')
+  assert.deepEqual(codes(told), ['password_changed'])
+  const line = describe(told, 'de').lines.find(({ text }) => text.includes('Passwort'))
+  assert.equal(line.tone, 'info')
+  assert.match(line.text, /auf einem anderen PC geändert\. Dieser PC bleibt verbunden\./)
+  assert.equal(somethingWaits(told), false)
+  await assertSame(a, b)
+  assert.deepEqual(codes(await b.run('sync')), [])
+
+  const c = await w.pc('Büro', { connect: false })
+  const { vault, known, changed } = await c.engine.look({ access: w.way })
+  assert.deepEqual([vault, known, changed, (await a.engine.look({ access: w.way })).known], [true, false, true, true])
+  await assert.rejects(c.join(), { code: 'wrong_password' })
+  await c.join('eine ganz neue Passphrase')
+  await assertSame(a, b, c)
+  await c.restart()
+  assert.deepEqual(codes(await c.run('sync')), [])
+})
+
+test('the power goes while the password is changed, also in the middle of the file: nobody is locked out, and the next run says which one counts', async () => {
+  const NEW = 'eine ganz neue Passphrase'
+  for (const [where, spoil, said, counts] of [
+    ['password:noted', null, 'password_old', PASSWORD],
+    ['password:placed', null, 'password_new', NEW],
+    ['password:placed', file => file.subarray(0, 200), 'password_new', NEW],
+    ['password:placed', () => Buffer.alloc(0), 'password_new', NEW],
+    ['password:noted', () => null, 'password_new', NEW],
+  ]) {
+    const label = `${where} ${spoil}`
+    const w = world()
+    const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+    a.say('thread:1', 'Anfang')
+    await assertSame(a, b)
+    a.stopAt = step => step === where
+    await assert.rejects(a.engine.changePassword({ password: NEW }), PowerGone, label)
+    if (spoil) {
+      const rest = spoil(fs.readFileSync(vaultOf(w)))
+      if (rest) fs.writeFileSync(vaultOf(w), rest)
+      else fs.rmSync(vaultOf(w))
+    }
+    await a.restart()
+    assert.equal(a.engine.status().passwordOpen, true, label)
+    a.say('thread:1', 'weiter')
+    assert.deepEqual(codes(await a.run('sync')), [said], label)
+    assert.equal(a.engine.status().passwordOpen, false, label)
+    assert.deepEqual(codes(await a.run('sync')), [], label)
+    const c = await w.pc('Büro', { connect: false })
+    await assert.rejects(c.join(counts === NEW ? PASSWORD : NEW), { code: 'wrong_password' }, label)
+    await c.join(counts)
+    await assertSame(a, b, c)
+    await w.close()
+  }
+})
+
+test('the cloud goes or refuses while the password is changed: the user hears whether it is certain', async () => {
+  const NEW = 'eine ganz neue Passphrase'
+  for (let call = 0; call < 4; call++) {
+    const w = world(), a = await w.pc('Laptop')
+    a.offlineAt = call
+    const error = await a.engine.changePassword({ password: NEW }).then(() => null, error => error)
+    a.offlineAt = null
+    // Call 0 reads what is there, call 1 writes: from then on nobody knows.
+    assert.equal(error?.code, call < 2 && call === 0 ? 'offline' : 'password_unsure', `call ${call}`)
+    assert.equal(a.engine.status().passwordOpen, call > 0)
+    const report = await a.run('sync')
+    const [told] = codes(report)
+    assert.ok(call === 0 ? told === undefined : ['password_old', 'password_new'].includes(told), `${call}: ${told}`)
+    const b = await w.pc('Heim-PC', { connect: false })
+    await b.join(told === 'password_new' ? NEW : PASSWORD)
+    await w.close()
+  }
+  const w = world(), a = await w.pc('Laptop')
+  a.refuses = call => call === 'write'
+  await assert.rejects(a.engine.changePassword({ password: NEW }), { code: 'forbidden' })
+  a.refuses = null
+  assert.equal(a.engine.status().passwordOpen, false)
+  await a.join()
+  await a.engine.disconnect()
+  await assert.rejects(a.engine.changePassword({ password: NEW }), { code: 'not_connected' })
+  await w.close()
+})
+
+test('two PCs set another password at the same moment: one counts, and both stay connected', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  const done = await Promise.all([a.engine.changePassword({ password: 'das Passwort vom Laptop' }), b.engine.changePassword({ password: 'das Passwort vom Heim-PC' })].map(change => change.then(() => 'done', ({ code }) => code)))
+  assert.ok(done.every(one => ['done', 'password_unsure'].includes(one)), done.join())
+  await assertSame(a, b)
+  const c = await w.pc('Büro', { connect: false })
+  const opens = []
+  for (const password of ['das Passwort vom Laptop', 'das Passwort vom Heim-PC']) opens.push(await c.join(password).then(() => true, () => false))
+  assert.deepEqual(opens.sort(), [false, true])
+  await w.close()
+})
+
+both('starting anew asks once more when another PC has saved since one looked, and what was fetched before stays', async w => {
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  await assertSame(a, b)
+  const anew = more => a.engine.connect({ access: w.way, password: 'eine neue Passphrase', deviceName: 'Laptop', replaceVault: true, ...more })
+  b.say('thread:2', 'nur am Heim-PC')
+  await b.run('save')
+  await assert.rejects(anew(), { code: 'more_came' })
+  // Nothing has happened yet, and the look says what would be gone.
+  const { threads } = await a.engine.preview('fetch')
+  assert.deepEqual(threads.filter(({ state }) => state !== 'same').map(({ title, state }) => [title, state]), [['thread:2', 'new']])
+  b.say('thread:3', 'kurz danach')
+  await b.run('save')
+  await assert.rejects(anew(), { code: 'more_came' })
+  await a.run('fetch')
+  assert.deepEqual(Object.keys(a.titles()), ['thread:1', 'thread:2', 'thread:3'])
+  await anew()
+  await a.run('save')
+  const c = await w.pc('Büro', { connect: false })
+  await c.join('eine neue Passphrase')
+  await c.run('fetch')
+  assert.deepEqual(c.titles(), a.titles())
+})
+
+test('who has read that nothing can be seen may start anew all the same', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  b.say('thread:1', 'Anfang')
+  await b.run('save')
+  assert.deepEqual(await a.engine.connect({ access: w.way, password: 'eine neue Passphrase', deviceName: 'Laptop', replaceVault: true, unseen: true }), { created: true })
+  await w.close()
+})
+
+test('a run that was cut off counts what it had done before, also after a power cut, and only once', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  for (let i = 1; i <= 5; i++) a.say(`thread:${i}`, 'Anfang')
+  let count = 0
+  a.stopAt = step => step === 'saved' && ++count === 3
+  await assert.rejects(a.engine.save(), PowerGone)
+  await a.restart()
+  a.say('thread:1', 'noch etwas')
+  assert.equal(describe(await a.run('save'), 'de').headline, '5 Threads gesichert.')
+  a.say('thread:2', 'noch etwas')
+  assert.equal(describe(await a.run('save'), 'de').headline, '1 Thread gesichert.')
+
+  // Between the database and the notes, too.
+  count = 0
+  b.stopAt = step => step === 'settled' && ++count === 2
+  await assert.rejects(b.engine.fetch(), PowerGone)
+  await b.restart()
+  b.cutAt = { where: 'after', count: 1 }
+  b.stopAt = step => step === 'apply:failed'
+  await assert.rejects(b.engine.fetch(), PowerGone)
+  await b.restart()
+  assert.equal(describe(await b.run('fetch'), 'de').headline, '5 Threads neu geholt.')
+  assert.equal(describe(await b.run('fetch'), 'de').headline, 'Alles ist schon auf dem neuesten Stand.')
+
+  // An error was said with what was done until then; going on tells the whole, and stopping it tells what is done.
+  for (let i = 1; i <= 5; i++) a.say(`thread:${i}`, 'weiter')
+  a.onEvent = ({ type, phase, done }) => { if (type === 'progress' && phase === 'save' && done === 2) a.offlineAt = 0 }
+  const failed = await a.engine.save()
+  a.offlineAt = a.onEvent = null
+  assert.deepEqual([failed.end, what(failed).length], ['failed', 2])
+  assert.equal(describe(await a.run('save'), 'de').headline, '5 Threads gesichert.')
+  for (let i = 1; i <= 5; i++) a.say(`thread:${i}`, 'und weiter')
+  count = 0
+  a.stopAt = step => step === 'saved' && ++count === 2
+  await assert.rejects(a.engine.save(), PowerGone)
+  await a.restart()
+  a.engine.forgetUnfinished()
+  assert.equal(a.engine.status().report.items.length, 2)
+  await w.close()
+})
+
+test('both PCs say that both went on with a thread, whoever sorts it out, and a new PC does not', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'Anfang')
+  a.rename('thread:1', 'Plan')
+  await assertSame(a, b)
+  a.say('thread:1', 'am Laptop')
+  b.say('thread:1', 'am Heim-PC')
+  await a.run('sync')
+  const said = [await b.run('sync'), await a.run('sync')]
+  const lines = said.map(report => describe(report, 'de')).map(({ headline, lines }) => [headline, ...lines.map(({ text }) => text)].filter(text => text.includes('auf beiden PCs weitergeführt')))
+  for (const [index, line] of lines.entries()) {
+    assert.equal(line.length, 1, `${index}: ${JSON.stringify(said[index].items)}`)
+    assert.match(line[0], /^„Plan“ wurde auf beiden PCs weitergeführt\. Die andere Fassung liegt als „Plan \(vom (Laptop|Heim-PC), [\d., :]+\)“ daneben\.$/)
+  }
+  const c = await w.pc('Büro')
+  assert.deepEqual(what(await c.run('fetch')), ['fetched', 'fetched'])
+  await assertSame(a, b, c)
+  await w.close()
+})
+
+test('a second folder with the name of Cloud Sync is seen, before the setup and with every run', async () => {
+  const w = world(), a = await w.pc('Laptop')
+  assert.deepEqual([(await a.engine.look({ access: w.way })).twins, a.engine.status().twins], [[], []])
+  const twin = path.join(w.cloud, 'Void Code (1)')
+  // Somebody's own folder of that name is none.
+  fs.mkdirSync(twin)
+  fs.mkdirSync(path.join(w.cloud, 'Void Code - Kopie', 'devices'), { recursive: true })
+  await a.run('sync')
+  assert.deepEqual(a.engine.status().twins, [])
+  fs.mkdirSync(path.join(twin, 'devices'))
+  assert.deepEqual((await a.engine.look({ access: w.way })).twins, ['Void Code (1)'])
+  assert.deepEqual((await a.engine.look({ access: { kind: 'folder', folder: twin } })).twins, ['Void Code (1)'])
+  await a.run('sync')
+  assert.deepEqual(a.engine.status().twins, ['Void Code (1)'])
+  const b = await w.pc('Heim-PC')
+  assert.deepEqual(b.engine.status().twins, ['Void Code (1)'])
+  fs.rmSync(twin, { recursive: true })
+  await a.run('sync')
+  assert.deepEqual(a.engine.status().twins, [])
+  await w.close()
+})
+
 test('a database from a backup, and then another cloud: what the backup lacks is no part of what it has', async () => {
   const w = world()
   const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
@@ -1328,10 +1559,12 @@ test('the preview says how much it is before anything goes', async () => {
 
 test('the report has a sentence for everything, one for many threads together, and nothing of the inside', () => {
   const codes = ['offline', 'busy', 'full', 'denied', 'forbidden', 'too_large', 'no_cloud', 'certificate', 'insecure', 'insecure_local', 'redirected', 'expired', 'not_connected', 'vault_missing', 'truncated', 'other_vault',
-    'wrong_password', 'weak_password', 'altered', 'rolled_back', 'too_new', 'not_ours', 'no_space_for_backup', 'disk_full', 'decrypt_failed', 'bad_file', 'blocked', 'unsupported_platform', 'running']
+    'wrong_password', 'weak_password', 'altered', 'rolled_back', 'too_new', 'not_ours', 'no_space_for_backup', 'disk_full', 'decrypt_failed', 'bad_file', 'blocked', 'unsupported_platform', 'running', 'password_unsure', 'more_came']
   const reasons = ['busy', 'viewed', 'not_loaded', 'too_new', 'too_old', 'project_unmapped', 'folder_missing', 'source_missing', 'waiting', 'deleted', 'damaged', 'changed', 'set_back', 'too_large', 'unexpected', 'taken', 'nested']
   for (const language of ['de', 'en']) {
     const other = describeError('something new', language)
+    // Whoever is told so stands there with the old one, which does not fit any more.
+    assert.match(describeError('other_vault', language), /neue Passwort|new password/)
     for (const code of codes) assert.notEqual(describeError(code, language), other, code)
     const report = count => {
       const made = createReport('sync', 0)

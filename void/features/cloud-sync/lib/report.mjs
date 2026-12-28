@@ -12,14 +12,28 @@
 //     skipped   reason, detail, from, project
 //   warnings: { code, device }
 
-export function createReport(kind, startedAt) {
-  const items = [], warnings = []
+/** What a run has done, as opposed to what it could not do: nobody finds that out by looking again. */
+const DONE = new Set(['saved', 'fetched', 'updated', 'copied', 'renamed', 'needed'])
+
+/**
+ * @param {object} [more]
+ * @param {object[]} [more.before]  items of the part of this run that was cut off
+ * @param {(item: object) => void} [more.onDone]  hears of each thing that is done, to keep it for the case of a power cut
+ */
+export function createReport(kind, startedAt, { before = [], onDone = () => {} } = {}) {
+  const items = [...before], warnings = []
   return {
     kind, startedAt, endedAt: null, end: null, error: null, bytes: 0, items, warnings,
     add(what, details) {
       // Fetching and saving look at the same thread, and once is enough to say that it is at work.
-      if (what === 'skipped' && items.some(item => item.what === what && item.thread === details.thread)) return
-      items.push({ what, ...details })
+      const of = name => items.findIndex(item => item.what === name && item.thread === details.thread)
+      if (what === 'skipped' && of(what) >= 0) return
+      // New on this PC before the run was cut off, and newer still now: that is one thread, and it is new here.
+      if (what === 'updated' && of('fetched') >= 0) return
+      const item = { what, ...details }, at = of(what)
+      if (at < 0) items.push(item)
+      else items[at] = Object.assign(item, items[at].isNew ? { isNew: true } : {})
+      if (DONE.has(what)) onDone(items[at < 0 ? items.length - 1 : at])
     },
     warn(code, details = {}) {
       if (!warnings.some(warning => warning.code === code && warning.device === (details.device ?? null))) warnings.push({ code, device: details.device ?? null })
@@ -92,6 +106,9 @@ const WORDS = {
       device_damaged: pc => `Der Stand von ${pc} ist in der Cloud beschädigt. Sichere dort noch einmal.`,
       device_reused: () => 'Dieser PC wurde kopiert oder zurückgesetzt. In der Cloud zählt er ab jetzt als neuer PC, damit nichts verloren geht.',
       state_replaced: () => 'Die Notizen von Cloud Sync auf diesem PC waren beschädigt und wurden neu angelegt. Deine Threads sind davon nicht betroffen.',
+      password_changed: () => 'Das Passwort dieser Cloud wurde auf einem anderen PC geändert. Dieser PC bleibt verbunden. Das neue brauchst du erst, wenn du wieder einen PC verbindest.',
+      password_new: () => 'Die Änderung des Passworts ist angekommen. Ab jetzt gilt das neue.',
+      password_old: () => 'Die Änderung des Passworts ist nicht angekommen. Es gilt weiter das alte. Ändere es noch einmal, wenn du möchtest.',
     },
     errors: {
       offline: 'Die Cloud ist gerade nicht erreichbar. Prüfe die Verbindung und versuche es noch einmal.',
@@ -107,7 +124,9 @@ const WORDS = {
       not_connected: 'Es ist noch keine Cloud verbunden.',
       vault_missing: 'In der Cloud fehlt der Schlüssel von Cloud Sync. Vielleicht ist er noch unterwegs: Warte, bis deine Cloud fertig ist. Oder es ist ein anderer Ordner als auf dem anderen PC.',
       truncated: 'Die Cloud ist noch nicht ganz angekommen. Versuche es gleich noch einmal.',
-      other_vault: 'In dieser Cloud liegt ein anderer Bestand als bisher. Verbinde sie noch einmal.',
+      other_vault: 'In dieser Cloud wurde neu angefangen, wahrscheinlich auf einem anderen PC. Verbinde sie noch einmal, dafür brauchst du das neue Passwort. Deine Threads auf diesem PC bleiben.',
+      password_unsure: 'Die Cloud hat beim Ändern nicht mehr geantwortet. Bewahre das alte und das neue Passwort auf: Nach dem nächsten Abgleich steht auf der Seite, welches gilt.',
+      more_came: 'Inzwischen hat ein anderer PC etwas in der Cloud gesichert. Sieh noch einmal nach, bevor du neu anfängst.',
       wrong_password: 'Das Passwort passt nicht zu dieser Cloud.',
       weak_password: 'Das Passwort braucht mindestens 12 Zeichen.',
       altered: 'Der Schlüssel in der Cloud ist beschädigt oder wurde verändert.',
@@ -190,6 +209,9 @@ const WORDS = {
       device_damaged: pc => `The state of ${pc} is damaged in the cloud. Save there once more.`,
       device_reused: () => 'This PC was copied or set back. From now on it counts as a new PC in the cloud, so that nothing gets lost.',
       state_replaced: () => 'The notes of Cloud Sync on this PC were damaged and have been started anew. Your threads are not affected.',
+      password_changed: () => 'The password of this cloud was changed on another PC. This PC stays connected. You only need the new one when you connect a PC again.',
+      password_new: () => 'The change of the password has arrived. The new one counts from now on.',
+      password_old: () => 'The change of the password did not arrive. The old one still counts. Change it once more if you like.',
     },
     errors: {
       offline: 'The cloud cannot be reached right now. Check the connection and try again.',
@@ -205,7 +227,9 @@ const WORDS = {
       not_connected: 'No cloud is connected yet.',
       vault_missing: 'The key of Cloud Sync is missing in the cloud. Maybe it is still on its way: wait until your cloud is done. Or this is another folder than on the other PC.',
       truncated: 'The cloud has not fully arrived yet. Try again in a moment.',
-      other_vault: 'This cloud holds something else than before. Connect it once more.',
+      other_vault: 'Somebody started anew in this cloud, probably on another PC. Connect it once more, you need the new password for that. Your threads on this PC stay.',
+      password_unsure: 'The cloud stopped answering during the change. Keep both the old and the new password: after the next sync the page says which one counts.',
+      more_came: 'Another PC has saved something in the cloud meanwhile. Look once more before you start anew.',
       wrong_password: 'The password does not fit this cloud.',
       weak_password: 'The password needs at least 12 characters.',
       altered: 'The key in the cloud is damaged or was changed.',
@@ -244,6 +268,8 @@ export const describeWarnings = ({ warnings }, language = 'en') => {
   return warnings.map(({ code, device }) => words.warnings[code]?.(words.pc(device)) ?? describeError(code, language))
 }
 
+/** Good to know, and nothing to do. */
+const NEWS = new Set(['password_changed', 'password_new'])
 const WORDED = item => item.reason === 'busy' && item.detail === 'question' ? 'question' : item.reason
 /** From this many on the same reason is said once for all. */
 const MANY = 4
@@ -265,7 +291,7 @@ export function describe(report, language = 'en') {
     : done.length ? done.join(' ') : report.items.length || report.warnings.length ? '' : words.nothing
   if (report.end !== 'done' && done.length) say('good', done.join(' '))
 
-  for (const text of describeWarnings(report, language)) say('warning', text)
+  for (const warning of report.warnings) for (const text of describeWarnings({ warnings: [warning] }, language)) say(NEWS.has(warning.code) ? 'info' : 'warning', text)
   for (const item of of('copied')) say('info', words.copied(quote(item.original), quote(item.title)), item.thread)
   for (const item of of('renamed')) say('info', words.renamed(quote(item.before), quote(item.title)), item.thread)
   /** Each thread by itself, or all in one sentence when there are many. */

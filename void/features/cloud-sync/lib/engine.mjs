@@ -15,6 +15,8 @@
 //   vault_missing         the cloud is there, but vault.json is not: another folder, or it has not arrived yet
 //   no_space_for_backup   too little space for the copy of the database before the first fetch (options.withoutBackup)
 //   disk_full             no space left on this PC
+//   password_unsure       the cloud was gone while a new password was written: the next run says which one counts
+//   more_came             another PC has saved since anybody looked what a new start would throw away
 //   running               another run is not over yet (thrown)
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -29,14 +31,14 @@ import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPa
 import { cloudProject, collect, sizeOf, takeOut, upload } from './pack.mjs'
 import { samePath } from './paths.mjs'
 import { describeProject, suggestFolders } from './projects.mjs'
-import { placeVault, twice } from './remote.mjs'
+import { pausing, placeVault, twice } from './remote.mjs'
 import { createFolderRemote } from './remote-folder.mjs'
 import { createWebdavRemote } from './remote-webdav.mjs'
 import { createReport } from './report.mjs'
 import { createSecrets } from './secrets.mjs'
 import { disconnect as takeBackPassword } from './login-nextcloud.mjs'
 import { openState } from './state.mjs'
-import { createVault, openVault, readVault, VAULT_FILE, verifyVault } from './vault.mjs'
+import { changePassword, createVault, openVault, readVault, VAULT_FILE, verifyVault } from './vault.mjs'
 import { copyClock, short } from './versions.mjs'
 
 const STAGING = 'staging'
@@ -51,6 +53,8 @@ const TAKE_BACK_MS = 15_000
 /** What ends a whole run. Everything else concerns one thread, and the others go on. */
 const ENDS = new Set(['offline', 'busy', 'full', 'denied', 'forbidden', 'no_cloud', 'certificate', 'insecure', 'insecure_local', 'redirected', 'expired', 'unexpected', 'no_space_for_backup'])
 const DAMAGED = new Set(['altered', 'swapped', 'not_ours', 'other_vault', 'unsafe_path', 'rolled_back', 'invalid'])
+/** After one of these a cloud has surely kept the file it had; after anything else a write may still arrive. */
+const REFUSED = new Set(['full', 'denied', 'forbidden', 'too_large'])
 const isDiskFull = error => ['ENOSPC', 'EDQUOT'].includes(error?.code) || error?.errcode === 13
 
 /** Why one thread is left out, or null when the error is not its own. */
@@ -122,12 +126,21 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
 
   /** What one run works with, and its end. */
   const perform = (kind, options, work, { connected = true, marked = true } = {}) => alone(kind, async (signal, mine) => {
-    const report = createReport(kind, now())
+    // One that was cut off counts on from where it was: nobody has read yet what it had done. After an error that has been
+    // said, only the same run once more.
+    const open = marked ? state.begun('run') : null
+    const goesOn = open !== null && (open.kind === kind || !open.failed)
+    if (marked && !goesOn) state.finishAll('done:')
+    const report = createReport(kind, now(), {
+      before: goesOn ? state.allBegun().filter(({ name }) => name.startsWith('done:')).map(({ value }) => value) : [],
+      // Also what a look finds that a run before it had brought in.
+      onDone: item => { if (state.begun('run')) state.begin(`done:${item.what}:${item.thread}`, item) },
+    })
     mine.marked = marked
     let dead = null, backedUp = null, turn = performance.now()
     const emit = () => onEvent({ type: 'progress', kind, ...mine.progress })
     const run = {
-      bridge, state, signal, report, language: typeof language === 'function' ? language() : language, options, now, count: 0,
+      bridge, state, signal, report, marked, vaultFile: null, language: typeof language === 'function' ? language() : language, options, now, count: 0,
       host: null, device: device(), staging: path.join(dir, STAGING, crypto.randomBytes(6).toString('hex')),
       have: new Map(), sure: new Set(), cloud: new Map(), cloudProjects: new Map(Object.entries(state.get('projects', {}))),
       patience: { signal, ...patience },
@@ -189,9 +202,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     // Void Code ends or Cloud Sync is switched off: nobody has stopped this run, so it goes on next time.
     if (marked && !(closing && report.end === 'cancelled')) {
       // One that failed on its way is still open: whoever has the connection back goes on with it.
-      if (report.end !== 'failed') state.finish('run')
-      else mark({ failed: report.error, paused: undefined, tries: undefined })
+      if (report.end !== 'failed') {
+        state.finish('run')
+        state.finishAll('done:')
+      } else mark({ failed: report.error, paused: undefined, tries: undefined })
       state.set('report', report)
+      if (run.vaultFile) {
+        state.set('vaultFile', run.vaultFile)
+        state.finish('password')
+      }
     }
     onEvent({ type: 'end', report })
     return report
@@ -206,15 +225,58 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     return takeBack({ address: access.login, name: access.name, password: access.password, localHttp: access.localHttp === true, signal: AbortSignal.timeout(TAKE_BACK_MS) }).then(done => done === true, () => false)
   }
 
+  /** vault.json, as the key this PC has knows it. @returns {Promise<{ file: Buffer, doc: object }>} */
+  async function readOwnVault(remote, key, wait) {
+    const read = async () => {
+      const file = await remote.read(VAULT_FILE)
+      return file ? { file, doc: verifyVault(file, key) } : fail('vault_missing', 'vault.json is not there')
+    }
+    try {
+      return await twice(read, wait)
+    } catch (error) {
+      // Broken or gone, and a new password was on its way: that was us, and what we wanted to write is still here.
+      const begun = state.begun('password')
+      if (!begun || !['truncated', 'altered', 'not_ours', 'vault_missing'].includes(error?.code)) throw error
+      if (error.code === 'vault_missing' && !(await remote.list('devices')).some(({ path: place }) => parseManifestPath(place)?.device === device().id)) throw error
+      await pausing(wait.signal)(wait.pause ?? 3000)
+      return read().catch(async () => {
+        await remote.write(VAULT_FILE, Buffer.from(begun.file, 'base64'))
+        return read()
+      })
+    }
+  }
+  const keyOf = vault => ({ id: vault.id, dataKey: Buffer.from(vault.dataKey, 'base64'), revision: vault.revision })
+  /** Whether this PC has the key of a vault.json already, whatever password it has by now. */
+  async function isMine(file) {
+    const vault = (stored ?? await secrets.load().catch(() => null))?.vault
+    try {
+      return Boolean(vault && verifyVault(file, { ...keyOf(vault), revision: 1 }))
+    } catch {
+      return false
+    }
+  }
+
+  /** What the page says of the cloud's folder: others beside it that carry its name, so that the PCs may not meet. */
+  async function noteTwins(remote) {
+    const twins = await remote.twins?.() ?? []
+    if (JSON.stringify(state.get('twins', [])) !== JSON.stringify(twins)) state.set('twins', twins)
+  }
+
   async function openCloud(run) {
     const { vault, access } = await loadAccess()
     run.remote = openRemote(access, run.signal)
-    const key = { id: vault.id, dataKey: Buffer.from(vault.dataKey, 'base64'), revision: vault.revision }
+    const key = keyOf(vault)
     // Alone and before everything else: a password that is refused must go out only once, or the server locks us out.
-    const doc = await twice(async () => {
-      const file = await run.remote.read(VAULT_FILE)
-      return file ? verifyVault(file, key) : fail('vault_missing', 'vault.json is not there')
-    }, run.patience)
+    const { file, doc } = await readOwnVault(run.remote, key, run.patience)
+    if (run.marked) {
+      // Another PC has set another password, or we have and never heard how that ended. Settled with the report.
+      run.vaultFile = hashOf(file)
+      const known = state.get('vaultFile'), begun = state.begun('password')
+      if (begun && run.vaultFile === hashOf(Buffer.from(begun.file, 'base64'))) run.report.warn('password_new')
+      else if (begun && run.vaultFile === begun.before) run.report.warn('password_old')
+      else if (begun || known && known !== run.vaultFile) run.report.warn('password_changed')
+    }
+    await noteTwins(run.remote)
     if (doc.revision > vault.revision) {
       stored = { access, vault: { ...vault, revision: doc.revision } }
       await secrets.save(stored)
@@ -282,6 +344,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       const found = parseManifestPath(place)
       if (found) numbers.set(found.device, [...numbers.get(found.device) ?? [], found.number])
     }
+    // What a new start may throw away is what somebody could have read of here (connect).
+    if (others) state.set('looked', Object.fromEntries([...numbers].map(([id, list]) => [id, Math.max(...list)])))
     await identify(run, numbers.get(run.device.id) ?? [])
     run.at('identified')
     if (!others) return
@@ -543,9 +607,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         run.at('uploaded')
         // Rows and files were read one after the other. When something happened in between they do not belong together.
         if (await bridge.revision(id) !== out.header.revision) fail('changed', 'the thread went on while it was saved')
-        state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, files: { ...st.header.files, ...hashes } } })
-        run.report.add('saved', {
-          thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left: collected.left, worktree: out.header.worktrees.length > 0,
+        state.atomically(() => {
+          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, files: { ...st.header.files, ...hashes } } })
+          run.report.add('saved', {
+            thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left: collected.left, worktree: out.header.worktrees.length > 0,
+          })
         })
         return
       } catch (error) {
@@ -669,11 +735,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       device: state.get('device'), cloud: state.get('cloud'), selection: state.get('selection', { all: true }),
       running: active && { kind: active.kind, paused: active.paused !== null, ...active.progress },
       unfinished: active ? null : state.begun('run'), backup: state.get('backup'), report: state.get('report'),
+      // Folders beside the cloud's that carry its name; whether a new password was cut off on its way.
+      twins: state.get('twins', []), passwordOpen: active?.kind !== 'password' && state.begun('password') !== null,
     }),
 
     /**
      * Whether another PC has set up this cloud already, before anybody is asked for a password: a new one, or the one
-     * of the other PC. Changes nothing. @returns {Promise<{ vault: boolean }>}
+     * of the other PC. Changes nothing.
+     * @returns {Promise<{ vault: boolean, known: boolean, changed: boolean, twins: string[] }>}  known: this PC has its
+     *   key already; changed: its password is not the first one; twins: other folders beside it with its name
      */
     look: ({ access }) => alone('look', async signal => {
       const remote = openRemote(access, signal)
@@ -681,10 +751,13 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         // Alone and first: a password that is refused must go out only once.
         if (await remote.read(VAULT_FILE) === null) {
           if ((await remote.list('devices')).length > 0) fail('vault_missing', 'vault.json has not arrived yet')
-          return { vault: false }
+          return { vault: false, known: false, changed: false, twins: await remote.twins?.() ?? [] }
         }
-        await twice(async () => readVault(await remote.read(VAULT_FILE) ?? fail('vault_missing', 'vault.json is not there')), { signal, ...patience })
-        return { vault: true }
+        const { file, revision } = await twice(async () => {
+          const file = await remote.read(VAULT_FILE) ?? fail('vault_missing', 'vault.json is not there')
+          return { file, revision: readVault(file).revision }
+        }, { signal, ...patience })
+        return { vault: true, known: await isMine(file), changed: revision > 1, twins: await remote.twins?.() ?? [] }
       } finally {
         remote.close()
       }
@@ -699,9 +772,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
      * @param {string} how.deviceName  how this PC is called on the others
      * @param {boolean} [how.replaceVault]  put a new vault in the place of one that stays cut off, after asking the
      *   user: what is in the cloud cannot be read any more
+     * @param {boolean} [how.unseen]  replaceVault, although this PC could read what is there and has not seen all of it
      * @returns {Promise<{ created: boolean }>}
      */
-    connect: ({ access, password, deviceName, replaceVault = false }) => alone('connect', async signal => {
+    connect: ({ access, password, deviceName, replaceVault = false, unseen = false }) => alone('connect', async signal => {
       const remote = openRemote(access, signal)
       const wait = { signal, ...patience }
       try {
@@ -721,10 +795,21 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
           // Everything there now is sealed with the old key. Written down before the new vault takes its place, and only
           // for this one: whatever happens in between, no file of a vault that still counts is taken away. Nor one whose
           // vault.json is not here, or not whole: it may still be on its way, and then that one stays the vault.
-          if (replaceVault && isWholeVault(file)) state.set('old', { vault: made.id, files: (await Promise.all(['devices', 'blobs'].map(place => remote.list(place)))).flat().map(({ path: place }) => place) })
+          if (replaceVault && isWholeVault(file)) {
+            const [devices, blobs] = await Promise.all(['devices', 'blobs'].map(place => remote.list(place)))
+            // The user was told what only the cloud has (preview). That must still be all of it.
+            const looked = { ...state.get('looked', {}), [device().id]: state.get('manifest', { number: 0 }).number }
+            const isNews = ({ path: place }) => {
+              const found = parseManifestPath(place)
+              return found !== null && found.number > (looked[found.device] ?? 0)
+            }
+            if (!unseen && await isMine(file) && devices.some(isNews)) fail('more_came', 'another PC has saved since')
+            state.set('old', { vault: made.id, files: [...devices, ...blobs].map(({ path: place }) => place) })
+          }
           at('connect:listed')
           const placed = await placeVault(remote, made.file, { replace: replaceVault, ...wait })
           created = placed.ours
+          file = placed.file
           vault = created ? made : await openVault(placed.file, password)
         }
         const next = { access, vault: { id: vault.id, dataKey: vault.dataKey.toString('base64'), revision: vault.revision }, name: String(deviceName ?? '').trim().slice(0, 60) || 'PC' }
@@ -743,14 +828,54 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         at('connect:stored')
         state.atomically(() => {
           state.set('vault', vault.id)
+          state.set('vaultFile', hashOf(file))
+          state.finish('password')
           state.set('device', { ...device(), name: next.name })
           state.set('cloud', { kind: kindOf(access) })
           // What went wrong with the access before says nothing about this one. A run that is still open goes on.
           if (state.get('report')?.end === 'failed') state.set('report', null)
         })
         stored = next
+        await noteTwins(remote)
         if (former?.password !== access.password) await forgetLogin(former)
         return { created }
+      } finally {
+        remote.close()
+      }
+    }),
+    /**
+     * Another password for the cloud this PC is connected with. The old one is not needed, the key is here. Only
+     * vault.json is written anew: every PC that is connected stays so, and the next one to be connected needs the new one.
+     */
+    changePassword: ({ password }) => alone('password', async signal => {
+      const now = await loadAccess()
+      const remote = openRemote(now.access, signal)
+      const wait = { signal, ...patience }
+      try {
+        const key = keyOf(now.vault)
+        const { file } = await readOwnVault(remote, key, wait)
+        const next = await changePassword(file, key, password)
+        // Whatever cuts it off, and be it in the middle of the file: what belongs there is known, and the next run brings
+        // it to an end and says which password counts (openCloud).
+        state.begin('password', { file: next.file.toString('base64'), before: hashOf(file) })
+        at('password:noted')
+        try {
+          if (!(await placeVault(remote, next.file, { replace: true, ...wait })).ours) fail('password_unsure', 'another PC has written vault.json at the same moment')
+        } catch (error) {
+          if (REFUSED.has(error?.code) && (await remote.read(VAULT_FILE).catch(() => null))?.equals(file)) {
+            state.finish('password')
+            throw error
+          }
+          fail('password_unsure', 'nobody knows whether vault.json was written')
+        }
+        at('password:placed')
+        const changed = { ...now, vault: { ...now.vault, revision: next.revision } }
+        await secrets.save(changed)
+        stored = changed
+        state.atomically(() => {
+          state.set('vaultFile', hashOf(next.file))
+          state.finish('password')
+        })
       } finally {
         remote.close()
       }
@@ -768,6 +893,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         await secrets.remove()
         stored = null
         state.finish('run')
+        state.finishAll('done:')
         return { passwordRemoved: access || !had ? await forgetLogin(access) : false }
       })
     },
@@ -831,9 +957,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     forgetUnfinished() {
       const open = active ? null : state.begun('run')
       if (!open) return
+      const before = state.allBegun().filter(({ name }) => name.startsWith('done:')).map(({ value }) => value)
       state.finish('run')
+      state.finishAll('done:')
       // Otherwise the page would go back to what the run before it said.
-      state.set('report', { ...createReport(open.kind, now()), endedAt: now(), end: 'cancelled' })
+      state.set('report', { ...createReport(open.kind, now(), { before }), endedAt: now(), end: 'cancelled' })
     },
     /** For the end of Void Code or of the switch. A run stops where it is and stays open for unfinished(). */
     async close() {

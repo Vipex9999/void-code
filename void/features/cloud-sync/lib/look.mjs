@@ -50,6 +50,8 @@ function finishImport(run, out, st) {
     // A copy. Its names were not known before, and nobody had it.
     if (isKnown(st)) return st
     const whole = out.runs.length === turns
+    // Its report ended with the power.
+    run.report.add('copied', { thread: id, title: arrived.info.title ?? '', from: arrived.info.by?.name ?? null, original: begun.original ?? null, missing: [] })
     return state.putThread(id, {
       ...arrived, fingerprint: out.header.fingerprint, local: out.header.fingerprint, highest: whole ? 0 : 1,
       clock: whole ? arrived.clock : { ...arrived.clock, [device.id]: 1 }, header: headerOf(out, arrived.header),
@@ -58,6 +60,7 @@ function finishImport(run, out, st) {
   if (!holds(out.runs, runs) || (isKnown(st) && holds(st.header.runs, runs))) return st
   // Its session and its files come after the database, so they are not here yet (finishRest in bring.mjs).
   if (arrived.entry.parts.some(({ role }) => role === 'session' || role === 'file')) state.begin(`rest:${id}`, { fingerprint: arrived.fingerprint })
+  run.report.add(arrived.deleted ? 'needed' : isKnown(st) ? 'updated' : 'fetched', { thread: id, title: arrived.info.title ?? '', from: arrived.info.by?.name ?? null, missing: [] })
   return state.putThread(id, { ...arrived, header: headerOf(out, arrived.header), sent: 1, deleted: null, lost: 0 })
 }
 

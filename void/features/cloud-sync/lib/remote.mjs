@@ -10,6 +10,9 @@
 //                         writes over another. Two PCs at the same moment may both hear yes: see placeVault()
 //   remove(path)          whether or not it is still there
 //   close()               lets go of open connections
+//   twins()               only where it can happen, in a folder: names of folders beside ours that are ours as well. Two
+//                         PCs that make "Void Code" at the same moment get two of them from Google Drive, which shows the
+//                         second as "Void Code (1)". Never an error
 //
 // Paths are those of blobs.mjs, manifest.mjs and vault.mjs, with "/", below the folder "Void Code" that each of them
 // makes itself. An upload that breaks off may leave a part of the file behind (some WebDAV servers keep it, some sync
@@ -37,6 +40,8 @@ import { VAULT_FILE } from './vault.mjs'
 
 /** Who chooses this folder itself, on the second PC for example, means the one it lies in. */
 export const ROOT_FOLDER = 'Void Code'
+/** What a cloud makes of that name when there are two: "Void Code (1)", "Void Code (Ada's conflicted copy)". */
+export const TWIN_FOLDER = /^Void Code ?\((\d+|.*(conflict|konflikt).*)\)$/i
 
 /** @returns {CloudSyncError & { retryAfter?: number, address?: string }} */
 export const cloudError = (code, message, more) => Object.assign(new CloudSyncError(code, message), more)

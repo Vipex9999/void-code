@@ -15,7 +15,7 @@ import { placeSessions } from './native-claude.mjs'
 import { attachmentName, atRest, CLAUDE, foldersOf, fromPackage, matchAccounts, placing, refusalOf, stageHere, takeIn, takeOut } from './pack.mjs'
 import { samePath } from './paths.mjs'
 import { claimFolder, placeFolder, putFile } from './scratch.mjs'
-import { copyClock, isCopied, leading, mergeHeads, relate, remember } from './versions.mjs'
+import { copyClock, isCopied, leading, mergeHeads, relate, remember, short } from './versions.mjs'
 import { merge } from './vector.mjs'
 
 /** Why a thread cannot come in now, in the same shape as a refusal of the server. */
@@ -212,7 +212,7 @@ async function bringCopy(run, version, { own = null } = {}) {
     placeFiles: async placed => {
       copyId = placed.threadId
       if (isHere(run, copyId)) return
-      state.begin(`import:${copyId}`, { turns: pack.runs.length, clock, info, header: { accounts: named }, entry: null, sent: 0 })
+      state.begin(`import:${copyId}`, { turns: pack.runs.length, original: version.info.title ?? null, clock, info, header: { accounts: named }, entry: null, sent: 0 })
       if (!pack[PLACED] && place.own && pack.staged.file.length) await placeFolder(place.folder, pack.staged.file)
       await placeAttachments(run, pack, placed.attachments)
     },
@@ -298,6 +298,19 @@ async function makeRoom(run, id, pack) {
 
 // ---- one version for another ----
 
+/**
+ * The title of the thread both PCs went on with, when what comes in is the other PC's version of it: that one has sorted
+ * it out, and here it would look like any new thread. null on a PC to which both of them are new.
+ */
+function originalOf(run, id, { copyOf }) {
+  if (!copyOf) return null
+  for (const [other, versions] of run.cloud) {
+    if (other === id || !isHere(run, other) || !versions.some(({ info }) => info.copied?.includes(short(copyOf)))) continue
+    return run.report.items.some(({ what, thread }) => what === 'fetched' && thread === other) ? null : run.state.thread(other)?.info.title ?? null
+  }
+  return null
+}
+
 const versionFields = heads => Object.fromEntries(Object.entries(heads).filter(([name]) => name !== 'stamps'))
 
 /** Puts a version into the place of the thread that is here, or where there is none yet. */
@@ -338,9 +351,10 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
             for (const name of [`import:${id}`, `room:${id}`, `folder:${id}`]) state.finish(name)
             if (hasRest) state.begin(`rest:${id}`, { fingerprint: next.fingerprint })
             if (result.onlyHere.length > 0) state.begin(`more:${id}`)
+            const original = here ? null : originalOf(run, id, info)
+            run.report.add(pack.header.deleted || state.begun(`again:${id}`) ? 'needed' : here ? 'updated' : original !== null ? 'copied' : 'fetched', { thread: id, title: info.title ?? '', from: version.info.by?.name ?? null, missing, ...(original !== null ? { original } : {}) })
           })
           written = result
-          run.report.add(pack.header.deleted || state.begun(`again:${id}`) ? 'needed' : here ? 'updated' : 'fetched', { thread: id, title: info.title ?? '', from: version.info.by?.name ?? null, missing })
         }
         run.at(`import:${step}`)
       },

@@ -71,6 +71,12 @@ async function play(seed) {
           if (result.code !== 'wrong_password') return
         }
       }),
+      change: password => survive('password', async () => {
+        const result = await pc.engine.changePassword({ password }).catch(error => error)
+        if (result instanceof PowerGone) throw result
+        tell(name, 'password', result?.code ?? 'changed')
+        assert.ok([undefined, 'other_vault', 'not_connected', 'vault_missing', 'truncated', 'altered', 'rolled_back', 'password_unsure'].includes(result?.code), String(result))
+      }),
       go: kind => survive(kind, async () => {
         const report = await pc.engine[kind]()
         tell(name, kind, report.end, report.error, report.items.map(({ what, reason }) => reason ?? what).join())
@@ -111,8 +117,13 @@ async function play(seed) {
         pc.powerIn(0)
       } else if (chance < 0.775) {
         passwords++
-        await pc.join({ replaceVault: true })
-      } else if (chance < 0.79) {
+        await pc.join({ replaceVault: true, unseen: true })
+      } else if (chance < 0.785) {
+        passwords++
+        if (random() < 0.4) pc.powerIn(1 + below(3))
+        await pc.change(`Passwort Nummer ${passwords}`)
+        pc.powerIn(0)
+      } else if (chance < 0.80) {
         await pc.engine.disconnect()
         if (random() < 0.7) await pc.join()
       } else await pc.go(one(['save', 'fetch', 'sync', 'sync']))
