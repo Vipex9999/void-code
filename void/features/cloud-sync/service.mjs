@@ -16,8 +16,9 @@
 //   POST look             { access } → { vault, known, changed, twins }: whether another PC has set up this cloud already,
 //                         whether this one has its key, whether the password was changed since, and other folders with
 //                         the name of Cloud Sync beside it. Changes nothing
-//   POST connect          { access, password, deviceName, replaceVault?, unseen? } → { created }. access: { kind: 'folder', folder },
-//                         { kind: 'webdav', address, name, password, localHttp? } or { kind: 'nextcloud' } after the login
+//   POST connect          { access, password, deviceName, replaceVault?, unseen?, reset? } → { created }. access:
+//                         { kind: 'folder', folder }, { kind: 'webdav', address, name, password, localHttp? } or
+//                         { kind: 'nextcloud' } after the login. reset: this PC has the key and sets this password first
 //   POST password         { password }: another one for the cloud this PC is connected with
 //   POST disconnect       → { passwordRemoved }
 //   POST selection        { all: true } or { projects: [id, null for the threads without a project] }
@@ -272,13 +273,15 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     return way ?? fail('invalid', 'not a way into a cloud')
   }
 
-  async function connect({ access, password, deviceName, replaceVault, unseen }) {
+  async function connect({ access, password, deviceName, replaceVault, unseen, reset }) {
     const found = idle()
     if (typeof password !== 'string') fail('invalid', 'a password is needed')
     const way = wayInto(access)
     const used = way.login ? login : null
     if (used) used.used = true
     try {
+      // Forgotten, but this PC still has the key: it sets this one first.
+      if (reset === true) await found.changePassword({ access: way, password })
       const { created } = await found.connect({ access: way, password, deviceName, replaceVault: replaceVault === true, unseen: unseen === true })
       say('connected')
       // The engine has it now.

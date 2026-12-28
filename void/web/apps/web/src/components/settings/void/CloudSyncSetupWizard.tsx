@@ -1,5 +1,5 @@
 // Void Code: setting up Cloud Sync in three steps, opened from its settings page in place of the plain setup dialog:
-// 1 which cloud, 2 the password (a new one on the first PC, the same one on every other), 3 the threads: saving them on
+// 1 which cloud, 2 the password (a new one on the first PC, the same one on every other, and what to do when it is lost), 3 the threads: saving them on
 // the first PC, choosing what to fetch on the others. The passwords go to the service once and never come back.
 import { useGT, useLocale } from "gt-react";
 import {
@@ -10,32 +10,31 @@ import {
   FolderOpenIcon,
   type LucideIcon,
   ServerIcon,
-  TriangleAlertIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../../localApi";
-import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
 import { Dialog } from "../../ui/dialog";
-import { Input } from "../../ui/input";
 import { Radio, RadioGroup } from "../../ui/radio-group";
 import { Spinner } from "../../ui/spinner";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../../ui/wizard";
-import { VoidNotice } from "../../void/ui/VoidNotice";
 import { VoidStepDots } from "../../void/ui/VoidStepDots";
 import { SettingsGroup } from "../SettingsGroup";
+import { CloudSyncAnewStep } from "./CloudSyncAnewStep";
+import { ErrorLine, Field, NewPasswordFields, Waiting } from "./CloudSyncParts";
 import { CloudSyncRestore, Problem } from "./CloudSyncRestoreDialog";
+import { CloudTwins } from "./CloudSyncTwins";
 import {
   bytesText,
+  isNewPassword,
   isPasswordError,
   mayStartAnew,
-  MIN_PASSWORD,
-  newPasswordProblem,
   saveSummary,
   type CloudAccess,
   type CloudError,
+  type CloudLook,
   type CloudSaveThread,
 } from "./cloudSync.logic";
 import { cloudErrorText, pickFolder, runningText } from "./cloudSyncUi";
@@ -44,14 +43,24 @@ import { openLink } from "./telegramUi";
 import type { ExtensionsHandle } from "./useExtensions";
 import { useCloudPreview, useCloudSync, type CloudSyncHandle } from "./useCloudSync";
 
-/** The way into the cloud, once the first step has tried it. */
-interface Way {
+/**
+ * What the second step is about. create: the first password of an empty cloud. enter: the one another PC has set.
+ * reset: another one instead of it, on a PC that still has the key. ask: what a new start would throw away. anew: the
+ * password of the new start.
+ */
+type WayStep = "create" | "enter" | "reset" | "ask" | "anew";
+
+/** The way into the cloud, once the first step has tried it, and what it found there. */
+interface Way extends Omit<CloudLook, "vault"> {
   readonly access: CloudAccess;
-  /** Another PC has set it up already. */
-  readonly vault: boolean;
-  /** Put a new start in the place of what lies there. */
-  readonly anew: boolean;
+  readonly step: WayStep;
+  /** The key in the cloud is missing or damaged. */
+  readonly broken: CloudError | null;
+  /** Start anew without having seen what is there. */
+  readonly unseen: boolean;
 }
+
+const NOTHING_FOUND = { known: false, changed: false, twins: [] } as const;
 
 export function CloudSyncSetupWizard({
   extension,
@@ -75,36 +84,47 @@ export function CloudSyncSetupWizard({
     // what this window last heard may be a second old, and the order to stop would also forget a run that waits.
     const now = await cloud.refresh();
     if (now?.login) void cloud.post("login/cancel");
-    if (now?.running?.kind === "look" || now?.running?.kind === "connect")
+    if (["look", "connect", "password"].includes(now?.running?.kind ?? ""))
       void cloud.post("cancel");
   };
 
-  const [title, description] =
+  const go = (step: WayStep, more: Partial<Way> = {}) => setWay(way && { ...way, ...more, step });
+  // The page has just said that somebody started anew, and the old password would not fit any more.
+  const others = cloud.state?.connected && cloud.state.report?.error?.code === "other_vault";
+  const title =
     step === 0
-      ? [
-          gt`Connect your cloud`,
-          gt`Your threads travel through it from one PC to the other, encrypted. Nothing goes through a server of Void Code.`,
-        ]
-      : step === 1
-        ? way?.vault
-          ? [
-              gt`Enter the password`,
-              gt`Cloud Sync is set up in this cloud already. Enter the password you chose for it.`,
-            ]
-          : [
-              gt`Set a password`,
-              gt`Your threads are encrypted with it before they leave this PC. You need it once on every other PC.`,
-            ]
-        : created
-          ? [gt`Save your threads`, undefined]
-          : [
-              gt`Fetch threads`,
-              gt`Your threads on this PC stay. Newer states are added to them, and nothing gets lost.`,
-            ];
+      ? gt`Connect your cloud`
+      : step === 2
+        ? created
+          ? gt`Save your threads`
+          : gt`Fetch threads`
+        : way?.step === "enter"
+          ? gt`Enter the password`
+          : way?.step === "reset"
+            ? gt`Set a new password`
+            : way?.step === "ask"
+              ? gt`Start anew in this cloud`
+              : gt`Set a password`;
+  const description =
+    step === 0
+      ? gt`Your threads travel through it from one PC to the other, encrypted. Nothing goes through a server of Void Code.`
+      : step === 2
+        ? created
+          ? undefined
+          : gt`Your threads on this PC stay. Newer states are added to them, and nothing gets lost.`
+        : way?.step === "enter"
+          ? others
+            ? gt`Somebody started anew in this cloud on another PC. Enter the password that was set there.`
+            : gt`Cloud Sync is set up in this cloud already. Enter the password you chose for it.`
+          : way?.step === "reset"
+            ? gt`It takes the place of the forgotten one. Your other PCs stay connected and don't have to enter anything.`
+            : way?.step === "ask"
+              ? gt`Everything in the cloud is deleted then. Your threads on this PC and on the others stay.`
+              : gt`Your threads are encrypted with it before they leave this PC. You need it once on every other PC.`;
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : void close())}>
-      <WizardPopup size={step === 2 && !created ? "wide" : "default"}>
+      <WizardPopup size={(step === 2 && !created) || way?.step === "ask" ? "wide" : "default"}>
         {/* The smoke test finds every setup window by this marker. */}
         <span hidden data-void-setup="cloud-sync" />
         <WizardHeader title={title} description={description}>
@@ -130,14 +150,24 @@ export function CloudSyncSetupWizard({
           </>
         ) : created === null && way === null ? (
           <CloudStep cloud={cloud} onLater={() => void close()} onNext={setWay} />
+        ) : created === null && way?.step === "ask" ? (
+          <CloudSyncAnewStep
+            cloud={cloud}
+            known={way.known}
+            broken={way.broken}
+            onBack={() => (way.broken ? setWay(null) : go("enter"))}
+            onAgreed={(unseen) => go("anew", { unseen })}
+          />
         ) : created === null && way !== null ? (
           <PasswordStep
-            // A new start is another question.
-            key={String(way.vault)}
+            // Another question, other fields.
+            key={way.step}
             cloud={cloud}
             way={way}
-            onBack={() => setWay(null)}
-            onAnew={() => setWay({ ...way, vault: false, anew: true })}
+            onBack={() =>
+              way.step === "reset" ? go("enter") : way.step === "anew" ? go("ask") : setWay(null)
+            }
+            onStep={(next, broken) => go(next, { broken: broken ?? null })}
             onConnected={setCreated}
           />
         ) : created ? (
@@ -152,31 +182,6 @@ export function CloudSyncSetupWizard({
         )}
       </WizardPopup>
     </Dialog>
-  );
-}
-
-function Waiting({ children }: { readonly children: ReactNode }) {
-  return (
-    <p role="status" className="flex items-center gap-2 text-muted-foreground text-sm">
-      <Spinner size="xs" tone="muted" />
-      {children}
-    </p>
-  );
-}
-
-function ErrorLine({
-  children,
-  action,
-}: {
-  readonly children: ReactNode;
-  readonly action?: ReactNode;
-}) {
-  return (
-    <SettingsGroup>
-      <VoidNotice placement="settings" tone="needs-you" action={action}>
-        {children}
-      </VoidNotice>
-    </SettingsGroup>
   );
 }
 
@@ -297,10 +302,12 @@ function CloudStep({
     setBusy(true);
     setProblem(null);
     const way = access.kind === "webdav" && allowed ? { ...access, localHttp: true } : access;
-    const answer = await cloud.post<{ readonly vault: boolean }>("look", { access: way });
+    const answer = await cloud.post<CloudLook>("look", { access: way });
     if (answer.ok) {
       setBusy(false);
-      onNext({ access: way, vault: answer.body.vault, anew: false });
+      const { vault, known, changed, twins } = answer.body;
+      const found = { known, changed, twins, broken: null, unseen: false };
+      onNext({ access: way, step: vault ? "enter" : "create", ...found });
     } else if (answer.error.code === "insecure_local" && !allowed) {
       if (await askLocalHttp()) return look(access, true);
       setBusy(false);
@@ -421,9 +428,21 @@ function CloudStep({
             <ErrorLine
               action={
                 closed ? (
-                  <AnewButton
-                    onAgreed={() => onNext({ access: closed, vault: false, anew: true })}
-                  />
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      onNext({
+                        ...NOTHING_FOUND,
+                        access: closed,
+                        step: "ask",
+                        broken: problem,
+                        unseen: false,
+                      })
+                    }
+                  >
+                    {gt`Start anew…`}
+                  </Button>
                 ) : null
               }
             >
@@ -575,87 +594,17 @@ function Choice({
   );
 }
 
-function Field({
-  label,
-  hint,
-  invalid = false,
-  value,
-  onChange,
-  ...input
-}: {
-  readonly label: string;
-  readonly hint?: ReactNode;
-  readonly invalid?: boolean;
-  readonly value: string;
-  readonly type?: "text" | "password";
-  readonly placeholder?: string;
-  readonly disabled?: boolean;
-  readonly readOnly?: boolean;
-  readonly autoFocus?: boolean;
-  readonly maxLength?: number;
-  readonly onChange: (value: string) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="min-w-0 space-y-1.5">
-      <label htmlFor={id} className="block font-medium text-xs">
-        {label}
-      </label>
-      <Input
-        nativeInput
-        id={id}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        value={value}
-        aria-invalid={invalid || undefined}
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        onChange={(event) => onChange(event.target.value)}
-        {...input}
-      />
-      {hint ? (
-        <p
-          id={`${id}-hint`}
-          className={cn(
-            "text-xs",
-            invalid ? "text-destructive-foreground" : "text-muted-foreground",
-          )}
-        >
-          {hint}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-/** Whatever is in the cloud can no longer be read after it, so it asks first. */
-function AnewButton({ onAgreed }: { readonly onAgreed: () => void }) {
-  const gt = useGT();
-  const ask = async () => {
-    const agreed = await ensureLocalApi().dialogs.confirm(
-      gt`Start anew in this cloud? What has been saved there so far is deleted and can no longer be read. Your threads on this PC and on the others stay. Your other PCs need the new password afterwards.`,
-      { variant: "destructive" },
-    );
-    if (agreed) onAgreed();
-  };
-  return (
-    <Button size="xs" variant="outline" onClick={() => void ask()}>
-      {gt`Start anew…`}
-    </Button>
-  );
-}
-
 function PasswordStep({
   cloud,
   way,
   onBack,
-  onAnew,
+  onStep,
   onConnected,
 }: {
   readonly cloud: CloudSyncHandle;
   readonly way: Way;
   readonly onBack: () => void;
-  readonly onAnew: () => void;
+  readonly onStep: (step: WayStep, broken?: CloudError) => void;
   readonly onConnected: (created: boolean) => void;
 }) {
   const gt = useGT();
@@ -664,13 +613,9 @@ function PasswordStep({
   const [deviceName, setDeviceName] = useState(cloud.state?.device.name ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<CloudError | null>(null);
-  const isNew = !way.vault;
-  const wrong = isNew ? newPasswordProblem(password, repeated) : null;
+  const isNew = way.step !== "enter";
   const possible =
-    deviceName.trim() !== "" &&
-    (isNew ? password.length >= MIN_PASSWORD && password === repeated : password !== "");
-  // Said once the field was left, not while one is still typing.
-  const [left, setLeft] = useState(false);
+    deviceName.trim() !== "" && (isNew ? isNewPassword(password, repeated) : password !== "");
 
   const connect = async () => {
     if (!possible || busy) return;
@@ -680,7 +625,8 @@ function PasswordStep({
       access: way.access,
       password,
       deviceName: deviceName.trim(),
-      ...(way.anew ? { replaceVault: true } : {}),
+      ...(way.step === "reset" ? { reset: true } : {}),
+      ...(way.step === "anew" ? { replaceVault: true, unseen: way.unseen } : {}),
     });
     setBusy(false);
     if (answer.ok) onConnected(answer.body.created);
@@ -693,6 +639,11 @@ function PasswordStep({
   useEffect(() => {
     if (inField) form.current?.querySelector<HTMLInputElement>('input[type="password"]')?.focus();
   }, [inField]);
+  const type = (value: string) => {
+    setPassword(value);
+    setProblem(null);
+  };
+  const forgotten = way.step === "enter" && inField && problem.code === "wrong_password";
   return (
     <form
       ref={form}
@@ -706,63 +657,69 @@ function PasswordStep({
         <div className="space-y-4">
           {problem && !inField ? (
             <ErrorLine
-              action={mayStartAnew(problem.code) ? <AnewButton onAgreed={onAnew} /> : null}
+              action={
+                problem.code === "more_came" ? (
+                  <Button size="xs" variant="outline" onClick={() => onStep("ask")}>
+                    {gt`Look again`}
+                  </Button>
+                ) : mayStartAnew(problem.code) ? (
+                  <Button size="xs" variant="outline" onClick={() => onStep("ask", problem)}>
+                    {gt`Start anew…`}
+                  </Button>
+                ) : null
+              }
             >
               {cloudErrorText(problem, gt)}
             </ErrorLine>
           ) : null}
-          <div className={cn("grid gap-3", isNew && "sm:grid-cols-2")} onBlur={() => setLeft(true)}>
+          {way.step === "anew" ? null : <CloudTwins twins={way.twins} />}
+          {isNew ? (
+            <NewPasswordFields
+              password={password}
+              repeated={repeated}
+              problem={inField ? cloudErrorText(problem, gt) : null}
+              readOnly={busy}
+              onPassword={type}
+              onRepeated={setRepeated}
+            />
+          ) : (
             <Field
-              label={isNew ? gt`New password` : gt`Your Cloud Sync password`}
+              label={gt`Your Cloud Sync password`}
               type="password"
               value={password}
               readOnly={busy}
               autoFocus
-              invalid={inField || (left && wrong === "short")}
-              hint={
-                inField
-                  ? cloudErrorText(problem, gt)
-                  : isNew
-                    ? gt`At least ${{ count: MIN_PASSWORD }} characters. A few words in a row are easy to remember.`
-                    : undefined
-              }
-              onChange={(value) => {
-                setPassword(value);
-                setProblem(null);
-              }}
+              invalid={inField}
+              hint={inField ? cloudErrorText(problem, gt) : undefined}
+              onChange={type}
             />
-            {isNew ? (
-              <Field
-                label={gt`Once more`}
-                type="password"
-                value={repeated}
-                readOnly={busy}
-                invalid={wrong === "different"}
-                hint={wrong === "different" ? gt`The two are not the same yet.` : undefined}
-                onChange={setRepeated}
-              />
-            ) : null}
-          </div>
-          {isNew ? (
-            <SettingsGroup>
-              <VoidNotice
-                placement="settings"
-                tone="needs-you"
-                icon={<TriangleAlertIcon aria-hidden className="text-warning" />}
-              >
-                <strong className="font-medium">
-                  {gt`Without this password nobody gets to the data any more, we included.`}
-                </strong>{" "}
-                {gt`Write it down or keep it in your password manager.`}
-              </VoidNotice>
-            </SettingsGroup>
+          )}
+          {forgotten && way.changed ? (
+            <p className="text-pretty text-muted-foreground text-xs">
+              {gt`The password of this cloud was changed before, the latest one counts. If you changed it only now, wait until your cloud is up to date on this PC.`}
+            </p>
           ) : null}
-          {!isNew && inField && problem.code === "wrong_password" ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-muted-foreground text-xs">
-              <span className="min-w-0 flex-1">
-                {gt`Forgotten? Then what is in the cloud cannot be read any more. You can start anew there, the threads on your PCs stay.`}
-              </span>
-              <AnewButton onAgreed={onAnew} />
+          {forgotten || (way.step === "enter" && way.known) ? (
+            <div className="space-y-2 text-muted-foreground text-xs">
+              <p className="text-pretty">
+                {way.known
+                  ? gt`Forgotten? This PC still has the key, so you can set a new password here. Nothing gets lost.`
+                  : gt`Forgotten? A PC that is still connected can set a new password, on its page under “Your cloud”. Only when there is none any more, start anew.`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {way.known ? (
+                  <Button size="xs" variant="outline" onClick={() => onStep("reset")}>
+                    {gt`Set a new password…`}
+                  </Button>
+                ) : null}
+                <Button
+                  size="xs"
+                  variant={way.known ? "ghost-muted" : "outline"}
+                  onClick={() => onStep("ask")}
+                >
+                  {gt`Start anew…`}
+                </Button>
+              </div>
             </div>
           ) : null}
           <Field
@@ -773,7 +730,7 @@ function PasswordStep({
             hint={gt`Your other PCs show it, so that you know where a thread comes from.`}
             onChange={setDeviceName}
           />
-          {isNew && !way.anew ? (
+          {way.step === "create" ? (
             <p className="text-pretty text-muted-foreground text-xs">
               {gt`Do you use Cloud Sync on another PC already? Then go back and choose the same cloud as there. If it is the same one, wait until everything has arrived here.`}
             </p>

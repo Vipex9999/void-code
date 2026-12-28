@@ -7,6 +7,7 @@ import "../../../index.css";
 
 import { render } from "../../../../test/render";
 import { ensureLocalApi } from "~/localApi";
+import { toastManager } from "../../ui/toast";
 import { fakeCloud } from "./cloudSync.fakeService";
 import { connected, IN_CLOUD, project, PROJECTS, reportOf, RUNNING } from "./cloudSyncTestFixtures";
 import { ExtensionSettingsPage } from "./ExtensionSettingsPage";
@@ -106,6 +107,7 @@ describe("the page", () => {
         "Deleted a thread or a side chat?",
         "# Your cloud",
         "A folder in your cloud",
+        "Password",
         "Disconnect",
       ]);
     expect(words(document.querySelector("[data-void-cloud-report]"))).toContain(
@@ -277,6 +279,267 @@ describe("the page", () => {
     await button("Disconnect").click();
     await expect.poll(statusKind).toBe("not_connected");
     expect(service.order("disconnect")).toEqual({});
+  });
+});
+
+describe("another password", () => {
+  const openDialog = async () => {
+    await button("Change password…").click();
+    await expect.element(page.getByRole("heading", { name: "Change the password" })).toBeVisible();
+  };
+  const type = async (password: string) => {
+    await page.getByLabelText("New password").fill(password);
+    await page.getByLabelText("Once more").fill(password);
+  };
+
+  it("is set without the old one, and says what that means on the other PCs", async () => {
+    using service = fakeCloud(connected());
+    using said = vi.spyOn(toastManager, "add");
+    await using _screen = await open();
+    await openDialog();
+    expect(words(dialog())).toContain("Your other PCs stay connected");
+    const change = button("Change password");
+    await expect.element(change).toBeDisabled();
+    await type("too short");
+    await expect.element(change).toBeDisabled();
+    await type(PASSWORD);
+    service.now.refuse.password = { refuse: "offline", text: "The cloud cannot be reached." };
+    await change.click();
+    await expect.element(page.getByText("The cloud cannot be reached.")).toBeVisible();
+    await change.click();
+    await expect.poll(dialog).toBeNull();
+    expect(service.order("password")).toEqual({ password: PASSWORD });
+    expect(said).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: "success", title: "Password changed" }),
+    );
+  });
+
+  it("says that nobody knows yet which one counts, until the next sync", async () => {
+    using service = fakeCloud(connected({ passwordOpen: true }));
+    using said = vi.spyOn(toastManager, "add");
+    await using _screen = await open();
+    await expect
+      .element(page.getByText("The last change did not come to an end.", { exact: false }))
+      .toBeVisible();
+    // The window says it when it is closed before the answer is there.
+    service.now.refuse.password = { refuse: "password_unsure", text: "Keep both passwords." };
+    await openDialog();
+    await type(PASSWORD);
+    using _held = service.hold("password");
+    await button("Change password").click();
+    await button("Cancel").click();
+    await expect.poll(dialog).toBeNull();
+    service.release();
+    await expect
+      .poll(() => said.mock.calls)
+      .toMatchObject([[{ type: "error", description: "Keep both passwords." }]]);
+  });
+
+  it("cannot be set while something runs", async () => {
+    using _service = fakeCloud(connected({ running: RUNNING }));
+    await using _screen = await open();
+    await expect.element(button("Change password…")).toBeDisabled();
+  });
+});
+
+describe("two folders in the cloud", () => {
+  const twins = ["Void Code (1)"];
+  const notice = () => document.querySelector("[data-void-cloud-twins]");
+
+  it("says so on the page instead of a green dot, with every step out of it", async () => {
+    using _service = fakeCloud(connected({ report: reportOf(), twins }));
+    await using _screen = await open();
+    await expect
+      .poll(() => words(status()?.querySelector("h3")))
+      .toBe("Synced, but your cloud has two folders. See below.");
+    expect(words(notice())).toContain("your cloud also has “Void Code (1)”");
+    expect(notice()!.querySelectorAll("li")).toHaveLength(5);
+    await button("Choose another folder…").click();
+    await expect.element(page.getByRole("heading", { name: "Connect your cloud" })).toBeVisible();
+  });
+
+  it("says so in the setup and where threads are missing", async () => {
+    using service = fakeCloud({ twins });
+    service.now.vault = true;
+    service.now.fetch = [];
+    await using _screen = await open();
+    await openSetup();
+    await pick("Google Drive");
+    await button("Next").click();
+    await expect.poll(() => words(notice())).toContain("“Void Code (1)”");
+    expect(notice()!.querySelector("ol")!.getBoundingClientRect().height).toBe(0);
+    await button("What to do").click();
+    await expect.element(page.getByText("delete the old folders", { exact: false })).toBeVisible();
+    await page.getByLabelText("Your Cloud Sync password").fill(PASSWORD);
+    await button("Connect").click();
+    await expect
+      .element(page.getByText("There are no threads in the cloud yet.", { exact: false }))
+      .toBeVisible();
+    expect(words(dialog()!.querySelector("[data-void-cloud-twins]"))).toContain("“Void Code (1)”");
+  });
+});
+
+describe("a forgotten password", () => {
+  const begin = async (service: ReturnType<typeof fakeCloud>, wrong = true) => {
+    service.now.vault = true;
+    if (service.now.state.connected) await button("Change").click();
+    else await openSetup();
+    await pick("OneDrive");
+    await button("Next").click();
+    if (!wrong) return;
+    service.now.refuse.connect = { refuse: "wrong_password", text: "The password does not fit." };
+    await page.getByLabelText("Your Cloud Sync password").fill("not the right one");
+    await button("Connect").click();
+    await expect.element(page.getByText("The password does not fit.")).toBeVisible();
+  };
+  const anew = button("Start anew");
+  const newPassword = async () => {
+    await page.getByLabelText("New password").fill(PASSWORD);
+    await page.getByLabelText("Once more").fill(PASSWORD);
+    await button("Connect").click();
+  };
+  const access = { kind: "folder", folder: "C:\\Users\\ada\\OneDrive" };
+  const only = () => document.querySelectorAll("[data-void-cloud-only]").length;
+
+  it("is no loss on a PC that has the key: it sets another one", async () => {
+    using service = fakeCloud(connected());
+    service.now.known = true;
+    await using _screen = await open();
+    await begin(service, false);
+    await button("Set a new password…").click();
+    await expect.element(page.getByRole("heading", { name: "Set a new password" })).toBeVisible();
+    await newPassword();
+    await expect.element(page.getByRole("heading", { name: "Fetch threads" })).toBeVisible();
+    expect(service.order("connect")).toEqual({
+      access,
+      password: PASSWORD,
+      deviceName: "Laptop",
+      reset: true,
+    });
+  });
+
+  it("offers to fetch what only the cloud has before a new start", async () => {
+    using service = fakeCloud(connected());
+    service.now.known = true;
+    service.now.fetch = IN_CLOUD.filter(({ project: from }) => from?.id === "website");
+    await using _screen = await open();
+    await begin(service, false);
+    await button("Start anew…").click();
+    await expect
+      .element(
+        page.getByText("12 threads in the cloud are missing on this PC, or are newer there:"),
+      )
+      .toBeVisible();
+    expect(only()).toBe(5);
+    expect(words(dialog())).toContain("and 7 more");
+    // Nobody gets past it without having read that.
+    await expect.element(anew).toBeDisabled();
+    await button("Fetch them first").click();
+    await expect.element(page.getByText("12 threads from Office PC")).toBeVisible();
+    const website = page.getByRole("checkbox", { name: "Website", exact: true });
+    await website.click();
+    await expect
+      .element(page.getByText("What you leave out here is deleted by the new start."))
+      .toBeVisible();
+    await website.click();
+    await button("Fetch threads").click();
+    await expect.element(page.getByText("Fetching threads: 48 of 148")).toBeVisible();
+    // It broke off half way: what is left is still said, and why.
+    service.now.fetch = service.now.fetch.map((one, index) =>
+      index > 0 ? { ...one, state: "same" } : one,
+    );
+    service.end(
+      reportOf({
+        kind: "fetch",
+        end: "failed",
+        error: { code: "offline", text: "The cloud cannot be reached." },
+      }),
+    );
+    await expect
+      .element(page.getByText("1 thread in the cloud is missing on this PC, or is newer there:"))
+      .toBeVisible();
+    expect(words(dialog())).toContain("The cloud cannot be reached.");
+    await expect.element(anew).toBeDisabled();
+    await button("Fetch them first").click();
+    await button("Fetch threads").click();
+    await expect.poll(() => service.now.state.running?.kind).toBe("fetch");
+    service.now.fetch = service.now.fetch.map((one) => ({ ...one, state: "same" }));
+    service.end(reportOf({ kind: "fetch" }));
+    await expect
+      .element(page.getByText("Everything in the cloud is on this PC, too. Nothing gets lost."))
+      .toBeVisible();
+    await anew.click();
+    await expect.element(page.getByRole("heading", { name: "Set a password" })).toBeVisible();
+    // Another PC was quicker: back to the look.
+    service.now.refuse.connect = { refuse: "more_came", text: "Another PC has saved meanwhile." };
+    await newPassword();
+    await expect.element(page.getByText("Another PC has saved meanwhile.")).toBeVisible();
+    await button("Look again").click();
+    await expect.element(page.getByText("Nothing gets lost.", { exact: false })).toBeVisible();
+    await anew.click();
+    await newPassword();
+    await expect.element(page.getByRole("heading", { name: "Save your threads" })).toBeVisible();
+    expect(service.order("connect")).toEqual({
+      access,
+      password: PASSWORD,
+      deviceName: "Laptop",
+      replaceVault: true,
+      unseen: false,
+    });
+  });
+
+  it("does not promise anything while a PC has not fully arrived or the look fails", async () => {
+    using service = fakeCloud(connected());
+    service.now.known = true;
+    service.now.fetch = [];
+    service.now.notes = ["The newest state of “Office PC” has not fully arrived in the cloud yet."];
+    await using _screen = await open();
+    await begin(service, false);
+    service.now.refuse.preview = { refuse: "offline", text: "The cloud cannot be reached." };
+    await button("Start anew…").click();
+    await expect.element(page.getByText("The cloud cannot be reached.")).toBeVisible();
+    await expect.element(anew).toBeDisabled();
+    await button("Try again").click();
+    await expect.element(page.getByText("has not fully arrived", { exact: false })).toBeVisible();
+    expect(words(dialog())).not.toContain("Nothing gets lost.");
+    await expect.element(anew).toBeDisabled();
+    await page.getByRole("checkbox").click();
+    await anew.click();
+    await newPassword();
+    await expect
+      .poll(() => service.order("connect"))
+      .toMatchObject({ replaceVault: true, unseen: false });
+  });
+
+  it("points a PC without the key to one that is still connected, before anything is deleted", async () => {
+    using service = fakeCloud();
+    service.now.changed = true;
+    await using _screen = await open();
+    await begin(service);
+    expect(words(dialog())).toContain("The password of this cloud was changed before");
+    expect(words(dialog())).toContain("A PC that is still connected can set a new password");
+    expect(buttons(dialog())).not.toContain("Set a new password…");
+    await button("Start anew…").click();
+    await expect
+      .element(page.getByText("Is one of your PCs still connected?", { exact: false }))
+      .toBeVisible();
+    expect(service.order("preview")).toBeUndefined();
+    await expect.element(anew).toBeDisabled();
+    await button("Back").click();
+    await expect.element(page.getByRole("heading", { name: "Enter the password" })).toBeVisible();
+  });
+
+  it("says that the new password is needed when another PC has started anew", async () => {
+    const error = { code: "other_vault", text: "Somebody started anew." };
+    using service = fakeCloud(connected({ report: reportOf({ end: "failed", error }) }));
+    service.now.vault = true;
+    await using _screen = await open();
+    await button("Connect again").click();
+    await pick("OneDrive");
+    await button("Next").click();
+    await expect
+      .element(page.getByText("Enter the password that was set there.", { exact: false }))
+      .toBeVisible();
   });
 });
 
@@ -478,7 +741,6 @@ describe("the setup on the first PC", () => {
 
   it("offers a new start where the key in the cloud is broken", async () => {
     using service = fakeCloud();
-    using own = system();
     service.now.refuse.look = { refuse: "altered", text: "The key in the cloud is damaged." };
     await using _screen = await open();
     await openSetup();
@@ -486,8 +748,14 @@ describe("the setup on the first PC", () => {
     await button("Next").click();
     await expect.element(page.getByText("The key in the cloud is damaged.")).toBeVisible();
     await button("Start anew…").click();
+    // It may only be on its way.
+    await expect
+      .element(page.getByText("Wait first until your cloud is done on this PC", { exact: false }))
+      .toBeVisible();
+    await expect.element(button("Start anew")).toBeDisabled();
+    await page.getByRole("checkbox").click();
+    await button("Start anew").click();
     await expect.element(page.getByRole("heading", { name: "Set a password" })).toBeVisible();
-    expect(own.asked).toHaveLength(1);
     await page.getByLabelText("New password").fill(PASSWORD);
     await page.getByLabelText("Once more").fill(PASSWORD);
     await userEvent.keyboard("{Enter}");
@@ -683,7 +951,7 @@ describe("in every window", () => {
       service.now.report = reportOf();
       {
         await using _screen = await open(locale);
-        await expect.poll(rows).toHaveLength(19);
+        await expect.poll(rows).toHaveLength(20);
         fits();
         service.set({ running: RUNNING });
         lookAgain();
@@ -699,9 +967,33 @@ describe("in every window", () => {
           .poll(() => document.querySelectorAll("[data-void-cloud-group]").length)
           .toBe(4);
         fits();
+        await page.getByRole("button", { name: locale === "de" ? "Abbrechen" : "Cancel" }).click();
+        await expect.poll(dialog).toBeNull();
+        service.set({ twins: ["Void Code (1)"], passwordOpen: true });
+        lookAgain();
+        await expect.poll(rows).toHaveLength(21);
+        fits();
+        await page
+          .getByRole("button", { name: locale === "de" ? "Passwort ändern…" : "Change password…" })
+          .click();
+        await expect.poll(() => document.querySelectorAll('input[type="password"]').length).toBe(2);
+        fits();
+        await page.getByRole("button", { name: locale === "de" ? "Abbrechen" : "Cancel" }).click();
+        await expect.poll(dialog).toBeNull();
+        service.now.vault = service.now.known = true;
+        await page
+          .getByRole("button", { name: locale === "de" ? "Ändern" : "Change", exact: true })
+          .click();
+        await pick("OneDrive");
+        await page.getByRole("button", { name: locale === "de" ? "Weiter" : "Next" }).click();
+        await page
+          .getByRole("button", { name: locale === "de" ? "Neu anfangen…" : "Start anew…" })
+          .click();
+        await expect.poll(() => document.querySelectorAll("[data-void-cloud-only]").length).toBe(5);
+        fits();
       }
-      service.set({ connected: false, cloud: null, report: null });
-      service.now.vault = false;
+      service.set({ connected: false, cloud: null, report: null, twins: [], passwordOpen: false });
+      service.now.vault = service.now.known = false;
       await using _screen = await open(locale);
       await openSetup();
       await expect.poll(() => document.querySelectorAll('[role="radio"]').length).toBe(5);

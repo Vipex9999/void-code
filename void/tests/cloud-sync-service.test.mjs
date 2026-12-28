@@ -667,6 +667,14 @@ test('another password from the window: checked, never repeated, and refused whe
   await b.post('connect', join(base, { password: next, deviceName: 'Heim-PC' }))
   await b.run('fetch')
   assert.deepEqual(home.titles(), laptop.titles())
+  // Forgotten on a PC that is still connected, whose way into the cloud has changed as well: it sets another one.
+  const [own, moved] = ['cloud', 'umgezogen'].map(name => path.join(base, name))
+  fs.renameSync(own, moved)
+  const reset = join(base, { access: { kind: 'folder', folder: moved }, password: 'das dritte lange Passwort', deviceName: 'Laptop' })
+  assert.deepEqual(await a.refused('connect', reset), [409, 'wrong_password', 'string'])
+  assert.deepEqual(await a.post('connect', { ...reset, reset: true }), { ok: true, created: false })
+  fs.renameSync(moved, own)
+  await a.post('connect', { ...reset, access: join(base).access })
   // A new start behind the back of who has saved meanwhile is refused with a sentence.
   home.say('thread:2', 'eben erst')
   await b.run('save')
@@ -674,7 +682,7 @@ test('another password from the window: checked, never repeated, and refused whe
   assert.deepEqual(await a.refused('connect', anew), [409, 'more_came', 'string'])
   assert.equal((await a.post('connect', { ...anew, unseen: true })).created, true)
   const said = [...a.seen, ...b.seen, fs.readFileSync(LOG, 'utf8')].join('\n')
-  for (const secret of [next, PASSWORD, 'noch eine lange Passphrase']) assert.ok(!said.includes(secret))
+  for (const secret of [next, PASSWORD, 'noch eine lange Passphrase', 'das dritte lange Passwort']) assert.ok(!said.includes(secret))
 })
 
 test('after connecting anew nobody reads of the refused sign-in before, and the run that is open goes on', async () => {

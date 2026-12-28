@@ -20,6 +20,8 @@ export const FRESH: CloudSyncState = {
   cloud: null,
   device: { name: "Laptop" },
   selection: { all: true },
+  twins: [],
+  passwordOpen: false,
   running: null,
   unfinished: null,
   report: null,

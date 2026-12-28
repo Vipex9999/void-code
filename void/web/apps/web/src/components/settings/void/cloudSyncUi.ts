@@ -26,6 +26,7 @@ export function runningText({ kind, paused, phase }: CloudRunning, gt: GT): stri
   if (paused) return gt`Paused. “Continue” goes on where it stopped.`;
   if (kind === "connect" || kind === "look") return gt`Connecting to your cloud…`;
   if (kind === "disconnect") return gt`Disconnecting…`;
+  if (kind === "password") return gt`Changing the password…`;
   switch (phase) {
     case "backup":
       return gt`Making a safety copy on this PC first…`;

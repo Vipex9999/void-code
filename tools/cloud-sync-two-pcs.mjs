@@ -7,8 +7,9 @@
 // file and log; the other PC with a wrong and the right password, folders for the projects, fetching, going on with the
 // agent; there and back; both going on with the same thread; both syncing at the same moment, with a cloud that is late;
 // the power going while it saves and while it fetches; a cloud that is away, a thread at work, one that is open, one
-// that is deleted; disconnecting and starting anew after a forgotten password, with another power cut; a WebDAV server
-// in place of the folder.
+// that is deleted; disconnecting; another password, and what the other PC says to it; a forgotten one, set anew on a PC that
+// has the key, and a new start that first fetches what only the cloud has, with another power cut; a second folder with
+// the name of Cloud Sync; a WebDAV server in place of the folder.
 // "large" instead measures 300 threads with 30,000 messages.
 // Only on a throwaway machine of GitHub Actions. The agent is a stand-in (lib/fake-agent.mjs), and the cloud is a folder
 // of this run: Cloud Sync itself refuses a test copy everything else (lib/bring.mjs has the rules for what must come out).
@@ -16,7 +17,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { startFakeWebdav } from '../void/tests/fixtures/cloud-sync/fake-webdav.mjs'
-import { CHOICE, Pc, SETUP } from './lib/cloud-sync-pc.mjs'
+import { CHOICE, NEW_PASSWORD, Pc, SETUP } from './lib/cloud-sync-pc.mjs'
 import { mainWindow } from './lib/native-probes.mjs'
 import { doubles, filesIn, makeFolder, noise, picture, readableIn, saidProblems, threadProblems } from './lib/two-pcs.mjs'
 import { desktopShot, onlyOnGitHub, powershell, report, until, wait } from './lib/windows-app.mjs'
@@ -32,8 +33,8 @@ const work = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'void
 const cloud = path.join(work, 'Meine Cloud')
 fs.mkdirSync(cloud)
 
-const PASSWORD = 'Haubentaucher-tanzen-1887', FORGOTTEN = 'Haubentaucher-tanzen-1888', ANEW = 'Blaumeisen-singen-leise-42', SERVER_PASSWORD = 'app-password-1'
-const PASSWORDS = [PASSWORD, FORGOTTEN, ANEW, SERVER_PASSWORD]
+const PASSWORD = 'Haubentaucher-tanzen-1887', FORGOTTEN = 'Haubentaucher-tanzen-1888', ANEW = 'Blaumeisen-singen-leise-42', CHANGED = 'Zilpzalp-zwitschert-zweimal-77', SERVER_PASSWORD = 'app-password-1'
+const PASSWORDS = [PASSWORD, FORGOTTEN, ANEW, CHANGED, SERVER_PASSWORD]
 const list = problems => problems.slice(0, 5).join(' | ') + (problems.length > 5 ? ` | and ${problems.length - 5} more` : '')
 const good = (name, problems, detail = '') => check(name, problems.length === 0, list(problems) || detail)
 /** Everything the page says about a run. */
@@ -212,6 +213,8 @@ async function usual() {
     const said = await one.run('Continue')
     check('"Continue" ends the save', said.end === 'done', `${said.headline} ${said.seconds} s, ${seconds(setupAt)} s with the restart`)
     good('and nothing is left behind', said.lines.map(({ text }) => text))
+    const all = Object.keys(one.threads()).length
+    check('the report counts what was saved before the power went, too', said.headline === `${all} Threads gesichert.`, `${said.headline} Of ${all}`)
     await one.shot('1-saved.png')
     noDoubles(one)
   })
@@ -261,6 +264,7 @@ async function usual() {
     check('after the start it goes on by itself, and the page shows it', ['running', 'done', 'starting'].includes(first.kind) || Boolean(state.running), JSON.stringify(first))
     const said = await two.ended(since)
     check('all threads are fetched', said.end === 'done', `${said.headline} ${JSON.stringify(said.lines).slice(0, 300)}; ${seconds(since)} s with the restart`)
+    check('the report counts what was there before the power went, too', said.headline.startsWith(`${ids.first.length} threads new on this PC.`), `${said.headline} Of ${ids.first.length}`)
     compare('every thread of PC 1 is on PC 2 with the same messages in the same order', ids.first)
     noDoubles(two)
     check('the threads of PC 2 are still there', Object.values(two.threads()).some(({ title }) => title === 'Unterwegs notiert'))
@@ -351,7 +355,7 @@ async function usual() {
     await one.sync()
     const here = await one.report()
     await one.shot('1-both-went-on.png')
-    info(`PC 1 says: ${here.replace(/\s+/g, ' ')}`)
+    check('PC 1 says so as well, and where the other version is', here.includes('auf beiden PCs weitergeführt') && here.includes(FORKED), here.replace(/\s+/g, ' '))
     for (const pc of both) {
       const versions = Object.values(pc.threads()).filter(({ title }) => title.startsWith(FORKED))
       const has = text => versions.filter(({ said }) => said.some(one => one.text === text)).length
@@ -469,12 +473,72 @@ async function usual() {
     noDoubles(two)
   })
 
+  await part('another password', async () => {
+    const before = two.threads()
+    await one.toPage()
+    await one.shot('1-your-cloud.png')
+    await one.press('Change password…')
+    await one.fill('New password', CHANGED)
+    await one.fill('Once more', CHANGED)
+    await one.shot('1-change-password.png')
+    await one.press('Change password', NEW_PASSWORD)
+    await one.see('the password to be changed', `!${NEW_PASSWORD}`)
+    const mine = await one.run()
+    check('PC 1 goes on', mine.end === 'done', list(words(mine)))
+    const said = await two.sync()
+    check('PC 2 goes on without entering anything, and says what has happened', said.end === 'done' && words(said).some(text => text.includes('changed on another PC. This PC stays connected.')), list(words(said)))
+    await two.shot('2-password-changed.png')
+    const next = await two.run()
+    check('and says it once', !words(next).some(text => text.includes('password')), list(words(next)))
+    await two.press('Disconnect')
+    await two.agree()
+    await two.see('the end of the connection', `document.querySelector('[data-void-cloud-status]')?.dataset.voidCloudStatus === 'not_connected'`)
+    await connectCloud(two, { password: PASSWORD, isNew: false })
+    await two.see('the refusal', `Boolean(${SETUP}?.querySelector('input[type=password][aria-invalid=true]'))`)
+    const refused = await two.js(`${SETUP}.innerText.replace(/\\s+/g, ' ')`)
+    check('connected again, the old one is refused, with the reason', refused.includes('was changed before'), refused.slice(0, 600))
+    await two.shot('2-old-password.png')
+    await two.fill('Your Cloud Sync password', CHANGED)
+    await two.press('Connect', SETUP)
+    await nothingToFetch(two)
+    good('nothing has changed', threadProblems(before, two.threads()))
+
+    // Forgotten on a PC that has the key.
+    await one.toPage()
+    await one.press('Change')
+    await one.pickCloud('OneDrive')
+    await one.press('Next', SETUP)
+    await one.press('Set a new password…', SETUP)
+    await one.shot('1-set-a-new-password.png')
+    await enterPassword(one, { password: PASSWORD, isNew: true })
+    await one.see('the last step', `Boolean(${one.button('Done', SETUP)}) || Boolean(${SETUP}?.querySelector('[data-void-cloud-group]'))`, 120_000)
+    await one.press((await one.js(`Boolean(${one.button('Done', SETUP)})`)) ? 'Done' : 'Later', SETUP)
+    const again = [await one.run(), await two.sync()]
+    check('a PC that has the key sets another one without the old one', again.every(({ end }) => end === 'done') && words(again[1]).some(text => text.includes('changed on another PC')), again.map(said => list(words(said))).join(' / '))
+  })
+
   await part('a forgotten password', async () => {
+    // PC 1 has not seen this yet when it wants to start anew.
+    await two.say(SHOP, 'Rotkehlchen nur in den Wolken')
+    await two.sync()
     const old = filesIn(cloud).filter(file => !file.endsWith('vault.json'))
     await one.toPage()
     await connectCloud(one, { button: 'Change', password: FORGOTTEN, isNew: false })
+    await one.see('the refusal', `Boolean(${SETUP}?.querySelector('input[type=password][aria-invalid=true]'))`)
+    await one.shot('1-forgotten.png')
     await one.press('Start anew…', SETUP)
-    await one.agree()
+    const only = title => `[...(${SETUP}?.querySelectorAll('[data-void-cloud-only]') ?? [])].some(e => e.textContent.includes(${JSON.stringify(title)}))`
+    await one.see('what only the cloud has', only(SHOP), 120_000)
+    const red = one.button('Start anew', SETUP)
+    check('before a new start the page says what only the cloud has, and the red button waits', (await one.js(only(GONE))) && (await one.js(`${red}.disabled`)), await one.js(`${SETUP}.innerText.replace(/\\s+/g, ' ')`))
+    await one.shot('1-start-anew.png')
+    await one.press('Fetch them first', SETUP)
+    await one.press('Fetch threads', SETUP, 120_000)
+    await one.see('the look after it', `${only(GONE)} && !${only(SHOP)}`, 120_000)
+    check('it is fetched first', one.threads()[ids[SHOP]].said.some(({ text }) => text === 'Rotkehlchen nur in den Wolken'))
+    await one.shot('1-start-anew-fetched.png')
+    await one.click('the tick', `${SETUP}?.querySelector('[role=checkbox]')`)
+    await one.press('Start anew', SETUP)
     await enterPassword(one, { password: ANEW, isNew: true })
     await one.see('the last step', `Boolean(${one.button('Save threads', SETUP)})`, 120_000)
     const before = await saveFirst(one)
@@ -490,7 +554,7 @@ async function usual() {
     await two.toPage()
     const refused = await two.run()
     const status = await two.status()
-    check('PC 2 says that it has to connect once more', refused.end === 'failed' && status.text.includes(two.t('Connect again')), JSON.stringify(status))
+    check('PC 2 says that it has to connect once more', refused.end === 'failed' && status.text.includes(two.t('Connect again')) && status.text.includes('new password'), JSON.stringify(status))
     await two.shot('2-other-vault.png')
     await connectCloud(two, { button: 'Connect again', password: ANEW, isNew: false })
     await nothingToFetch(two)
@@ -500,6 +564,22 @@ async function usual() {
     check('and then goes on', again.end === 'done' && back.end === 'done' && one.threads()[ids[SHOP]].said.some(({ text }) => text === 'Rotkehlchen im Sommer'), `${again.headline} / ${back.headline}`)
     compare('nothing is lost and nothing is new', Object.keys(two.threads()).filter(id => id !== ids[GONE]))
     for (const pc of both) noDoubles(pc)
+  })
+
+  await part('two folders in the cloud', async () => {
+    const twin = path.join(cloud, 'Void Code (1)')
+    fs.mkdirSync(twin)
+    fs.copyFileSync(path.join(cloud, 'Void Code', 'vault.json'), path.join(twin, 'vault.json'))
+    const said = await two.sync()
+    const status = await two.status()
+    const notice = await two.js(`document.querySelector('[data-void-cloud-twins]')?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+    check('the page says that there is a second folder, and what to do', said.end === 'done' && status.text.includes('two folders') && notice.includes('“Void Code (1)”') && notice.includes('create a new, empty folder'), JSON.stringify([status.text, notice.slice(0, 300)]))
+    await two.shot('2-two-folders.png')
+    await one.sync()
+    await one.shot('1-two-folders.png')
+    await fs.promises.rm(twin, { recursive: true })
+    for (const pc of both) await pc.sync()
+    check('without it that is gone', !(await one.js(`Boolean(document.querySelector('[data-void-cloud-twins]'))`)) && !(await two.js(`Boolean(document.querySelector('[data-void-cloud-twins]'))`)))
   })
 
   await part('a WebDAV server', async () => {

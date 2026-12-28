@@ -16,6 +16,7 @@ export interface CloudRunning {
     | "preview_fetch"
     | "connect"
     | "disconnect"
+    | "password"
     | "look";
   readonly paused: boolean;
   readonly phase: "look" | "read" | "backup" | "fetch" | "save" | null;
@@ -57,6 +58,10 @@ export interface CloudSyncState {
   readonly cloud: { readonly kind: "folder" | "webdav" | "nextcloud" } | null;
   readonly device: { readonly name: string };
   readonly selection: CloudSelection;
+  /** Other folders in the cloud with the name of Cloud Sync, such as “Void Code (1)”. */
+  readonly twins: readonly string[];
+  /** A new password was cut off on its way; the next run says which one counts. */
+  readonly passwordOpen: boolean;
   readonly running: CloudRunning | null;
   readonly unfinished: {
     readonly kind: CloudRunKind;
@@ -72,6 +77,17 @@ export interface CloudSyncState {
     readonly state: "waiting" | "granted" | "failed";
     readonly error: CloudError | null;
   } | null;
+}
+
+/** What the first look into a cloud finds. */
+export interface CloudLook {
+  /** Another PC has set it up already. */
+  readonly vault: boolean;
+  /** This PC has its key. */
+  readonly known: boolean;
+  /** Its password is not the first one any more. */
+  readonly changed: boolean;
+  readonly twins: readonly string[];
 }
 
 export type CloudSuggestion =
@@ -169,9 +185,11 @@ export type CloudStatus =
   | { readonly kind: "cancelled"; readonly shape: "ring"; readonly at: number }
   | {
       readonly kind: "done";
-      readonly shape: "dot" | "ring";
+      readonly shape: "dot" | "ring" | "triangle";
       readonly run: CloudRunKind;
       readonly waits: boolean;
+      /** There is a second folder, so another PC may use that one. */
+      readonly split: boolean;
       readonly at: number;
     };
 
@@ -198,7 +216,9 @@ export function cloudStatus(state: CloudSyncState | null, unreachable: boolean):
   if (report === null) return { kind: "never", shape: "ring" };
   if (report.end === "cancelled") return { kind: "cancelled", shape: "ring", at: report.endedAt };
   const { kind, waits, endedAt } = report;
-  return { kind: "done", shape: waits ? "ring" : "dot", run: kind, waits, at: endedAt };
+  const split = state.twins.length > 0;
+  const shape = split ? "triangle" : waits ? "ring" : "dot";
+  return { kind: "done", shape, run: kind, waits, split, at: endedAt };
 }
 
 /** What helps with an error, the most likely first. */
@@ -256,6 +276,9 @@ export function newPasswordProblem(
   if (password.length > 0 && password.length < MIN_PASSWORD) return "short";
   return repeated !== "" && !password.startsWith(repeated) ? "different" : null;
 }
+
+export const isNewPassword = (password: string, repeated: string) =>
+  password.length >= MIN_PASSWORD && password === repeated;
 
 /** How far a run is, 0 to 1; null when that is not known yet. */
 export const progressOf = ({ done, total }: Pick<CloudRunning, "done" | "total">) =>
@@ -387,6 +410,10 @@ export function fetchGroups(
 /** What a run fetches by itself; a thread the user deleted here only comes back when it is ticked. */
 export const isProposed = ({ selected, state }: CloudFetchThread) =>
   selected && state !== "same" && state !== "deleted_here";
+
+/** What a new start in the cloud would throw away: all that is not here as it is there, the latest first. */
+export const onlyInCloud = (threads: readonly CloudFetchThread[]): readonly CloudFetchThread[] =>
+  threads.filter(({ state }) => state !== "same").toSorted((a, b) => threadTime(b) - threadTime(a));
 
 export type FetchPlaces = ReadonlyMap<string, CloudPlace>;
 

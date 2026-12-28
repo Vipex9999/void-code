@@ -17,10 +17,12 @@ import {
   fetchGroups,
   fetchRequest,
   gitHost,
+  isNewPassword,
   isProposed,
   mayStartAnew,
   needsFastPoll,
   newPasswordProblem,
+  onlyInCloud,
   placeOf,
   placesToTell,
   progressOf,
@@ -73,6 +75,10 @@ describe("cloudStatus", () => {
       kind: "done",
       shape: "ring",
     });
+    // Nor while the other PC may sync with another folder.
+    expect(
+      cloudStatus(state({ report: reportOf(), twins: ["Void Code (1)"] }), false),
+    ).toMatchObject({ kind: "done", shape: "triangle", split: true });
   });
 
   it("a failed one names its error and whether it goes on where it stopped", () => {
@@ -136,6 +142,9 @@ describe("a new password", () => {
     expect(newPasswordProblem("four words in a row", "four wor")).toBeNull();
     expect(newPasswordProblem("four words in a row", "for wor")).toBe("different");
     expect(newPasswordProblem("four words in a row", "four words in a rows")).toBe("different");
+    expect(isNewPassword("four words in a row", "four words in a row")).toBe(true);
+    expect(isNewPassword("four words in a row", "four words in a ro")).toBe(false);
+    expect(isNewPassword("too short", "too short")).toBe(false);
   });
 });
 
@@ -235,6 +244,13 @@ describe("fetching", () => {
     expect(proposed.has("thread:20")).toBe(false);
     expect(proposed.has("thread:7")).toBe(false);
     expect(proposed.size).toBe(IN_CLOUD.length - 2);
+  });
+
+  it("knows what a new start would throw away, also what was deleted here", () => {
+    const gone = onlyInCloud(IN_CLOUD).map(({ id }) => id);
+    expect(gone).toHaveLength(IN_CLOUD.length - 1);
+    expect(gone).toContain("thread:7");
+    expect(gone).not.toContain("thread:20");
   });
 
   it("leaves out what has no folder yet", () => {

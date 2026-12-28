@@ -28,6 +28,7 @@ const german = {
 const all = (selector, within = 'document') => `[...(${within}?.querySelectorAll(${JSON.stringify(selector)}) ?? [])]`
 export const SETUP = `document.querySelector('[data-void-setup="cloud-sync"]')?.closest('[role=dialog]')`
 export const CHOICE = `document.querySelector('[data-void-cloud-restore]')`
+export const NEW_PASSWORD = `document.querySelector('[data-void-cloud-password]')`
 const STATUS = `document.querySelector('[data-void-cloud-status]')`
 const QUESTION = `document.querySelector('[role=alertdialog]')`
 

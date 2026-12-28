@@ -846,10 +846,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     /**
      * Another password for the cloud this PC is connected with. The old one is not needed, the key is here. Only
      * vault.json is written anew: every PC that is connected stays so, and the next one to be connected needs the new one.
+     * `access`: another way into the same cloud, for a PC whose own does not lead there any more.
      */
-    changePassword: ({ password }) => alone('password', async signal => {
+    changePassword: ({ password, access }) => alone('password', async signal => {
       const now = await loadAccess()
-      const remote = openRemote(now.access, signal)
+      const remote = openRemote(access ?? now.access, signal)
       const wait = { signal, ...patience }
       try {
         const key = keyOf(now.vault)

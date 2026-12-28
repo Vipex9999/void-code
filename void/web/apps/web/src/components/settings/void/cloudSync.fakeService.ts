@@ -29,6 +29,9 @@ export function fakeCloud(
     ],
     /** What `look` finds: another PC was here before. */
     vault: false,
+    /** This PC has the key of it. */
+    known: false,
+    changed: false,
     fetch: IN_CLOUD,
     save: TO_SAVE,
     /** What the look noticed about other PCs. */
@@ -57,17 +60,23 @@ export function fakeCloud(
     null;
 
   const orders: Record<string, (body: Record<string, unknown>) => object | void> = {
-    look: () => ({ vault: now.vault }),
+    look: () => ({
+      vault: now.vault,
+      known: now.known,
+      changed: now.changed,
+      twins: now.state.twins,
+    }),
     login: () => {
       set({ login: { state: "waiting", error: null } });
       return { url: "https://cloud.example.com/login/v2/flow/abc" };
     },
     "login/cancel": () => set({ login: null }),
-    connect: ({ access, deviceName }) => {
+    connect: ({ access, deviceName, replaceVault }) => {
       const { kind } = access as { kind: "folder" | "webdav" | "nextcloud" };
       set({ connected: true, cloud: { kind }, device: { name: String(deviceName) }, login: null });
-      return { created: !now.vault };
+      return { created: !now.vault || replaceVault === true };
     },
+    password: () => set({ passwordOpen: false }),
     disconnect: () => {
       set({ connected: false, cloud: null });
       return { passwordRemoved: null };
@@ -104,7 +113,11 @@ export function fakeCloud(
       preview = previews[kind as "save" | "fetch"]();
     },
     run: ({ kind }) =>
-      set({ running: { ...RUNNING, kind: kind as "save" }, unfinished: null, report: null }),
+      set({
+        running: { ...RUNNING, kind: kind as "save", phase: kind === "fetch" ? "fetch" : "save" },
+        unfinished: null,
+        report: null,
+      }),
     pause: () => set({ running: now.state.running && { ...now.state.running, paused: true } }),
     resume: () =>
       set({
@@ -149,6 +162,7 @@ export function fakeCloud(
       const refusal = now.refuse[path];
       if (refusal) {
         now.refuse[path] = undefined;
+        if (held?.path === path) await held.over;
         return Response.json(
           { ok: false, error: refusal.refuse, text: refusal.text },
           { status: 409 },

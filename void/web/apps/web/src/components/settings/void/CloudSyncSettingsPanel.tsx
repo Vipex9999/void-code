@@ -24,7 +24,9 @@ import { VoidSection } from "../../void/ui/VoidSection";
 import { VoidStatus } from "../../void/ui/VoidStatus";
 import { SettingsRow } from "../settingsLayout";
 import { CloudFolderSelect } from "./CloudFolderSelect";
+import { CloudSyncPasswordDialog } from "./CloudSyncPasswordDialog";
 import { CloudSyncRestoreDialog } from "./CloudSyncRestoreDialog";
+import { CloudTwinsSection } from "./CloudSyncTwins";
 import {
   bytesText,
   cloudStatus,
@@ -69,6 +71,7 @@ export function CloudSyncSettingsPanel({
 }) {
   const cloud = useCloudSync(extension.enabled);
   const [fetching, setFetching] = useState(false);
+  const [changing, setChanging] = useState(false);
   const { state } = cloud;
   const status = cloudStatus(state, cloud.unreachable);
   const connected = state?.state === "ready" && state.connected;
@@ -84,15 +87,26 @@ export function CloudSyncSettingsPanel({
       )}
       {connected ? (
         <>
+          {state.twins.length > 0 ? (
+            <CloudTwinsSection twins={state.twins} onOpenSetup={() => onOpenSetup()} />
+          ) : null}
           <ReportSection cloud={cloud} state={state} />
           <ProjectsSection cloud={cloud} state={state} />
           <GoodToKnow />
-          <CloudSection cloud={cloud} state={state} onOpenSetup={() => onOpenSetup()} />
+          <CloudSection
+            cloud={cloud}
+            state={state}
+            onOpenSetup={() => onOpenSetup()}
+            onPassword={() => setChanging(true)}
+          />
         </>
       ) : null}
       {setup(status.kind === "not_connected")}
       {fetching ? (
         <CloudSyncRestoreDialog cloud={cloud} onClose={() => setFetching(false)} />
+      ) : null}
+      {changing ? (
+        <CloudSyncPasswordDialog cloud={cloud} onClose={() => setChanging(false)} />
       ) : null}
     </>
   );
@@ -150,6 +164,7 @@ function useStatusText(status: CloudStatus): string {
     case "cancelled":
       return gt`The last sync was stopped`;
     case "done":
+      if (status.split) return gt`Synced, but your cloud has two folders. See below.`;
       if (status.waits)
         return status.run === "save"
           ? gt`Saved. Something is still to follow, see below.`
@@ -706,10 +721,12 @@ function CloudSection({
   cloud,
   state,
   onOpenSetup,
+  onPassword,
 }: {
   readonly cloud: CloudSyncHandle;
   readonly state: CloudSyncState;
   readonly onOpenSetup: () => void;
+  readonly onPassword: () => void;
 }) {
   const gt = useGT();
   const [busy, setBusy] = useState(false);
@@ -756,6 +773,28 @@ function CloudSection({
             onClick={onOpenSetup}
           >
             {gt`Change`}
+          </Button>
+        }
+      />
+      <SettingsRow
+        title={gt`Password`}
+        description={
+          state.passwordOpen ? (
+            <VoidStatus tone="needs-you">
+              {gt`The last change did not come to an end. Sync once, then it says above which password counts. Keep both until then.`}
+            </VoidStatus>
+          ) : (
+            gt`Your threads are encrypted with it. You need it to connect a PC.`
+          )
+        }
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || state.running !== null}
+            onClick={onPassword}
+          >
+            {gt`Change password…`}
           </Button>
         }
       />

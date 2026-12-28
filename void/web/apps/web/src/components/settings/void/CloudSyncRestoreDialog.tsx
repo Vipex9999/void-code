@@ -36,6 +36,7 @@ import {
   type CloudPlace,
   type FetchGroup,
 } from "./cloudSync.logic";
+import { CloudTwins } from "./CloudSyncTwins";
 import { cloudErrorText, runningText } from "./cloudSyncUi";
 import { useCloudPreview, type CloudSyncHandle } from "./useCloudSync";
 
@@ -69,11 +70,14 @@ export function CloudSyncRestoreDialog({
 export function CloudSyncRestore({
   cloud,
   later,
+  beforeAnew = false,
   onLater,
   onStarted,
 }: {
   readonly cloud: CloudSyncHandle;
   readonly later: string;
+  /** A new start follows: what is left out here does not come along later. */
+  readonly beforeAnew?: boolean;
   readonly onLater: () => void;
   readonly onStarted: () => void;
 }) {
@@ -111,16 +115,21 @@ export function CloudSyncRestore({
   }
 
   const groups = fetchGroups(preview.threads, projects, locale);
-  const notes =
-    preview.notes.length === 0 ? null : (
-      <SettingsGroup>
-        {preview.notes.map((note) => (
-          <VoidNotice key={note} placement="settings" tone="needs-you">
-            {note}
-          </VoidNotice>
-        ))}
-      </SettingsGroup>
-    );
+  const notes = (
+    <>
+      {preview.notes.length === 0 ? null : (
+        <SettingsGroup>
+          {preview.notes.map((note) => (
+            <VoidNotice key={note} placement="settings" tone="needs-you">
+              {note}
+            </VoidNotice>
+          ))}
+        </SettingsGroup>
+      )}
+      {/* What is missing here may lie in the other one. */}
+      <CloudTwins twins={cloud.state?.twins ?? []} />
+    </>
+  );
   const places = new Map(
     groups.flatMap(({ project }) =>
       project
@@ -307,7 +316,9 @@ export function CloudSyncRestore({
           </SettingsGroup>
           {leftOut ? (
             <p className="px-1 text-pretty text-muted-foreground text-xs">
-              {gt`What you leave out here comes along with the next sync. To keep a whole project out, turn it off on the page under “Projects”.`}
+              {beforeAnew
+                ? gt`What you leave out here is deleted by the new start.`
+                : gt`What you leave out here comes along with the next sync. To keep a whole project out, turn it off on the page under “Projects”.`}
             </p>
           ) : null}
         </div>
