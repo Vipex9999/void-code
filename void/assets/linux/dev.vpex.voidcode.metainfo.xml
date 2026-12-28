@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.vpex.voidcode</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=https://github.com/Vipex9999/void-code/blob/void/LICENSE</project_license>
+  <name>Void Code</name>
+  <summary>Desktop app for coding agents</summary>
+  <summary xml:lang="de">Desktop-App für Coding-Agenten</summary>
+  <developer id="dev.vpex">
+    <name>VpexZ</name>
+  </developer>
+  <description>
+    <p>
+      Void Code is a desktop app for coding agents. Work with the agent
+      subscriptions you already have, review code changes, and run commands in
+      your projects.
+    </p>
+    <p xml:lang="de">
+      Void Code ist eine Desktop-App für Coding-Agenten. Arbeite mit den Abos,
+      die du schon hast, sieh dir Änderungen am Code an und führe Befehle in
+      deinen Projekten aus.
+    </p>
+    <p>
+      It is built on the T3 Code source code and is not affiliated with,
+      endorsed by, or maintained by T3 Tools, Inc.
+    </p>
+    <p xml:lang="de">
+      Sie baut auf dem Quellcode von T3 Code auf und hat keine Verbindung zu
+      T3 Tools, Inc.
+    </p>
+  </description>
+  <launchable type="desktop-id">void-code.desktop</launchable>
+  <icon type="stock">void-code</icon>
+  <provides>
+    <binary>void-code</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <url type="homepage">https://github.com/Vipex9999/void-code</url>
+  <url type="bugtracker">https://github.com/Vipex9999/void-code/issues</url>
+  <url type="vcs-browser">https://github.com/Vipex9999/void-code</url>
+</component>

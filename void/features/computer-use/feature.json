@@ -2,6 +2,7 @@
   "extension": "extension.mjs",
   "desktop": "overlay.cjs",
   "port": 24862,
+  "platforms": ["win32"],
   "name": "Computer Use",
   "description": {
     "en": "Lets Claude, Codex, Antigravity and Gemini CLI threads see your screen and use apps with the real mouse and keyboard. You approve every app per thread; apps you did not approve are hidden while it works, a gold frame shows that it is in control, and Esc stops it at once.",

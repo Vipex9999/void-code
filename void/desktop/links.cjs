@@ -12,6 +12,7 @@
 // there, the link stays untouched, because nobody could give it back: the user signs in with the code by email then.
 //
 // A copy started for a test (VOID_PORT_BASE) touches no link at all, see ports.cjs.
+// Linux follows the same rules with other means: links-linux.cjs.
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
@@ -67,19 +68,31 @@ const windowsRegistry = {
   },
 }
 
+const windowsTexts = {
+  /** Why the browser's answer does not get here; `name` is the program that has the link. */
+  why: (name, german) =>
+    name
+      ? german ? `Windows öffnet den Link aus dem Browser mit „${name}“.` : `Windows opens the link from the browser with "${name}".`
+      : german ? 'Void Code darf den Link aus dem Browser auf diesem PC nicht einrichten.' : 'Void Code may not set up the link from the browser on this PC.',
+}
+
 /**
  * @param {object} deps
  * @param {any} deps.app            Electron's app
  * @param {any} deps.ipcMain
  * @param {string} deps.folder      where the note and the saved key go
  * @param {{ export(scheme: string, file: string): string|null, import(file: string): void }} [deps.registry]
+ *   Linux adds owner(text): who has the link by what export() returned, clear(): nothing of the sign-in is left behind,
+ *   and mustTake: a link that was not taken is an error.
+ * @param {{ why(name: string|null, german: boolean): string }} [deps.texts]
+ * @param {boolean} [deps.oldLink]  whether an earlier Void Code may have kept t3code:// here
  * @param {any} [deps.dialog]
  * @param {string} [deps.exe]
  * @param {Record<string, string|undefined>} [deps.env]
  * @param {number} [deps.claimMs]
  * @param {(line: string) => void} [deps.log]
  */
-function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog = null, exe = process.execPath, env = process.env, claimMs = CLAIM_MS, log = line => console.log(`[void] links: ${line}`) }) {
+function installLinks({ app, ipcMain, folder, registry = windowsRegistry, texts = windowsTexts, oldLink = true, dialog = null, exe = process.execPath, env = process.env, claimMs = CLAIM_MS, log = line => console.log(`[void] links: ${line}`) }) {
   const set = app.setAsDefaultProtocolClient.bind(app)
   const remove = app.removeAsDefaultProtocolClient.bind(app)
   const isDefault = app.isDefaultProtocolClient.bind(app)
@@ -108,7 +121,10 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
       fs.unlinkSync(file)
     } catch {}
   }
-  const clearJournal = () => [journalFile, savedKey].forEach(discard)
+  const clearJournal = () => {
+    registry.clear?.()
+    ;[journalFile, savedKey].forEach(discard)
+  }
 
   // ---- taking the link and giving it back ----
 
@@ -128,7 +144,7 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
       discard(savedKey) // may be half a file
       throw error
     }
-    const owner = text ? commandIn(text) : null
+    const owner = text ? (registry.owner ?? commandIn)(text) : null
     if (!owner || isVoidExe(owner.exe)) return null
     return { exe: owner.exe }
   }
@@ -172,7 +188,10 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
     current = claim
     claim.timer = setTimeout(() => giveBack(claim), claimMs)
     claim.timer.unref?.()
-    set(T3)
+    if (!set(T3) && registry.mustTake) {
+      giveBack(claim)
+      throw new Error('the system did not take it')
+    }
     void checkTaken()
     return claim
   }
@@ -199,15 +218,12 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
     const german = /^de/i.test(app.getLocale?.() ?? '')
     // A Void Code that is not this one is an earlier version's entry; its name would only confuse.
     const name = info?.path && !isVoidExe(info.path) ? info.name || path.win32.basename(info.path) : null
-    const why = name
-      ? german ? `Windows öffnet den Link aus dem Browser mit „${name}“.` : `Windows opens the link from the browser with "${name}".`
-      : german ? 'Void Code darf den Link aus dem Browser auf diesem PC nicht einrichten.' : 'Void Code may not set up the link from the browser on this PC.'
     await dialog
       ?.showMessageBox?.({
         type: 'info',
         title: 'Void Code',
         message: german ? 'Diese Anmeldung kommt nicht bei Void Code an.' : 'This sign-in will not reach Void Code.',
-        detail: `${why} ${german ? 'Melde dich stattdessen mit dem Code per E-Mail an.' : 'Sign in with the code by email instead.'}`,
+        detail: `${texts.why(name, german)} ${german ? 'Melde dich stattdessen mit dem Code per E-Mail an.' : 'Sign in with the code by email instead.'}`,
       })
       .catch?.(() => {})
   }
@@ -244,7 +260,7 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
     const got = lock(...args)
     if (got && !recovered) {
       recover()
-      void app.whenReady().then(dropOldLink).catch(error => log(`old link: ${error?.message ?? error}`))
+      if (oldLink) void app.whenReady().then(dropOldLink).catch(error => log(`old link: ${error?.message ?? error}`))
     }
     return got
   }
@@ -277,9 +293,10 @@ function installLinks({ app, ipcMain, folder, registry = windowsRegistry, dialog
 
 module.exports = { installLinks, commandIn, windowsRegistry }
 
-// Only inside Electron on Windows; the tests drive installLinks with a stand-in.
-if (process.versions.electron && process.platform === 'win32' && !process.env.VOID_PORT_BASE) {
+// Only inside Electron on Windows and Linux; the tests drive installLinks with a stand-in.
+if (process.versions.electron && (process.platform === 'win32' || process.platform === 'linux') && !process.env.VOID_PORT_BASE) {
   const { app, ipcMain, dialog } = require('electron')
   const { voidHome } = require('./void-home.cjs')
-  installLinks({ app, ipcMain, dialog, folder: path.join(voidHome(), 'void', 'links') })
+  const system = process.platform === 'linux' ? require('./void-links-linux.cjs').linuxLinks({ app }) : {}
+  installLinks({ app, ipcMain, dialog, folder: path.join(voidHome(), 'void', 'links'), ...system })
 }

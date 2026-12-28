@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createServer } from 'node:http'
 import { createHost, listen, allowedOrigin } from '../extensions/host.mjs'
+import { isSupported } from '../extensions/platform.mjs'
 import * as runtime from '../extensions/runtime.mjs'
 import { ask } from '../../tools/lib/ask.mjs'
 
@@ -786,4 +787,54 @@ test('a server that waited for another one tells its extensions how the switches
   for (let i = 0; i < 50 && seen.length === 0; i++) await new Promise(r => setTimeout(r, 5))
   assert.deepEqual(seen, [true])
   await new Promise(r => server.close(r))
+})
+
+test('"platforms": Void Code on Linux lists the feature as not there, starts nothing of it and leaves its switch as it was stored', async () => {
+  const LOADED = `globalThis.loaded = (globalThis.loaded ?? 0) + 1\n${DEMO}`
+  const meta = { id: 'demo', extension: 'extension.mjs', name: 'Demo', description: { en: 'Demo' }, summary: { en: 'A demo' }, icon: 'send', panel: 'demo', platforms: ['win32'] }
+  const stored = { version: 1, extensions: { demo: { enabled: true, used: true, options: { loud: true } } } }
+  const start = async system => {
+    globalThis.loaded = 0
+    const { root, host } = fixture(LOADED, { features: [meta], system })
+    Object.assign(host.state.extensions, structuredClone(stored.extensions))
+    await host.load()
+    return { root, host, loaded: globalThis.loaded }
+  }
+  const { root, host, loaded } = await start({ platform: 'linux', electron: '40.0.0' })
+  assert.equal(loaded, 0)
+  const [, { extensions: [view] }] = await host.handle('GET', '/v1/extensions')
+  assert.equal(view.unsupported, true)
+  assert.deepEqual([view.enabled, view.ready, view.checking, view.loadError, view.operation], [false, false, false, null, null])
+  assert.deepEqual([view.checks, view.options, view.actions], [[], [], []])
+  assert.deepEqual([view.name, view.summary, view.icon, view.panel], ['Demo', { en: 'A demo' }, 'send', 'demo'])
+  for (const [path, body] of [['enabled', { enabled: true }], ['enabled', { enabled: false }], ['options', { id: 'loud', value: false }], ['actions/install', null], ['actions/setup', null], ['check', null]]) {
+    const [status, answer] = await host.handle('POST', `/v1/extensions/demo/${path}`, body)
+    assert.deepEqual([status, answer.ok, answer.error, answer.extension.unsupported], [409, false, 'not available on this system', true], path)
+  }
+  assert.equal(await host.isNewToUser('demo'), false)
+  await host.warmUp()
+  await host.takeOver()
+  assert.deepEqual(host.state.extensions, stored.extensions)
+  assert.equal(fs.existsSync(path.join(root, 'state.json')), false)
+  assert.equal(globalThis.loaded, 0)
+  // The same on Windows, and in the server of Void Code on Windows that runs in the WSL (Linux without Electron).
+  for (const system of [{ platform: 'win32', electron: '40.0.0' }, { platform: 'linux', electron: undefined }]) {
+    const other = await start(system)
+    const [, { extensions: [there] }] = await other.host.handle('GET', '/v1/extensions')
+    assert.equal('unsupported' in there, false)
+    assert.equal(there.enabled, true)
+    assert.equal(there.checks.length, 2)
+  }
+  // A feature that names no system is there everywhere.
+  const everywhere = fixture(DEMO, { system: { platform: 'linux', electron: '40.0.0' } })
+  await everywhere.host.load()
+  assert.equal('unsupported' in (await everywhere.host.handle('GET', '/v1/extensions/demo'))[1].extension, false)
+})
+
+test('on Linux Computer Use, Telegram Remote and Cloud Sync are not there yet, Token Optimizer is', () => {
+  const dir = path.join(import.meta.dirname, '..', 'features')
+  const on = (id, system) => isSupported(JSON.parse(fs.readFileSync(path.join(dir, id, 'feature.json'), 'utf8')), system)
+  const ids = fs.readdirSync(dir).filter(id => fs.existsSync(path.join(dir, id, 'feature.json')))
+  assert.deepEqual(ids.filter(id => !on(id, { platform: 'linux', electron: '40.0.0' })), ['cloud-sync', 'computer-use', 'telegram'])
+  for (const system of [{ platform: 'win32', electron: '40.0.0' }, { platform: 'linux', electron: undefined }]) assert.deepEqual(ids.filter(id => !on(id, system)), [])
 })

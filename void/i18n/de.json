@@ -2,6 +2,7 @@
   "{name} runs only in the Void Code app on the PC. Open it there to change its settings.": "{name} läuft nur in der Void-Code-App auf dem PC. Öffne sie dort, um es einzustellen.",
   "{name} isn't answering right now. Restart Void Code, then try again.": "{name} antwortet gerade nicht. Starte Void Code neu und versuche es dann erneut.",
   "Couldn't load {name}: {error}": "{name} ließ sich nicht laden: {error}",
+  "Not available on Linux yet": "Unter Linux noch nicht verfügbar",
   "Still to set up: {step}": "Noch einzurichten: {step}",
   "Setup failed. Try again.": "Die Einrichtung ist fehlgeschlagen. Versuche es erneut.",
   "{step}: {detail}": "{step}: {detail}",

@@ -74,6 +74,8 @@ export interface ExtensionView {
   readonly enabled: boolean;
   readonly ready: boolean;
   readonly loadError: string | null;
+  /** Not there on this system yet (feature.json "platforms"): off, and nothing to switch or set up. */
+  readonly unsupported?: boolean;
   readonly checkedAt: number | null;
   /** The host is renewing the checks in the background; the page asks again soon. Older hosts leave it out. */
   readonly checking?: boolean;

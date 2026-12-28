@@ -18,6 +18,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { blocked, inspect, nudgeLimitSource, syncLimitSource } from './limit-source.mjs'
+import { ownLinux } from '../../extensions/platform.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN = path.join(HERE, 'plugin')
@@ -155,6 +156,35 @@ async function carryOverData(ctx, op) {
 function pythonDirs(executable) {
   const dir = path.dirname(executable)
   return process.platform === 'win32' ? [dir, path.join(dir, 'Scripts')] : [dir]
+}
+
+/** The row for Python. Void Code installs it on Windows; on Linux every system has its own way, so the user does. */
+export function pythonCheck({ text: t }, python, system) {
+  const row = { id: 'python', icon: 'python', required: true, title: t('Helper program', 'Hilfsprogramm'), state: python ? 'ok' : 'missing' }
+  const found = python ? { detail: t('Installed.', 'Installiert.'), tech: t(`Python ${python.version}: ${python.executable}`, `Python ${python.version}: ${python.executable}`), action: null } : null
+  if (ownLinux(system)) {
+    return {
+      ...row,
+      description: t('Token Optimizer needs a free helper program on this PC.', 'Token Optimizer braucht ein kostenloses Hilfsprogramm auf diesem PC.'),
+      ...(found ?? {
+        detail: t('Python 3 is missing. Install it with your package manager.', 'Python 3 fehlt. Installiere es über deine Paketverwaltung.'),
+        tech: t('Needs Python 3.9 or newer.', 'Braucht Python 3.9 oder neuer.'),
+        action: null,
+      }),
+    }
+  }
+  return {
+    ...row,
+    description: t(
+      'Token Optimizer needs a free helper program on this PC. Void Code installs it for you.',
+      'Token Optimizer braucht ein kostenloses Hilfsprogramm auf diesem PC. Void Code installiert es für dich.',
+    ),
+    ...(found ?? {
+      detail: t('Not on this PC yet.', 'Noch nicht auf diesem PC.'),
+      tech: t('Needs Python 3.9 or newer; Void Code installs Python 3.12 with winget.', 'Braucht Python 3.9 oder neuer; Void Code installiert Python 3.12 mit winget.'),
+      action: (system?.platform ?? process.platform) === 'win32' ? 'install-python' : null,
+    }),
+  }
 }
 
 async function doctor(ctx, python, installPath) {
@@ -508,22 +538,7 @@ export default {
     const checks = []
     const python = await ctx.findPython()
     if (python) pythonDirs(python.executable).forEach(ctx.addToPath)
-    checks.push({
-      id: 'python',
-      icon: 'python',
-      required: true,
-      title: t('Helper program', 'Hilfsprogramm'),
-      description: t(
-        'Token Optimizer needs a free helper program on this PC. Void Code installs it for you.',
-        'Token Optimizer braucht ein kostenloses Hilfsprogramm auf diesem PC. Void Code installiert es für dich.',
-      ),
-      state: python ? 'ok' : 'missing',
-      detail: python ? t('Installed.', 'Installiert.') : t('Not on this PC yet.', 'Noch nicht auf diesem PC.'),
-      tech: python
-        ? t(`Python ${python.version}: ${python.executable}`, `Python ${python.version}: ${python.executable}`)
-        : t('Needs Python 3.9 or newer; Void Code installs Python 3.12 with winget.', 'Braucht Python 3.9 oder neuer; Void Code installiert Python 3.12 mit winget.'),
-      action: python || process.platform !== 'win32' ? null : 'install-python',
-    })
+    checks.push(pythonCheck(ctx, python))
 
     const claude = ctx.findClaude()
     const plugin = {
@@ -621,6 +636,7 @@ export default {
       label: { en: 'Install', de: 'Installieren' },
       kind: 'primary',
       placement: 'check',
+      available: () => !ownLinux(),
       async run(ctx, op) {
         op.progress({ en: 'Installing the helper program. Windows may ask for permission.', de: 'Das Hilfsprogramm wird installiert. Windows fragt eventuell nach.' })
         const r = await ctx.run(

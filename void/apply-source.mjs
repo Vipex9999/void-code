@@ -13,6 +13,7 @@ import { applyFolders } from './folders-source.mjs'
 import { applyIdentity, checkIdentity } from './identity-source.mjs'
 import { applyNames } from './names-source.mjs'
 import { applyInstaller } from './installer-source.mjs'
+import { applyLinux, linuxFiles } from './linux-source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PROBE = process.argv.includes('--probe')
@@ -421,6 +422,8 @@ applyFolders(edit)
 applyIdentity(edit, editAll)
 applyNames(edit)
 applyInstaller(edit)
+applyLinux(edit, editAll) // Linux: names and packages of its own (void/linux-source.mjs)
+for (const [file, text] of linuxFiles()) edits.push([path.join(ROOT, file), text])
 ;(await import('./sync-source.mjs')).applySync(edit) // Cloud Sync in the server (void/sync-source.mjs)
 await import('./phone-source.mjs').then(phone => phone.applyPhone({ edit, editAll, edits, missing, touched, root: ROOT, probe: PROBE }))
 

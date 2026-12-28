@@ -20,6 +20,8 @@
 //      claudeJson(claude, args, onLine), claudePlugin(claude, id)
 // feature.json "unreleased": true is a part that is still being built. It is started and answers under its own name, but
 // no list has it: no settings page, no news.
+// feature.json "platforms": the systems the feature is there on (platform.mjs). Elsewhere it is listed as "unsupported": not
+// loaded, off whatever the stored switch says, and nothing can be switched, set or started. The stored switch stays.
 // The host adds the `setup` step: run the fixing step of every check that is not in place, in order.
 // One failing extension never stops the app or the other extensions, and one that hangs never holds them up: start() and
 // checks() have a time limit (LIMITS). Checks that take too long say so and are tried again later, up to MAX_HANGING times;
@@ -42,6 +44,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as runtime from './runtime.mjs'
 import { note, openLog } from './log.mjs'
+import { isSupported } from './platform.mjs'
 import { servicePort, waitForPort } from './ports.mjs'
 import { createWhatsNew } from './whats-new.mjs'
 import { createVoidSettings } from './void-settings.mjs'
@@ -119,7 +122,7 @@ const STUCK = hostRow('warning', false, runtime.text('Check', 'Prüfung'), runti
 
 const partsOf = url => (url ?? '/').split('?')[0].split('/').filter(Boolean)
 
-export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null, voidSettings = null, skills = null, checksFreshMs = CHECKS_FRESH_MS, limits = LIMITS }) {
+export function createHost({ featuresDir, features, stateFile = STATE_FILE, whatsNew = null, voidSettings = null, skills = null, checksFreshMs = CHECKS_FRESH_MS, limits = LIMITS, system = undefined }) {
   const state = runtime.readJson(stateFile, { version: 1, extensions: {} })
   state.extensions ??= {}
   const saveState = () => runtime.writeJson(stateFile, state)
@@ -178,6 +181,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       const folder = path.join(featuresDir, meta.id)
       const entry = {
         meta, folder, ctx: contextFor(meta.id, folder), mod: null, operation: null, loadError: null,
+        unsupported: !isSupported(meta, system),
         // Resolves when it is loaded and started, or when that took too long.
         loaded: null, setLoaded: null,
         // The last known checks. late: the last try took too long; retryAt, tries, retryTimer: when the next one is due.
@@ -190,8 +194,13 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
         entry.setLoaded = resolve
       })
       entries.set(meta.id, entry)
+      if (entry.unsupported) entry.setLoaded()
     }
     for (const entry of entries.values()) {
+      if (entry.unsupported) {
+        note(`${entry.meta.id}: not available on this system`)
+        continue
+      }
       const since = Date.now()
       const inTime = await within(limits.start, loadOne(entry))
       entry.setLoaded()
@@ -356,21 +365,35 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
     if (!(await within(limits.change, told))) warn(entry, `has not put a change into effect after ${Math.round(limits.change / 1000)} s`)
   }
 
+  /** What feature.json says about it. */
+  const factsOf = ({ meta, mod }) => ({
+    id: meta.id,
+    name: meta.name,
+    description: meta.description,
+    author: meta.author ?? null,
+    license: meta.license ?? null,
+    homepage: meta.homepage ?? null,
+    version: mod?.version ?? meta.version ?? null,
+    builtIn: meta.builtIn === true,
+    // feature.json "summary": one sentence on what it is for, next to its switch; "icon": a Lucide name the window
+    // knows (an unknown one gets the puzzle piece). Only plain names pass.
+    summary: textOf(meta.summary),
+    icon: typeof meta.icon === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.icon) ? meta.icon : null,
+    // feature.json "panel": the window renders its own settings component of that name (a fixed list in the
+    // window; an unknown name shows the usual rows). Only a plain name passes, never markup or a path.
+    panel: typeof meta.panel === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.panel) ? meta.panel : null,
+  })
+
   function view(entry) {
     const { meta } = entry
+    if (entry.unsupported) return { ...factsOf(entry), enabled: false, ready: false, unsupported: true, loadError: null, checkedAt: null, checking: false, checks: [], operation: null, options: [], actions: [] }
     const enabled = state.extensions[meta.id]?.enabled === true
     const known = entry.checks
     // Not known yet: one that is switched on was set up, so a slow check does not make it look as if it were not.
     const ready = known ? entry.mod !== null && isReady(known) : enabled && !entry.loadError
     const checks = [...(known ?? []), ...(entry.loadError && !known ? [] : entry.late ? [entry.hanging >= MAX_HANGING ? STUCK : TOO_SLOW] : known ? [] : [STILL_CHECKING])]
     const base = {
-      id: meta.id,
-      name: meta.name,
-      description: meta.description,
-      author: meta.author ?? null,
-      license: meta.license ?? null,
-      homepage: meta.homepage ?? null,
-      version: entry.mod?.version ?? meta.version ?? null,
+      ...factsOf(entry),
       enabled,
       ready,
       loadError: entry.loadError,
@@ -378,14 +401,6 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       checking: entry.running !== null || entry.queued !== null,
       checks,
       operation: entry.operation,
-      builtIn: meta.builtIn === true,
-      // feature.json "summary": one sentence on what it is for, next to its switch; "icon": a Lucide name the window
-      // knows (an unknown one gets the puzzle piece). Only plain names pass.
-      summary: textOf(meta.summary),
-      icon: typeof meta.icon === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.icon) ? meta.icon : null,
-      // feature.json "panel": the window renders its own settings component of that name (a fixed list in the
-      // window; an unknown name shows the usual rows). Only a plain name passes, never markup or a path.
-      panel: typeof meta.panel === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(meta.panel) ? meta.panel : null,
       options: optionsOf(meta.id).map(o => ({
         id: o.id,
         label: o.label,
@@ -529,6 +544,7 @@ export function createHost({ featuresDir, features, stateFile = STATE_FILE, what
       return [200, { ok: true, extension: view(entry) }]
     }
     if (method !== 'POST') return [405, { ok: false, error: 'method' }]
+    if (entry.unsupported) return [409, { ok: false, error: 'not available on this system', extension: view(entry) }]
     // The page lists an extension that is still starting; a switch turned meanwhile must reach it, not get lost.
     await entry.loaded
     let result

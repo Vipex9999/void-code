@@ -10,6 +10,7 @@ import { Button } from "../../ui/button";
 import { Spinner } from "../../ui/spinner";
 import { VoidIcon } from "../../void/ui/VoidIcon";
 import { VoidSection } from "../../void/ui/VoidSection";
+import { VoidStatus } from "../../void/ui/VoidStatus";
 import { SettingsPageContainer, SettingsRow, SettingsUnavailableGroup } from "../settingsLayout";
 import {
   AboutRow,
@@ -141,7 +142,15 @@ function FeatureSettings({
       data-void-extension-page={extension.id}
       title={name}
       description={hostText(extension.summary ?? extension.description, locale)}
-      status={loadError ? gt`Couldn't load ${{ name }}: ${{ error: loadError }}` : undefined}
+      status={
+        extension.unsupported ? (
+          <span data-void-not-available>
+            <VoidStatus>{gt`Not available on Linux yet`}</VoidStatus>
+          </span>
+        ) : loadError ? (
+          gt`Couldn't load ${{ name }}: ${{ error: loadError }}`
+        ) : undefined
+      }
       control={
         <ExtensionSwitch
           extension={extension}
@@ -152,6 +161,8 @@ function FeatureSettings({
       }
     />
   );
+
+  if (extension.unsupported) return main(switchRow);
 
   // A feature that did not load has nothing to set up; its line above says why.
   const nothingToSetUp =

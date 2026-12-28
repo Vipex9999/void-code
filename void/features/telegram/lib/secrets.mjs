@@ -9,11 +9,16 @@
 // File: <data>/secret.dpapi = { "v": 1, "blob": "<base64>" }, written to a temp file, flushed, then renamed over
 // the old one, so a crash never leaves half a secret. The plaintext is the caller's JSON ({ botToken, installSecret,
 // pinHash? }); this module never looks inside it and never logs or reports it.
+//
+// Void Code's own app on Linux keeps the same value in the user's keyring instead (extensions/secrets/keyring.mjs), and
+// no file. createSecrets picks the right one; load, save, remove and status are the same on both.
 import nodeFs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn as nodeSpawn } from 'node:child_process'
+import { ownLinux } from '../../../extensions/platform.mjs'
+import { createKeyring } from '../../../extensions/secrets/keyring.mjs'
 
 export const SECRET_FILE = 'secret.dpapi'
 /** Fixed and public: it binds blobs to this purpose (another program's DPAPI call cannot unwrap them by accident). */
@@ -38,6 +43,14 @@ export class SecretsError extends Error {
     this.name = 'SecretsError'
     this.code = code
   }
+}
+
+/** The name of the entry in the keyring (Linux). */
+export const KEYRING_ACCOUNT = 'telegram-remote'
+
+/** The token's store for this system. `keyring`: more for createKeyring, for the tests. */
+export function createSecrets({ keyring, electron = process.versions.electron, ...deps } = {}) {
+  return ownLinux({ platform: deps.platform ?? process.platform, electron }) ? createKeyring({ account: KEYRING_ACCOUNT, ...keyring }) : createDpapiSecrets(deps)
 }
 
 /** The script, built from constants only: nothing user-controlled is ever spliced into the command line. */
@@ -80,7 +93,7 @@ export function classifyFailure(stderr) {
  * @param {Pick<typeof nodeFs, 'open'|'readFile'|'rename'|'rm'|'mkdir'>} [deps.fs]
  * @param {(ms: number) => Promise<void>} [deps.sleep]   for rename retries
  */
-export function createSecrets({
+function createDpapiSecrets({
   dir,
   platform = process.platform,
   spawn = nodeSpawn,
@@ -251,6 +264,9 @@ export function createSecrets({
         plain.fill(0)
       }
     },
+
+    /** "ready" where the token can be stored. */
+    status: async () => (platform === 'win32' ? 'ready' : 'unsupported_platform'),
 
     /** Deletes secret.dpapi ("Trennen und Daten löschen"). No error when it is already gone. */
     async remove() {
