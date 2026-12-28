@@ -7,7 +7,7 @@
 //        [--untranslated <count>]
 //   node tools/t3-evaluate.mjs exists --target v0.1.17        prints "yes" when an evaluation issue for it exists
 //   node tools/t3-evaluate.mjs open --title <title> --body body.md
-//   node tools/t3-evaluate.mjs remind [--days 14]
+//   node tools/t3-evaluate.mjs remind [--days 14]        also calls the PC again for what it has not picked up
 //   node tools/t3-evaluate.mjs settle --tag v0.1.17 --version 0.1.17-void.1
 //
 // The GitHub commands go through `gh` with GH_REPO (or GITHUB_REPOSITORY) naming this repository.
@@ -18,6 +18,10 @@ import { pathToFileURL } from 'node:url'
 import { compareVersions } from '../void/extensions/whats-new.mjs'
 
 export const LABEL = 't3-auswertung'
+// Setting this label is what calls the task on the owner's PC, and the task takes it off when its assessment is written.
+// A PC that is off or asleep never hears of a call: T3 Connect answers 503 and GitHub does not send it again. So the
+// daily run calls again as long as the label is still there.
+export const WAKE = 't3-weckruf'
 export const T3 = 'https://github.com/pingdotgg/t3code'
 // GitHub cuts an issue body at 65,536 characters; a little room stays for safety.
 export const BODY_LIMIT = 65000
@@ -304,10 +308,19 @@ export function openEvaluation(gh, title, bodyFile) {
   const url = gh(['issue', 'create', '--title', title, '--body-file', bodyFile, '--label', LABEL]).trim()
   const number = Number(/\/issues\/(\d+)/.exec(url)?.[1])
   if (!number) throw new Error(`no issue number in: ${url}`)
+  gh(['label', 'create', WAKE, '--force', '--color', 'c5c5cc', '--description', 'Wartet darauf, dass der PC die Auswertung schreibt'])
+  gh(['issue', 'edit', String(number), '--add-label', WAKE])
   // The new one sums up everything since the base; an older open one is done with that.
   const older = listEvaluations(gh, 'open').filter(i => i.number !== number)
   for (const i of older) gh(['issue', 'close', String(i.number), '--comment', `Ersetzt durch #${number}.`])
   return { number, closed: older.map(i => i.number) }
+}
+
+// Only a label that is set anew makes GitHub report it.
+export function wake(gh) {
+  const waiting = listEvaluations(gh, 'open').filter(i => (i.labels ?? []).some(l => l.name === WAKE)).map(i => i.number)
+  for (const n of waiting) for (const change of ['--remove-label', '--add-label']) gh(['issue', 'edit', String(n), change, WAKE])
+  return waiting
 }
 
 export function remind(gh, { now = Date.now(), days = 14 } = {}) {
@@ -358,6 +371,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     } else if (command === 'remind') {
       const reminded = remind(realGh, { days: Number(opts.days ?? 14) })
       console.log(reminded.length ? `reminded ${reminded.map(n => `#${n}`).join(', ')}` : 'nothing to remind')
+      const woken = wake(realGh)
+      console.log(woken.length ? `called the PC again for ${woken.map(n => `#${n}`).join(', ')}` : 'nothing waits for the PC')
     } else if (command === 'settle') {
       const closed = settle(realGh, { tag: opts.tag, version: opts.version })
       console.log(closed.length ? `closed ${closed.map(n => `#${n}`).join(', ')}` : 'nothing to settle')
