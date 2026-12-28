@@ -1,5 +1,38 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "cloud-sync",
+      "title": {
+        "en": "Cloud Sync: your threads on your other PC",
+        "de": "Cloud Sync: deine Threads auf dem anderen PC"
+      },
+      "text": {
+        "en": "Save your threads at the press of a button and go on with them on another PC, through a folder of OneDrive, Google Drive or Dropbox, a Nextcloud or another WebDAV server. Everything is encrypted on your PC with a password only you know. This is the first version: it does not run by itself yet, and project folders stay on each PC. You turn it on under Settings → Connections → Cloud Sync.",
+        "de": "Sichere deine Threads per Knopfdruck und mach auf einem anderen PC damit weiter, über einen Ordner von OneDrive, Google Drive oder Dropbox, eine Nextcloud oder einen anderen WebDAV-Server. Alles wird schon auf deinem PC verschlüsselt, mit einem Passwort, das nur du kennst. Das ist die erste Version: Sie läuft noch nicht von selbst, und Projektordner bleiben auf jedem PC. Du schaltest sie unter Einstellungen → Verbindungen → Cloud Sync ein."
+      }
+    },
+    {
+      "extension": "token-optimizer",
+      "title": {
+        "en": "Token bar: the limit that matters",
+        "de": "Token-Leiste: das Limit, auf das es ankommt"
+      },
+      "text": {
+        "en": "In a narrow window the limit that is closest to its end always stays in view. The context now shows the same figure as the card beside the chat, times are shorter, and the details are sorted into the open thread and your limits.",
+        "de": "Auch im schmalen Fenster bleibt immer das Limit stehen, das seinem Ende am nächsten ist. Der Kontext zeigt jetzt denselben Wert wie die Karte neben dem Chat, Zeiten sind kürzer, und die Details sind geordnet: der offene Thread und deine Limits."
+      }
+    },
+    {
+      "title": {
+        "en": "T3 Connect: ready for new keys",
+        "de": "T3 Connect: bereit für neue Schlüssel"
+      },
+      "text": {
+        "en": "When T3 changes the key of its server, your phone and the webhooks of your scheduled tasks stay connected. You don't have to link anything again.",
+        "de": "Wenn T3 den Schlüssel seines Servers tauscht, bleiben dein Handy und die Webhooks deiner geplanten Aufgaben verbunden. Du musst nichts neu koppeln."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.10",
