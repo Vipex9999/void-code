@@ -2,13 +2,16 @@
 // row names the T3 Code it builds on. The version with its update button and the list of open source licences are T3
 // Code's own rows, on the same page below. Void Code sends no usage data (Z5), so there is no switch for it.
 import { useGT } from "gt-react";
-import { ExternalLinkIcon, GiftIcon, InfoIcon } from "lucide-react";
+import { ExternalLinkIcon, GiftIcon, InfoIcon, ListChecksIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
+import { useNavigateToMainApp } from "../../sidebar/mainAppLocation";
 import { Button } from "../../ui/button";
+import { useSidebar } from "../../ui/sidebar";
 import { VoidIcon } from "../../void/ui/VoidIcon";
 import { VoidSection } from "../../void/ui/VoidSection";
+import { firstSteps } from "../../void/useVoidFirstSteps";
 import { UPSTREAM_NAME } from "../../void/voidUpstream";
 import { openWhatsNew } from "../../void/voidWhatsNew";
 import { SettingsPageContainer, SettingsRow } from "../settingsLayout";
@@ -16,6 +19,8 @@ import { fetchAbout, VOID_REPO_URL, type VoidAbout } from "./voidAbout";
 
 export function VoidAboutPanel() {
   const gt = useGT();
+  const navigateToMainApp = useNavigateToMainApp();
+  const { isMobile, setOpen, setOpenMobile } = useSidebar();
   // null until the local service answers, and when it does not.
   const [about, setAbout] = useState<VoidAbout | null>(null);
 
@@ -35,6 +40,13 @@ export function VoidAboutPanel() {
   }, []);
 
   const product = UPSTREAM_NAME;
+  // The list stands in the sidebar, so this leads there.
+  const showFirstSteps = () => {
+    firstSteps.reopen();
+    if (isMobile) setOpenMobile(true);
+    else setOpen(true);
+    void navigateToMainApp();
+  };
 
   return (
     <SettingsPageContainer>
@@ -57,6 +69,23 @@ export function VoidAboutPanel() {
               onClick={openWhatsNew}
             >
               <GiftIcon />
+              {gt({ context: "button that opens a window" })`Show`}
+            </Button>
+          }
+        />
+        <SettingsRow
+          id="void-first-steps"
+          title={gt`First steps`}
+          description={gt`Show the list in the sidebar again. What is done stays ticked.`}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!isElectron}
+              data-void-open-first-steps
+              onClick={showFirstSteps}
+            >
+              <ListChecksIcon />
               {gt({ context: "button that opens a window" })`Show`}
             </Button>
           }

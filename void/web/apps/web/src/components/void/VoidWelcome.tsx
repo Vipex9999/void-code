@@ -3,6 +3,8 @@
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
+import { isElectron } from "~/env";
+import { useClientSettings } from "../../hooks/useSettings";
 import { UPSTREAM_NAME } from "./voidUpstream";
 
 /** The greeting for this computer. The second sentence says what to do first, or that it is done. */
@@ -54,4 +56,16 @@ export function VoidPhoneTitle() {
 export function useVoidPhoneAppTitle(): string {
   const gt = useGT();
   return gt`${{ app: UPSTREAM_NAME }} app for iPhone and Android`;
+}
+
+/** Beside "Start": what comes next. Only on a first start, since the list comes only then. */
+export function VoidWelcomeNext() {
+  const gt = useGT();
+  const firstStart = useClientSettings((settings) => settings.onboardingCompletedAt) === null;
+  if (!isElectron || !firstStart) return <span />;
+  return (
+    <span className="text-sm text-muted-foreground/60">
+      {gt`Everything else is in the list “First steps” afterwards.`}
+    </span>
+  );
 }
