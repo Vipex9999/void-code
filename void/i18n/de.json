@@ -967,5 +967,13 @@
   "Works at home and on the go, as long as Tailscale is on on both devices.": "Geht zu Hause und unterwegs, solange Tailscale auf beiden Geräten an ist.",
   "To try out: meant for on the go, without Tailscale and without signing in on the phone. It has not been tested yet. If it fails, use Tailscale.": "Zum Ausprobieren: gedacht für unterwegs, ohne Tailscale und ohne Anmeldung am Handy. Das hat noch niemand getestet. Klappt es nicht, nimm Tailscale.",
   "Only this computer can open this link. For a phone, turn on network access or Tailscale first.": "Diesen Link kann nur dieser Computer öffnen. Für ein Handy schalte erst Netzwerkzugriff oder Tailscale ein.",
-  "To try out": "Zum Ausprobieren"
+  "To try out": "Zum Ausprobieren",
+  "Welcome to Void Code.": "Willkommen bei Void Code.",
+  "Connect an agent first.": "Verbinde zuerst einen Agenten.",
+  "{count} agent ready.": "{count} Agent ist bereit.",
+  "{count} agents ready.": "{count} Agenten sind bereit.",
+  "Agents such as Claude Code or Codex write code for you and get things done on your PC. One is enough to start. You need an account with its provider.": "Agenten wie Claude Code oder Codex schreiben für dich Code und erledigen Aufgaben auf deinem PC. Einer reicht für den Anfang. Du brauchst dafür ein Konto beim jeweiligen Anbieter.",
+  "Threads on your phone": "Threads auf dem Smartphone",
+  "With the {app} app. You need a T3 Connect account for it.": "Mit der App von {app}. Dafür brauchst du ein Konto bei T3 Connect.",
+  "{app} app for iPhone and Android": "App von {app} für iPhone und Android"
 }

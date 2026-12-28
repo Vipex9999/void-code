@@ -60,11 +60,20 @@ export async function openSettings(
     readonly client?: Partial<ClientSettings>;
     readonly server?: Record<string, unknown>;
     readonly host?: ReturnType<typeof fakeExtensionHost>;
+    /** Other local services of Void Code; whatever it leaves out does not answer. */
+    readonly services?: (url: URL, init?: RequestInit) => Response | undefined;
+    readonly threads?: Parameters<typeof installFakeEnvironment>[0];
+    readonly environment?: Parameters<typeof installFakeEnvironment>[1];
   } = {},
 ) {
   await using stack = new AsyncDisposableStack();
+  // Last of all, when the app is gone: what it kept in the window must not reach the next test.
+  stack.defer(() => localStorage.clear());
   stack.use(
-    installFakeEnvironment([], options.server === undefined ? {} : { settings: options.server }),
+    installFakeEnvironment(options.threads ?? [], {
+      ...options.environment,
+      ...(options.server === undefined ? {} : { settings: options.server }),
+    }),
   );
   stack.use(
     answerRpc(WS_METHODS.voidPlanFolders, () =>
@@ -85,6 +94,8 @@ export async function openSettings(
       if (options.host && url.href.startsWith(extensionHostUrl())) {
         return options.host.answer(url, init);
       }
+      const served = options.services?.(url, init);
+      if (served) return served;
       if (url.origin !== location.origin) throw new TypeError("Failed to fetch");
       return answer(input, init);
     }),

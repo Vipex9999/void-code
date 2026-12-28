@@ -14,6 +14,7 @@ import { applyIdentity, checkIdentity } from './identity-source.mjs'
 import { applyNames } from './names-source.mjs'
 import { applyInstaller } from './installer-source.mjs'
 import { applyLinux, linuxFiles } from './linux-source.mjs'
+import { applyWelcome } from './welcome-source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PROBE = process.argv.includes('--probe')
@@ -426,6 +427,7 @@ applyLinux(edit, editAll) // Linux: names and packages of its own (void/linux-so
 for (const [file, text] of linuxFiles()) edits.push([path.join(ROOT, file), text])
 ;(await import('./sync-source.mjs')).applySync(edit) // Cloud Sync in the server (void/sync-source.mjs)
 await import('./phone-source.mjs').then(phone => phone.applyPhone({ edit, editAll, edits, missing, touched, root: ROOT, probe: PROBE }))
+applyWelcome(edit)
 
 // Our files keep their paths under void/web; none of them may replace a file of T3 Code.
 const webFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? webFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])

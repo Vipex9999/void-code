@@ -1,0 +1,36 @@
+// The first start (used by apply-source.mjs). T3 Code's Welcome page greets a new user as Void Code (VoidWelcome.tsx in
+// void/web/…/void/); the page itself, its guided setup of the agents and its import stay T3 Code's.
+const WELCOME = 'apps/web/src/components/onboarding/WelcomePage.tsx'
+
+export function applyWelcome(edit) {
+  // The sign-in to T3 Connect no longer stands before everything else: nothing needs it at first, and the step did not
+  // say whose account it is. It stays under "Phone" on this page and in the settings.
+  edit('apps/web/src/routes/welcome.tsx',
+    ['    // Plain first-run setup only: a shortcut into one part of setup goes straight there.\n    <DesktopSignInStep enabled={!reviewProjects && !resumeAgents && setupInstanceId === undefined}>\n',
+      '    // Void Code: never a sign-in to T3 Connect before setup; Phone and Settings offer it.\n    <DesktopSignInStep enabled={false}>\n'])
+  edit(WELCOME,
+    ['import { WorkspacePageHeader } from "../WorkspacePageHeader";\n',
+      'import { WorkspacePageHeader } from "../WorkspacePageHeader";\nimport { useVoidPhoneAppTitle, VoidPhoneTitle, VoidWelcomeHeadline } from "../void/VoidWelcome";\n'],
+    // The greeting on this computer. Another computer keeps T3 Code's headline, which names it.
+    ['  const gt = useGT();\n  const [bright, muted] =\n',
+      '  const gt = useGT();\n  if (label === null) return <VoidWelcomeHeadline readyCount={readyCount} action={action} />;\n  const [bright, muted] =\n'],
+    ['          label === null\n            ? gt`Set up your agents.`\n            : gt`Set up your agents on ${{ computer: label }}.`,\n',
+      '          gt`Set up your agents on ${{ computer: label }}.`,\n'],
+    // Reading how much of a limit is used opens the agent's sign-in, so it waits for a yes.
+    ['  const [includeUsage, setIncludeUsage] = useState(true);\n', '  const [includeUsage, setIncludeUsage] = useState(false);\n'],
+    // The phone app is T3 Code's; rename-texts.mjs would call it Void Code's.
+    ['function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {\n  const gt = useGT();\n',
+      'function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {\n  const gt = useGT();\n  const phoneAppTitle = useVoidPhoneAppTitle();\n'],
+    ['          <span className="min-w-0 flex-1 text-sm font-medium text-foreground">\n            <T>Use T3 Code on your phone</T>\n          </span>\n',
+      '          <VoidPhoneTitle />\n'],
+    ['                title={gt`T3 Code app for iPhone and Android`}\n', '                title={phoneAppTitle}\n'])
+  // T3 Code's own tests of the page, with our greeting and the box that starts empty.
+  edit('apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx',
+    ['  expect(pageText()).toContain("Set up your agents. Install, sign in, paste a code.");\n',
+      '  expect(pageText()).toContain("Welcome to Void Code. Connect an agent first.");\n'],
+    ['  expect(pageText()).toContain("You\'re set. 1 agent ready.");\n',
+      '  expect(pageText()).toContain("Welcome to Void Code. 1 agent ready.");\n'])
+  edit('apps/web/src/components/onboarding/WelcomePage.import.browser.test.tsx',
+    ['  expect(state.scan).not.toHaveBeenCalled();\n\n  await click("Find my projects");\n  expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId });\n',
+      '  expect(state.scan).not.toHaveBeenCalled();\n\n  // Void Code: usage stats only once the user ticks the box.\n  const usage = document.querySelector<HTMLElement>(\'[role="checkbox"]\')!;\n  expect(usage.getAttribute("aria-checked")).toBe("false");\n  await act(async () => usage.click());\n  await click("Find my projects");\n  expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId });\n'])
+}
