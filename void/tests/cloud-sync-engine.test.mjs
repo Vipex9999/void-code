@@ -1,6 +1,5 @@
-// Cloud Sync, the run itself: two and three PCs with a data folder each and one cloud between them, a folder and the
-// WebDAV server of fixtures/cloud-sync. Every PC has a server of its own (fake-server.mjs); the engine, its notes, the
-// sealed files and the way into the cloud are the real ones. Nothing here is a real cloud, key or chat.
+// Cloud Sync, the run itself, between the PCs and the cloud of fixtures/cloud-sync/world.mjs: a folder, and for much of it
+// WebDAV as well. What is cut off at every single place is in cloud-sync-power, cloud-sync-cancel and cloud-sync-offline.
 import { root } from './lib/isolate.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -12,84 +11,8 @@ import { createReport, describe, describeError, somethingWaits } from '../featur
 import { cloudError } from '../features/cloud-sync/lib/remote.mjs'
 import { createSecrets, ENTROPY, SecretsError } from '../features/cloud-sync/lib/secrets.mjs'
 import { openState } from '../features/cloud-sync/lib/state.mjs'
-import { createServer } from './fixtures/cloud-sync/fake-server.mjs'
 import { startFakeWebdav } from './fixtures/cloud-sync/fake-webdav.mjs'
-
-const PASSWORD = 'eine lange Passphrase'
-const store = { name: 'test', protect: async plain => Buffer.from(plain).reverse(), unprotect: async sealed => Buffer.from(sealed).reverse() }
-class PowerGone extends Error {}
-
-let worlds = 0
-/** A cloud and the PCs around it. `access` for each of them is the same way into it. */
-function world({ access } = {}) {
-  const base = path.join(root, `world-${++worlds}`)
-  const cloud = path.join(base, 'cloud')
-  fs.mkdirSync(cloud, { recursive: true })
-  let time = 1_800_000_000_000
-  const way = access ?? { kind: 'folder', folder: cloud }
-  const pcs = []
-  return {
-    base, cloud, way, pcs, tick: ms => { time += ms },
-    async pc(name, { project = 'project-1', connect = true, ...more } = {}) {
-      const server = createServer({ root: base, name, ...more })
-      server.addScratch()
-      if (project) server.addProject(project, 'App')
-      const dir = path.join(base, name, 'data')
-      const open = () => createEngine({
-        dir, bridge: server.bridge, host: () => server.host, secrets: createSecrets({ dir, platform: 'test', store }), language: 'de', now: () => (time += 1000), patience: { pause: 1 },
-        at: step => { me.steps.push(step); if (me.stopAt?.(step)) { me.stopAt = null; throw new PowerGone(step) } }, onEvent: event => me.onEvent?.(event),
-        openRemote: (access, signal) => {
-          const remote = openAccess(access, signal)
-          return Object.fromEntries(Object.entries(remote).map(([name, call]) => [name, name === 'close' ? call : async (...args) => {
-            if (me.refuses?.(name, ...args)) throw cloudError('forbidden', 'not yours')
-            const gone = me.offlineAt !== null && me.offlineAt-- <= 0
-            // The first one still gets through, and only the answer to it does not.
-            const answer = !gone || me.offlineAt === -1 ? await call(...args) : null
-            if (!gone) return answer
-            throw cloudError('offline', 'the connection is gone')
-          }]))
-        },
-      })
-      const me = Object.assign(server, {
-        dir, steps: [], stopAt: null, offlineAt: null, engine: open(),
-        /** The PC goes off and on again. */
-        async restart() {
-          await me.engine.close()
-          me.on()
-        },
-        on() { me.engine = open() },
-        join: password => me.engine.connect({ access: way, password: password ?? PASSWORD, deviceName: name }),
-        /** A run that has to go through. */
-        async run(kind, options) {
-          const report = await me.engine[kind](options)
-          assert.equal(report.end, 'done', `${name} ${kind}: ${report.error}`)
-          assert.deepEqual(report.items.filter(({ reason }) => reason === 'unexpected'), [])
-          return report
-        },
-      })
-      if (connect) await me.join()
-      pcs.push(me)
-      return me
-    },
-    async close() { for (const me of pcs) await me.engine.close() },
-  }
-}
-/** Everybody syncs until nothing moves any more. */
-async function settleAll(...pcs) {
-  for (let round = 0; round < 4; round++) for (const pc of pcs) await pc.run('sync')
-}
-/** Both show the same threads with the same words, and the cloud has nothing new for anyone. */
-async function assertSame(...pcs) {
-  await settleAll(...pcs)
-  const [first, ...others] = pcs
-  for (const other of others) assert.deepEqual(other.titles(), first.titles())
-  const before = pcs.map(pc => files(pc))
-  for (const pc of pcs) assert.deepEqual((await pc.run('sync')).items, [], pc.name)
-  assert.deepEqual(pcs.map(pc => files(pc)), before, 'they must not go on sending each other versions')
-}
-const files = pc => pc.engine.status().device && fs.existsSync(path.join(pc.root, 'cloud', 'Void Code', 'devices')) ? fs.readdirSync(path.join(pc.root, 'cloud', 'Void Code', 'devices'), { recursive: true }).length : 0
-const reasons = report => report.items.filter(({ what }) => what === 'skipped').map(({ reason }) => reason)
-const what = report => report.items.map(({ what }) => what).sort()
+import { assertSame, files, PASSWORD, PowerGone, reasons, settleAll, store, what, world } from './fixtures/cloud-sync/world.mjs'
 
 /** One test in the folder and once more over WebDAV. */
 function both(name, body) {
@@ -420,113 +343,6 @@ test('threads at work, open ones and those from an older T3 Code are left out wi
   assert.deepEqual(what(await b.run('fetch')), ['updated'])
   assert.deepEqual(b.shown('thread:1'), ['Anfang', 'weiter'])
   await w.close()
-})
-
-/** What happens in the test with cuts, once with each step as the last one before the power goes. */
-async function story(stopAt, cutAt, endAt) {
-  const w = world()
-  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
-  a.say('thread:1', 'Anfang')
-  a.say('thread:3', 'ohne Projekt', { project: null })
-  const note = (pc, id, text) => fs.writeFileSync(path.join(pc.threads.get(id).worktree, 'notiz.txt'), text)
-  note(a, 'thread:3', 'eins')
-  await settleAll(a, b)
-  a.say('thread:1', 'vom Laptop')
-  a.sideChat('thread:1', 'thread:side-a', 'nebenbei Laptop')
-  a.say('thread:2', 'neu', { attachment: 'Bild' })
-  b.say('thread:1', 'vom Heim-PC')
-  b.fork('thread:1', 2, 'thread:fork', 'Abzweigung')
-  b.sideChat('thread:1', 'thread:side-b', 'nebenbei Heim-PC')
-  b.say('thread:3', 'mehr')
-  note(b, 'thread:3', 'zwei')
-  a.say('thread:4', 'auch ohne Projekt', { project: null })
-  note(a, 'thread:4', 'drei')
-  a.steps.length = b.steps.length = 0
-  let stopped = null
-  const runs = [[a, 'save'], [b, 'sync'], [a, 'sync'], [b, 'sync']]
-  for (const [index, [pc, kind]] of runs.entries()) {
-    let seen = 0
-    if (stopAt?.run === index) pc.stopAt = () => seen++ === stopAt.step
-    if (cutAt?.run === index) Object.assign(pc, { cutAt: { where: cutAt.where, count: cutAt.count }, stopAt: step => step === 'apply:failed' })
-    if (endAt?.run === index && endAt.how === 'offline') pc.offlineAt = endAt.count
-    if (endAt?.run === index && endAt.how === 'cancel') pc.stopAt = () => { if (seen++ === endAt.count) void pc.engine.cancel() }
-    try {
-      const report = await pc.engine[kind]()
-      if (endAt?.run === index && report.end !== 'done') {
-        stopped = report.end
-        assert.deepEqual([report.end, report.error], endAt.how === 'cancel' ? ['cancelled', null] : ['failed', 'offline'])
-        assert.deepEqual(pc.engine.unfinished()?.kind ?? null, endAt.how === 'cancel' ? null : kind)
-        pc.offlineAt = null
-        if (endAt.count % 2) await pc.run(kind)
-      } else if (report.end !== 'done') assert.fail(`${report.error}`)
-      assert.ok(!report.items.some(({ reason }) => reason === 'unexpected'), 'something unexpected without a cut')
-    } catch (error) {
-      if (!(error instanceof PowerGone)) throw error
-      stopped = error.message
-      assert.deepEqual(pc.engine.status().unfinished?.kind, kind)
-      pc.stopAt = null
-      await pc.restart()
-      // Goes on by itself, or not at all before the other PC does.
-      if ((stopAt?.step ?? cutAt.count) % 2) await pc.run(pc.engine.unfinished().kind)
-    }
-    pc.stopAt = pc.cutAt = pc.offlineAt = null
-  }
-  const counts = runs.map(([pc]) => pc.steps.length)
-  await assertSame(a, b)
-  for (const pc of [a, b]) {
-    const titles = Object.values(pc.titles()).map(words => words.join('/'))
-    const label = `${pc.name} ${JSON.stringify(stopAt ?? cutAt ?? endAt)} ${stopped}`
-    assert.equal(titles.filter(words => words === 'Anfang/vom Laptop').length, 1, label)
-    assert.equal(titles.filter(words => words === 'Anfang/vom Heim-PC').length, 1, label)
-    assert.equal(titles.filter(words => words === 'Anfang/vom Heim-PC/Abzweigung').length, 1, label)
-    assert.equal(titles.filter(words => words === 'ohne Projekt/mehr').length, 1, label)
-    assert.equal(titles.filter(words => words === 'neu').length, 1, label)
-    assert.equal(titles.length, 6, label)
-    for (const [id, text] of [['thread:3', 'zwei'], ['thread:4', 'drei']]) {
-      const file = path.join(pc.threads.get(id).worktree, 'notiz.txt')
-      assert.equal(fs.existsSync(file) && fs.readFileSync(file, 'utf8'), text, `the file of ${id} ${label}`)
-      assert.ok(fs.readFileSync(pc.sessionFile(id), 'utf8').includes(pc.shown(id).at(-1)), `the session of ${id} ${label}`)
-    }
-    const words = pc.live().flatMap(thread => thread.runs.map(({ text }) => text))
-    for (const text of ['nebenbei Laptop', 'nebenbei Heim-PC']) assert.equal(words.filter(word => word === text).length, 1, `${text} ${label}`)
-    const scratch = fs.readdirSync(pc.host.scratchRoot)
-    assert.equal(scratch.length, 2, `one folder for each thread without a project: ${label}`)
-    assert.equal(fs.existsSync(path.join(pc.dir, 'staging')), false)
-  }
-  await w.close()
-  return { stopped, counts }
-}
-
-/** Every third place is enough each time; VOID_CLOUD_SYNC_EVERY=1 takes them all, for some minutes. */
-const EVERY = Number(process.env.VOID_CLOUD_SYNC_EVERY ?? 3)
-
-test('the power goes at any step of any run: the next one is right, nothing is lost and nothing twice', { timeout: 600_000 }, async t => {
-  await story()
-  for (const run of [0, 1, 2, 3]) {
-    await t.test(`run ${run + 1}`, async () => {
-      let step = 0
-      while ((await story({ run, step })).stopped !== null) step += EVERY
-      assert.ok(step > 5, `only ${step} steps`)
-    })
-  }
-})
-
-test('the user stops at any step, or the connection goes at any call: the next run is right as well', { timeout: 600_000 }, async t => {
-  for (const how of ['cancel', 'offline']) for (const run of [0, 1, 2, 3]) {
-    await t.test(`${how} in run ${run + 1}`, async () => {
-      let count = 0
-      while ((await story(null, null, { run, how, count })).stopped !== null) count += EVERY + 2 * (EVERY > 1)
-      assert.ok(count > 0)
-    })
-  }
-})
-
-test('the power goes between the database and the notes: what came in counts as come in', async () => {
-  let cuts = 0
-  for (const run of [1, 2, 3]) for (const where of ['before', 'after']) {
-    for (let count = 0; (await story(null, { run, where, count })).stopped !== null; count++) cuts++
-  }
-  assert.ok(cuts >= 8, `only ${cuts} cuts`)
 })
 
 both('the connection breaks while saving: the cloud shows the old state, and the next run brings the rest', async w => {
