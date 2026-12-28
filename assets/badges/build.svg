@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="102" height="22" role="img" aria-label="built: in public">
+<svg xmlns="http://www.w3.org/2000/svg" width="122" height="26" viewBox="0 0 122 26" role="img" aria-label="built: in public">
 <title>built: in public</title>
-<clipPath id="r"><rect width="102" height="22" rx="5"/></clipPath>
-<g clip-path="url(#r)"><rect width="102" height="22" fill="#17171a"/><rect x="40" width="62" height="22" fill="#34343a"/></g>
-<rect x=".5" y=".5" width="101" height="21" rx="4.5" fill="none" stroke="#45454d"/>
-<g font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" text-rendering="geometricPrecision"><text x="8" y="15" textLength="24" fill="#d6d6da">built</text><text x="48" y="15" textLength="46" fill="#ffffff">in public</text></g>
+<clipPath id="r"><rect width="122" height="26" rx="6"/></clipPath>
+<g clip-path="url(#r)"><rect width="122" height="26" fill="#1b1b20"/><rect x="58" width="64" height="26" fill="#6fd896"/></g>
+<g transform="translate(8 6.5) scale(0.5416666666666666)" fill="none" stroke="#6fd896" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-9.373 9.373a1 1 0 0 1-3.001-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172v-.344a2 2 0 0 0-.586-1.414l-1.657-1.657A6 6 0 0 0 12.516 3H9l1.243 1.243A6 6 0 0 1 12 8.485V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/></g>
+<g font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" text-rendering="geometricPrecision"><text x="26" y="17" textLength="24" fill="#e6e6ea">built</text><text x="67" y="17" textLength="46" fill="#15130e">in public</text></g>
 </svg>
