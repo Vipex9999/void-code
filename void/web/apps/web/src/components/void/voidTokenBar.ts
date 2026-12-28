@@ -4,6 +4,8 @@
 
 export const QUALITY_FLOOR = 70;
 export const LIMIT_WARN = 90;
+/** From here on a limit is close enough to its end to matter more than the 5-hour one. */
+export const LIMIT_NEAR = 80;
 export const CACHE_WARNING_MS = 5 * 60_000;
 /** T3 Code reads limits only every 5 minutes and only while its window is in front; older than this: ask again. */
 export const LIMITS_STALE_MS = 5 * 60_000;
@@ -118,6 +120,29 @@ export interface BarSelection {
   readonly model?: string | null;
 }
 
+/** What T3 Code itself counts for the open thread; the card beside the chat shows the same figures. */
+export interface LiveContext {
+  readonly usedTokens: number | null;
+  readonly maxTokens: number | null;
+}
+
+/**
+ * The context as T3 Code counts it, so the bar and the card beside the chat never differ: the service reads the last
+ * finished reply, which is behind while a reply runs and right after the thread was compacted.
+ */
+export function withLiveContext(view: BarView | null, live: LiveContext): BarView | null {
+  const { usedTokens, maxTokens } = live;
+  if (!view || usedTokens === null || maxTokens === null || maxTokens <= 0) return view;
+  return {
+    ...view,
+    context: {
+      pct: Math.min(100, (usedTokens / maxTokens) * 100),
+      tokens: usedTokens,
+      window: maxTokens,
+    },
+  };
+}
+
 /** The open thread, else a new one with the picker's model: that provider's limits, nothing measured yet. */
 export function resolveView(
   status: BarStatus | null,
@@ -229,7 +254,7 @@ export type ChipId = "quality" | "context" | "cache" | "balance" | `limit:${stri
 
 export interface Chip {
   readonly id: ChipId;
-  /** Where the value ranks when nothing warns: context, week, cache, quality, 5 h. */
+  /** What the value is about: its place in the pill and, for all but the leading limit, its rank. */
   readonly slot: "context" | "week" | "cache" | "quality" | "five";
   readonly tone: Tone;
   /** The ring's fill, 0–100, or a grade badge for quality. */
@@ -441,17 +466,34 @@ export function warningKey(threadId: string | null, warning: Warning): string {
   return `${threadId ?? "new"}|${what}`;
 }
 
-const SLOT_RANK = ["context", "week", "cache", "quality", "five"] as const;
+const SLOT_RANK = ["context", "cache", "week", "five", "quality"] as const;
 const DISPLAY_RANK = ["quality", "context", "cache", "five", "week"] as const;
 
 /**
- * Importance: what warns first (and it stays), then context, week, cache, quality, 5 h; among windows of one kind the
- * fuller one first. The pill shows at most five; the width steps hide p5, p4, p3 and p2 in turn.
+ * The limit that stays in view however narrow the window gets: the 5-hour one, or the fullest as soon as any limit has
+ * reached LIMIT_NEAR. Without a 5-hour limit the fullest one, or the balance.
+ */
+export function leadingLimit(chips: readonly Chip[]): ChipId | null {
+  const limits = chips.filter((c) => c.window !== undefined || c.id === "balance");
+  const fullest = limits.toSorted((a, b) => (b.pct ?? -1) - (a.pct ?? -1))[0] ?? null;
+  if (fullest === null || (fullest.pct ?? 0) >= LIMIT_NEAR) return fullest?.id ?? null;
+  const session = limits
+    .filter((c) => c.slot === "five")
+    .toSorted((a, b) => (b.pct ?? -1) - (a.pct ?? -1))[0];
+  return (session ?? fullest).id;
+}
+
+/**
+ * Importance: the leading limit, then what warns (its bubble has the words), then context, cache, the other limits and
+ * quality; among windows of one kind the fuller one first. The pill shows at most five and hides from the last one up
+ * as it gets narrow.
  */
 export function rankChips(chips: readonly Chip[], warning: Warning | null): Chip[] {
   const focus = warning && "focus" in warning ? warning.focus : null;
+  const lead = leadingLimit(chips);
   return [...chips].sort(
     (a, b) =>
+      Number(b.id === lead) - Number(a.id === lead) ||
       Number(b.id === focus) - Number(a.id === focus) ||
       SLOT_RANK.indexOf(a.slot) - SLOT_RANK.indexOf(b.slot) ||
       (b.pct ?? -1) - (a.pct ?? -1),
@@ -471,11 +513,6 @@ export function pillChips(chips: readonly Chip[], warning: Warning | null): Pill
     .sort((a, b) => DISPLAY_RANK.indexOf(a.slot) - DISPLAY_RANK.indexOf(b.slot) || a.prio - b.prio);
 }
 
-/** How many values fit at a width, by the steps 520, 420, 320 and 220 px. */
-export function stepCount(width: number): number {
-  return width > 520 ? 5 : width > 420 ? 4 : width > 320 ? 3 : width > 220 ? 2 : 1;
-}
-
 /** The limits on screen are old (or not read yet): the instance to ask T3 Code to read again, else null. */
 export function staleLimitsInstance(view: BarView | null, now: number): string | null {
   const lim = view?.limits;
@@ -487,9 +524,13 @@ export function staleLimitsInstance(view: BarView | null, now: number): string |
   return stale ? view.instance : null;
 }
 
-/** 1.2M, 52K, 900. */
+/** 1.2M, 1M, 52K, 900. */
 export function compactTokens(n: number): string {
-  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n);
+  return n >= 1e6
+    ? `${Number((n / 1e6).toFixed(1))}M`
+    : n >= 1000
+      ? `${Math.round(n / 1000)}K`
+      : String(n);
 }
 
 /** m:ss for the last minutes of the cache. */

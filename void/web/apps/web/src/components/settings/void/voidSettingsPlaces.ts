@@ -182,8 +182,12 @@ export type VoidPanelName =
 
 export type VoidViewPart =
   | { readonly panel: VoidPanelName; readonly rule?: VoidPanelRule }
+  /** A section of ours among T3 Code's (VoidSettingsPage.tsx). */
+  | { readonly section: VoidOwnSectionId }
   /** A quiet sentence that leads to a page where one might look as well (VoidSeeAlso.tsx). */
   | { readonly seeAlso: VoidSeeAlsoId };
+
+export type VoidOwnSectionId = "thread-card";
 
 export type VoidSeeAlsoId = "phone-notifications" | "limits-reached" | "limits-used";
 
@@ -256,6 +260,7 @@ export const VOID_VIEWS = {
   ],
   "/settings/token-optimizer": [
     { panel: "token-optimizer" },
+    { section: "thread-card" },
     {
       panel: "general",
       rule: {
