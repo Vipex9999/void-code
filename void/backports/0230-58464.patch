@@ -1,0 +1,1108 @@
+diff --git a/apps/server/src/cloud/CliState.ts b/apps/server/src/cloud/CliState.ts
+index 8c4d9d05c748c856f1750fa49441d561ef85961b..eddd6cf64930de1d6cb3350f558cc72085c51068 100644
+--- a/apps/server/src/cloud/CliState.ts
++++ b/apps/server/src/cloud/CliState.ts
+@@ -7,6 +7,7 @@ import {
+   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+   CLOUD_LINK_REVOKED,
+   CLOUD_LINKED_USER_ID,
++  CLOUD_MINT_KEY_MANIFEST,
+   CLOUD_MINT_PUBLIC_KEY,
+   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+   PUBLISH_AGENT_ACTIVITY_SECRET,
+@@ -62,7 +63,10 @@ export const dropRevokedCloudLink = Effect.gen(function* () {
+     [
+       secrets.remove(CLOUD_LINKED_USER_ID),
+       secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+-      secrets.remove(CLOUD_MINT_PUBLIC_KEY),
++      // Pin before manifest: verification reads them in the other order (CloudMintKeys.ts).
++      secrets
++        .remove(CLOUD_MINT_PUBLIC_KEY)
++        .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
+       secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+       secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+     ],
+@@ -82,7 +86,10 @@ export const clearPersistedCloudLink = Effect.gen(function* () {
+       secrets.remove(RELAY_URL_SECRET),
+       secrets.remove(RELAY_ISSUER_SECRET),
+       secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+-      secrets.remove(CLOUD_MINT_PUBLIC_KEY),
++      // Pin before manifest: verification reads them in the other order (CloudMintKeys.ts).
++      secrets
++        .remove(CLOUD_MINT_PUBLIC_KEY)
++        .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
+       secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+       secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+       secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+diff --git a/apps/server/src/cloud/CloudLink.ts b/apps/server/src/cloud/CloudLink.ts
+index c24ddd321f35c6bd78b5895c58e97b22cd4c3b75..1e0bfaedc2473a3646cff230aae3c01506527f5a 100644
+--- a/apps/server/src/cloud/CloudLink.ts
++++ b/apps/server/src/cloud/CloudLink.ts
+@@ -35,14 +35,12 @@ import {
+   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
+   RELAY_MINT_REQUEST_TYP,
+   RELAY_MINT_RESPONSE_TYP,
+-  verifyRelayJwt,
+ } from "@t3tools/shared/relayJwt";
+ import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+ import * as Context from "effect/Context";
+ import * as Digest from "effect/crypto/Digest";
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+ import * as Hex from "effect/encoding/Hex";
+-import * as Signature from "effect/crypto/Signature";
+ import * as Jwk from "effect/jose/Jwk";
+ import * as DateTime from "effect/DateTime";
+ import * as Duration from "effect/Duration";
+@@ -75,11 +73,13 @@ import {
+   setCliDesiredCloudLink,
+ } from "./CliState.ts";
+ import * as CliTokenManager from "./CliTokenManager.ts";
++import * as CloudMintKeys from "./CloudMintKeys.ts";
+ import {
+   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+   CLOUD_LINK_REVOKED,
+   CLOUD_LINKED_USER_ID,
++  CLOUD_MINT_KEY_MANIFEST,
+   CLOUD_MINT_PUBLIC_KEY,
+   decodeConfirmedOrigin,
+   decodeRuntimeConfig,
+@@ -203,6 +203,15 @@ export class CloudLinkProofRejectedError extends Schema.TaggedError<CloudLinkPro
+   }
+ }
+ 
++export class CloudLinkProofUnavailableError extends Schema.TaggedError<CloudLinkProofUnavailableError>()(
++  "CloudLinkProofUnavailableError",
++  { request: SignedRelayRequest },
++) {
++  override get message(): string {
++    return `Cloud ${this.request} request cannot be checked yet; retry later.`;
++  }
++}
++
+ export class CloudLinkProofReplayedError extends Schema.TaggedError<CloudLinkProofReplayedError>()(
+   "CloudLinkProofReplayedError",
+   { request: SignedRelayRequest },
+@@ -288,6 +297,7 @@ const isPermanentLinkError = Schema.is(
+     CloudLinkAuthorizationMissingError,
+     CloudLinkProofRejectedError,
+     CloudLinkProofReplayedError,
++    CloudLinkProofUnavailableError,
+     CloudLinkTunnelSupersededError,
+   ]),
+ );
+@@ -392,6 +402,7 @@ export type CloudLinkError =
+   | CloudLinkOriginInvalidError
+   | CloudLinkProofRejectedError
+   | CloudLinkProofReplayedError
++  | CloudLinkProofUnavailableError
+   | CloudLinkRelayConfigInvalidError
+   | CloudLinkTunnelSupersededError;
+ 
+@@ -462,6 +473,7 @@ export class CloudLink extends Context.Service<
+       RelayEnvironmentHealthResponse,
+       | CloudLinkProofRejectedError
+       | CloudLinkProofReplayedError
++      | CloudLinkProofUnavailableError
+       | CloudLinkInternalError
+       | EnvironmentAuth.ServerAuthInternalError
+       | ManagedLimits.ManagedPolicyRefusedError
+@@ -472,6 +484,7 @@ export class CloudLink extends Context.Service<
+       RelayEnvironmentMintResponse,
+       | CloudLinkProofRejectedError
+       | CloudLinkProofReplayedError
++      | CloudLinkProofUnavailableError
+       | CloudLinkInternalError
+       | EnvironmentAuth.ServerAuthInternalError
+       | ManagedLimits.ManagedPolicyRefusedError
+@@ -542,7 +555,7 @@ const make = Effect.gen(function* () {
+   const awarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
+   const random = yield* SecureRandom.SecureRandom;
+   const digest = yield* Digest.Digest;
+-  const signature = yield* Signature.Signature;
++  const mintKeys = yield* CloudMintKeys.CloudMintKeys;
+   const signingKey = yield* EnvironmentSigningKey;
+   const config = yield* ServerConfig.ServerConfig;
+   const fileSystem = yield* FileSystem.FileSystem;
+@@ -834,7 +847,12 @@ const make = Effect.gen(function* () {
+         stringToBytes(payload.environmentCredential),
+       );
+       yield* secrets.remove(CLOUD_LINK_REVOKED);
+-      yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
++      // Pin first: the followed manifest is bound to the old pin, so a failed write keeps it in force.
++      yield* mintKeys.replaceLink(
++        secrets
++          .set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey))
++          .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
++      );
+       if (endpointRuntimeJson !== null) {
+         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
+       }
+@@ -1447,7 +1465,12 @@ const make = Effect.gen(function* () {
+               secrets.remove(RELAY_URL_SECRET),
+               secrets.remove(RELAY_ISSUER_SECRET),
+               secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+-              secrets.remove(CLOUD_MINT_PUBLIC_KEY),
++              // Pin before manifest: verification reads them in the other order (CloudMintKeys.ts).
++              mintKeys.replaceLink(
++                secrets
++                  .remove(CLOUD_MINT_PUBLIC_KEY)
++                  .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
++              ),
+               secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+               secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+               secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+@@ -1589,15 +1612,6 @@ const make = Effect.gen(function* () {
+ 
+   const answerHealthRequest = Effect.fn("environment.cloud.health")(
+     function* (request: RelayCloudEnvironmentHealthRequest) {
+-      const cloudMintPublicKey = yield* secrets
+-        .get(CLOUD_MINT_PUBLIC_KEY)
+-        .pipe(
+-          Effect.flatMap((bytes) =>
+-            Option.isSome(bytes)
+-              ? Effect.succeed(bytesToString(bytes.value))
+-              : Effect.fail(new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({})),
+-          ),
+-        );
+       const relayIssuer = yield* secrets
+         .get(RELAY_ISSUER_SECRET)
+         .pipe(
+@@ -1621,13 +1635,16 @@ const make = Effect.gen(function* () {
+       const linkedCloudUserId = yield* readInstalledCloudUserId;
+       const now = yield* DateTime.now;
+       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
+-      const proofOption = yield* verifyRelayJwt(RelayCloudEnvironmentHealthProofPayload, {
+-        publicKey: cloudMintPublicKey,
++      const verified = yield* mintKeys.verify(RelayCloudEnvironmentHealthProofPayload, {
+         token: request.proof,
+         typ: RELAY_HEALTH_REQUEST_TYP,
+         issuer: normalizeRelayIssuer(relayIssuer),
+         audience: `t3-env:${environmentId}`,
+-      }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
++      });
++      if (verified._tag === "Unavailable") {
++        return yield* new CloudLinkProofUnavailableError({ request: "health" });
++      }
++      const proofOption = CloudMintKeys.verifiedClaims(verified);
+       if (
+         Option.isNone(proofOption) ||
+         proofOption.value.environmentId !== environmentId ||
+@@ -1691,15 +1708,6 @@ const make = Effect.gen(function* () {
+ 
+   const mintCredential = Effect.fn("environment.cloud.mintCredential")(
+     function* (request: RelayCloudMintCredentialRequest) {
+-      const cloudMintPublicKey = yield* secrets
+-        .get(CLOUD_MINT_PUBLIC_KEY)
+-        .pipe(
+-          Effect.flatMap((bytes) =>
+-            Option.isSome(bytes)
+-              ? Effect.succeed(bytesToString(bytes.value))
+-              : Effect.fail(new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({})),
+-          ),
+-        );
+       const relayIssuer = yield* secrets
+         .get(RELAY_ISSUER_SECRET)
+         .pipe(
+@@ -1723,13 +1731,16 @@ const make = Effect.gen(function* () {
+       const linkedCloudUserId = yield* readInstalledCloudUserId;
+       const now = yield* DateTime.now;
+       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
+-      const proofOption = yield* verifyRelayJwt(RelayCloudMintCredentialProofPayload, {
+-        publicKey: cloudMintPublicKey,
++      const verified = yield* mintKeys.verify(RelayCloudMintCredentialProofPayload, {
+         token: request.proof,
+         typ: RELAY_MINT_REQUEST_TYP,
+         issuer: normalizeRelayIssuer(relayIssuer),
+         audience: `t3-env:${environmentId}`,
+-      }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
++      });
++      if (verified._tag === "Unavailable") {
++        return yield* new CloudLinkProofUnavailableError({ request: "mint" });
++      }
++      const proofOption = CloudMintKeys.verifiedClaims(verified);
+       if (
+         Option.isNone(proofOption) ||
+         proofOption.value.environmentId !== environmentId ||
+@@ -1846,4 +1857,4 @@ const make = Effect.gen(function* () {
+   });
+ });
+ 
+-export const layer = Layer.effect(CloudLink, make);
++export const layer = Layer.effect(CloudLink, make).pipe(Layer.provide(CloudMintKeys.layer));
+diff --git a/apps/server/src/cloud/CloudMintKeys.ts b/apps/server/src/cloud/CloudMintKeys.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c718af05226274fc704b6064ee55aa38cd04289e
+--- /dev/null
++++ b/apps/server/src/cloud/CloudMintKeys.ts
+@@ -0,0 +1,453 @@
++// Relay tokens are verified with the environment's current mint key set: the key pinned at link
++// time (generation 0), then the keys of the newest relay key manifest it has followed. Each
++// manifest is signed by a key of the set it replaces, and keys it omits are retired.
++import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
++import {
++  importRelayMintKey,
++  MAX_RELAY_MINT_KEYS,
++  RelayMintKey,
++  readRelayJwtKeyId,
++  relayMintKeyFromPem,
++  verifyRelayJwt,
++  verifyRelayKeyManifest,
++} from "@t3tools/shared/relayJwt";
++import * as Context from "effect/Context";
++import * as Digest from "effect/crypto/Digest";
++import * as Signature from "effect/crypto/Signature";
++import * as DateTime from "effect/DateTime";
++import type * as Duration from "effect/Duration";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Ref from "effect/Ref";
++import * as Schema from "effect/Schema";
++import * as Semaphore from "effect/Semaphore";
++import * as Stream from "effect/Stream";
++import * as FetchHttpClient from "effect/http/FetchHttpClient";
++import type * as Jwk from "effect/jose/Jwk";
++import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
++
++import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
++import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
++import { CLOUD_MINT_KEY_MANIFEST, CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } from "./config.ts";
++
++// Unknown `kid`s reach public routes, so discovery is rate limited. The interval after a success
++// also bounds how long a probe with a made-up `kid` can hold off discovery of a real successor.
++const REFRESH_INTERVAL_MS = 60 * 1_000;
++const FAILURE_BACKOFF_MS = 2_000;
++// Proactive refreshes pick up successors and retirements published ahead of a signing cutover.
++// The first verified token after start counts, so hosts that restart daily still refresh.
++const PROACTIVE_REFRESH_MS = 24 * 60 * 60 * 1_000;
++// Below the relay's webhook (8 s) and mint (10 s) budgets, since a request may wait on discovery.
++const DISCOVERY_TIMEOUT = "3 seconds";
++// Room for years of post-quantum manifests (~8-12 KB each); the relay trims with `after`.
++const MAX_RESPONSE_BYTES = 1024 * 1024;
++const MAX_MANIFESTS = 256;
++
++// The followed manifest, bound to the pinned key it descends from so a relink discards it.
++const StoredManifest = Schema.fromJsonString(
++  Schema.Struct({
++    root: Schema.String,
++    generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
++    keys: Schema.Array(RelayMintKey).check(
++      Schema.isMinLength(1),
++      Schema.isMaxLength(MAX_RELAY_MINT_KEYS),
++    ),
++  }),
++);
++const decodeStoredManifest = Schema.decodeUnknownOption(StoredManifest);
++const encodeStoredManifest = Schema.encodeEffect(StoredManifest);
++// Entries in other formats are skipped rather than failing the whole list.
++const decodeKeysResponse = Schema.decodeUnknownEffect(
++  Schema.fromJsonString(Schema.Struct({ manifests: Schema.Array(Schema.Unknown) })),
++);
++
++const textDecoder = new TextDecoder();
++const textEncoder = new TextEncoder();
++
++interface KeySet {
++  readonly root: string;
++  readonly generation: number;
++  readonly keys: ReadonlyArray<RelayMintKey>;
++}
++
++interface RefreshState {
++  readonly epoch: number;
++  readonly root: string | undefined;
++  readonly generation: number;
++  readonly nextAttemptAt: number;
++  readonly failures: number;
++  readonly lastSuccessAt: number | undefined;
++  // The link epoch a background refresh is running for, so an old link's run never blocks a new one.
++  readonly inFlight: number | undefined;
++}
++
++const initialRefreshState = (
++  epoch: number,
++  root: string | undefined,
++  generation: number,
++): RefreshState => ({
++  epoch,
++  root,
++  generation,
++  nextAttemptAt: 0,
++  failures: 0,
++  lastSuccessAt: undefined,
++  inFlight: undefined,
++});
++
++/**
++ * `Unavailable`: the token names a key this environment does not know, or its key store cannot be
++ * read, so the answer is "not yet" rather than "forged"; the caller should retry later.
++ */
++export type RelayProof<A> =
++  | { readonly _tag: "Verified"; readonly claims: A }
++  | { readonly _tag: "Rejected" }
++  | { readonly _tag: "Unavailable" };
++
++const rejected = { _tag: "Rejected" } as const;
++const unavailable = { _tag: "Unavailable" } as const;
++
++export const verifiedClaims = <A>(proof: RelayProof<A>): Option.Option<A> =>
++  proof._tag === "Verified" ? Option.some(proof.claims) : Option.none();
++
++class CloudMintKeyStateInvalidError extends Schema.TaggedError<CloudMintKeyStateInvalidError>()(
++  "CloudMintKeyStateInvalidError",
++  {},
++) {}
++const isCloudMintKeyStateInvalidError = Schema.is(CloudMintKeyStateInvalidError);
++
++export class CloudMintKeys extends Context.Service<
++  CloudMintKeys,
++  {
++    /**
++     * Verifies a relay JWT with the linked environment's current mint keys. It fails only when no
++     * mint key is installed.
++     */
++    readonly verify: <A>(
++      schema: Schema.ConstraintDecoder<A>,
++      input: {
++        readonly token: string;
++        readonly typ: string;
++        readonly issuer: string;
++        readonly audience: string;
++        readonly maxTokenAge?: Duration.Input;
++      },
++    ) => Effect.Effect<RelayProof<A>, EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError>;
++    /**
++     * Runs a write of the pinned key or the followed manifest. Discovery that started before it
++     * never persists afterwards, so a relink cannot be undone by an in-flight refresh.
++     */
++    readonly replaceLink: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
++  }
++>()("t3/cloud/CloudMintKeys") {}
++
++const text = (bytes: Option.Option<Uint8Array>) =>
++  Option.map(bytes, (value) => textDecoder.decode(value));
++
++const make = Effect.gen(function* () {
++  const secrets = yield* ServerSecretStore.ServerSecretStore;
++  const httpClient = yield* HttpClient.HttpClient;
++  const signature = yield* Signature.Signature;
++  const digest = yield* Digest.Digest;
++  const scope = yield* Effect.scope;
++  const refreshState = yield* Ref.make(initialRefreshState(0, undefined, 0));
++  const refreshLock = yield* Semaphore.make(1);
++  // Link writes and manifest persistence; the epoch counts link writes started in this process.
++  const linkLock = yield* Semaphore.make(1);
++  const linkEpoch = yield* Ref.make(0);
++
++  // Read failures propagate: treating an unreadable manifest as absent would revive retired keys.
++  const readSecret = (name: string) => secrets.get(name).pipe(Effect.map(text));
++
++  interface Snapshot {
++    readonly pinned: string;
++    readonly stored: Option.Option<string>;
++    readonly set: KeySet;
++  }
++  // The resolved set for the last secrets read, so steady-state verification parses nothing.
++  let resolved: Snapshot | undefined;
++
++  const resolveKeys = Effect.fn("CloudMintKeys.resolveKeys")(function* (
++    pinnedPem: string,
++    storedText: Option.Option<string>,
++  ) {
++    if (Option.isSome(storedText)) {
++      const stored = decodeStoredManifest(storedText.value);
++      // Unreadable rotation state verifies nothing rather than reviving the pinned key.
++      if (Option.isNone(stored)) return yield* new CloudMintKeyStateInvalidError();
++      if (stored.value.root === pinnedPem) return stored.value satisfies KeySet;
++    }
++    const key = yield* relayMintKeyFromPem(pinnedPem).pipe(
++      Effect.provideService(Digest.Digest, digest),
++      Effect.option,
++    );
++    return { root: pinnedPem, generation: 0, keys: Option.toArray(key) } satisfies KeySet;
++  });
++
++  const readSnapshot = Effect.gen(function* () {
++    // Manifest first, then pin: linking writes the new pin before clearing the manifest, and
++    // unlinking removes the pin first, so this order never pairs an old pin with no manifest.
++    const storedText = yield* readSecret(CLOUD_MINT_KEY_MANIFEST);
++    const pinned = yield* readSecret(CLOUD_MINT_PUBLIC_KEY);
++    if (Option.isNone(pinned)) {
++      return yield* new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({});
++    }
++    if (
++      resolved !== undefined &&
++      resolved.pinned === pinned.value &&
++      Option.getOrUndefined(resolved.stored) === Option.getOrUndefined(storedText)
++    ) {
++      return resolved;
++    }
++    const set = yield* resolveKeys(pinned.value, storedText);
++    resolved = { pinned: pinned.value, stored: storedText, set } satisfies Snapshot;
++    return resolved;
++  });
++  const currentKeys = Effect.map(readSnapshot, (snapshot) => snapshot.set);
++
++  // Usable keys by `kid`; keys of algorithms this build does not implement are skipped.
++  const usableBySet = new WeakMap<KeySet, ReadonlyMap<string, Jwk.PublicKey>>();
++  const usableKeys = Effect.fn("CloudMintKeys.usableKeys")(function* (set: KeySet) {
++    const known = usableBySet.get(set);
++    if (known !== undefined) return known;
++    const usable = new Map<string, Jwk.PublicKey>();
++    for (const key of set.keys) {
++      const parsed = yield* importRelayMintKey(key).pipe(
++        Effect.provideService(Digest.Digest, digest),
++        Effect.orElseSucceed(Option.none<Jwk.PublicKey>),
++      );
++      if (Option.isSome(parsed)) usable.set(key.kid, parsed.value);
++    }
++    usableBySet.set(set, usable);
++    return usable;
++  });
++
++  const fetchManifests = Effect.fn("CloudMintKeys.fetchManifests")(function* (
++    relayUrl: string,
++    after: number,
++  ) {
++    const response = yield* HttpClientRequest.get(
++      `${relayUrl.replace(/\/+$/u, "")}${RELAY_CLOUD_MINT_KEYS_PATH}`,
++    ).pipe(
++      HttpClientRequest.setUrlParam("after", String(after)),
++      httpClient.execute,
++      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
++    );
++    // A relay without this endpoint has never rotated, so there is nothing to retry.
++    if (response.status === 404) return [];
++    yield* HttpClientResponse.filterStatusOk(response);
++    const declared = Number(response.headers["content-length"] ?? "0");
++    if (!Number.isFinite(declared) || declared > MAX_RESPONSE_BYTES) {
++      return yield* Effect.fail("key list too large");
++    }
++    // Counted while streaming: a chunked body has no length to check up front.
++    const chunks: Array<Uint8Array> = [];
++    let received = 0;
++    yield* response.stream.pipe(
++      Stream.runForEach((chunk) => {
++        received += chunk.byteLength;
++        if (received > MAX_RESPONSE_BYTES) return Effect.fail("key list too large" as const);
++        chunks.push(chunk);
++        return Effect.void;
++      }),
++    );
++    const body = new Uint8Array(received);
++    let offset = 0;
++    for (const chunk of chunks) {
++      body.set(chunk, offset);
++      offset += chunk.byteLength;
++    }
++    const decoded = yield* decodeKeysResponse(textDecoder.decode(body));
++    if (decoded.manifests.length > MAX_MANIFESTS) return yield* Effect.fail("too many manifests");
++    return decoded.manifests.filter((entry): entry is string => typeof entry === "string");
++  });
++
++  // Writes only over the exact state discovery started from: a link write in this process bumps
++  // the epoch, and one from another process changes the stored pin or manifest.
++  const persist = Effect.fn("CloudMintKeys.persist")(function* (
++    epoch: number,
++    start: Snapshot,
++    reached: KeySet,
++  ) {
++    if (reached.generation <= start.set.generation) return;
++    yield* linkLock.withPermits(1)(
++      Effect.gen(function* () {
++        if ((yield* Ref.get(linkEpoch)) !== epoch) return;
++        const current = yield* readSnapshot;
++        if (
++          current.pinned !== start.pinned ||
++          Option.getOrUndefined(current.stored) !== Option.getOrUndefined(start.stored)
++        ) {
++          return;
++        }
++        yield* secrets.set(
++          CLOUD_MINT_KEY_MANIFEST,
++          textEncoder.encode(yield* encodeStoredManifest(reached)),
++        );
++      }),
++    );
++  });
++
++  const replaceLink: CloudMintKeys["Service"]["replaceLink"] = (effect) =>
++    linkLock.withPermits(1)(effect.pipe(Effect.ensuring(Ref.update(linkEpoch, (n) => n + 1))));
++
++  // A manifest whose implemented-algorithm keys do not import would leave nothing to verify with.
++  const allSupportedKeysValid = Effect.fn("CloudMintKeys.allSupportedKeysValid")(function* (
++    keys: ReadonlyArray<RelayMintKey>,
++  ) {
++    for (const key of keys) {
++      const imported = yield* importRelayMintKey(key).pipe(
++        Effect.provideService(Digest.Digest, digest),
++        Effect.result,
++      );
++      if (imported._tag === "Failure") return false;
++    }
++    return true;
++  });
++
++  // Follows the relay's manifests from the current key set and persists the newest one reached.
++  const refresh = (issuer: string) =>
++    refreshLock.withPermits(1)(
++      Effect.gen(function* () {
++        const now = (yield* DateTime.now).epochMilliseconds;
++        const epoch = yield* Ref.get(linkEpoch);
++        const snapshot = yield* readSnapshot;
++        const start = snapshot.set;
++        // A relink, even to the same key, starts discovery afresh.
++        const state = yield* Ref.updateAndGet(refreshState, (current) =>
++          current.epoch === epoch &&
++          current.root === start.root &&
++          current.generation <= start.generation
++            ? { ...current, generation: start.generation }
++            : {
++                ...initialRefreshState(epoch, start.root, start.generation),
++                inFlight: current.inFlight,
++              },
++        );
++        if (now < state.nextAttemptAt) return;
++        const relayUrl = yield* readSecret(RELAY_URL_SECRET);
++        if (Option.isNone(relayUrl)) return;
++
++        const outcome = yield* Effect.gen(function* () {
++          const manifests = yield* fetchManifests(relayUrl.value, start.generation);
++          let set: KeySet = start;
++          for (const token of manifests) {
++            const next = yield* verifyRelayKeyManifest({
++              token,
++              issuer,
++              trusted: yield* usableKeys(set),
++            }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
++            if (
++              Option.isSome(next) &&
++              next.value.generation > set.generation &&
++              (yield* allSupportedKeysValid(next.value.keys))
++            ) {
++              set = { root: start.root, ...next.value };
++            }
++          }
++          return set;
++        }).pipe(Effect.timeout(DISCOVERY_TIMEOUT), Effect.result);
++
++        // Persisting is part of the refresh: a failed write must be retried like a failed fetch.
++        const persisted =
++          outcome._tag === "Failure"
++            ? outcome
++            : yield* persist(epoch, snapshot, outcome.success).pipe(Effect.result);
++        if (persisted._tag === "Failure") {
++          yield* Effect.logWarning("Cloud mint key discovery failed", persisted.failure);
++          // Back off from when the attempt ended, or a slow failure would retry at once.
++          const failedAt = (yield* DateTime.now).epochMilliseconds;
++          yield* Ref.update(refreshState, (current) => ({
++            ...current,
++            failures: current.failures + 1,
++            nextAttemptAt:
++              failedAt + Math.min(REFRESH_INTERVAL_MS, FAILURE_BACKOFF_MS * 2 ** current.failures),
++          }));
++          return;
++        }
++        yield* Ref.update(refreshState, (current) => ({
++          ...current,
++          generation: outcome._tag === "Success" ? outcome.success.generation : current.generation,
++          failures: 0,
++          nextAttemptAt: now + REFRESH_INTERVAL_MS,
++          lastSuccessAt: now,
++        }));
++      }).pipe(Effect.ignore({ log: true })),
++    );
++
++  const refreshInBackground = Effect.fn("CloudMintKeys.refreshInBackground")(function* (
++    issuer: string,
++  ) {
++    const now = (yield* DateTime.now).epochMilliseconds;
++    const epoch = yield* Ref.get(linkEpoch);
++    // A new link has not been checked yet, whatever the previous link's timers say.
++    const start = yield* Ref.modify(refreshState, (current) =>
++      current.inFlight === epoch ||
++      (current.epoch === epoch &&
++        (now < current.nextAttemptAt ||
++          (current.lastSuccessAt !== undefined &&
++            now - current.lastSuccessAt <= PROACTIVE_REFRESH_MS)))
++        ? [false, current]
++        : [true, { ...current, inFlight: epoch }],
++    );
++    if (!start) return;
++    yield* Effect.forkIn(
++      refresh(issuer).pipe(
++        Effect.ensuring(
++          Ref.update(refreshState, (current) =>
++            current.inFlight === epoch ? { ...current, inFlight: undefined } : current,
++          ),
++        ),
++      ),
++      scope,
++    );
++  });
++
++  const verify: CloudMintKeys["Service"]["verify"] = Effect.fn("CloudMintKeys.verify")(
++    function* (schema, input) {
++      const kid = yield* readRelayJwtKeyId(input.token).pipe(Effect.option);
++      if (Option.isNone(kid)) return rejected;
++      const findKey = Effect.gen(function* () {
++        const set = yield* currentKeys;
++        const usable = yield* usableKeys(set);
++        // Relays that predate key ids sign with the pinned key, trusted only until it is retired.
++        if (kid.value === undefined) {
++          return set.generation === 0
++            ? Option.fromUndefinedOr(usable.values().next().value)
++            : Option.none();
++        }
++        return Option.fromUndefinedOr(usable.get(kid.value));
++      });
++      // An unreadable or undecodable key store cannot check anything until it recovers.
++      const lookup = findKey.pipe(
++        Effect.map((key) => ({ key, storeFailed: false })),
++        Effect.catchIf(
++          (error) =>
++            ServerSecretStore.isSecretStoreError(error) || isCloudMintKeyStateInvalidError(error),
++          () => Effect.succeed({ key: Option.none<Jwk.PublicKey>(), storeFailed: true }),
++        ),
++      );
++      let found = yield* lookup;
++      if (Option.isNone(found.key) && !found.storeFailed && kid.value !== undefined) {
++        yield* refresh(input.issuer);
++        found = yield* lookup;
++      }
++      if (found.storeFailed) return unavailable;
++      // A named key that discovery has not produced (failing, throttled, or not yet published) is
++      // "cannot tell yet", so callers hold relay work rather than drop it as forged.
++      if (Option.isNone(found.key)) return kid.value === undefined ? rejected : unavailable;
++      const claims = yield* verifyRelayJwt(schema, { ...input, publicKey: found.key.value }).pipe(
++        Effect.provideService(Signature.Signature, signature),
++        Effect.option,
++      );
++      if (Option.isNone(claims)) return rejected;
++      yield* refreshInBackground(input.issuer);
++      return { _tag: "Verified", claims: claims.value } as const;
++    },
++  );
++
++  return CloudMintKeys.of({ verify, replaceLink });
++});
++
++export const layer = Layer.effect(CloudMintKeys, make);
+diff --git a/apps/server/src/cloud/config.ts b/apps/server/src/cloud/config.ts
+index 6fc81ed7b9087c3f7f8f3a3220360b973b1cb235..9952f1287b9be65a39e06bc602dc1e25cda6fa8d 100644
+--- a/apps/server/src/cloud/config.ts
++++ b/apps/server/src/cloud/config.ts
+@@ -9,6 +9,8 @@ import * as Schema from "effect/Schema";
+ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+ 
+ export const CLOUD_MINT_PUBLIC_KEY = "cloud-mint-ed25519-public-key";
++/** The newest relay mint key manifest this environment followed; see CloudMintKeys.ts. */
++export const CLOUD_MINT_KEY_MANIFEST = "cloud-mint-key-manifest";
+ export const CLOUD_ENDPOINT_RUNTIME_CONFIG = "cloud-endpoint-runtime-config";
+ export const CLOUD_ENDPOINT_CONFIRMED_ORIGIN = "cloud-endpoint-confirmed-origin";
+ export const CLOUD_LINKED_USER_ID = "cloud-linked-user-id";
+diff --git a/apps/server/src/cloud/http.ts b/apps/server/src/cloud/http.ts
+index 84491a274398d8d0b929893580ec8c8f5ad70460..d3e435c125e0932c2f593a2a4fa88e03d86a0eb2 100644
+--- a/apps/server/src/cloud/http.ts
++++ b/apps/server/src/cloud/http.ts
+@@ -67,6 +67,9 @@ const connectErrorCases = {
+   CloudLinkAuthorizationMissingError: unauthorized,
+   CloudLinkProofRejectedError: unauthorized,
+   CloudLinkProofReplayedError: conflict,
++  // Not a 401: the proof may be valid under a key this host has not discovered yet.
++  CloudLinkProofUnavailableError: (error: CloudLink.CloudLinkProofUnavailableError) =>
++    Effect.fail(new EnvironmentHttpInternalServerError({ message: error.message })),
+   CloudLinkTunnelSupersededError: conflict,
+   ManagedPolicyRefusedError: (error: ManagedLimits.ManagedPolicyRefusedError) =>
+     Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
+diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
+index 05c2440e0b5ecfe90b824ff97faeebec584276bc..d2823f4f764048ff6defb25961f584626821df92 100644
+--- a/apps/server/src/environment/ServerEnvironment.ts
++++ b/apps/server/src/environment/ServerEnvironment.ts
+@@ -321,6 +321,7 @@ export const make = Effect.gen(function* () {
+       shellOlderSettled: true,
+       htmlPreviewTheme: true,
+       agentFeedback: true,
++      cloudMintKeyManifests: true,
+       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+     },
+   };
+diff --git a/apps/server/src/scheduledTasks/RelayDeliveryProof.ts b/apps/server/src/scheduledTasks/RelayDeliveryProof.ts
+index 4cc7ff2b237582f6a9feae6fc90cfcdd8ee2536f..dfebe23fb08fd8aecd2a0c3e7a8bd3030766fe08 100644
+--- a/apps/server/src/scheduledTasks/RelayDeliveryProof.ts
++++ b/apps/server/src/scheduledTasks/RelayDeliveryProof.ts
+@@ -4,16 +4,18 @@ import {
+   normalizeRelayIssuer,
+   RELAY_HOOK_DELIVERY_HEADER,
+   RELAY_HOOK_DELIVERY_TYP,
+-  verifyRelayJwt,
+ } from "@t3tools/shared/relayJwt";
+ import * as Context from "effect/Context";
+-import * as Signature from "effect/crypto/Signature";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++
++import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+ 
+ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+-import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
++import * as CloudMintKeys from "../cloud/CloudMintKeys.ts";
++import { RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
+ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+ 
+ /** Covers the relay's 24-hour hold plus a margin. */
+@@ -22,61 +24,76 @@ const MAX_PROOF_AGE = "25 hours";
+ const text = (bytes: Option.Option<Uint8Array>) =>
+   Option.map(bytes, (value) => new TextDecoder().decode(value));
+ 
++/**
++ * `Relay`: a delivery the relay signed. `Direct`: no valid relay proof, so the request is handled
++ * as a direct call. `Unavailable`: the proof names a key this environment cannot check yet, so the
++ * relay should deliver again rather than lose the delivery id and receive time.
++ */
++export type RelayDelivery =
++  | { readonly _tag: "Relay"; readonly deliveryId: string; readonly receivedAt: string }
++  | { readonly _tag: "Direct" }
++  | { readonly _tag: "Unavailable" };
++
++const direct = { _tag: "Direct" } as const;
++const isMintKeyMissing = Schema.is(EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError);
++
+ export class RelayDeliveryProof extends Context.Service<
+   RelayDeliveryProof,
+   {
+     readonly verify: (input: {
+       readonly headers: Readonly<Record<string, string>>;
+       readonly hookId: string;
+-    }) => Effect.Effect<
+-      Option.Option<{ readonly deliveryId: string; readonly receivedAt: string }>
+-    >;
++    }) => Effect.Effect<RelayDelivery>;
+   }
+ >()("t3/scheduledTasks/RelayDeliveryProof") {}
+ 
+ const make = Effect.gen(function* () {
+   const secrets = yield* ServerSecretStore.ServerSecretStore;
+   const environment = yield* ServerEnvironment.ServerEnvironment;
+-  const signature = yield* Signature.Signature;
++  const mintKeys = yield* CloudMintKeys.CloudMintKeys;
+   const verify: RelayDeliveryProof["Service"]["verify"] = Effect.fn("webhook.verifyRelayDelivery")(
+     function* (input) {
+       const proof = input.headers[RELAY_HOOK_DELIVERY_HEADER];
+       const deliveryId = input.headers["x-t3-relay-delivery-id"];
+       const receivedAt = input.headers["x-t3-relay-received-at"];
+       if (proof === undefined || deliveryId === undefined || receivedAt === undefined) {
+-        return Option.none();
++        return direct;
+       }
+-      const publicKey = text(yield* secrets.get(CLOUD_MINT_PUBLIC_KEY));
+       const issuer = Option.orElse(text(yield* secrets.get(RELAY_ISSUER_SECRET)), () =>
+         Option.none<string>(),
+       );
+       const relayUrl = text(yield* secrets.get(RELAY_URL_SECRET));
+       const relayIssuer = Option.isSome(issuer) ? issuer : relayUrl;
+-      if (Option.isNone(publicKey) || Option.isNone(relayIssuer)) return Option.none();
++      if (Option.isNone(relayIssuer)) return direct;
+       const environmentId = yield* environment.getEnvironmentId;
+-      const payload = yield* verifyRelayJwt(RelayHookDeliveryProofPayload, {
+-        publicKey: publicKey.value,
++      const payload = yield* mintKeys.verify(RelayHookDeliveryProofPayload, {
+         token: proof,
+         typ: RELAY_HOOK_DELIVERY_TYP,
+         issuer: normalizeRelayIssuer(relayIssuer.value),
+         audience: `t3-env:${environmentId}`,
+         maxTokenAge: MAX_PROOF_AGE,
+-      }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
++      });
++      if (payload._tag === "Unavailable") return payload;
+       // The proof must name exactly this delivery, so it cannot be lifted onto another one.
+       if (
+-        Option.isNone(payload) ||
+-        payload.value.environmentId !== environmentId ||
+-        payload.value.deliveryId !== deliveryId ||
+-        payload.value.receivedAt !== receivedAt ||
+-        payload.value.hookId !== input.hookId
++        payload._tag === "Rejected" ||
++        payload.claims.environmentId !== environmentId ||
++        payload.claims.deliveryId !== deliveryId ||
++        payload.claims.receivedAt !== receivedAt ||
++        payload.claims.hookId !== input.hookId
+       ) {
+-        return Option.none();
++        return direct;
+       }
+-      return Option.some({ deliveryId, receivedAt });
++      return { _tag: "Relay", deliveryId, receivedAt } as const;
+     },
+-    Effect.orElseSucceed(Option.none),
++    // Unlinked hosts take the webhook directly; any other failure means "cannot tell yet".
++    Effect.catch((error): Effect.Effect<RelayDelivery> =>
++      Effect.succeed(isMintKeyMissing(error) ? direct : { _tag: "Unavailable" }),
++    ),
+   );
+   return RelayDeliveryProof.of({ verify });
+ });
+ 
+-export const layer = Layer.effect(RelayDeliveryProof, make);
++export const layer = Layer.effect(RelayDeliveryProof, make).pipe(
++  Layer.provide(CloudMintKeys.layer),
++);
+diff --git a/apps/server/src/scheduledTasks/webhookRoute.ts b/apps/server/src/scheduledTasks/webhookRoute.ts
+index 5c463e489fdb39eb1d252798fef96f4891273627..0105bd48885a05b93cee2dc4733b213480df73c8 100644
+--- a/apps/server/src/scheduledTasks/webhookRoute.ts
++++ b/apps/server/src/scheduledTasks/webhookRoute.ts
+@@ -94,7 +94,17 @@ export const layer = HttpApiBuilder.group(
+       // The relay's delivery id and receive time count only with its signed
+       // proof; the URL can also be called directly. The receive time matters
+       // for requests the relay held while we were offline.
+-      const relay = yield* relayDeliveryProof.verify({ headers, hookId: params.hookId });
++      const delivery = yield* relayDeliveryProof.verify({ headers, hookId: params.hookId });
++      // The relay holds and redelivers on 503, keeping the delivery id and receive time.
++      if (delivery._tag === "Unavailable") {
++        return json(503, { error: "relay_proof_unavailable" }, "unavailable", {
++          "retry-after": "30",
++        });
++      }
++      const relay =
++        delivery._tag === "Relay"
++          ? Option.some({ deliveryId: delivery.deliveryId, receivedAt: delivery.receivedAt })
++          : Option.none();
+       const relayDeliveryId = Option.isSome(relay) ? relay.value.deliveryId : undefined;
+       const relayReceivedAt = Option.isSome(relay) ? relay.value.receivedAt : undefined;
+ 
+diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
+index f77598efa42d86b5910e744a83dfa0683a65d55c..aa0050592f1e9ad970ae4338d78121f6a6782cdf 100644
+--- a/packages/contracts/src/environment.ts
++++ b/packages/contracts/src/environment.ts
+@@ -257,6 +257,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
+   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
+   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
++  /** Follows the relay's signed mint key manifests; older servers trust only the key pinned at link. */
++  cloudMintKeyManifests: Schema.optionalKey(Schema.Boolean),
+   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
+   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+ });
+diff --git a/packages/contracts/src/relay.ts b/packages/contracts/src/relay.ts
+index 5e7497f1abdcb447b7c272ba84b546d4c9b03d9a..3fcb6845f3ba45e9b28550b3b9f8b6b04dd84800 100644
+--- a/packages/contracts/src/relay.ts
++++ b/packages/contracts/src/relay.ts
+@@ -1070,6 +1070,13 @@ const RelayHealthGroup = HttpApiGroup.make("health")
+   )
+   .annotate(OpenApi.Description, "Service health and readiness.");
+ 
++/**
++ * Where the relay lists its signed mint key manifests (`t3-relay-key-manifest+jwt`) as
++ * `{ manifests: [...] }`, oldest generation first. `?after=` names the generation the environment
++ * already holds. Only the path: the relay's own code (infra/relay) stays as it is in this checkout.
++ */
++export const RELAY_CLOUD_MINT_KEYS_PATH = "/v1/cloud-mint-keys";
++
+ const RelayMetadataGroup = HttpApiGroup.make("metadata")
+   .add(
+     HttpApiEndpoint.get("authorizationServer", "/.well-known/oauth-authorization-server", {
+diff --git a/packages/shared/src/relayJwt.ts b/packages/shared/src/relayJwt.ts
+index 8ef7bf516112ba673501c670e2fa164ce37add44..aa0390f88d52edd956195e93385ae1f7b765f516 100644
+--- a/packages/shared/src/relayJwt.ts
++++ b/packages/shared/src/relayJwt.ts
+@@ -1,3 +1,4 @@
++import type * as Digest from "effect/crypto/Digest";
+ import type * as Signature from "effect/crypto/Signature";
+ import type * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+@@ -5,7 +6,10 @@ import * as JoseError from "effect/jose/JoseError";
+ import * as Jwk from "effect/jose/Jwk";
+ import * as Jws from "effect/jose/Jws";
+ import * as Jwt from "effect/jose/Jwt";
++import * as Option from "effect/Option";
+ import * as Redacted from "effect/Redacted";
++import * as Result from "effect/Result";
++import * as Base64Url from "effect/encoding/Base64Url";
+ import * as Schema from "effect/Schema";
+ 
+ export const RELAY_LINK_PROOF_TYP = "t3-env-link+jwt";
+@@ -18,6 +22,7 @@ export const RELAY_MANAGED_TUNNEL_RECOVERY_TYP = "t3-env-managed-tunnel-recovery
+ export const RELAY_HOOK_DELIVERY_TYP = "t3-relay-hook-delivery+jwt";
+ export const RELAY_HOST_REQUEST_TYP = "t3-env-host-request+jwt";
+ export const RELAY_HOOK_DELIVERY_HEADER = "x-t3-relay-delivery";
++const RELAY_KEY_MANIFEST_TYP = "t3-relay-key-manifest+jwt";
+ 
+ export class RelayJwtError extends Schema.TaggedError<RelayJwtError>()("RelayJwtError", {
+   operation: Schema.Literals(["sign", "verify", "decode"]),
+@@ -76,9 +81,37 @@ const requireEdDsa = <K extends Jwk.PrivateKey | Jwk.PublicKey>(key: K) =>
+     ? Effect.succeed(key)
+     : Effect.fail(new JoseError.JoseError({ reason: new JoseError.AlgorithmNotAllowed() }));
+ 
++/** The RFC 7638 thumbprint relay JWTs carry as `kid`, so verifiers can pick from several keys. */
++export const relayKeyId = (publicKey: string | Jwk.PublicKey) =>
++  (typeof publicKey === "string"
++    ? importRelayPublicKey(publicKey)
++    : Effect.succeed(publicKey)
++  ).pipe(Effect.flatMap((key) => Jwk.thumbprint(key)));
++
++const decodeKeyIdHeader = Schema.decodeUnknownEffect(
++  Schema.fromJsonString(Schema.Struct({ kid: Schema.optional(Schema.String) })),
++);
++
++/**
++ * Reads the `kid` header without verifying the token. Never authorize on the result. Only the
++ * header segment is decoded, since the payload and signature are decoded again on verification.
++ */
++export const readRelayJwtKeyId = Effect.fn("relayJwt.readKeyId")(function* (
++  token: string,
++): Effect.fn.Return<string | undefined, RelayJwtError> {
++  const fail = (cause: unknown) => new RelayJwtError({ operation: "decode", cause });
++  const end = token.indexOf(".");
++  if (end < 1) return yield* fail("not a compact JWS");
++  const header = Base64Url.decodeString(token.slice(0, end));
++  if (Result.isFailure(header)) return yield* fail(header.failure);
++  const { kid } = yield* decodeKeyIdHeader(header.success).pipe(Effect.mapError(fail));
++  return kid;
++});
++
+ export const signRelayJwt = Effect.fn("relayJwt.sign")(function* (input: {
+   readonly privateKey: string | Jwk.PrivateKey;
+   readonly typ: string;
++  readonly kid?: string | undefined;
+   readonly payload: Readonly<Record<string, unknown>>;
+ }): Effect.fn.Return<string, RelayJwtError, Signature.Signature> {
+   const privateKey = input.privateKey;
+@@ -86,7 +119,10 @@ export const signRelayJwt = Effect.fn("relayJwt.sign")(function* (input: {
+     typeof privateKey === "string" ? importRelayPrivateKey(privateKey) : requireEdDsa(privateKey)
+   ).pipe(
+     Effect.flatMap((key) =>
+-      Jws.sign(new TextEncoder().encode(JSON.stringify(input.payload)), key, { typ: input.typ }),
++      Jws.sign(new TextEncoder().encode(JSON.stringify(input.payload)), key, {
++        typ: input.typ,
++        ...(input.kid === undefined ? {} : { kid: input.kid }),
++      }),
+     ),
+     Effect.mapError((cause) => new RelayJwtError({ operation: "sign", typ: input.typ, cause })),
+   );
+@@ -131,3 +167,123 @@ export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
+   );
+   return verified.claims;
+ });
++
++/**
++ * A relay mint verification key as listed in a key manifest. `alg` is the JOSE algorithm and `jwk`
++ * the public key; `kid` is its RFC 7638 thumbprint. Verifiers skip algorithms they do not
++ * implement, so a manifest may introduce a new key type before every verifier supports it.
++ */
++export const RelayMintKey = Schema.Struct({
++  kid: Schema.String,
++  alg: Schema.String,
++  jwk: Schema.Record(Schema.String, Schema.Json),
++});
++export type RelayMintKey = typeof RelayMintKey.Type;
++
++export const MAX_RELAY_MINT_KEYS = 8;
++
++const RelayKeyManifestClaims = Schema.Struct({
++  iss: Schema.String,
++  gen: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
++  keys: Schema.Array(RelayMintKey).check(
++    Schema.isMinLength(1),
++    Schema.isMaxLength(MAX_RELAY_MINT_KEYS),
++  ),
++});
++const decodeRelayKeyManifestClaims = Schema.decodeUnknownEffect(
++  Schema.fromJsonString(RelayKeyManifestClaims),
++);
++const decodePublicJwk = Schema.decodeUnknownEffect(Jwk.PublicJwk);
++
++/** Describes an Ed25519 SPKI PEM key the way manifests list it. */
++export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function* (pem: string) {
++  const key = yield* importRelayPublicKey(pem);
++  const { kty, crv, x } = key.jwk as { kty: string; crv: string; x: string };
++  return { kid: yield* Jwk.thumbprint(key), alg: "EdDSA", jwk: { kty, crv, x } } as const;
++});
++
++/**
++ * Ed25519 keys may be listed under the polymorphic `EdDSA` or the fully specified `Ed25519`
++ * algorithm name; tokens are always signed with the `EdDSA` header `alg`.
++ */
++const ED25519_KEY_ALGORITHMS: ReadonlySet<string> = new Set(["EdDSA", "Ed25519"]);
++
++/**
++ * Imports a listed key for verification. `None` means this verifier does not implement its
++ * algorithm; a supported key whose `kid` is not its thumbprint fails.
++ */
++export const importRelayMintKey = Effect.fn("relayJwt.importMintKey")(function* (
++  key: RelayMintKey,
++): Effect.fn.Return<Option.Option<Jwk.PublicKey>, RelayJwtError, Digest.Digest> {
++  const fail = (cause: unknown) =>
++    new RelayJwtError({ operation: "verify", typ: RELAY_KEY_MANIFEST_TYP, cause });
++  // Checked for every algorithm, so a key this build cannot use still cannot contradict its listing.
++  const { kid: jwkKid, alg: jwkAlg, ...material } = key.jwk;
++  if (jwkKid !== undefined && jwkKid !== key.kid) return yield* fail("jwk kid disagrees");
++  if (jwkAlg !== undefined && jwkAlg !== key.alg) return yield* fail("jwk alg disagrees");
++  if (!ED25519_KEY_ALGORITHMS.has(key.alg)) return Option.none();
++  // The JWK's own `alg` is dropped: Ed25519 listings may name `Ed25519`, but tokens use `EdDSA`.
++  const jwk = yield* decodePublicJwk(material).pipe(Effect.mapError(fail));
++  const imported = yield* Jwk.importPublic(jwk, "EdDSA").pipe(Effect.mapError(fail));
++  const kid = yield* Jwk.thumbprint(imported).pipe(Effect.mapError(fail));
++  if (kid !== key.kid) return yield* fail("kid is not the key's thumbprint");
++  return Option.some(imported);
++});
++
++/**
++ * Signs generation `generation` of the relay's key manifest: the complete set of keys environments
++ * should trust from now on. It must be signed by a key of the generation it replaces.
++ */
++export const signRelayKeyManifest = Effect.fn("relayJwt.signKeyManifest")(function* (input: {
++  readonly privateKey: string | Jwk.PrivateKey;
++  readonly signerKid: string;
++  readonly issuer: string;
++  readonly generation: number;
++  readonly keys: ReadonlyArray<RelayMintKey>;
++}): Effect.fn.Return<string, RelayJwtError, Signature.Signature> {
++  return yield* signRelayJwt({
++    privateKey: input.privateKey,
++    typ: RELAY_KEY_MANIFEST_TYP,
++    kid: input.signerKid,
++    payload: {
++      iss: normalizeRelayIssuer(input.issuer),
++      gen: input.generation,
++      keys: input.keys,
++    },
++  });
++});
++
++/**
++ * Verifies a key manifest signed by one of `trusted`, the verifier's current keys by `kid`.
++ * Manifests do not expire; ordering comes from the generation the verifier persists.
++ */
++export const verifyRelayKeyManifest = Effect.fn("relayJwt.verifyKeyManifest")(function* (input: {
++  readonly token: string;
++  readonly issuer: string;
++  readonly trusted: ReadonlyMap<string, Jwk.PublicKey>;
++}): Effect.fn.Return<
++  { readonly generation: number; readonly keys: ReadonlyArray<RelayMintKey> },
++  RelayJwtError,
++  Signature.Signature
++> {
++  const fail = (cause: unknown) =>
++    new RelayJwtError({
++      operation: "verify",
++      typ: RELAY_KEY_MANIFEST_TYP,
++      issuer: input.issuer,
++      cause,
++    });
++  const signerKid = yield* readRelayJwtKeyId(input.token);
++  const signer = signerKid === undefined ? undefined : input.trusted.get(signerKid);
++  if (signer === undefined) return yield* fail("not signed by a trusted key");
++  const verified = yield* Jws.verify(input.token, signer).pipe(Effect.mapError(fail));
++  if (verified.protectedHeader.typ !== RELAY_KEY_MANIFEST_TYP) return yield* fail("unexpected typ");
++  const claims = yield* decodeRelayKeyManifestClaims(
++    new TextDecoder().decode(verified.payload),
++  ).pipe(Effect.mapError(fail));
++  if (claims.iss !== normalizeRelayIssuer(input.issuer)) return yield* fail("issuer mismatch");
++  if (new Set(claims.keys.map((key) => key.kid)).size !== claims.keys.length) {
++    return yield* fail("duplicate kid");
++  }
++  return { generation: claims.gen, keys: claims.keys };
++});

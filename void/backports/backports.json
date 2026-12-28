@@ -3286,6 +3286,78 @@
         "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0230",
+      "pr": 58464,
+      "commit": "8e08b98af9bcba7118725e8874b7a624221f5dc8",
+      "kind": "fix",
+      "title": "feat(connect): let linked environments follow a relay mint key rotation",
+      "why": "T3 Connect on the phone and the webhooks of scheduled tasks keep working when T3 changes the key its relay signs with.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/cloud/CloudLink.test.ts",
+        "apps/server/src/cloud/CloudMintKeys.test.ts",
+        "apps/server/src/scheduledTasks/webhookRoute.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0231",
+      "pr": 63006,
+      "commit": "8711cb2b2c370f9b08e8f6669327cf4b04255978",
+      "kind": "fix",
+      "title": "feat(connect): environments tell the relay when they can verify a newer mint key",
+      "why": "Void Code tells the T3 Connect relay when it can check a newer key, so T3 can retire the old one for it without cutting the phone off.",
+      "needs": [
+        "0230"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/cloud/CloudLink.lifecycle.test.ts",
+        "apps/server/src/cloud/CloudMintKeys.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0232",
+      "pr": 62996,
+      "commit": "0a2437bc0dad07f3cfc57de21579fc85be643dd6",
+      "kind": "fix",
+      "title": "feat(connect): linked environments can verify ML-DSA relay tokens",
+      "why": "T3 Connect keeps working when T3's relay moves to the newer key type ML-DSA, which a quantum computer cannot break.",
+      "needs": [
+        "0001",
+        "0073",
+        "0096",
+        "0230",
+        "0231"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/cloud/CloudMintKeys.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0233",
+      "pr": 63019,
+      "commit": "31b78de9f42f0b8bbbd8f7082a66fcbd5905a952",
+      "kind": "fix",
+      "title": "feat(connect): new links can pin an ML-DSA relay key",
+      "why": "A new T3 Connect link can start directly with a key of the newer type ML-DSA once T3's relay uses only that.",
+      "needs": [
+        "0230",
+        "0231",
+        "0232"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/cloud/CloudLink.lifecycle.test.ts",
+        "apps/server/src/cloud/CloudMintKeys.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

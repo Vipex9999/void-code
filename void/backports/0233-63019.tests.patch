@@ -1,0 +1,66 @@
+diff --git a/apps/server/src/cloud/CloudLink.lifecycle.test.ts b/apps/server/src/cloud/CloudLink.lifecycle.test.ts
+index fb0f71487070b7c8bee7e4d6aac98a1b1efef2a6..cc930e970e56f0150c600b3b7199141f463e86b3 100644
+--- a/apps/server/src/cloud/CloudLink.lifecycle.test.ts
++++ b/apps/server/src/cloud/CloudLink.lifecycle.test.ts
+@@ -321,6 +321,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
+           challenge,
+           environmentId: "env_123",
+           scopes: ["agent_activity_notifications"],
++          mintKeyAlgorithms: ["EdDSA", "ML-DSA-65"],
+         });
+       }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests: [] }));
+     },
+diff --git a/apps/server/src/cloud/CloudMintKeys.test.ts b/apps/server/src/cloud/CloudMintKeys.test.ts
+index 4c55b2cbf52b7498428de11eeeaec1ce8b262da7..a5ad44d99a864028c0d2516fb42f8f18615d68d5 100644
+--- a/apps/server/src/cloud/CloudMintKeys.test.ts
++++ b/apps/server/src/cloud/CloudMintKeys.test.ts
+@@ -59,7 +59,11 @@ const mlDsaKeyPair = Effect.gen(function* () {
+   const publicKey = yield* Jwk.importPublic(pair.publicKey, "ML-DSA-65");
+   const { kty, alg, pub } = pair.publicKey as { kty: string; alg: string; pub: string };
+   const listed: RelayMintKey = { kid: yield* relayKeyId(publicKey), alg, jwk: { kty, alg, pub } };
+-  return { privateKey: yield* Jwk.importPrivate(pair.privateKey, "ML-DSA-65"), listed };
++  return {
++    privateKey: yield* Jwk.importPrivate(pair.privateKey, "ML-DSA-65"),
++    publicKey: yield* Jwk.exportSpki(publicKey, { format: "pem" }),
++    listed,
++  };
+ });
+ 
+ const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(
+@@ -310,6 +314,36 @@ describe("CloudMintKeys", () => {
+     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
+   });
+ 
++  it.effect("a link that pins an ML-DSA key never trusts the Ed25519 one before it", () => {
++    const host = makeHost();
++    const a = keyPair();
++    const c = keyPair();
++    return Effect.gen(function* () {
++      const keyA = yield* a.listed;
++      const next = yield* mlDsaKeyPair;
++      const kid = next.listed.kid;
++      yield* host.pin(next.publicKey);
++      // The history the relay serves everyone, from before this link: A introduced the new key.
++      host.relay.manifests = [
++        yield* manifest(a, keyA.kid, 1, [keyA, next.listed]),
++        yield* manifest(a, keyA.kid, 2, [keyA]),
++      ];
++      expect(yield* proof(a.privateKey, keyA.kid)).toBe("Unavailable");
++      expect(host.relay.fetches).toBe(1);
++      expect(host.stored.has(CLOUD_MINT_KEY_MANIFEST)).toBe(false);
++      expect(yield* accepts(next.privateKey, kid)).toBe(true);
++
++      // It still follows later rotations signed by the key it pinned.
++      const keyC = yield* c.listed;
++      host.relay.manifests = [
++        ...host.relay.manifests,
++        yield* manifest(next, kid, 3, [next.listed, keyC]),
++      ];
++      yield* TestClock.adjust("1 minute");
++      expect(yield* accepts(c.privateKey, keyC.kid)).toBe(true);
++    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
++  });
++
+   it.effect("tells the relay it can verify a newer key, and retires the old one when told", () => {
+     const host = makeHost();
+     const a = keyPair();
