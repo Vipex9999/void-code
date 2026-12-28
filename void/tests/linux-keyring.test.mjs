@@ -1,6 +1,6 @@
 // Secrets on Linux (void/extensions/secrets/keyring.mjs): only ever in the user's keyring, never where the library puts
 // them without one. With a stand-in for D-Bus and for the library; the last tests use the real ones and run only where
-// VOID_KEYRING_LIBRARY names the library (its folder), in a session of their own:
+// VOID_TEST_KEYRING_LIBRARY names the library (its folder), in a session of their own:
 //   dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets; node --test …'
 //   node --test void/tests/linux-keyring.test.mjs
 import { home } from './lib/isolate.mjs'
@@ -177,11 +177,12 @@ test('Telegram Remote: the keyring on Linux, DPAPI on Windows, and in the WSL no
 
 // ---- the real ones ----
 
-const folder = process.env.VOID_KEYRING_LIBRARY
+const folder = process.env.VOID_TEST_KEYRING_LIBRARY
+const none = process.env.VOID_TEST_KEYRING === 'none'
 const TEST_SERVICE = 'dev.vpex.voidcode.test'
 const real = () => createKeyring({ account: 'demo', service: TEST_SERVICE, library: async () => createRequire(import.meta.url)(folder) })
 
-test('the real keyring keeps a token for the next start of the app', { skip: !folder || process.env.VOID_KEYRING === 'none' }, async () => {
+test('the real keyring keeps a token for the next start of the app', { skip: !folder || none }, async () => {
   assert.equal(await real().status(), 'ready')
   assert.equal(await real().load(), null)
   await real().save(TOKEN)
@@ -198,7 +199,7 @@ test('the real keyring keeps a token for the next start of the app', { skip: !fo
   assert.equal(await real().load(), null)
 })
 
-test('the real library without a keyring: nothing is stored', { skip: !folder || process.env.VOID_KEYRING !== 'none' }, async () => {
+test('the real library without a keyring: nothing is stored', { skip: !folder || !none }, async () => {
   assert.equal(await real().status(), 'no_keyring')
   await assert.rejects(real().save(TOKEN), code('no_keyring'))
   // What the library itself would find, wherever it looks.
