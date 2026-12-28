@@ -1,0 +1,42 @@
+name: Void Code's source
+description: T3 Code at the base version with Void Code on top, in src. The same steps as in release.yml, plus the texts of the phone app.
+inputs:
+  tag: { description: T3 Code's tag, required: true }
+  sha: { description: The commit it must be, required: true }
+runs:
+  using: composite
+  steps:
+    - name: T3 Code
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        SHA: ${{ inputs.sha }}
+      run: |
+        git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout https://github.com/pingdotgg/t3code.git src
+        git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
+        git -C src checkout -q "$TAG"
+        test "$(git -C src rev-parse HEAD)" = "$SHA"
+        node overlay/void/apply-backports.mjs src
+    - uses: voidzero-dev/setup-vp@v1
+      with:
+        node-version-file: package.json
+        working-directory: src
+        run-install: false
+    - shell: bash
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq libsecret-1-dev pkg-config
+    - shell: bash
+      working-directory: src
+      run: vp install
+    - name: Public T3 Code sign-in and relay ids
+      shell: bash
+      working-directory: src
+      run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_ENV"
+    - name: Apply Void Code
+      shell: bash
+      working-directory: src
+      run: |
+        node ../overlay/void/apply-source.mjs .
+        node ../overlay/void/rename-phone-texts.mjs . before
+        node ../overlay/void/rename-texts.mjs .
+        node ../overlay/void/add-texts.mjs .
+        node ../overlay/void/rename-phone-texts.mjs .

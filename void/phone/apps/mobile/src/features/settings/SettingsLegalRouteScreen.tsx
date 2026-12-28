@@ -13,8 +13,11 @@ import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 
 const REPOSITORY_URL = `https://github.com/${VOID_REPOSITORY}`;
-/** T3 Code's name, once: the only place of the app that says what it is built from. */
-const UPSTREAM = { product: "T3 Code", company: "T3 Tools, Inc." };
+/**
+ * T3 Code's name, once: the only place of the app that says what it is built from. With a space that does not break, so
+ * the check of the finished app (tools/check-phone-apk.mjs) can forbid the name everywhere else.
+ */
+const UPSTREAM = { product: "T3\u00a0Code", company: "T3 Tools, Inc." };
 
 /** Void Code: who makes this app, what it is built from and what it sends. Text of its own, so it needs no website. */
 export function SettingsLegalRouteScreen() {
