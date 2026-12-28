@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ROOT, loadFeatures, withSection } from '../../tools/readme-features.mjs'
 import { badges, DIR } from '../../tools/badges.mjs'
+import { pictures, TILES, withTiles, DIR as TILE_DIR } from '../../tools/readme-tiles.mjs'
 
 const features = loadFeatures()
 
@@ -19,7 +20,7 @@ test('every extension describes itself for the README', () => {
     assert.ok(Array.isArray(readme.points) && readme.points.length > 0, `${id}: readme.points`)
     for (const item of readme.media ?? []) {
       assert.ok(item.src && item.alt && item.caption, `${id}: readme.media needs src, alt and caption`)
-      assert.ok(fs.existsSync(path.join(ROOT, item.src)), `${id}: ${item.src} is missing`)
+      for (const src of [item.src, item.avif, item.still].filter(Boolean)) assert.ok(fs.existsSync(path.join(ROOT, src)), `${id}: ${src} is missing`)
     }
   }
 })
@@ -67,4 +68,33 @@ test('the badges are pictures of this repository, and a release brings its own v
   assert.match(made['release.svg'], /v0\.1\.16-void\.\d+/)
   const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/release.yml'), 'utf8')
   assert.match(workflow, /node tools\/badges\.mjs\s+git add release\.json void\/whats-new\.json assets\/badges/)
+})
+
+test('the tiles and symbols are up to date, and every extension has its own', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
+  assert.equal(withTiles(readme), readme, 'the tiles are behind: run node tools/readme-tiles.mjs')
+  for (const [name, svg] of Object.entries(pictures())) {
+    assert.equal(fs.readFileSync(path.join(ROOT, TILE_DIR, name), 'utf8').replaceAll('\r\n', '\n'), svg, `${name} is behind: run node tools/readme-tiles.mjs`)
+    assert.doesNotMatch(svg, /<script|<foreignObject|(?:href|src)=|url\(http/, `${name}: GitHub shows only the picture itself`)
+    if (svg.includes('animation:')) assert.match(svg, /prefers-reduced-motion/, name)
+  }
+  assert.deepEqual(features.map(f => f.id).filter(id => !TILES.some(t => t.id === id && !t.hidden)), [], 'an extension without a tile in tools/readme-tiles.mjs')
+})
+
+// GitHub's own rule for the link of a heading: lower case, spaces to hyphens (also one after a picture), other signs dropped.
+const anchor = heading => heading.replace(/<[^>]+>/g, '').toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/ /g, '-')
+
+test('every link and picture inside the README leads somewhere', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/```[\s\S]*?```/g, '')
+  const anchors = new Set([...readme.matchAll(/^#{2,4} (.+)$/gm)].map(m => anchor(m[1])))
+  for (const [, to] of readme.matchAll(/(?:href="|\]\()#([^")]+)/g)) assert.ok(anchors.has(to), `#${to}: no such heading`)
+  for (const [, src] of readme.matchAll(/(?:src|srcset)="([^"]+)"/g)) assert.ok(fs.existsSync(path.join(ROOT, src)), `${src} is missing`)
+})
+
+test('the page stays light: what a browser loads for the README is far below the 21 MB it once was', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/```[\s\S]*?```/g, '')
+  const taken = readme
+    .replace(/<picture>[\s\S]*?<\/picture>/g, all => /type="image\/avif" srcset="([^"]+)"/.exec(all)?.[1].replace(/.+/, 'src="$&"') ?? all.replace(/<source[^>]*>/g, ''))
+  const size = [...new Set([...taken.matchAll(/src="([^"]+)"/g)].map(m => m[1]))].reduce((sum, src) => sum + fs.statSync(path.join(ROOT, src)).size, 0)
+  assert.ok(size < 12_000_000, `${(size / 1e6).toFixed(1)} MB`)
 })

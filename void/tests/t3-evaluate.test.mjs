@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import {
   BODY_LIMIT, LABEL, REMINDER, buildBody, buildSummary, classify, commitLine, de, deDate, evaluatedUpTo,
-  evaluationExists, isMobileOnly, issueTitle, openEvaluation, parseArgs, parseSubject, readCommits, remind, settle,
+  evaluationExists, isMobileOnly, issueTitle, openEvaluation, parseArgs, parseSubject, readCommits, remind, settle, wake, WAKE,
   versionsBetween,
 } from '../../tools/t3-evaluate.mjs'
 
@@ -219,6 +219,21 @@ test('opening one: label, issue, and an older open evaluation is replaced', () =
   assert.deepEqual(create, ['issue', 'create', '--title', 'T3 Code v0.1.17 bis v0.1.18: Auswertung', '--body-file', 'body.md', '--label', LABEL])
   assert.deepEqual(calls.find(c => c[1] === 'close'), ['issue', 'close', '5', '--comment', 'Ersetzt durch #9.'])
   assert.equal(calls.filter(c => c[1] === 'close').length, 1)
+  // The call for the PC comes last on the new issue, when the label that marks an evaluation is there already.
+  assert.deepEqual(calls.filter(c => c[1] === 'edit'), [['issue', 'edit', '9', '--add-label', WAKE]])
+  assert.ok(calls.findIndex(c => c[1] === 'edit') > calls.findIndex(c => c[0] === 'issue' && c[1] === 'create'))
+})
+
+test('a PC that was off is called again: only for open evaluations that nobody has picked up', () => {
+  const at = '2026-12-10T00:00:00Z'
+  const { gh, calls } = fakeGh([
+    { number: 1, title: 'T3 Code v0.1.19: Auswertung', state: 'OPEN', createdAt: at, labels: [{ name: LABEL }, { name: WAKE }] },
+    { number: 2, title: 'T3 Code v0.1.18: Auswertung', state: 'OPEN', createdAt: at, labels: [{ name: LABEL }] },
+    { number: 3, title: 'T3 Code v0.1.17: Auswertung', state: 'CLOSED', createdAt: at, labels: [{ name: WAKE }] },
+    { number: 4, title: 'Something else', state: 'OPEN', createdAt: at, labels: [{ name: WAKE }] },
+  ])
+  assert.deepEqual(wake(gh), [1])
+  assert.deepEqual(calls.filter(c => c[1] === 'edit').map(c => c.slice(2)), [['1', '--remove-label', WAKE], ['1', '--add-label', WAKE]])
 })
 
 test('the reminder: once, only after 14 days, only for open evaluations', () => {
