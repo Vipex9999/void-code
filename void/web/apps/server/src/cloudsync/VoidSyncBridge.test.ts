@@ -183,6 +183,7 @@ it.layer(layerSource, { excludeTestServices: true, timeout: "60 seconds" })(
           },
         });
         assert.equal(own.scratchRoot, scratch);
+        assert.deepEqual(own.scratchRoots, [scratch, usual.scratchRoot]);
         assert.equal(own.projectsRoot, work);
         const accounts = new Map(own.accounts.map((account) => [account.id, account]));
         assert.deepEqual(accounts.get("claude_home"), {

@@ -105,7 +105,7 @@ Start a thread on one PC and go on with it on the other. Your threads travel enc
 
 - **Your cloud, not ours.** A folder of OneDrive, Google Drive, Dropbox or any other program that keeps a folder in sync, your Nextcloud with a sign-in in the browser, or another server that speaks WebDAV. There is no account and no server of Void Code in between.
 - **Readable only for you.** Everything is encrypted on your PC before it leaves, with a password only you know. The cloud sees neither titles nor messages. Without the password nobody gets in again, we included. You can set another one on any PC that is connected, and the others go on without entering it.
-- **The whole thread.** Messages, pictures, attachments and side chats come along. Claude goes on with its whole memory, the other agents catch up on the latest part of the conversation. A thread without a project brings its files too. Project folders do not come along: they stay on each PC and come from Git as usual.
+- **The whole thread.** Messages, pictures, attachments and side chats come along. Claude goes on with its whole memory, the other agents catch up on the latest part of the conversation. A thread without a project brings the files of its own folder too, except keys, Git data and finished builds. Project folders and folders you chose yourself do not come along: they stay on each PC and come from Git as usual.
 
 <details>
 <summary><strong>More about Cloud Sync</strong></summary>

@@ -18,7 +18,7 @@ import { fail } from './crypto.mjs'
 import { collectSessions, projectFolder, stageSessions } from './native-claude.mjs'
 import { createFolderMap, isSafeName, samePath } from './paths.mjs'
 import { isWhole, twice } from './remote.mjs'
-import { collectFolder, LIMITS, readEntry, stageFiles } from './scratch.mjs'
+import { collectFolder, LIMITS, missedOf, readEntry, stageFiles } from './scratch.mjs'
 
 const THREADS = 'orchestration_v2_projection_threads'
 const RUNS = 'orchestration_v2_projection_runs'
@@ -97,6 +97,19 @@ export function foldersOf(run, { folder, former = [] }, account) {
 }
 
 const isScratch = (run, folder) => folder !== null && samePath(folder, run.host.scratchRoot)
+
+const real = folder => fs.promises.realpath(folder).catch(() => folder)
+/**
+ * Whether the files of a thread are ours to take along and to write: only in a folder that Void Code made for it, which
+ * lies right below the place for threads without a project, today's or a former one. In the chat the user can choose any
+ * other folder for such a thread, such as all documents. That one stays on its PC, as a project does.
+ */
+export async function hasOwnFiles(run, place) {
+  if (!place.own) return false
+  const parent = path.dirname(place.folder), known = await real(parent)
+  for (const root of run.host.scratchRoots ?? [run.host.scratchRoot]) if (samePath(parent, root) || samePath(known, await real(root))) return true
+  return false
+}
 
 /** The project of the cloud a thread belongs to, null for none. A thread keeps its own when it goes into another one here. */
 export function cloudProject(run, place, known) {
@@ -180,7 +193,8 @@ const attachmentFiles = async (run, ids) => {
 
 /**
  * The files that go with a thread that was taken out.
- * @returns {Promise<{ files: object[], left: { what: 'attachment'|'sessions'|'folder', name?: string }[] }>}  left: too large, stays here
+ * @returns {Promise<{ files: object[], left: { what: 'attachment'|'sessions'|'folder'|'picked'|'parts', name?: string, names?: string[] }[] }>}
+ *   left: stays here. The first three are too large; picked: the folder is none of ours; parts: these names in it never leave
  */
 export async function collect(run, { header, place, project }) {
   const found = [], left = []
@@ -198,9 +212,12 @@ export async function collect(run, { header, place, project }) {
     // The same session under two accounts was copied by hand. One is enough, the first.
     for (const file of sessions.files) if (!found.some(other => other.role === 'session' && other.name === file.name)) found.push({ role: 'session', ...file })
   }
-  if (project === null && place.own) {
-    const folder = await collectFolder(place.folder).catch(error => error.code === 'ENOENT' ? { files: [] } : Promise.reject(error))
+  if (project === null && place.own && !await hasOwnFiles(run, place)) left.push({ what: 'picked' })
+  else if (project === null && place.own) {
+    const folder = await collectFolder(place.folder).catch(error => error.code === 'ENOENT' ? { files: [], skipped: [] } : Promise.reject(error))
+    const names = missedOf(folder.skipped)
     if (folder.over) left.push({ what: 'folder' })
+    else if (names.length > 0) left.push({ what: 'parts', names })
     found.push(...folder.files.map(file => ({ role: 'file', ...file })))
   }
   return { files: found, left }

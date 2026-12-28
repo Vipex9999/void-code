@@ -31,7 +31,7 @@ const goesOn = (before, { header, runs, live }) => {
 
 const headerOf = ({ header, live, runs, place }, before) => ({
   threadIds: header.threadIds, live, needs: header.needs, awaits: header.awaits, shown: header.shown, sessions: header.sessions, runs, place,
-  accounts: before?.accounts ?? {}, files: before?.files ?? {}, kept: before?.kept ?? [],
+  accounts: before?.accounts ?? {}, files: before?.files ?? {}, kept: before?.kept ?? [], stays: before?.stays ?? null,
 })
 
 /** Whether a row of the state says something about the content. One of a thread that was only deleted here does not. */

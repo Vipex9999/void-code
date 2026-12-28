@@ -30,7 +30,11 @@ const BACKUP = /\.void-(?:backup(?:-\d+)?|part)$/i
  * Never leaves a PC, whatever the case: what can be made again, and keys. The same test runs on the way in, since a
  * `.git` from elsewhere could run programs. `git~1` is the short name Windows gives a `.git`.
  */
-export const isExcluded = name => /^(?:node_modules|\.git|git~\d+|\.venv|dist|\.env.*|.*\.pem|.*\.key|id_.*)$/i.test(name) || BACKUP.test(name)
+export const isExcluded = name => /^(?:node_modules|\.git|git~\d+|\.venv|dist|\.env.*|.*\.(?:pem|key|pfx|p12)|id_.*|\.ssh|\.npmrc|[._]netrc|\.git-credentials)$/i.test(name) || BACKUP.test(name)
+/** Of these nobody has to hear that they stay: one command brings them back, or they are copies of our own. */
+const isUnmissed = name => /^(?:node_modules|\.venv)$/i.test(name) || BACKUP.test(name)
+/** What of a folder stays on this PC, by its last name and each one once. @param {{ name: string }[]} skipped */
+export const missedOf = skipped => [...new Set(skipped.map(({ name }) => path.posix.basename(name)).filter(name => !isUnmissed(name)))].sort()
 
 const lstat = file => fs.promises.lstat(file).catch(error => error.code === 'ENOENT' || error.code === 'ENOTDIR' ? null : Promise.reject(error))
 /** What Windows and macOS take for the same name. */

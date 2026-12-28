@@ -4,16 +4,17 @@
 //
 //   { kind, startedAt, endedAt, end: 'done'|'cancelled'|'failed', error, bytes, items, warnings }
 //   items: { what, thread, title, … }
-//     saved     isNew, bytes, left: [{ what: 'attachment'|'sessions'|'folder', name? }], worktree
+//     saved     isNew, bytes, left: [{ what: 'attachment'|'sessions'|'folder'|'picked'|'parts', name?, names? }], worktree
 //     fetched   new here; updated: went on elsewhere; both: from, missing (agents this PC has not set up)
 //     copied    original, from: both went on with a thread, and this is the other version of it
 //     renamed   before
 //     needed    came along for a fork
+//     files     aside: files that were changed here too, the names of their copies; blocked: files that found no place
 //     skipped   reason, detail, from, project
 //   warnings: { code, device }
 
 /** What a run has done, as opposed to what it could not do: nobody finds that out by looking again. */
-const DONE = new Set(['saved', 'fetched', 'updated', 'copied', 'renamed', 'needed'])
+const DONE = new Set(['saved', 'fetched', 'updated', 'copied', 'renamed', 'needed', 'files'])
 
 /**
  * @param {object} [more]
@@ -61,6 +62,13 @@ const WORDS = {
       attachment: title => `Ein Anhang von ${title} ist zu groß und bleibt nur auf diesem PC.`,
       sessions: title => `Das Gedächtnis des Agents von ${title} ist zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: title => `Die Dateien von ${title} sind zu groß und bleiben nur auf diesem PC.`,
+      picked: title => `${title} arbeitet in einem Ordner, den du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
+      parts: (title, names) => `Aus dem Ordner von ${title} bleibt auf diesem PC: ${names}. Schlüssel, Git-Daten und fertige Builds nimmt Cloud Sync nie mit.`,
+    },
+    more: (names, n) => `${names} und ${n} mehr`,
+    files: {
+      aside: (title, names) => `Dateien von ${title} waren auf beiden PCs geändert. Die neuere Fassung ist da, deine liegt daneben als ${names}.`,
+      blocked: (title, names) => `Nicht alle Dateien von ${title} haben Platz gefunden: ${names}. Hier liegt unter dem Namen schon ein Ordner oder eine Verknüpfung.`,
     },
     worktree: title => `${title} hat einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
     skipped: {
@@ -98,6 +106,10 @@ const WORDS = {
       attachment: n => `Bei ${n} ist ein Anhang zu groß und bleibt nur auf diesem PC.`,
       sessions: n => `Bei ${n} ist das Gedächtnis des Agents zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: n => `Bei ${n} sind die Dateien zu groß und bleiben nur auf diesem PC.`,
+      picked: n => `${n} arbeiten in Ordnern, die du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
+      aside: n => `Bei ${n} waren Dateien auf beiden PCs geändert. Die neuere Fassung ist da, deine liegt daneben und endet auf .void-backup.`,
+      blocked: n => `Bei ${n} haben nicht alle Dateien Platz gefunden. Hier liegt unter ihrem Namen schon ein Ordner oder eine Verknüpfung.`,
+      parts: n => `Aus den Ordnern von ${n} bleibt etwas auf diesem PC: Schlüssel, Git-Daten und fertige Builds nimmt Cloud Sync nie mit.`,
     },
     warnings: {
       device_waiting: pc => `Der neueste Stand von ${pc} ist noch nicht ganz in der Cloud angekommen.`,
@@ -164,6 +176,13 @@ const WORDS = {
       attachment: title => `An attachment of ${title} is too large and stays on this PC only.`,
       sessions: title => `The agent's memory of ${title} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: title => `The files of ${title} are too large and stay on this PC only.`,
+      picked: title => `${title} works in a folder you chose. The files in it stay on this PC.`,
+      parts: (title, names) => `From the folder of ${title} this stays on this PC: ${names}. Cloud Sync never takes keys, Git data and finished builds along.`,
+    },
+    more: (names, n) => `${names} and ${n} more`,
+    files: {
+      aside: (title, names) => `Files of ${title} were changed on both PCs. The newer version is here, yours is next to it as ${names}.`,
+      blocked: (title, names) => `Not all files of ${title} found their place: ${names}. A folder or a link already has that name here.`,
     },
     worktree: title => `${title} has a working folder of its own. The files in it stay on this PC.`,
     skipped: {
@@ -201,6 +220,10 @@ const WORDS = {
       attachment: n => `${n} have an attachment that is too large and stays on this PC only.`,
       sessions: n => `The agent's memory of ${n} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: n => `The files of ${n} are too large and stay on this PC only.`,
+      picked: n => `${n} work in folders you chose. The files in them stay on this PC.`,
+      aside: n => `Files of ${n} were changed on both PCs. The newer version is here, yours is next to it and ends with .void-backup.`,
+      blocked: n => `Not all files of ${n} found their place. A folder or a link already has their name here.`,
+      parts: n => `Something from the folders of ${n} stays on this PC: Cloud Sync never takes keys, Git data and finished builds along.`,
     },
     warnings: {
       device_waiting: pc => `The newest state of ${pc} has not fully arrived in the cloud yet.`,
@@ -304,6 +327,16 @@ export function describe(report, language = 'en') {
     sayAll('warning', report.items.filter(({ missing }) => missing?.includes(driver)), title => words.missing(title, agent), n => words.many.missing(n, agent))
   }
   for (const what of ['attachment', 'sessions', 'folder']) sayAll('warning', of('saved').filter(({ left }) => left.some(file => file.what === what)), words.left[what], words.many[what])
+  const listed = names => names.length > 3 ? words.more(names.slice(0, 3).join(', '), names.length - 3) : names.join(', ')
+  sayAll('info', of('saved').filter(({ left }) => left.some(({ what }) => what === 'picked')), words.left.picked, words.many.picked)
+  const parted = of('saved').filter(({ left }) => left.some(({ what }) => what === 'parts'))
+  if (parted.length >= MANY) say('info', words.many.parts(threads(parted.length)))
+  else for (const item of parted) say('info', words.left.parts(quote(item.title), listed(item.left.find(({ what }) => what === 'parts').names)), item.thread)
+  for (const what of ['aside', 'blocked']) {
+    const items = of('files').filter(item => item[what].length > 0)
+    if (items.length >= MANY) say('warning', words.many[what](threads(items.length)))
+    else for (const item of items) say('warning', words.files[what](quote(item.title), listed(item[what])), item.thread)
+  }
   // Once is enough, not each time somebody goes on.
   sayAll('info', of('saved').filter(({ worktree, isNew }) => worktree && isNew), words.worktree, words.many.worktree)
   const more = item => ({ from: pc(item.from), project: quote(item.project?.title), other: ['viewed', 'busy'].includes(item.reason) && item.other ? quote(item.other) : null })

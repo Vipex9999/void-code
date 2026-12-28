@@ -438,7 +438,7 @@
   "Take all projects along": "Alle Projekte mitnehmen",
   "New projects are part of it by themselves.": "Neue Projekte sind von selbst dabei.",
   "Threads without a project": "Threads ohne Projekt",
-  "Their files go along too.": "Auch ihre Dateien gehen mit.",
+  "Their files go along too, except keys, Git data and finished builds.": "Auch ihre Dateien gehen mit, außer Schlüsseln, Git-Daten und fertigen Builds.",
   "Its folder is not there any more. Choose another one.": "Sein Ordner ist nicht mehr da. Wähle einen anderen.",
   "Found on this PC. Is this its folder?": "Auf diesem PC gefunden. Ist das sein Ordner?",
   "Yes, use it": "Ja, nehmen",

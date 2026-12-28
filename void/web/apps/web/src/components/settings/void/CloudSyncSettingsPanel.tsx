@@ -604,7 +604,7 @@ function ProjectsSection({
       {everything ? null : (
         <SettingsRow
           title={gt`Threads without a project`}
-          description={gt`Their files go along too.`}
+          description={gt`Their files go along too, except keys, Git data and finished builds.`}
           control={
             <Switch
               checked={projects.withoutProject.selected}

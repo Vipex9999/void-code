@@ -83,7 +83,7 @@ export const openAccess = (access, signal) => access.kind === 'folder' ? createF
  * @param {object} options
  * @param {string} options.dir       the extension's data folder
  * @param {object} options.bridge    globalThis[Symbol.for('void.cloud-sync.v1')] of the server
- * @param {() => object|Promise<object>} options.host  { attachments, scratchRoot, projectsRoot, accounts: [{ id, driver, enabled, configDir? }] }:
+ * @param {() => object|Promise<object>} options.host  { attachments, scratchRoot, scratchRoots?, projectsRoot, accounts: [{ id, driver, enabled, configDir? }] }:
  *   folders and agent accounts of this PC (host() of the bridge), asked for at the start of each run. configDir: only for Claude
  * @param {(event: object) => void} [options.onEvent]
  *   { type: 'progress', kind, phase, done, total, bytes, title } and { type: 'end', report }
@@ -182,6 +182,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       if (state.replaced && !state.get('told')) report.warn('state_replaced')
       state.set('told', true)
       run.host = await host()
+      // A folder made while threads without a project had another place is still one of ours.
+      const roots = [...run.host.scratchRoots ?? [], run.host.scratchRoot, ...state.get('scratchRoots', [])]
+      run.host = { ...run.host, scratchRoots: roots.filter((root, i) => roots.findIndex(other => samePath(other, root)) === i).slice(0, 20) }
+      state.set('scratchRoots', run.host.scratchRoots)
       if (marked) state.begin('run', { kind, threads: options.threads ?? null, ...(options.withoutBackup ? { withoutBackup: true } : {}), ...(options.tries ? { tries: options.tries } : {}) })
       await fs.promises.rm(path.join(dir, STAGING), { recursive: true, force: true })
       await fs.promises.mkdir(run.staging, { recursive: true, mode: 0o700 })
@@ -607,10 +611,13 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         run.at('uploaded')
         // Rows and files were read one after the other. When something happened in between they do not belong together.
         if (await bridge.revision(id) !== out.header.revision) fail('changed', 'the thread went on while it was saved')
+        // What stays here on purpose is said once, and again when it is something else.
+        const onPurpose = collected.left.filter(({ what }) => what === 'picked' || what === 'parts'), stays = onPurpose.length ? JSON.stringify(onPurpose) : null
+        const left = stays === st.header.stays ? collected.left.filter(part => !onPurpose.includes(part)) : collected.left
         state.atomically(() => {
-          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, files: { ...st.header.files, ...hashes } } })
+          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, stays, files: { ...st.header.files, ...hashes } } })
           run.report.add('saved', {
-            thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left: collected.left, worktree: out.header.worktrees.length > 0,
+            thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left, worktree: out.header.worktrees.length > 0,
           })
         })
         return

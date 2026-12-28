@@ -1351,6 +1351,90 @@ test('stopping for a while, stopping for good, and one run at a time', async () 
   await w.close()
 })
 
+test('a folder the user chose for a thread without a project stays on its PC, in both directions', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'ohne Projekt', { project: null })
+  const documents = path.join(a.root, 'Laptop', 'Dokumente')
+  fs.mkdirSync(documents, { recursive: true })
+  fs.writeFileSync(path.join(documents, 'steuer.txt'), 'privat')
+  a.threads.get('thread:1').worktree = documents
+  a.rename('thread:1', 'Notiz')
+  const saved = await a.run('save')
+  assert.deepEqual(saved.items[0].left, [{ what: 'picked' }])
+  assert.match(describe(saved, 'de').lines.map(({ text }) => text).join(), /„Notiz“ arbeitet in einem Ordner, den du ausgesucht hast/)
+  assert.equal((await b.run('fetch')).end, 'done')
+  const there = b.threads.get('thread:1').worktree
+  assert.equal(path.dirname(there), b.host.scratchRoot)
+  assert.deepEqual(fs.readdirSync(there), [])
+
+  // Said once, not each time. And what the other PC writes into its own folder does not come into this one.
+  a.say('thread:1', 'weiter')
+  assert.deepEqual((await a.run('save')).items[0].left, [])
+  await b.run('fetch')
+  fs.writeFileSync(path.join(there, 'steuer.txt'), 'von B')
+  b.say('thread:1', 'auch hier')
+  await b.run('save')
+  assert.deepEqual(what(await a.run('fetch')), ['updated'])
+  assert.deepEqual([fs.readdirSync(documents), fs.readFileSync(path.join(documents, 'steuer.txt'), 'utf8')], [['steuer.txt'], 'privat'])
+
+  // Both went on: the copy stays in the same folder, and nothing of it is copied.
+  a.say('thread:1', 'hier')
+  b.say('thread:1', 'dort')
+  await settleAll(a, b)
+  for (const thread of a.live()) assert.ok([documents, a.host.scratchRoot].some(folder => thread.worktree === folder || path.dirname(thread.worktree) === folder), thread.worktree)
+  assert.deepEqual(fs.readdirSync(documents), ['steuer.txt'])
+  for (const pc of [a, b]) for (const name of fs.readdirSync(pc.host.scratchRoot, { recursive: true })) {
+    const file = path.join(pc.host.scratchRoot, name)
+    if (fs.statSync(file).isFile()) assert.notEqual(fs.readFileSync(file, 'utf8'), 'privat')
+  }
+  await w.close()
+})
+
+test('threads without a project have another place now: the folders in the former one still go along', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'ohne Projekt', { project: null })
+  await a.run('save')
+  const before = a.host.scratchRoot
+  a.host.scratchRoot = path.join(a.root, 'Laptop', 'anderswo')
+  fs.mkdirSync(a.host.scratchRoot)
+  a.projects.get('scratch-Laptop').folder = a.host.scratchRoot
+  assert.equal(path.dirname(a.threads.get('thread:1').worktree), before)
+  fs.writeFileSync(path.join(a.threads.get('thread:1').worktree, 'notiz.txt'), 'wichtig')
+  a.say('thread:1', 'weiter')
+  assert.deepEqual((await a.run('save')).items[0].left, [])
+  await b.run('fetch')
+  assert.equal(fs.readFileSync(path.join(b.threads.get('thread:1').worktree, 'notiz.txt'), 'utf8'), 'wichtig')
+  await w.close()
+})
+
+test('the report says which files stay behind, once, and where a file is that was changed on both PCs', async () => {
+  const w = world()
+  const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
+  a.say('thread:1', 'ohne Projekt', { project: null })
+  const here = a.threads.get('thread:1').worktree
+  for (const folder of ['dist', 'node_modules']) fs.mkdirSync(path.join(here, folder))
+  for (const name of ['notiz.txt', '.env', '.npmrc', 'dist/app.js', 'node_modules/x.js']) fs.writeFileSync(path.join(here, name), 'eins')
+  assert.deepEqual((await a.run('save')).items[0].left, [{ what: 'parts', names: ['.env', '.npmrc', 'dist'] }])
+  await b.run('fetch')
+  const there = b.threads.get('thread:1').worktree
+  assert.deepEqual(fs.readdirSync(there), ['notiz.txt'])
+  a.say('thread:1', 'weiter')
+  assert.deepEqual((await a.run('save')).items[0].left, [])
+  await b.run('fetch')
+
+  fs.writeFileSync(path.join(here, 'notiz.txt'), 'von A')
+  fs.writeFileSync(path.join(there, 'notiz.txt'), 'von B')
+  b.say('thread:1', 'dort')
+  await b.run('save')
+  const got = await a.run('fetch')
+  assert.deepEqual(got.items.find(item => item.what === 'files').aside, ['notiz.txt.void-backup'])
+  assert.match(describe(got, 'en').lines.map(({ text }) => text).join(), /changed on both PCs.*notiz\.txt\.void-backup/)
+  assert.deepEqual(['notiz.txt', 'notiz.txt.void-backup'].map(name => fs.readFileSync(path.join(here, name), 'utf8')), ['von B', 'von A'])
+  await w.close()
+})
+
 test('the preview says how much it is before anything goes', async () => {
   const w = world()
   const a = await w.pc('Laptop'), b = await w.pc('Heim-PC')
@@ -1387,14 +1471,15 @@ test('the report has a sentence for everything, one for many threads together, a
       made.end = 'done'
       for (const reason of reasons) for (let i = 0; i < count; i++) made.add('skipped', { thread: `${reason}-${i}`, title: `T${i}`, reason, detail: null, other: null, from: 'Laptop', project: { id: 'p', title: 'App' } })
       for (let i = 0; i < count; i++) {
-        made.add('saved', { thread: `saved-${i}`, title: `S${i}`, isNew: true, left: [{ what: 'folder' }, { what: 'sessions' }, { what: 'attachment' }], worktree: true })
+        made.add('saved', { thread: `saved-${i}`, title: `S${i}`, isNew: true, left: [{ what: 'folder' }, { what: 'sessions' }, { what: 'attachment' }, { what: 'picked' }, { what: 'parts', names: ['.git', 'a', 'b', 'dist'] }], worktree: true })
+        made.add('files', { thread: `files-${i}`, title: `D${i}`, aside: ['x.void-backup'], blocked: ['y'] })
         made.add('saved', { thread: `again-${i}`, title: `S${i}`, isNew: false, left: [], worktree: true })
         made.add('fetched', { thread: `fetched-${i}`, title: `F${i}`, from: 'Laptop', missing: ['codex'] })
       }
       return describe(made, language).lines.map(({ text }) => text)
     }
     const one = report(1), many = report(40)
-    assert.equal(one.length, reasons.length + 5)
+    assert.equal(one.length, reasons.length + 9)
     // Only what is about one thread each time stays by itself.
     assert.ok(many.length < 5 * 40, `${many.length} lines`)
     for (const text of [...one, ...many]) assert.ok(/[.]$/.test(text) && !/undefined|null|NaN|manifest|blob|fingerprint|\u2013|\u2014/i.test(text), text)

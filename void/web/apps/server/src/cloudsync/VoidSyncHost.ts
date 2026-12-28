@@ -4,12 +4,14 @@
  */
 import { ClaudeSettings, resolveProviderInstanceEnabled } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
+import { readVoidFormerHome } from "../project/VoidMovedMark.ts";
 import { voidFolderRoots } from "../project/VoidProjectFolders.ts";
 import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
@@ -29,6 +31,8 @@ export interface VoidSyncHost {
   readonly attachments: string;
   /** Threads without a project have a folder of their own in here. */
   readonly scratchRoot: string;
+  /** That one, the usual one and the one from before Void Code had a data folder of its own. */
+  readonly scratchRoots: ReadonlyArray<string>;
   /** Where the user keeps projects: the first place to look for one of another PC. */
   readonly projectsRoot: string;
   readonly accounts: ReadonlyArray<VoidSyncAccount>;
@@ -39,7 +43,9 @@ export const voidSyncHost = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const home = yield* HostProcess.HomeDirectory;
   const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
-  const { scratchRoot, projectsRoot } = voidFolderRoots(settings, config.baseDir, home, path);
+  const roots = voidFolderRoots(settings, config.baseDir, home, path);
+  const { scratchRoot, projectsRoot } = roots;
+  const former = yield* readVoidFormerHome(yield* FileSystem.FileSystem, path, config.baseDir);
   const accounts = yield* Effect.forEach(
     Object.entries(deriveProviderInstanceConfigMap(settings)),
     ([id, instance]) =>
@@ -64,6 +70,13 @@ export const voidSyncHost = Effect.gen(function* () {
   return {
     attachments: config.attachmentsDir,
     scratchRoot,
+    scratchRoots: [
+      ...new Set([
+        scratchRoot,
+        roots.defaultScratchRoot,
+        ...(former === null ? [] : [former.scratchRoot]),
+      ]),
+    ],
     projectsRoot,
     accounts,
   } satisfies VoidSyncHost;

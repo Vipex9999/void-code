@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { advance, isHere, isKnown, lookAt, note, versionOf } from './look.mjs'
 import { placeSessions } from './native-claude.mjs'
-import { attachmentName, atRest, CLAUDE, foldersOf, fromPackage, matchAccounts, placing, refusalOf, stageHere, takeIn, takeOut } from './pack.mjs'
+import { attachmentName, atRest, CLAUDE, foldersOf, fromPackage, hasOwnFiles, matchAccounts, placing, refusalOf, stageHere, takeIn, takeOut } from './pack.mjs'
 import { samePath } from './paths.mjs'
 import { claimFolder, placeFolder, putFile } from './scratch.mjs'
 import { copyClock, isCopied, leading, mergeHeads, relate, remember, short } from './versions.mjs'
@@ -135,9 +135,12 @@ async function placeRest(run, id, pack, place) {
   const { configDir } = foldersOf(run, place, st.header.accounts[st.info.providerInstanceId] ?? st.info.providerInstanceId)
   const sessions = pack.header.sessions.filter(({ driver }) => driver === CLAUDE).map(({ nativeId }) => ({ id: nativeId, cwd: place.folder }))
   if (pack.staged.session.length && configDir) await placeSessions({ configDir, sessions, files: pack.staged.session })
-  if (place.own && pack.staged.file.length) {
-    const { known } = await placeFolder(place.folder, pack.staged.file, st.header.files)
+  if (pack.staged.file.length && await hasOwnFiles(run, place)) {
+    const { known, backups, blocked } = await placeFolder(place.folder, pack.staged.file, st.header.files)
     state.putThread(id, { header: { ...st.header, files: known } })
+    // Nothing of them is lost, but whoever changed them has to know where they are now.
+    const aside = backups.map(file => path.basename(file))
+    if (aside.length > 0 || blocked.length > 0) run.report.add('files', { thread: id, title: st.info.title ?? '', aside, blocked: blocked.map(name => path.posix.basename(name)) })
   }
   state.finish(`rest:${id}`)
 }
@@ -189,7 +192,8 @@ async function bringCopy(run, version, { own = null } = {}) {
   if (own) pack.staged = await stageHere(run, own)
   const st = own && state.thread(own.id)
   const { names, missing, named } = accountsFor(run, version.info, st?.header.accounts)
-  const place = st && !st.header.place.own ? { ...st.header.place, former: [] } : await newPlace(run, version.info, version.fingerprint)
+  // In a folder the user chose it goes on beside the first one, as in a project.
+  const place = st && !await hasOwnFiles(run, st.header.place) ? { ...st.header.place, former: [] } : await newPlace(run, version.info, version.fingerprint)
   const { map } = foldersOf(run, place)
   const { header } = pack
   // Only for a fork that shows its turns.
