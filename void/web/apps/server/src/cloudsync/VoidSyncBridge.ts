@@ -10,6 +10,7 @@ import type * as Digest from "effect/crypto/Digest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -154,6 +155,7 @@ const later = <A>(call: () => Later<A>) =>
 type Services =
   | Digest.Digest
   | EventSink.EventSinkV2
+  | FileSystem.FileSystem
   | Orchestrator.OrchestratorV2
   | Path.Path
   | ProjectService.ProjectService
