@@ -15,6 +15,12 @@
 // POST /v1/skills/setup         { choices: [{ id, action, keep? }] }: adopt, keep, off or hide; followed through "operation"
 // POST /v1/skills/setup/later | undo
 //
+// POST /v1/skills/discover/preview  { id }, or { link, path? }: loads and looks through a skill from the net (install.mjs);
+//                                   { choices } when a link names several
+// GET  /v1/skills/discover/file     ?token=…&path=…: the text of one of its files
+// POST /v1/skills/discover/install  { token, replace? }: exactly what was looked at
+// POST /v1/skills/discover/forget   { token }
+//
 // Ids are only looked up among what was found, so no path ever comes in. An unknown one is a 404, anything that cannot
 // be done now a 409 with a code; the window has the words.
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -23,7 +29,10 @@ import { createAntigravity } from './antigravity.mjs'
 import { createChanges } from './change.mjs'
 import { createClaude } from './claude.mjs'
 import { createEditor } from './edit.mjs'
+import { createFetcher } from './fetch.mjs'
+import { createInstaller } from './install.mjs'
 import { defaultPlaces, readItem, readLibrary } from './library.mjs'
+import { revokedBy, shippedRevoked } from './revoked.mjs'
 import { SkillsError, codeOf, createStore } from './state.mjs'
 import { createUsage } from './usage.mjs'
 
@@ -47,15 +56,17 @@ export function openFolder(folder, { platform = process.platform, spawn = nodeSp
   })
 }
 
-export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS } = {}) {
+export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS, fetcher = createFetcher(), revoked = shippedRevoked(), find = async () => null } = {}) {
   usage ??= createUsage({ projects: path.join(places.claude, 'projects'), file: path.join(places.data, 'usage.json') })
   store ??= createStore({ dir: places.data })
   claude ??= createClaude({ store, places })
   antigravity ??= createAntigravity({ store, places })
 
   const scan = async () => readLibrary({ places, env, usage: await usage.counts() })
-  const changes = createChanges({ store, places, claude, antigravity, scan })
+  const isRevoked = revokedBy(revoked)
+  const changes = createChanges({ store, places, claude, antigravity, scan, isRevoked })
   const editor = createEditor({ store, changes })
+  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find })
 
   // Looking at everything takes a moment, so the answer is kept for a few seconds: until something changes here, and
   // no longer when the uses were counted anew. Changes made elsewhere show after those seconds.
@@ -81,6 +92,10 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
           await changes.tidy()
           result = await scan()
         }
+        if (!changes.running() && changes.harmful(result.found).some(entry => entry.on)) {
+          await changes.revoke()
+          result = await scan()
+        }
         if (mine === generation) kept = { at: Date.now(), countedAt: result.view.usageAt, result }
         return result
       })
@@ -96,8 +111,14 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
   async function view() {
     // Nobody waits for the counting; the numbers come with a later answer.
     void usage.refresh()
-    const { view } = await library()
+    const { view, found } = await library()
     const problems = [...view.problems]
+    for (const { source, name, on, uses, from } of changes.harmful(found)) {
+      // Only what had scripts, or was read by an agent, can have done something.
+      if (on) problems.push({ source, name, code: 'revoked-still-on' })
+      else if (from.scripts !== false || uses > 0) problems.push({ source, name, code: 'revoked-used' })
+      else problems.push({ source, name, code: 'revoked' })
+    }
     // Without this the page would say "being counted" for ever.
     if (usage.failed) problems.push({ source: 'usage', name: 'usage.json', code: 'usage-failed' })
     if (changes.connectProblem) problems.push({ source: 'antigravity', name: 'skills.json', code: 'not-connected' })
@@ -172,6 +193,20 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       need(Array.isArray(choices), choices?.length <= 5000)
       return changing(async () => following(await changes.setup(choices)))
     },
+    'POST discover/preview': async ({ id, link, path: chosen }) => {
+      need(isText(id) !== isText(link), chosen === undefined || isText(chosen))
+      return { ok: true, ...(await installer.look({ id, link, path: chosen })) }
+    },
+    'GET discover/file': async (_, query) => ({ ok: true, ...(await installer.read(query.get('token'), query.get('path'))) }),
+    'POST discover/install': ({ token, replace = [] }) => {
+      need(isText(token), Array.isArray(replace), replace?.every?.(isText))
+      return changing(async () => ({ ok: true, ...(await installer.install(token, replace)) }))
+    },
+    'POST discover/forget': async ({ token }) => {
+      need(isText(token))
+      await installer.forget(/^[0-9a-f]{32}$/.test(token) ? token : 'none')
+      return { ok: true }
+    },
     'POST setup/later': () => changing(async () => (await changes.later(), { ok: true })),
     'POST setup/undo': () => changing(async () => following(await changes.undoSetup())),
   }
@@ -195,6 +230,7 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
     async start() {
       try {
         await changes.start()
+        await installer.start()
       } catch (error) {
         console.error('[void] skills:', error)
       }

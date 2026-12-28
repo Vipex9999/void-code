@@ -4,7 +4,7 @@
 // archive/ and can come back.
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { contentHash } from './library.mjs'
+import { contentHash, putAwayBy } from './library.mjs'
 import { SkillsError } from './state.mjs'
 
 export function createEditor({ store, changes }) {
@@ -75,7 +75,8 @@ export function createEditor({ store, changes }) {
     const lines = await store.ledger()
     const change = lines.find(line => line.id === changeId)
     if (!change) throw new SkillsError('unknown-id')
-    if (change.kind === 'archived') return restore(change, lines, found, archived.get(changeId))
+    const put = putAwayBy(change)
+    if (put) return restore({ ...put, id: change.id }, lines, found, archived.get(changeId))
     if (change.kind !== 'edited') throw new SkillsError('nothing-to-undo')
     const id = nameNow(lines, change)
     const entry = editable(changes.known(found, id))
@@ -91,20 +92,26 @@ export function createEditor({ store, changes }) {
   async function putAway(id) {
     const { found } = await changes.ready()
     const entry = editable(changes.known(found, id))
-    await store.keepCopy(entry.real, entry.name)
     const plan = changes.createPlan()
+    const put = await planPutAway(plan, entry, await store.load())
+    const changeId = await store.transaction({
+      steps: plan.steps,
+      commit: state => settle(state, entry.source, id, null),
+      change: { kind: 'archived', ...put },
+    })
+    await changes.connect()
+    return { changeId }
+  }
+
+  /** The steps that put a skill away, and what the ledger has to say so that it can come back. */
+  async function planPutAway(plan, entry, state) {
+    editable(entry)
+    await store.keepCopy(entry.real, entry.name)
     const links = await changes.claudeLinksOf(entry)
     links.forEach(plan.unlink)
     const to = await plan.free(archive, `${entry.name}-${new Date(store.now()).toISOString().slice(0, 10)}`)
     await plan.move(entry.folder, to)
-    const record = (await store.load()).skills[id] ?? null
-    const changeId = await store.transaction({
-      steps: plan.steps,
-      commit: state => settle(state, entry.source, id, null),
-      change: { kind: 'archived', skill: id, folder: path.basename(to), from: entry.folder, links, record },
-    })
-    await changes.connect()
-    return { changeId }
+    return { skill: entry.id, folder: path.basename(to), from: entry.folder, links, record: state.skills[entry.id] ?? null }
   }
 
   function settle(state, source, id, record) {
@@ -137,6 +144,9 @@ export function createEditor({ store, changes }) {
   }
 
   return {
+    /** Without waiting for its turn: only for a change that has it. */
+    putAway,
+    planPutAway,
     history,
     save: (id, markdown, baseHash) => changes.change(() => save(id, markdown, baseHash)),
     undo: changeId => changes.change(() => undo(changeId)),

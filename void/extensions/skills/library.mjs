@@ -19,10 +19,11 @@
 //   adoptedFrom  the id it had before it moved into the library; its uses from then still count
 //
 // The answer (GET /v1/skills; examples of every answer: void/web/.../settings/void/skills/fixtures/skills.json):
-//   Skill   { id, name, description, source, on, shared, loaded, link, uses, lastUsedAt, tokens, sizeBytes, editable, duplicateOf }
+//   Skill   { id, name, description, source, on, shared, loaded, link, uses, lastUsedAt, tokens, sizeBytes, editable, duplicateOf, origin }
 //     id = "<source>:<name>"; shared: Claude can load it (always so for claude-own and claude-cloud); loaded: a Claude
 //     thread really loads it (on, shared and not kept out by Claude's own settings; what the window hides comes on top);
 //     uses is null when Claude never could, nothing is counted yet or the name is none that is counted; tokens: what name and description cost in every new Claude thread
+//     origin: where one from the net came from, { source, repo, path, date, license }, or null (install.mjs)
 //   Plugin  { id, name, description, on, managed, skills, mcpServers, hooks, uses, tokens }
 //     id as the Claude CLI names it ("legal@synced"); managed: Void Code's own, switched under Extensions
 //   archived [{ name, source, at, changeId }]: put away and not brought back since, newest first; POST undo with that
@@ -125,7 +126,7 @@ export function parseSkill(text) {
       if (end < 0) end = lines.length
       body = end
     }
-    fields = parseFields(lines.slice(1, end))
+    fields = frontmatterFields(lines.slice(1, end))
   }
   const yes = value => /^(true|yes|on|y|1)$/i.test(value ?? '')
   return {
@@ -146,7 +147,8 @@ function firstParagraph(lines) {
   return oneLine(lines.slice(start, end < 0 ? undefined : end).join(' '))
 }
 
-function parseFields(lines) {
+/** The fields at the top of a SKILL.md, from the lines between its two marks. */
+export function frontmatterFields(lines) {
   const fields = Object.create(null)
   for (let at = 0; at < lines.length; ) {
     const field = /^([\w-]+)[ \t]*:(?:[ \t]+(.*)|)$/.exec(lines[at++])
@@ -421,6 +423,9 @@ async function listedSkills(marketplace, name) {
 
 // ---- put away ----
 
+/** What a line of the ledger says about a skill that was put away: by itself, or for one of the same name from the net. */
+export const putAwayBy = line => (line.kind === 'archived' ? line : line.kind === 'installed' && isObject(line.put) ? line.put : null)
+
 /** Skills put away (edit.mjs) and not brought back since, newest first, as far as their files are still there. */
 async function readArchive(data, pending) {
   const lines = ledgerLines(await attempt(fs.readFile(path.join(data, 'ledger.jsonl'), 'utf8'), ''), pending)
@@ -429,13 +434,14 @@ async function readArchive(data, pending) {
   const found = []
   for (const line of lines.toReversed()) {
     // A folder's name is free again once its skill is back, so it belongs to the one that was put there last.
-    if (line.kind !== 'archived' || !safeName(line.folder) || seen.has(pathKey(line.folder))) continue
-    seen.add(pathKey(line.folder))
-    const id = String(line.skill)
+    const put = putAwayBy(line)
+    if (!put || !safeName(put.folder) || seen.has(pathKey(put.folder))) continue
+    seen.add(pathKey(put.folder))
+    const id = String(put.skill)
     const [source, name] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)]
     if (back.has(line.id) || !SOURCES.includes(source) || !safeName(name)) continue
-    const folder = path.join(data, 'archive', line.folder)
-    const links = [line.links, line.record?.links].flatMap(some => (Array.isArray(some) ? some : []))
+    const folder = path.join(data, 'archive', put.folder)
+    const links = [put.links, put.record?.links].flatMap(some => (Array.isArray(some) ? some : []))
     if (await attempt(fs.stat(folder), null)) found.push({ name, source, at: line.at, changeId: line.id, folder, links })
   }
   return found
@@ -455,7 +461,7 @@ export function totalsOf(skills, plugins) {
   }
 }
 
-const SKILL_FIELDS = ['id', 'name', 'description', 'source', 'on', 'shared', 'loaded', 'link', 'uses', 'lastUsedAt', 'tokens', 'sizeBytes', 'editable', 'duplicateOf']
+const SKILL_FIELDS = ['id', 'name', 'description', 'source', 'on', 'shared', 'loaded', 'link', 'uses', 'lastUsedAt', 'tokens', 'sizeBytes', 'editable', 'duplicateOf', 'origin']
 const PLUGIN_FIELDS = ['id', 'name', 'description', 'on', 'managed', 'skills', 'mcpServers', 'hooks', 'uses', 'tokens']
 const pick = (item, fields) => Object.fromEntries(fields.map(field => [field, item[field]]))
 
@@ -464,7 +470,8 @@ const pick = (item, fields) => Object.fromEntries(fields.map(field => [field, it
  * counted. Returns { view, found, archived }: `view` for the window, without any path; `archived` maps the changeId of
  * every skill that was put away to its folder; `found` maps every id to what the other modules need on top: folder
  * (where it lies), real (where that leads), linkTarget, claudeLinks (the links in Claude's folder that lead to it),
- * isOwn (a claude.ai skill the user made) and, for plugins, prefix.
+ * isOwn (a claude.ai skill the user made), from (where a skill of the library was loaded from: repo, path, hash,
+ * scripts) and, for plugins, prefix.
  */
 export async function readLibrary({ places = defaultPlaces(), usage = null, operation = null, env = process.env } = {}) {
   const problems = []
@@ -566,6 +573,15 @@ export async function readLibrary({ places = defaultPlaces(), usage = null, oper
     if (read.problem) problems.push({ source: entry.source, name: entry.name, code: read.problem })
     else if (byId.has(`${entry.source}:${entry.name}`)) problems.push({ source: entry.source, name: entry.name, code: 'switched-off-twice' })
     else take(entry.source, entry.name, entry, read, { on: false, shared: entry.source === 'claude-own' || (entry.source === 'library' && entry.shared === true) })
+  }
+
+  // Where a skill came from: Void Code's own record, or that of the "skills" program, which keeps one beside the library.
+  const lock = (await readJson(path.join(path.dirname(places.library), '.skill-lock.json')))?.skills
+  for (const skill of skills) {
+    const origin = record(skill.id).origin
+    skill.origin = isObject(origin) && typeof origin.repo === 'string' && typeof origin.path === 'string' ? pick(origin, ['source', 'repo', 'path', 'date', 'license']) : null
+    const other = skill.source === 'library' ? own(lock, skill.name) : null
+    skill.from = skill.origin ? pick(origin, ['repo', 'path', 'hash', 'scripts']) : typeof other?.source === 'string' ? { repo: other.source, path: String(other.skillPath ?? '').replace(/\/?SKILL\.md$/, ''), hash: null, scripts: null } : null
   }
 
   const plugins = await readPlugins(places, settings, account, problems)

@@ -28,7 +28,8 @@
         "tokens": 22,
         "sizeBytes": 5120,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:garden-planner",
@@ -44,7 +45,8 @@
         "tokens": 26,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:robot-arm",
@@ -60,7 +62,8 @@
         "tokens": 15,
         "sizeBytes": 18900,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:stamp-album",
@@ -76,7 +79,8 @@
         "tokens": 13,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:star-map",
@@ -92,7 +96,8 @@
         "tokens": 13,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:tide-table",
@@ -108,7 +113,8 @@
         "tokens": 21,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-own:bird-calls",
@@ -124,7 +130,8 @@
         "tokens": 14,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-own:choir rehearsal plan",
@@ -140,7 +147,8 @@
         "tokens": 13,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-own:find-skills",
@@ -156,7 +164,8 @@
         "tokens": 13,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-own:route-notes",
@@ -172,7 +181,8 @@
         "tokens": 17,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-cloud:chrome-browser",
@@ -188,7 +198,8 @@
         "tokens": 21,
         "sizeBytes": 2400,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-cloud:club-newsletter",
@@ -204,7 +215,8 @@
         "tokens": 25,
         "sizeBytes": 2400,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-cloud:docx",
@@ -220,7 +232,8 @@
         "tokens": 15,
         "sizeBytes": 61440,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-cloud:phone-widget-builder",
@@ -236,7 +249,8 @@
         "tokens": 23,
         "sizeBytes": 2400,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "claude-cloud:watch-widget-builder",
@@ -252,7 +266,8 @@
         "tokens": 21,
         "sizeBytes": 2400,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "codex:changelog-writer",
@@ -268,7 +283,8 @@
         "tokens": 18,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "antigravity:bird-calls",
@@ -284,7 +300,8 @@
         "tokens": 15,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": "claude-own:bird-calls"
+        "duplicateOf": "claude-own:bird-calls",
+        "origin": null
       },
       {
         "id": "gemini-cli:sheet-music",
@@ -300,7 +317,8 @@
         "tokens": 13,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "opencode:release-check",
@@ -316,7 +334,8 @@
         "tokens": 13,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       }
     ],
     "plugins": [
@@ -423,7 +442,8 @@
         "tokens": 22,
         "sizeBytes": 5120,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:garden-planner",
@@ -439,7 +459,8 @@
         "tokens": 26,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:robot-arm",
@@ -455,7 +476,8 @@
         "tokens": 15,
         "sizeBytes": 18900,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       }
     ],
     "plugins": [
@@ -522,7 +544,8 @@
         "tokens": 22,
         "sizeBytes": 5120,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:garden-planner",
@@ -538,7 +561,8 @@
         "tokens": 26,
         "sizeBytes": 2400,
         "editable": true,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       },
       {
         "id": "library:robot-arm",
@@ -554,7 +578,8 @@
         "tokens": 15,
         "sizeBytes": 18900,
         "editable": false,
-        "duplicateOf": null
+        "duplicateOf": null,
+        "origin": null
       }
     ],
     "plugins": [
@@ -629,7 +654,8 @@
       "tokens": 14,
       "sizeBytes": 2400,
       "editable": true,
-      "duplicateOf": null
+      "duplicateOf": null,
+      "origin": null
     },
     "markdown": "---\r\nname: bird-calls\r\ndescription: Names a bird from a description of its call.\r\n---\r\n\r\n# Bird calls\r\n\r\nAsk for the place and the season first.\r\n",
     "hash": "3274789d3582bac237a2eb0254e76e390d5843ceb308bfdcb516a68a93491278",

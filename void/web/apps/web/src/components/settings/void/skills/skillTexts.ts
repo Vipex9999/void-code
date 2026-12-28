@@ -62,6 +62,19 @@ const ERROR_TEXTS: Readonly<Record<string, Text>> = {
   "settings-busy": msg`Claude is changing its settings right now. Try again in a moment.`,
   "overrides-ignored": msg`Claude's settings hold an unknown entry for skills, so Claude ignores them all.`,
   "newer-version": msg`A newer Void Code has already changed this. Update Void Code.`,
+  offline: msg`There is no connection to GitHub. Check your internet connection, then try again.`,
+  "github-limit": msg`GitHub doesn't take any more questions from this connection for now. Try again in an hour.`,
+  "github-failed": msg`GitHub reported an error. Try again later.`,
+  "not-on-github": msg`It is not on GitHub, or not public.`,
+  moved: msg`It has moved to another address on GitHub. Open the link in your browser and copy the new one.`,
+  "no-link": msg`This is not a link to GitHub.`,
+  "no-skill-there": msg`There is no skill behind this link: no folder with a SKILL.md.`,
+  "repo-too-big": msg`This repository is too large to look through. Paste the link to the folder of the skill.`,
+  "too-big-to-load": msg`More came than was announced, so it was not loaded any further.`,
+  "sum-mismatch": msg`What came is not what was checked, so nothing was installed.`,
+  "not-in-list": msg`This skill is no longer in the list.`,
+  "looked-too-long": msg`You looked at it a while ago. Open it again, then install it.`,
+  revoked: msg`This skill was reported as harmful. Void Code doesn't install it and doesn't turn it on.`,
   "no-file-manager": msg`No file manager could be opened.`,
   "bad-request": msg`Void Code's window and service don't match. Restart Void Code.`,
   failed: msg`Something went wrong. Try again.`,
@@ -92,6 +105,12 @@ const PROBLEM_TEXTS: Readonly<Record<string, (name: string, source: string) => T
   "change-unfinished": () =>
     msg`A change couldn't be taken back yet. Close programs that have a skill open; Void Code then tries again by itself.`,
   "usage-failed": () => msg`The uses couldn't be counted. Void Code tries again later.`,
+  revoked: (name) =>
+    msg`${{ name }} was reported as harmful and is off now. Nothing used it.`,
+  "revoked-used": (name) =>
+    msg`${{ name }} was reported as harmful and is off now. Change your passwords on another device.`,
+  "revoked-still-on": (name) =>
+    msg`${{ name }} was reported as harmful, but couldn't be turned off. Close programs that have it open and delete its folder.`,
   "not-connected": () =>
     msg`The library couldn't be entered into Antigravity. Void Code tries again with the next change.`,
 };
@@ -119,6 +138,7 @@ const HISTORY_TEXTS: Readonly<Record<string, Text>> = {
   "given-back": msg`Given back to where it came from`,
   archived: msg`Archived`,
   restored: msg`Brought back`,
+  installed: msg`Installed`,
 };
 
 export const historyText = (kind: string, resolve: MessageResolver = m): string =>

@@ -15,7 +15,10 @@
 //   <data>/backup/copies/  a checked copy of every skill folder before it is moved for the first time
 //   <data>/backup/<time>/  the originals of what was taken over into the library
 //   <data>/backup/changed/ copies somebody worked on before an ended take-over was taken back
+//   <data>/backup/updated/ skills as they were before a newer version took their place
 //   <data>/staging/        copies being made; only ever copies, so what an ended run left there can go
+//   <data>/looked-at/      skills from the net that somebody is looking at before installing them (install.mjs)
+//   <data>/list/           the newest list of skills to install, and of harmful ones (catalog.mjs)
 //
 // Only one Void Code server works here: the one that holds the port of the extension host.
 import crypto from 'node:crypto'
@@ -51,6 +54,20 @@ export function ledgerLines(text, pending) {
   }
   const cancelled = new Set(lines.map(line => line.cancel).filter(Boolean))
   return lines.filter(line => typeof line.id === 'string' && !cancelled.has(line.id) && line.id !== pending)
+}
+
+/**
+ * What treeHash() of the store says about a folder with just these files, [{ path, sum }] with their SHA-256: so a skill
+ * of the list can be told from the one on the disk without loading it.
+ */
+export function hashOfFiles(files) {
+  const lines = new Set()
+  for (const { path: file, sum } of files) {
+    const parts = file.split('/')
+    for (let depth = 1; depth < parts.length; depth++) lines.add(JSON.stringify([`/${parts.slice(0, depth).join('/')}`, 'folder']))
+    lines.add(JSON.stringify([`/${file}`, 'file', sum]))
+  }
+  return sha256([...lines].sort().join('\n'))
 }
 
 /** An error the window has words for: `code` is what the answer says. */
