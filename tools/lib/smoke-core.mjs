@@ -481,11 +481,13 @@ export async function smoke({ exe, seed, outDir, LANG }, system) {
             await until('opening the right panel', () => rightPanelOpen(), 5_000).catch(() => false)
           }
           // The bar asks every 3 seconds; a state counts once the bar shows it.
-          const g = await until(`showing the bar state ${s.id}`, async () => {
+          await until(`showing the bar state ${s.id}`, async () => {
             const v = await js(geometry)
-            return v && v.kind === s.kind && v.warning === s.warning ? v : null
-          }, 12_000).catch(async () => js(geometry))
+            return v && v.kind === s.kind && v.warning === s.warning
+          }, 12_000).catch(() => false)
+          // Measured where the bubble comes to rest: it moves in, over the figure for a moment.
           await pause(700)
+          const g = await js(geometry)
           await shot(path.join('bar', `bar-${s.id}-${width}.png`))
           const where = `${s.id} ${width}`
           if (!g) { problems.push(`${where}: no bar`); continue }
