@@ -7,9 +7,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 
 delete process.env.GITHUB_ACTIONS
-const { isolatedEnv, realAppState, realAppChanges, LINKS } = await import('../../tools/lib/isolated-app.mjs')
+const { endCopy, isolatedEnv, linuxFolders, realAppState, realAppChanges, LINKS } = await import('../../tools/lib/isolated-app.mjs')
 const { SERVICES } = await import('../extensions/ports.mjs')
 
 const write = (file, value) => {
@@ -91,5 +93,45 @@ test('the tripwire names every change in the real apps: both data folders, the a
   if (process.platform === 'win32') {
     hits(() => fs.mkdirSync(path.join(process.env.APPDATA, 'void-code')), /void-code/)
     for (const scheme of LINKS) assert.ok(Object.keys(realAppState()).some(name => name.endsWith(`\\${scheme}`)), scheme)
+  }
+  if (process.platform === 'linux') {
+    const applications = path.join(home, '.local', 'share', 'applications')
+    hits(() => write(path.join(process.env.XDG_CONFIG_HOME, 'mimeapps.list'), '[Default Applications]'), /mimeapps\.list/)
+    hits(() => write(path.join(applications, 'mimeapps.list'), '[Default Applications]'), /applications\/mimeapps\.list/)
+    hits(() => write(path.join(applications, 'dev.vpex.voidcode.desktop'), 'x'), /Start entries/)
+    hits(() => fs.mkdirSync(path.join(process.env.XDG_CONFIG_HOME, 'void-code')), /Window profile ~\/\.config\/void-code/)
+  }
+})
+
+test('on Linux every folder XDG names is the copy\'s, and a Wayland screen is still found', () => {
+  const place = path.join(root, 'xdg')
+  const folders = linuxFolders(place, path.join(place, 'home'), { WAYLAND_DISPLAY: 'wayland-0', XDG_RUNTIME_DIR: path.resolve('/run/user/1000') })
+  for (const name of ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR']) assert.ok(folders[name].startsWith(place + path.sep), name)
+  assert.equal(folders.WAYLAND_DISPLAY, path.join(path.resolve('/run/user/1000'), 'wayland-0'))
+  assert.equal(linuxFolders(place, place, {}).WAYLAND_DISPLAY, undefined)
+})
+
+test('on Linux the end of a copy ends all it started, also what left its group, and nothing else', { skip: process.platform !== 'linux' }, async () => {
+  const own = path.join(root, 'ending')
+  const script = `
+    const { spawn } = require('node:child_process')
+    const stays = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log(process.pid)"
+    process.on('SIGTERM', () => {})
+    spawn(process.execPath, ['-e', stays], { stdio: 'inherit' })
+    spawn(process.execPath, ['-e', stays], { stdio: 'inherit', detached: true })
+    setInterval(() => {}, 1000)`
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  const copy = spawn(process.execPath, ['-e', script], { env: { PATH: process.env.PATH, HOME: own }, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+  try {
+    const pids = []
+    for await (const line of createInterface({ input: copy.stdout })) if (pids.push(Number(line)) === 2) break
+    // A process that ended but is not yet collected by its parent has no program any more.
+    const alive = pid => { try { return Boolean(fs.readlinkSync(`/proc/${pid}/exe`)) } catch { return false } }
+    assert.ok(pids.every(alive))
+    assert.equal(await endCopy(copy, own, { politeMs: 300 }), true)
+    assert.deepEqual([...pids, copy.pid].filter(alive), [])
+    assert.ok(alive(other.pid))
+  } finally {
+    other.kill('SIGKILL')
   }
 })

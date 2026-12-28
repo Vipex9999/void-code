@@ -25,6 +25,9 @@ const real = {
     ...['.void', '.t3', '.claude', '.claude.json', '.codex', '.gemini', '.agents', path.join('.config', 'opencode')].map(name => path.join(realHome, name)),
     ...['VOIDCODE_HOME', 'T3CODE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'OPENCODE_CONFIG_DIR'].map(name => process.env[name]).filter(dir => dir && path.isAbsolute(dir)),
     ...[process.env.XDG_CONFIG_HOME].filter(dir => dir && path.isAbsolute(dir)).map(dir => path.join(dir, 'opencode')),
+    // Linux: the window profiles, and which program opens a link.
+    ...['t3code-v2', 'void-code', 'mimeapps.list'].map(name => path.join(realHome, '.config', name)),
+    path.join(realHome, '.local', 'share', 'applications'),
     ...['t3code-v2', 'void-code'].map(name => path.join(realHome, 'AppData', 'Roaming', name)),
     ...['t3code', 'void-code', 'void-code-backup', path.join('Programs', 't3code'), path.join('Programs', 'void-code')].map(name => path.join(realHome, 'AppData', 'Local', name)),
   ],
@@ -49,6 +52,7 @@ Object.assign(process.env, {
   APPDATA: dir('home', 'AppData', 'Roaming'),
   LOCALAPPDATA: dir('home', 'AppData', 'Local'),
   XDG_CONFIG_HOME: path.join(home, '.config'),
+  XDG_DATA_HOME: path.join(home, '.local', 'share'),
   VOIDCODE_HOME: voidHome,
   CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
   CODEX_HOME: path.join(home, '.codex'),

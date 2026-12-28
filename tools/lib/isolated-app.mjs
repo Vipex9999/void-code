@@ -10,6 +10,8 @@
 //     cannot reach 24860-24864 at all (void/desktop/ports.cjs). On GitHub nothing else runs, and the copy keeps the
 //     standard block, so the release is tested exactly as users get it.
 //   - Links: a copy with its own ports claims neither voidcode:// nor t3code:// (void/desktop/links.cjs, ports.cjs).
+//   - Linux: the XDG folders are throwaway ones too, so the start entry and the links the app writes at every start land
+//     there, and endCopy() ends the copy with all it started and nothing else.
 //   - Windows: its own taskbar identity (notifications and taskbar button stay apart), no updates of the app or of
 //     the Claude CLI.
 //   - Tripwire: realAppState() before and after; realAppChanges() names anything of the real app that changed, and
@@ -60,6 +62,23 @@ export async function freePortBlock(start = 34860) {
 export const servicePorts = base => ({ base, extensions: base, bar: base + 1, computerUse: base + 2, telegram: base + 3, cloudSync: base + 4 })
 
 /**
+ * The rest of what XDG names, inside the copy's folders. XDG_RUNTIME_DIR too: programs find each other's sockets there.
+ * A Wayland screen is named by its file in the real one, so that name becomes a whole path.
+ */
+export function linuxFolders(root, home, env = process.env) {
+  const runtime = path.join(root, 'run')
+  fs.mkdirSync(runtime, { recursive: true, mode: 0o700 })
+  const { WAYLAND_DISPLAY: screen, XDG_RUNTIME_DIR: real } = env
+  return {
+    XDG_DATA_HOME: path.join(home, '.local', 'share'),
+    XDG_STATE_HOME: path.join(home, '.local', 'state'),
+    XDG_CACHE_HOME: path.join(home, '.cache'),
+    XDG_RUNTIME_DIR: runtime,
+    ...(screen && real && !path.isAbsolute(screen) ? { WAYLAND_DISPLAY: path.join(real, screen) } : {}),
+  }
+}
+
+/**
  * Throwaway folders under `root` and the environment for the copy. Off GitHub with its own port block; `extra` is
  * added last (e.g. a Claude token for a recording). `own`: on GitHub too, with this name for its window profile, so that
  * two copies can run beside each other (tools/cloud-sync-two-pcs.mjs), each with its ports from another place on.
@@ -81,6 +100,7 @@ export async function isolatedEnv(root, extra = {}, { own = null, from } = {}) {
     APPDATA: dir('home', 'AppData', 'Roaming'),
     LOCALAPPDATA: dir('home', 'AppData', 'Local'),
     XDG_CONFIG_HOME: path.join(home, '.config'),
+    ...(process.platform === 'linux' ? linuxFolders(root, home) : {}),
     VOIDCODE_HOME: voidHome,
     CLAUDE_CONFIG_DIR: dir('home', '.claude'),
     CODEX_HOME: path.join(home, '.codex'),
@@ -104,6 +124,46 @@ export async function assertPortsFree(ports) {
   if (onGitHub && ports.base === STANDARD_BASE) return
   const taken = await Promise.all([ports.extensions, ports.bar, ports.computerUse, ports.telegram, ports.cloudSync].map(portInUse))
   if (taken.some(Boolean)) throw new Error(`the test copy's ports ${ports.base}-${ports.base + 4} are no longer free`)
+}
+
+/** The processes that run with `home` as their home folder: the copy's own, also those that left its group. */
+function processesIn(home, proc = '/proc') {
+  const own = `HOME=${home}`
+  return fs.readdirSync(proc).filter(name => /^\d+$/.test(name) && Number(name) !== process.pid).filter(pid => {
+    try {
+      return fs.readFileSync(path.join(proc, pid, 'environ'), 'utf8').split('\0').includes(own)
+    } catch {
+      return false // gone, or somebody else's
+    }
+  }).map(Number)
+}
+
+/**
+ * Ends a copy started with `detached: true` on Linux, by its group and by its home folder. Nothing else can be hit: no
+ * other program has the throwaway folder as its home. First politely, so an AppImage takes its mounted folder away.
+ */
+export async function endCopy(child, home, { politeMs = 8_000 } = {}) {
+  if (process.platform !== 'linux') throw new Error('endCopy is for Linux')
+  const end = signal => {
+    for (const pid of [child.pid && -child.pid, ...processesIn(home)]) {
+      try {
+        if (pid) process.kill(pid, signal)
+      } catch {}
+    }
+  }
+  const gone = async ms => {
+    for (const until = Date.now() + ms; Date.now() < until; await new Promise(r => setTimeout(r, 200))) if (processesIn(home).length === 0) return true
+    return processesIn(home).length === 0
+  }
+  try {
+    if (child.pid) process.kill(child.pid, 'SIGTERM')
+  } catch {}
+  if (!(await gone(politeMs))) end('SIGKILL')
+  const ended = await gone(5_000)
+  // Without this a pipe that somebody still holds would keep the test itself running.
+  for (const stream of [child.stdout, child.stderr]) stream?.destroy()
+  child.unref()
+  return ended
 }
 
 // ---- tripwire ----
@@ -148,9 +208,22 @@ const query = args => {
   }
 }
 
+/** What the app writes for itself at every start on Linux, in the real folders: links, start entries, window profiles. */
+function linuxState() {
+  const config = absolute('XDG_CONFIG_HOME') ?? path.join(realHome, '.config')
+  const data = absolute('XDG_DATA_HOME') ?? path.join(realHome, '.local', 'share')
+  const applications = path.join(data, 'applications')
+  return {
+    'Links ~/.config/mimeapps.list': hashFile(path.join(config, 'mimeapps.list')),
+    'Links ~/.local/share/applications/mimeapps.list': hashFile(path.join(applications, 'mimeapps.list')),
+    'Start entries ~/.local/share/applications': (names(applications) ?? ['missing']).filter(name => /void|t3|missing/i.test(name)).map(name => `${name}:${hashFile(path.join(applications, name))}`).join(' '),
+    ...Object.fromEntries(['void-code', 't3code-v2'].map(name => [`Window profile ~/.config/${name}`, profileState(name, config)])),
+  }
+}
+
 /** A window profile: whether it is there, and the key that protects its sign-ins (the rest changes all the time). */
-function profileState(name) {
-  const folder = path.join(realAppData, name)
+function profileState(name, parent = realAppData) {
+  const folder = path.join(parent, name)
   if (!fs.existsSync(folder)) return 'missing'
   return shortHash(String(readJson(path.join(folder, 'Local State'))?.os_crypt?.encrypted_key ?? 'no key'))
 }
@@ -220,6 +293,7 @@ export function realAppState() {
     'Computer Use in the Gemini CLI (~/.gemini/settings.json)': gemini(['settings.json']),
     'Computer Use in Antigravity (~/.gemini/config/mcp_config.json)': gemini(['config', 'mcp_config.json']),
   })
+  if (process.platform === 'linux') return { ...state, ...linuxState() }
   if (process.platform !== 'win32') return state
   return {
     ...state,
