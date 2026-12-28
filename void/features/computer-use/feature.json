@@ -27,15 +27,17 @@
     "text": "Claude, Codex, Antigravity and Gemini CLI threads can see your screen and work in desktop apps with the real mouse and keyboard, for the tasks no command line can do.",
     "points": [
       "**You decide, app by app.** One approval card lists every app a request needs. Only what you leave ticked is allowed, and only for that thread.",
-      "**Knows buttons by name.** It finds buttons and fields by their name and works through menus, dialogs and several apps in one step. If a button is covered, disabled or not unique, it does not click and says why.",
-      "**You can keep working.** It goes on while you move the mouse, and what you click yourself lands where your pointer is.",
-      "**Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. In grouped steps it stops before buttons that delete, send or pay.",
       "**Always in sight.** Apps you did not approve are hidden while it works, a gold frame and cursor show what it does, and **Esc** stops it at once.",
+      "**You can keep working.** It goes on while you move the mouse, and what you click yourself lands where your pointer is.",
+      "**Knows buttons by name.** It finds buttons and fields by their name and works through menus, dialogs and several apps in one step. If a button is covered, disabled or not unique, it does not click and says why.",
+      "**Limits that fit the app.** Terminals, code editors and Explorer are click-only, remote desktops and trading apps view-only. In grouped steps it stops before buttons that delete, send or pay.",
       "**Built on your PC.** Its small Windows engine is compiled from the source in this repository. Nothing extra is downloaded."
     ],
     "media": [
       {
         "src": "assets/computer-use.webp",
+        "avif": "assets/computer-use.avif",
+        "still": "assets/computer-use-still.webp",
         "alt": "A task is typed into a Claude thread, one approval card names File Explorer and Notepad, a gold frame and a bar show that Void Code is in control while Claude opens a folder and writes a packing list, then the same with the chat kept in view",
         "caption": "A real Claude at work: one approval card, then File Explorer and Notepad. Void Code steps aside, or stays at the edge with <b>Keep the chat in view</b>."
       }

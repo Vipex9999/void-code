@@ -6,6 +6,8 @@
 // What the folder holds (*.mp4, *.png, *.json; the tour's frames.ffconcat becomes tour.mp4 first) and the app icon are
 // copied to public/, Remotion renders build/<id>.mp4 (1920×1080, 60 fps), webp.py makes the WebP (30 fps; 1200 wide
 // and quality 74 unless given, as for the tour, which has to stay under 8 MB).
+// Next to the WebP it puts an AVIF, a quarter as big, which most browsers take. The still picture for people who asked
+// for less motion is one good moment of the film: ffmpeg -ss <s> -i build/<id>.mp4 -frames:v 1 ../../assets/<x>-still.webp
 // To look at single pictures first: npx remotion still src/index.jsx Tour build/look.png --frame=300
 // Needs ffmpeg and Python with Pillow and numpy on PATH. Runs at low priority, so the PC stays usable.
 import { execFileSync } from 'node:child_process'
@@ -38,3 +40,7 @@ const mp4 = path.join(HERE, 'build', `${id}.mp4`)
 execFileSync('npx', ['remotion', 'render', 'src/index.jsx', id, `build/${id}.mp4`, '--codec=h264', '--crf=16', '--concurrency=4', '--log=warn'], { cwd: HERE, stdio: 'inherit', shell: process.platform === 'win32' })
 
 execFileSync('python', [path.join(HERE, 'webp.py'), mp4, path.resolve(target), width, quality], { stdio: 'inherit' })
+
+// Two pictures are in an AVIF film: a still one, and the film itself, which browsers play.
+execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', mp4, '-an', '-vf', 'fps=30,scale=1440:-2:flags=lanczos', '-c:v', 'libsvtav1',
+  '-preset', '5', '-crf', '32', '-svtav1-params', 'lp=4:tune=0', '-pix_fmt', 'yuv420p10le', '-loop', '0', path.resolve(target).replace(/\.webp$/, '.avif')], { stdio: 'inherit' })
