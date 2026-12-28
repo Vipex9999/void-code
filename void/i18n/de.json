@@ -961,5 +961,10 @@
   "notify message ping silent mute": "Meldungen melden Bescheid stumm lautlos Ton",
   "fewer notifications silent mute finished": "weniger Meldungen Bescheid stumm lautlos nicht stören fertig",
   "picture photo size quality shrink full size": "Bilder Bildgröße Fotos Qualität volle Größe verkleinern",
-  "search find old threads chats": "suchen Suche durchsuchen finden alte Threads Chats"
+  "search find old threads chats": "suchen Suche durchsuchen finden alte Threads Chats",
+  "Works at home, while the phone is in the same Wi-Fi as this computer.": "Geht zu Hause, solange das Handy im selben WLAN ist wie dieser Computer.",
+  "Works at home and on the go, as long as Tailscale is on on both devices.": "Geht zu Hause und unterwegs, solange Tailscale auf beiden Geräten an ist.",
+  "To try out: meant for on the go, without Tailscale and without signing in on the phone. It has not been tested yet. If it fails, use Tailscale.": "Zum Ausprobieren: gedacht für unterwegs, ohne Tailscale und ohne Anmeldung am Handy. Das hat noch niemand getestet. Klappt es nicht, nimm Tailscale.",
+  "Only this computer can open this link. For a phone, turn on network access or Tailscale first.": "Diesen Link kann nur dieser Computer öffnen. Für ein Handy schalte erst Netzwerkzugriff oder Tailscale ein.",
+  "To try out": "Zum Ausprobieren"
 }

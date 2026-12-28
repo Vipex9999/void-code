@@ -1,0 +1,21 @@
+{
+  "Unofficial app": "Inoffizielle App",
+  "Void Code is an independent project. It is not affiliated with {company} and not endorsed or maintained by it.": "Void Code ist ein unabhängiges Projekt. Es gehört nicht zu {company} und wird von dort weder unterstützt noch betreut.",
+  "Built from open source": "Auf offenem Quelltext gebaut",
+  "This app is based on the source code of {product} by {company}, which is under the MIT License. Void Code's own parts are under the Void Code License.": "Diese App baut auf dem Quelltext von {product} von {company} auf, der unter der MIT-Lizenz steht. Die eigenen Teile von Void Code stehen unter der Void-Code-Lizenz.",
+  "What this app sends": "Was diese App sendet",
+  "Your threads travel between this phone and your computer. The app sends no usage data and no crash reports.": "Deine Threads laufen zwischen diesem Handy und deinem Computer. Die App sendet keine Nutzungsdaten und keine Absturzberichte.",
+  "It asks GitHub whether a newer Void Code is out. If you sign in to {service}, that service sees your account and which of your computers you connect to.": "Sie fragt GitHub, ob es ein neueres Void Code gibt. Meldest du dich bei {service} an, sieht dieser Dienst dein Konto und mit welchen deiner Computer du dich verbindest.",
+  "On GitHub": "Auf GitHub",
+  "Licenses and notices": "Lizenzen und Hinweise",
+  "Project page": "Projektseite",
+  "Show a code on your computer and scan it here.": "Lass dir am Computer einen Code anzeigen und scanne ihn hier.",
+  "Connect to your computer": "Mit deinem Computer verbinden",
+  "Or sign in to {product}": "Oder bei {product} anmelden",
+  "On your computer: Settings → Connections → Sharing & access": "Am Computer: Einstellungen → Verbindungen → Freigabe & Zugriff",
+  "Void Code {version} is out": "Void Code {version} ist da",
+  "New in Void Code": "Neu in Void Code",
+  "Your browser downloads the file, and Android asks before it installs it.": "Dein Browser lädt die Datei, und Android fragt vor dem Installieren.",
+  "The finished app is out. It is installed beside this test app, which you can remove afterwards.": "Die fertige App ist da. Sie wird neben dieser Testfassung installiert, die du danach löschen kannst.",
+  "GitHub did not answer. Try again later.": "GitHub hat nicht geantwortet. Versuch es später noch einmal."
+}

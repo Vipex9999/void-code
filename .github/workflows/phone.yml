@@ -1,0 +1,330 @@
+name: Phone app
+run-name: Phone app ${{ inputs.build || 'test' }} ${{ inputs.version }}
+
+# Builds Void Code's Android app from the same patched source as the PC app, signs it, proves on the finished file that it
+# is ours and nobody else's (tools/check-phone-apk.mjs), and uses it on an emulator (tools/phone-emulator.mjs). Publishes
+# nothing: the finished files are artifacts of this run, and whoever calls this workflow decides what becomes of them.
+#
+# build "test" is "Void Code Test", which lies beside the real app and is signed with a key that exists only during the
+# run. "release" is the real name and package; without the real key it is signed the same way and its files say so.
+on:
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true, description: "T3 Code's tag" }
+      sha: { type: string, required: true, description: "Its commit" }
+      version: { type: string, required: true, description: "Void Code's version" }
+      build: { type: string, default: release, description: "test or release" }
+    secrets:
+      PHONE_KEYSTORE: { required: false, description: "The real key (PKCS12, base64)" }
+      PHONE_KEYSTORE_PASSWORD: { required: false }
+    outputs:
+      signed: { description: "true when signed with the real key", value: "${{ jobs.sign.outputs.signed }}" }
+      name: { description: "Name of the artifact with the finished app", value: "${{ jobs.sign.outputs.name }}" }
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Which app"
+        type: choice
+        options: [test, release]
+        default: test
+      version:
+        description: "Version (empty: the last release's)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: What to build
+    if: github.repository == 'Vipex9999/void-code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.p.outputs.tag }}
+      sha: ${{ steps.p.outputs.sha }}
+      version: ${{ steps.p.outputs.version }}
+      code: ${{ steps.p.outputs.code }}
+      build: ${{ steps.p.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - id: p
+        env:
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build || 'test' }}
+        run: |
+          TAG="${TAG:-$(jq -r .base.tag void/backports/backports.json)}"
+          SHA="${SHA:-$(jq -r .base.commit void/backports/backports.json)}"
+          VERSION="${VERSION:-$(jq -r .version release.json)}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$SHA" =~ ^[0-9a-f]{40}$ && "$BUILD" =~ ^(test|release)$ ]]
+          code="$(node -e 'import("./void/phone-source.mjs").then(p => console.log(p.versionCode(process.argv[1])))' "$VERSION")"
+          printf '%s\n' "tag=$TAG" "sha=$SHA" "version=$VERSION" "code=$code" "build=$BUILD" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    name: Types and tests
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      VOID_PHONE_BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { path: overlay, persist-credentials: false }
+      - name: Void Code's own tests of the phone app
+        run: node --test overlay/void/tests/phone/*.test.mjs
+      - id: source
+        uses: ./overlay/.github/actions/phone-source
+        with: { tag: "${{ needs.plan.outputs.tag }}", sha: "${{ needs.plan.outputs.sha }}" }
+      - name: Types
+        working-directory: src
+        run: vp exec effect-tsgo vp check --no-fmt --no-lint apps/mobile
+      - name: Tests of the phone app
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        working-directory: src/apps/mobile
+        run: vp test run --project unit --project react
+      - name: Lint and format of our own files
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        working-directory: src
+        run: |
+          mapfile -t phone < <(cd ../overlay/void/phone && find . -type f \( -name '*.ts' -o -name '*.tsx' \) | sed 's#^\./##')
+          mapfile -t pc < <(cd ../overlay/void/web && find apps/web/src/components/void -iname 'voidPhonePairing*')
+          vp exec effect-tsgo vp lint "${phone[@]}" "${pc[@]}" && lint=0 || lint=1
+          vp fmt "${phone[@]}" "${pc[@]}"
+          format=0
+          for f in "${phone[@]}"; do diff -u "../overlay/void/phone/$f" "$f" || format=1; done
+          for f in "${pc[@]}"; do diff -u "../overlay/void/web/$f" "$f" || format=1; done
+          exit $((lint + format))
+
+  build:
+    name: Build (${{ matrix.abi }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # arm64-v8a is every phone of the last years; x86_64 only the emulator below.
+        abi: [arm64-v8a, x86_64]
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      EXPO_NO_GIT_STATUS: 1
+      EXPO_NO_TELEMETRY: 1
+      APP_VARIANT: production
+      VOID_PHONE_BUILD: ${{ needs.plan.outputs.build }}
+      T3CODE_MOBILE_VERSION: ${{ needs.plan.outputs.version }}
+      VOID_PHONE_VERSION_CODE: ${{ needs.plan.outputs.code }}
+    steps:
+      - name: Room on the disk
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v6
+        with: { path: overlay, persist-credentials: false }
+      - uses: ./overlay/.github/actions/phone-source
+        with: { tag: "${{ needs.plan.outputs.tag }}", sha: "${{ needs.plan.outputs.sha }}" }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - name: Android project
+        working-directory: src/apps/mobile
+        run: vp exec expo prebuild --clean --platform android --no-install
+      - name: Build
+        working-directory: src/apps/mobile/android
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          ./gradlew :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalRelease -PreactNativeArchitectures="$ABI" --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle.log" | grep -E '^(BUILD|FAILURE|\* What|> Task :app:(assemble|package))|error:' || true
+          test "${PIPESTATUS[0]}" = 0 || { tail -100 "$RUNNER_TEMP/gradle.log"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp "$(find app/build/outputs -name '*.apk' -print -quit)" "$RUNNER_TEMP/apk/$ABI.apk"
+          ls -l "$RUNNER_TEMP/apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phone-unsigned-${{ matrix.abi }}
+          path: ${{ runner.temp }}/apk/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    name: Sign and check the finished app
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      signed: ${{ steps.key.outputs.real }}
+      name: ${{ steps.name.outputs.name }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { path: overlay, persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/download-artifact@v8
+        with: { pattern: phone-unsigned-*, merge-multiple: true, path: apk }
+      # The build tools sign with a key everybody has. It is replaced here, by the real one or by one made for this run.
+      - name: The key
+        id: key
+        env:
+          KEYSTORE: ${{ secrets.PHONE_KEYSTORE }}
+          PASSWORD: ${{ secrets.PHONE_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          if [[ "$BUILD" == release && -n "$KEYSTORE" && -n "$PASSWORD" ]]; then
+            base64 -d <<<"$KEYSTORE" > "$RUNNER_TEMP/key.p12"
+            printf '%s' "$PASSWORD" > "$RUNNER_TEMP/key.txt"
+            echo "real=true" >> "$GITHUB_OUTPUT"
+          else
+            openssl rand -hex 24 | tr -d '\n' > "$RUNNER_TEMP/key.txt"
+            keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/key.p12" -storepass:file "$RUNNER_TEMP/key.txt" -alias void -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=Void Code test build"
+            echo "real=false" >> "$GITHUB_OUTPUT"
+          fi
+          alias="$(keytool -list -keystore "$RUNNER_TEMP/key.p12" -storepass:file "$RUNNER_TEMP/key.txt" | grep -oE '^[^,]+, .*PrivateKeyEntry' | cut -d, -f1 | head -1)"
+          keytool -exportcert -keystore "$RUNNER_TEMP/key.p12" -storepass:file "$RUNNER_TEMP/key.txt" -alias "$alias" | sha256sum | cut -d' ' -f1 | sed 's/^/cert=/' | tee -a "$GITHUB_OUTPUT"
+      - name: Sign
+        id: name
+        env:
+          REAL: ${{ steps.key.outputs.real }}
+        run: |
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/[0-9]*.[0-9]*.[0-9] | sort -V | tail -1)"
+          name="Void-Code-$VERSION"
+          [[ "$BUILD" == test ]] && name="Void-Code-Test-$VERSION"
+          [[ "$BUILD" == release && "$REAL" != true ]] && name="Void-Code-$VERSION-not-for-release"
+          mkdir -p out emulator
+          "$tools/zipalign" -P 16 -f 4 apk/arm64-v8a.apk "out/$name.apk"
+          "$tools/zipalign" -P 16 -f 4 apk/x86_64.apk emulator/x86_64.apk
+          for apk in "out/$name.apk" emulator/x86_64.apk; do
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.p12" --ks-pass "file:$RUNNER_TEMP/key.txt" --v4-signing-enabled false "$apk"
+          done
+          (cd out && sha256sum "$name.apk" | tee "$name.apk.sha256")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: The key is gone
+        if: always()
+        run: rm -f "$RUNNER_TEMP/key.p12" "$RUNNER_TEMP/key.txt"
+      - name: Is it ours, and only ours?
+        env:
+          CERT: ${{ steps.key.outputs.cert }}
+        run: |
+          node overlay/tools/check-phone-apk.mjs out/*.apk --build "$BUILD" --version "$VERSION" --cert "$CERT" --list
+          node overlay/tools/check-phone-apk.mjs emulator/x86_64.apk --build "$BUILD" --version "$VERSION" --cert "$CERT"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.name.outcome == 'success' }}
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: out/*
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.name.outcome == 'success' }}
+        with:
+          name: phone-emulator
+          path: emulator/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  server:
+    name: A server to pair with
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { path: overlay, persist-credentials: false }
+      - uses: ./overlay/.github/actions/phone-source
+        with: { tag: "${{ needs.plan.outputs.tag }}", sha: "${{ needs.plan.outputs.sha }}" }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-unknown-linux-gnu }
+      # The command line for Linux, built as release.yml builds it.
+      - name: Build
+        working-directory: src
+        run: |
+          node scripts/update-release-package-versions.ts "$VERSION"
+          vp run build:desktop
+          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+          node ../overlay/void/apply-dist.mjs .
+          cp -r native/resource-monitor "$RUNNER_TEMP/rm-src"
+          cargo build --locked --release --manifest-path "$RUNNER_TEMP/rm-src/Cargo.toml" --target x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/monitor/linux-x64"
+          cp "$RUNNER_TEMP/rm-src/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor" "$RUNNER_TEMP/monitor/linux-x64/"
+          node apps/server/scripts/cli.ts build-exe
+          node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --resource-monitor-dir "$RUNNER_TEMP/monitor" --output-dir "$RUNNER_TEMP/cli"
+      # The computer's side of pairing (void/web, VoidPhonePairing) in a real browser, with a picture.
+      - name: The QR code on the computer
+        working-directory: src
+        run: |
+          node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+          cd apps/web
+          vp test run --project unit src/components/void/voidPhonePairing.test.ts src/components/settings/ConnectionsSettings.logic.test.ts
+          vp test run --project browser src/components/void/VoidPhonePairing.browser.test.tsx src/components/settings/AuthorizedClientsSettings.browser.test.tsx
+          mkdir -p "$RUNNER_TEMP/pc" && find . -path ./node_modules -prune -o -name 'void-phone-pairing*.png' -print -exec cp {} "$RUNNER_TEMP/pc/" \;
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: phone-pictures-pc
+          path: ${{ runner.temp }}/pc
+          retention-days: 3
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phone-server
+          path: ${{ runner.temp }}/cli/*.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  emulator:
+    name: Use it on Android ${{ matrix.api }} (${{ matrix.apk }})
+    needs: [plan, sign, server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 35, apk: x86_64 }
+          # The very file for the phone, on an emulator that translates its machine code: slow, so only the start.
+          - { api: 34, apk: arm64-v8a, only: start }
+    continue-on-error: ${{ matrix.apk == 'arm64-v8a' }}
+    env:
+      ID: ${{ needs.plan.outputs.build == 'test' && 'dev.vpex.voidcode.mobile.test' || 'dev.vpex.voidcode.mobile' }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { path: overlay, persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: The emulator may use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/download-artifact@v8
+        with: { name: "${{ matrix.apk == 'x86_64' && 'phone-emulator' || needs.sign.outputs.name }}", path: apk }
+      - uses: actions/download-artifact@v8
+        with: { name: phone-server, path: cli }
+      - name: Use it, in English and German
+        env:
+          API: ${{ matrix.api }}
+          ONLY: ${{ matrix.only }}
+        run: |
+          tar -xzf cli/*.tar.gz -C cli
+          cli="$(find "$PWD/cli" -type f -perm -u+x \( -name t3 -o -name void \) -print -quit)"
+          node overlay/tools/phone-emulator.mjs apk/*.apk --id "$ID" --out pictures --api "$API" ${ONLY:+--only "$ONLY"} ${cli:+--cli "$cli"}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: phone-pictures-${{ matrix.apk }}
+          path: pictures
+          retention-days: 3
