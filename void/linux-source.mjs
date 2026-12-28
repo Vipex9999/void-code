@@ -85,11 +85,17 @@ function desktop(edit) {
     ['import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\n', 'import { programForLinks } from "./voidProgramForLinks.ts";\n'],
     ['    let execTarget = launcherPath ?? process.execPath;\n', '    let execTarget = launcherPath ?? programForLinks(process.execPath);\n'],
     ['  const scheme = ElectronProtocol.getDesktopScheme(environment.isDevelopment);\n', '  const scheme = "voidcode";\n'],
-    ['    "# Written by T3 Code: opens links', '    "# Written by Void Code: opens links'])
+    ['    "# Written by T3 Code: opens links', '    "# Written by Void Code: opens links'],
+    // Backport 0234: the script starts the AppImage with the user's own data folder.
+    ['[`[ -n "$T3CODE_HOME" ] || export T3CODE_HOME=${shellWord(', '[`[ -n "$VOIDCODE_HOME" ] || export VOIDCODE_HOME=${shellWord('])
   edit('apps/desktop/src/app/DesktopPreReadyPlatform.ts',
     ['          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;\n', '          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ??\n          programForLinks(process.execPath);\n'],
     ['import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\n', 'import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\nimport { programForLinks } from "./voidProgramForLinks.ts";\n'],
-    ['            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),\n', '            scheme: "voidcode",\n'])
+    ['            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),\n', '            scheme: "voidcode",\n'],
+    ['  t3Home: trimmedString("T3CODE_HOME"),\n', '  t3Home: trimmedString("VOIDCODE_HOME"),\n'])
+  // Backport 0238: the name bash gives itself in its messages while it starts the app anew on X11.
+  edit('apps/desktop/src/app/DesktopWaylandOutputWorker.ts',
+    ['        "t3code",\n        process.env.APPIMAGE || process.execPath,\n', `        "${PROGRAM}",\n        process.env.APPIMAGE || process.execPath,\n`])
 }
 
 // The helpers that take a picture of the window in use. The app puts them into the user's folders, where T3 Code's lie
@@ -139,8 +145,8 @@ function captureHelpers(edit) {
 function tests(edit, editAll) {
   edit('apps/desktop/gnome-extension/captureService.test.js', ['rejects.toThrow("Only T3 Code");', 'rejects.toThrow("Only Void Code");'])
   editAll('apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts',
-    ['com.t3tools.T3Code', DESKTOP_ID], ['x-scheme-handler/t3code', 'x-scheme-handler/voidcode'], ['scheme: "t3code"', 'scheme: "voidcode"'])
+    ['com.t3tools.T3Code', DESKTOP_ID], ['x-scheme-handler/t3code', 'x-scheme-handler/voidcode'], ['scheme: "t3code"', 'scheme: "voidcode"'], ['T3CODE_HOME', 'VOIDCODE_HOME'])
   editAll('apps/desktop/src/app/DesktopPreReadyPlatform.test.ts',
-    ['com.t3tools.T3Code', DESKTOP_ID], ['x-scheme-handler/t3code', 'x-scheme-handler/voidcode'], ['"Name=T3 Code (Beta)"', '"Name=Void Code"'])
+    ['com.t3tools.T3Code', DESKTOP_ID], ['x-scheme-handler/t3code', 'x-scheme-handler/voidcode'], ['"Name=T3 Code (Beta)"', '"Name=Void Code"'], ['T3CODE_HOME', 'VOIDCODE_HOME'])
   edit('scripts/linux-glibc.test.ts', ['.rejects.toThrow(/helper.*GLIBC_2\\.40.*2\\.39/s);', `.rejects.toThrow(/helper.*GLIBC_2\\.40.*${GLIBC.replace('.', '\\.')}/s);`])
 }

@@ -3358,6 +3358,90 @@
         "apps/server/src/cloud/CloudMintKeys.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0234",
+      "pr": 56473,
+      "commit": "f4e4e8df7ffe7838e7358caedf9a823c69cbac2c",
+      "kind": "fix",
+      "title": "fix(desktop): keep the custom T3 home when reopening an AppImage",
+      "why": "On Linux a link from the browser opens the AppImage with the data folder it was started with, when that is one of your own (VOIDCODE_HOME).",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+        "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0235",
+      "pr": 64945,
+      "commit": "5e3ae018654ef79602069c495b3e6286f0a1ac53",
+      "kind": "fix",
+      "title": "fix(desktop): WebAssembly errors no longer crash browser tabs on Linux",
+      "why": "On Linux a page whose WebAssembly runs into an error no longer takes its browser tab down.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/desktop/src/app/DesktopEarlyElectronStartup.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0236",
+      "pr": 56464,
+      "commit": "4cea0ff11b8731e6c8c074db3a55231da4cb7c1d",
+      "kind": "fix",
+      "title": "fix(desktop): keep stuck settings helpers from blocking Linux startup",
+      "why": "On Linux the app no longer waits at the start for a settings helper of the desktop that hangs.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0237",
+      "pr": 54231,
+      "commit": "653c4c10a8de537cf5c9626c92a360acb978843e",
+      "kind": "fix",
+      "title": "fix(server): Linux startup no longer waits on reverse DNS for the glibc check",
+      "why": "On Linux the server starts at once also when names of other computers are looked up slowly.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0238",
+      "pr": 64874,
+      "commit": "9f19d7c66013ff9c61b926db6692305a2e327562",
+      "kind": "fix",
+      "title": "fix(desktop): app starts on X11 when Wayland has no display connected",
+      "why": "On Linux the app starts on X11 when Wayland has no screen connected, instead of hanging without a window.",
+      "needs": [
+        "0099"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/desktop/scripts/main-process-bundle.test.mjs"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0239",
+      "pr": 65858,
+      "commit": "5226daba7124c0bcf5f65ed3e1c4729f77145067",
+      "kind": "fix",
+      "title": "fix(desktop): opening T3 Code twice on Wayland no longer crashes the second launch",
+      "why": "On Linux a second start while the app is open no longer crashes under Wayland.",
+      "needs": [
+        "0099",
+        "0238"
+      ],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
     }
   ]
 }
