@@ -55,6 +55,7 @@ export function applyPhone({ edit, editAll, edits, missing, touched, root, probe
   names(edit, editAll)
   privacy(edit)
   pairing(edit)
+  updates(edit)
   files({ edits, missing, touched, root, probe })
 }
 
@@ -216,6 +217,19 @@ function pairing(edit) {
     ['        detail: endpointShareHint(endpoint, url, m),\n', '        detail: endpoint.id === CONNECT_ID ? gt`To try out` : endpointShareHint(endpoint, url, m),\n'],
     ['              </div>\n            ) : null}\n            <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">\n',
       '              </div>\n            ) : null}\n            <VoidPhoneWayHint option={selectedQrOption} url={qrPairingUrl} />\n            <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">\n'])
+}
+
+/** Newer versions, of this app and of the computers it talks to, come from our releases and never from T3 Code's. */
+function updates(edit) {
+  edit(`${M}/src/App.tsx`,
+    ['      <QuickActionsLanguage />\n', '      <QuickActionsLanguage />\n      <VoidUpdateHint />\n'],
+    ['import { useLocale } from "gt-react-native";\n', 'import { useLocale } from "gt-react-native";\nimport { VoidUpdateHint } from "./void/VoidUpdate";\n'])
+  edit(`${M}/src/features/settings/SettingsAboutRouteScreen.tsx`,
+    ['import { SettingsScreen } from "./components/SettingsScreen";\n', 'import { SettingsScreen } from "./components/SettingsScreen";\nimport { VoidUpdateRow } from "../../void/VoidUpdate";\n'],
+    ['      {updateCheckAvailable ? (\n', '      <VoidUpdateRow />\n      {updateCheckAvailable ? (\n'])
+  edit(`${M}/src/features/settings/environmentUpdateCheck.ts`,
+    ['import { findEnvironmentUpdate } from "./environment-maintenance";\n', 'import { compareSemverVersions } from "@t3tools/shared/semver";\nimport { findComputerUpdate } from "../../void/releases";\n'],
+    ['findEnvironmentUpdate(fromVersion, signal)', 'findComputerUpdate(fromVersion, signal, compareSemverVersions)'])
 }
 
 const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)])

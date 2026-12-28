@@ -12,5 +12,10 @@
   "Show a code on your computer and scan it here.": "Lass dir am Computer einen Code anzeigen und scanne ihn hier.",
   "Connect to your computer": "Mit deinem Computer verbinden",
   "Or sign in to {product}": "Oder bei {product} anmelden",
-  "On your computer: Settings → Connections → Sharing & access": "Am Computer: Einstellungen → Verbindungen → Freigabe & Zugriff"
+  "On your computer: Settings → Connections → Sharing & access": "Am Computer: Einstellungen → Verbindungen → Freigabe & Zugriff",
+  "Void Code {version} is out": "Void Code {version} ist da",
+  "New in Void Code": "Neu in Void Code",
+  "Your browser downloads the file, and Android asks before it installs it.": "Dein Browser lädt die Datei, und Android fragt vor dem Installieren.",
+  "The finished app is out. It is installed beside this test app, which you can remove afterwards.": "Die fertige App ist da. Sie wird neben dieser Testfassung installiert, die du danach löschen kannst.",
+  "GitHub did not answer. Try again later.": "GitHub hat nicht geantwortet. Versuch es später noch einmal."
 }
