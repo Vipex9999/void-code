@@ -20,15 +20,15 @@ const T3_ENTRY = 'com.t3tools.T3Code.desktop'
 const EXEC = 'Exec="/home/jörg/Void Code.AppImage" %U'
 
 /** A computer with a home folder. `list`: its mimeapps.list; `t3`: T3 Code is installed. */
-function computer({ list = null, t3 = true, xdgMime = true } = {}) {
+function computer({ list = null, t3 = true, xdgMime = true, exec = EXEC, t3Exec = 'Exec=t3code %U' } = {}) {
   const dir = fs.mkdtempSync(path.join(home, 'Jörg linux-'))
   const env = { XDG_CONFIG_HOME: path.join(dir, 'config'), XDG_DATA_HOME: path.join(dir, 'share'), XDG_DATA_DIRS: path.join(dir, 'none') }
   const applications = path.join(env.XDG_DATA_HOME, 'applications')
   const file = path.join(env.XDG_CONFIG_HOME, 'mimeapps.list')
   fs.mkdirSync(applications, { recursive: true })
   fs.mkdirSync(env.XDG_CONFIG_HOME)
-  fs.writeFileSync(path.join(applications, ENTRY), `[Desktop Entry]\nType=Application\nName=Void Code\n${EXEC}\nIcon=/icons/void.png\nMimeType=x-scheme-handler/voidcode;\n`)
-  if (t3) fs.writeFileSync(path.join(applications, T3_ENTRY), `[Desktop Entry]\nName=T3 Code\nExec=t3code %U\nMimeType=${KIND};\n`)
+  fs.writeFileSync(path.join(applications, ENTRY), `[Desktop Entry]\nType=Application\nName=Void Code\n${exec}\nIcon=/icons/void.png\nMimeType=x-scheme-handler/voidcode;\n`)
+  if (t3) fs.writeFileSync(path.join(applications, T3_ENTRY), `[Desktop Entry]\nName=T3 Code\n${t3Exec}\nMimeType=${KIND};\n`)
   if (list !== null) fs.writeFileSync(file, list)
   const pc = {
     dir, env, applications, file, xdgMime, calls: [], extra: null, refuses: false,
@@ -212,11 +212,13 @@ test('a list that is a link into another folder stays one', { skip: process.plat
 
 const realXdgMime = process.platform === 'linux' && spawnSync('xdg-mime', ['--version']).status === 0
 test('the same with the real xdg-mime, in folders of this test', { skip: !realXdgMime && 'needs xdg-mime' }, async () => {
+  // It only names an entry whose program is there, and reads its path up to the first space.
+  const there = { exec: 'Exec=/bin/sh %U', t3Exec: 'Exec=/bin/sh %U' }
   for (const [options, line, opens] of [
     [{ list: `[Default Applications]\ntext/html=firefox.desktop\n${KIND}=${T3_ENTRY}\n` }, `${KIND}=${T3_ENTRY}`, T3_ENTRY],
     [{ t3: false }, null, ''],
   ]) {
-    const pc = computer(options)
+    const pc = computer({ ...options, ...there })
     // No desktop is named, so xdg-mime uses its own plain way and asks none that runs here.
     const env = { PATH: process.env.PATH, HOME: pc.dir, ...pc.env, XDG_CURRENT_DESKTOP: 'X-Generic' }
     const ask = (...args) => execFileSync('xdg-mime', args, { env, encoding: 'utf8' }).trim()

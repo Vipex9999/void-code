@@ -73,11 +73,15 @@ function desktop(edit) {
     ['  isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";\n',
       `  isDevelopment ? "${DESKTOP_ID}.Development.desktop" : "${DESKTOP_ID}.desktop";\n`])
   // Links other programs open lead to voidcode://, as on Windows; getDesktopScheme() names the window's own address.
+  // The .deb is started by its command, whose path has no space (voidProgramForLinks.ts).
   edit('apps/desktop/src/app/DesktopLinuxUrlHandler.ts',
-    ['import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\n', ''],
+    ['import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\n', 'import { programForLinks } from "./voidProgramForLinks.ts";\n'],
+    ['    let execTarget = launcherPath ?? process.execPath;\n', '    let execTarget = launcherPath ?? programForLinks(process.execPath);\n'],
     ['  const scheme = ElectronProtocol.getDesktopScheme(environment.isDevelopment);\n', '  const scheme = "voidcode";\n'],
     ['    "# Written by T3 Code: opens links', '    "# Written by Void Code: opens links'])
   edit('apps/desktop/src/app/DesktopPreReadyPlatform.ts',
+    ['          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;\n', '          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ??\n          programForLinks(process.execPath);\n'],
+    ['import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\n', 'import * as ElectronProtocol from "../electron/ElectronProtocol.ts";\nimport { programForLinks } from "./voidProgramForLinks.ts";\n'],
     ['            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),\n', '            scheme: "voidcode",\n'])
   // The GNOME extension hands a picture of a window only to programs it knows, by their desktop id. T3 Code's names
   // stay: both apps bring the same extension, and whichever installed it serves both.

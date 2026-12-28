@@ -38,6 +38,8 @@ const linux = {
         check('voidcode:// belongs to this app', opens('voidcode') === OWN_ENTRY, opens('voidcode'))
         // Void Code only borrows t3code:// for a sign-in in the browser (void/desktop/links-linux.cjs).
         check('t3code:// is left as it was', opens('t3code') === before && !lists.some(file => /x-scheme-handler\/t3code/.test(read(file))), opens('t3code'))
+        // xdg-open and xdg-mime read the path only up to its first space, and the .deb lies in "/opt/Void Code".
+        check('xdg-open can start the app', /^Exec=[^\s"]+ %U$/m.test(read(path.join(applications, OWN_ENTRY))), /^Exec=.*$/m.exec(read(path.join(applications, OWN_ENTRY)))?.[0])
         check('its start entries carry its own name', entries.includes(OWN_ENTRY) && !entries.some(name => /t3tools|t3code/i.test(name)), entries.join(', '))
       },
     }
