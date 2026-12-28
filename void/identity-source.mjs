@@ -601,7 +601,6 @@ const ALLOWED = {
   'packages/shared/src/devHome.ts': ["a worktree's own .t3 folder belongs to the checkout", /path\.join\(worktreePath, "\.t3"\)/],
   'packages/contracts/src/t3ProjectFile.ts': 'example path inside a repository',
   'apps/desktop/scripts/electron-launcher.mjs': ["bundle id of T3 Code's development app", /com\.t3tools\.t3code/],
-  'scripts/build-desktop-artifact.ts': ['file name of the Linux package description', /metainfo\.xml/],
   'scripts/install.ps1': "T3 Code's own installer, not shipped with Void Code",
   'scripts/install.sh': "T3 Code's own installer, not shipped with Void Code",
   'scripts/npm-launcher/t3.mjs': "T3 Code's npm package, not shipped with Void Code",
