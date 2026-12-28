@@ -1,0 +1,141 @@
+diff --git a/apps/server/src/cloud/CloudLink.ts b/apps/server/src/cloud/CloudLink.ts
+index 0a527332e5e21caa12858484a05873a7f2195a5d..645e3d38e8c3ec69ca1b0ad87a0d175be6f722ba 100644
+--- a/apps/server/src/cloud/CloudLink.ts
++++ b/apps/server/src/cloud/CloudLink.ts
+@@ -28,6 +28,7 @@ import {
+ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+ import {
+   decodeRelayJwt,
++  importRelayMintPublicKey,
+   normalizeRelayIssuer,
+   RELAY_HEALTH_REQUEST_TYP,
+   RELAY_HEALTH_RESPONSE_TYP,
+@@ -41,7 +42,6 @@ import * as Context from "effect/Context";
+ import * as Digest from "effect/crypto/Digest";
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+ import * as Hex from "effect/encoding/Hex";
+-import * as Jwk from "effect/jose/Jwk";
+ import * as DateTime from "effect/DateTime";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+@@ -133,7 +133,7 @@ const RELAY_CONFIG_FIELD_MESSAGES = {
+   relayIssuer: "Relay issuer must be a secure absolute HTTPS URL.",
+   environmentCredential: "Relay environment credential is required.",
+   cloudUserId: "Cloud user id is required.",
+-  cloudMintPublicKey: "Cloud mint public key must be a valid Ed25519 public key.",
++  cloudMintPublicKey: "Cloud mint public key must be a valid Ed25519 or ML-DSA-65 public key.",
+ } as const;
+ 
+ export class CloudLinkRelayConfigInvalidError extends Schema.TaggedError<CloudLinkRelayConfigInvalidError>()(
+@@ -347,7 +347,7 @@ export function consumeCloudReplayGuards(input: {
+ function validateCloudMintPublicKey(
+   publicKey: string,
+ ): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
+-  return Jwk.importSpki(publicKey.replace(/\\n/g, "\n"), "EdDSA").pipe(
++  return importRelayMintPublicKey(publicKey).pipe(
+     Effect.asVoid,
+     Effect.mapError(
+       (cause) => new CloudLinkRelayConfigInvalidError({ field: "cloudMintPublicKey", cause }),
+@@ -661,6 +661,7 @@ const make = Effect.gen(function* () {
+       endpoint: request.endpoint,
+       origin,
+       scopes: linkProofScopes(request),
++      mintKeyAlgorithms: yield* mintKeys.pinnableAlgorithms,
+     } satisfies RelayEnvironmentLinkProofPayload;
+     return yield* signingKey
+       .sign({
+diff --git a/apps/server/src/cloud/CloudMintKeys.ts b/apps/server/src/cloud/CloudMintKeys.ts
+index 75c1dfc38614797b227105ced578ffc26588d6cf..a083df50eaa8bc38f5d66f211d2f6fb07a0457bf 100644
+--- a/apps/server/src/cloud/CloudMintKeys.ts
++++ b/apps/server/src/cloud/CloudMintKeys.ts
+@@ -8,6 +8,7 @@ import {
+   RelayMintKey,
+   readRelayJwtKeyId,
+   relayMintKeyFromPem,
++  supportedRelayMintKeyAlgorithms,
+   verifyRelayJwt,
+   verifyRelayKeyManifest,
+ } from "@t3tools/shared/relayJwt";
+@@ -155,6 +156,8 @@ export class CloudMintKeys extends Context.Service<
+      * undone by an in-flight refresh.
+      */
+     readonly replaceLink: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
++    /** The algorithms of the mint keys this environment can pin when it links. */
++    readonly pinnableAlgorithms: Effect.Effect<ReadonlyArray<string>>;
+   }
+ >()("t3/cloud/CloudMintKeys") {}
+ 
+@@ -553,7 +556,11 @@ const make = Effect.gen(function* () {
+     },
+   );
+ 
+-  return CloudMintKeys.of({ verify, replaceLink });
++  const pinnableAlgorithms = supportedRelayMintKeyAlgorithms.pipe(
++    Effect.provideService(Signature.Signature, signature),
++  );
++
++  return CloudMintKeys.of({ verify, replaceLink, pinnableAlgorithms });
+ });
+ 
+ export const layer = Layer.effect(CloudMintKeys, make);
+diff --git a/packages/contracts/src/relay.ts b/packages/contracts/src/relay.ts
+index 3fcb6845f3ba45e9b28550b3b9f8b6b04dd84800..2c01cf7ca4a45402b3f58f37b707e57806a3384d 100644
+--- a/packages/contracts/src/relay.ts
++++ b/packages/contracts/src/relay.ts
+@@ -307,6 +307,11 @@ export const RelayEnvironmentLinkProofPayload = Schema.Struct({
+   endpoint: RelayManagedEndpoint,
+   origin: RelayManagedEndpointOrigin,
+   scopes: Schema.Array(RelayEnvironmentLinkScope),
++  /**
++   * JOSE algorithms of the mint keys this environment can pin, so the relay knows which one to
++   * return as `cloudMintPublicKey`. Older environments omit it and can pin only `EdDSA`.
++   */
++  mintKeyAlgorithms: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+ });
+ export type RelayEnvironmentLinkProofPayload = typeof RelayEnvironmentLinkProofPayload.Type;
+ 
+diff --git a/packages/shared/src/relayJwt.ts b/packages/shared/src/relayJwt.ts
+index 0c96a53c1ca142b318b08feacd5649f1d6ce395e..1752754c7594a8488ae456fdb0f61ad8814d30db 100644
+--- a/packages/shared/src/relayJwt.ts
++++ b/packages/shared/src/relayJwt.ts
+@@ -200,13 +200,36 @@ const decodeRelayKeyManifestClaims = Schema.decodeUnknownEffect(
+ );
+ const decodePublicJwk = Schema.decodeUnknownEffect(Jwk.PublicJwk);
+ 
+-/** Describes an Ed25519 SPKI PEM key the way manifests list it. */
+-export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function* (pem: string) {
+-  const key = yield* importRelayPublicKey(pem);
++/** Parses the SPKI PEM mint key a relay hands out when linking. The PEM names its own algorithm. */
++export const importRelayMintPublicKey = (pem: string) =>
++  importRelayPublicKey(pem).pipe(
++    Effect.catch(() => Jwk.importSpki(normalizePem(pem), "ML-DSA-65")),
++  );
++
++/** Describes an SPKI PEM mint key the way manifests list it. */
++export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function* (
++  pem: string,
++): Effect.fn.Return<RelayMintKey, JoseError.JoseError, Digest.Digest> {
++  const key = yield* importRelayMintPublicKey(pem);
++  const kid = yield* Jwk.thumbprint(key);
++  if (key.jwk.kty === "AKP") {
++    const { kty, alg, pub } = key.jwk;
++    return { kid, alg, jwk: { kty, alg, pub } };
++  }
+   const { kty, crv, x } = key.jwk as { kty: string; crv: string; x: string };
+-  return { kid: yield* Jwk.thumbprint(key), alg: "EdDSA", jwk: { kty, crv, x } } as const;
++  return { kid, alg: "EdDSA", jwk: { kty, crv, x } };
+ });
+ 
++/** The mint key algorithms this runtime can verify, for a relay choosing which key to hand out. */
++export const supportedRelayMintKeyAlgorithms = Jwk.generateKeyPair({
++  algorithm: "ML-DSA-65",
++}).pipe(
++  Effect.match({
++    onFailure: (): ReadonlyArray<string> => ["EdDSA"],
++    onSuccess: () => ["EdDSA", "ML-DSA-65"],
++  }),
++);
++
+ /**
+  * The token algorithm of each listed key algorithm. Ed25519 keys may be listed under the
+  * polymorphic `EdDSA` or the fully specified `Ed25519` name; their tokens always use `EdDSA`.

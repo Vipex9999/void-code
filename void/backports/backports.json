@@ -3319,6 +3319,45 @@
         "apps/server/src/cloud/CloudMintKeys.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0232",
+      "pr": 62996,
+      "commit": "0a2437bc0dad07f3cfc57de21579fc85be643dd6",
+      "kind": "fix",
+      "title": "feat(connect): linked environments can verify ML-DSA relay tokens",
+      "why": "T3 Connect keeps working when T3's relay moves to the newer key type ML-DSA, which a quantum computer cannot break.",
+      "needs": [
+        "0001",
+        "0073",
+        "0096",
+        "0230",
+        "0231"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/cloud/CloudMintKeys.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0233",
+      "pr": 63019,
+      "commit": "31b78de9f42f0b8bbbd8f7082a66fcbd5905a952",
+      "kind": "fix",
+      "title": "feat(connect): new links can pin an ML-DSA relay key",
+      "why": "A new T3 Connect link can start directly with a key of the newer type ML-DSA once T3's relay uses only that.",
+      "needs": [
+        "0230",
+        "0231",
+        "0232"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/cloud/CloudLink.lifecycle.test.ts",
+        "apps/server/src/cloud/CloudMintKeys.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
