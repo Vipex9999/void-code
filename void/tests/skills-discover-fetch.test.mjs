@@ -23,6 +23,14 @@ test('a skill of the list: every file by its checksum, and GitHub learns nothing
   assert.deepEqual([...new Set(github.headers.map(headers => headers['user-agent']))], ['node'])
 })
 
+test('tiny and empty files come through, though they are larger packed than plain', async () => {
+  const files = { 'skills/pdf/SKILL.md': skillMd('pdf'), 'skills/pdf/scripts/__init__.py': '', 'skills/pdf/scripts/one.py': '1' }
+  const github = await smallGithub({ 'maker/tools': repo(files) })
+  const listed = await github.fetcher().listed(github.entry('maker/tools', 'skills/pdf'))
+  assert.deepEqual(listed.files.map(file => file.content.length), [skillMd('pdf').length, 0, 1])
+  assert.equal((await github.fetcher().linked({ repo: 'maker/tools', rest: ['main', 'skills', 'pdf'] })).files.length, 3)
+})
+
 test('anything but the very file that was looked at is refused', async () => {
   const github = await smallGithub({ 'maker/tools': repo(pdf) })
   const entry = github.entry('maker/tools', 'skills/pdf')

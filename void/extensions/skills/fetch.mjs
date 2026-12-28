@@ -75,7 +75,8 @@ export function createFetcher({ raw = RAW, api = API, patience = PATIENCE, fetch
       if (response.status === 404 || response.status === 451) throw new SkillsError('not-on-github')
       if (response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')) throw new SkillsError('github-limit')
       if (response.status !== 200) throw new SkillsError('github-failed', String(response.status))
-      if (Number(response.headers.get('content-length') ?? 0) > limit) throw new SkillsError('too-big-to-load')
+      // Of a packed answer that is the packed size, which for a tiny file is more than what is in it.
+      if (!response.headers.get('content-encoding') && Number(response.headers.get('content-length') ?? 0) > limit) throw new SkillsError('too-big-to-load')
       const parts = []
       let size = 0
       for await (const part of response.body) {

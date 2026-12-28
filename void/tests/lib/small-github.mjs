@@ -2,6 +2,7 @@
 // and everything it can do wrong. Import ./isolate.mjs before this.
 import crypto from 'node:crypto'
 import http from 'node:http'
+import zlib from 'node:zlib'
 import { after } from 'node:test'
 import { createFetcher } from '../../extensions/skills/fetch.mjs'
 
@@ -36,7 +37,10 @@ export async function smallGithub(repos = {}) {
     }
     const raw = /^\/([^/]+\/[^/]+)\/([0-9a-f]{40})\/(.+)$/.exec(url)
     const file = raw && commitOf(raw[1]) === raw[2] ? github.repos[raw[1]]?.files[raw[3]] : undefined
-    return file === undefined ? send(404, 'gone') : send(200, contentOf(file))
+    if (file === undefined) return send(404, 'gone')
+    // Packed, as GitHub does it, also where that makes a small file larger.
+    const packed = zlib.gzipSync(contentOf(file))
+    return send(200, packed, { 'Content-Encoding': 'gzip', 'Content-Length': packed.length })
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   server.unref()
