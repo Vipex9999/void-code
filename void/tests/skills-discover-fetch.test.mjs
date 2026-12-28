@@ -67,6 +67,33 @@ test('anything but the very file that was looked at is refused', async () => {
   await answers('offline', res => res.writeHead(200).write('-'), short)
 })
 
+test('GitHub stumbling over a file does not end the skill, and nothing else is asked again', async () => {
+  const github = await smallGithub({ 'maker/tools': repo(pdf) })
+  const entry = github.entry('maker/tools', 'skills/pdf')
+  const right = pdf['skills/pdf/SKILL.md']
+  const patience = { one: 20_000, all: 90_000, again: [1, 1] }
+  /** The first answers for SKILL.md are these; how often it was asked for. */
+  const asked = async (works, ...answers) => {
+    let times = 0
+    github.answer = (url, res) => url.endsWith('SKILL.md') && (times++, answers.length > 0 && (answers.shift()(res), true))
+    const load = github.fetcher({ patience }).listed(entry)
+    if (works === true) assert.equal((await load).files.find(file => file.path === 'SKILL.md').content.toString('utf8'), String(right))
+    else await fails(load, works)
+    return times
+  }
+  const failed = res => res.writeHead(503).end()
+  const cut = res => { res.writeHead(200, { 'Content-Length': 9 }).write('-'); setTimeout(() => res.destroy(), 20) }
+  assert.equal(await asked(true, failed), 2)
+  assert.equal(await asked(true, cut, failed), 3)
+  assert.equal(await asked('github-failed', failed, failed, failed), 3)
+  // What comes the second time is held against the checksum like the first.
+  assert.equal(await asked('sum-mismatch', failed, res => res.end('something else')), 2)
+  assert.equal(await asked('sum-mismatch', res => res.end('something else')), 1)
+  assert.equal(await asked('not-on-github', res => res.writeHead(404).end()), 1)
+  assert.equal(await asked('github-limit', res => res.writeHead(429).end()), 1)
+  assert.equal(await asked('moved', res => res.writeHead(302, { Location: 'https://example.com/' }).end()), 1)
+})
+
 test('no connection at all is told apart from everything else', async () => {
   const entry = { repo: 'a/b', commit: 'a'.repeat(40), path: 'x', files: [['SKILL.md', 1, 'b'.repeat(64)]] }
   await fails(createFetcher({ raw: 'http://127.0.0.1:9', api: 'http://127.0.0.1:9' }).listed(entry), 'offline')

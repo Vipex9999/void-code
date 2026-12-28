@@ -2,6 +2,7 @@
 // no redirect away from them, says nothing about the user or their skills, and stops at a size and a time. What comes
 // back is bytes with a checksum that has to match; nothing is written here and nothing is run.
 import crypto from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
 import { LIMITS, checkNames, isLicenceFile, isPlainPath, licenceOf } from './check.mjs'
 import { SkillsError } from './state.mjs'
 
@@ -9,8 +10,10 @@ const RAW = 'https://raw.githubusercontent.com'
 const API = 'https://api.github.com'
 const AT_ONCE = 8
 const JSON_LIMIT = 24 * 1024 * 1024
-/** For one answer, and for a whole skill. */
-const PATIENCE = { one: 20_000, all: 90_000 }
+/** For one answer, and for a whole skill; `again`: the pauses before asking once more when GitHub only stumbled. */
+const PATIENCE = { one: 20_000, all: 90_000, again: [400, 1500] }
+/** An error of GitHub's own or a line cut off: one of a hundred files must not end the other ninety-nine. */
+const stumbled = error => (error.code === 'github-failed' && /\b5\d\d$/.test(error.message)) || (error.code === 'offline' && /(?:ECONNRESET|UND_ERR_SOCKET)$/.test(error.message))
 
 export const isCommit = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value)
 const OWNER = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})'
@@ -62,8 +65,20 @@ function repoOf(owner, name, rest) {
 export function createFetcher({ raw = RAW, api = API, patience = PATIENCE, fetch = globalThis.fetch } = {}) {
   const origins = new Set([raw, api].map(address => new URL(address).origin))
 
+  async function get(address, options = {}) {
+    for (const wait of patience.again ?? []) {
+      try {
+        return await once(address, options)
+      } catch (error) {
+        if (!stumbled(error) || options.signal?.aborted) throw error
+        await pause(wait, undefined, { signal: options.signal }).catch(() => { throw error })
+      }
+    }
+    return once(address, options)
+  }
+
   /** One answer: { status, headers, body }. `limit`: more bytes than that, unpacked, and it stops. */
-  async function get(address, { limit, headers = {}, signal } = {}) {
+  async function once(address, { limit, headers = {}, signal } = {}) {
     if (!origins.has(new URL(address).origin)) throw new SkillsError('failed', 'an address that is not GitHub')
     const time = AbortSignal.timeout(patience.one)
     let response
@@ -193,9 +208,9 @@ export function createFetcher({ raw = RAW, api = API, patience = PATIENCE, fetch
     }
   }
 
-  /** A file of Void Code's own list: { status, etag, body }, 304 when it is still the one with that `etag`. */
+  /** A file of Void Code's own list: { status, etag, body }, 304 when it is still the one with that `etag`. Nobody waits for it, so it is asked for once. */
   async function own(address, { limit, etag = null }) {
-    const { status, headers, body } = await get(`${raw}/${address}`, { limit, headers: etag ? { 'If-None-Match': etag } : {} })
+    const { status, headers, body } = await once(`${raw}/${address}`, { limit, headers: etag ? { 'If-None-Match': etag } : {} })
     const mark = headers.get('etag')
     return { status, etag: mark && /^(?:W\/)?"[\x21\x23-\x7e]{1,200}"$/.test(mark) ? mark : null, body }
   }
