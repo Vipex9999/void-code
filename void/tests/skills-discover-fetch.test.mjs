@@ -142,7 +142,7 @@ test('behind a link: the one skill there, or a choice', async () => {
   const github = await smallGithub({ 'maker/tools': repo({ ...pdf, 'skills/docx/SKILL.md': skillMd('docx'), 'skills/docx/LICENSE.txt': 'GNU GENERAL PUBLIC LICENSE' }, { branches: ['main', 'feature/new/look'] }) })
   const at = link => github.fetcher().linked(readLink(link))
   const commit = github.commitOf('maker/tools')
-  assert.deepEqual(await at('maker/tools'), { choices: ['skills/docx', 'skills/pdf'], commit, ref: null })
+  assert.deepEqual(await at('maker/tools'), { choices: ['skills/docx', 'skills/pdf'], commit, date: Date.parse('2026-11-14T10:00:00Z'), ref: null })
   const one = await at('https://github.com/maker/tools/tree/main/skills/pdf')
   assert.deepEqual([one.repo, one.commit, one.ref, one.path, one.folder, one.license, one.date, one.files.map(file => file.path)], ['maker/tools', commit, 'main', 'skills/pdf', 'pdf', 'MIT', Date.parse('2026-11-14T10:00:00Z'), ['SKILL.md', 'scripts/a b#1.py']])
   const docx = await at('https://github.com/maker/tools/blob/main/skills/docx/SKILL.md')
@@ -159,6 +159,27 @@ test('behind a link: the one skill there, or a choice', async () => {
   // Without a licence it says so, whatever README says.
   github.repos['no/licence'] = { files: { 'x/SKILL.md': skillMd('x') } }
   assert.equal((await at('no/licence')).license, null)
+})
+
+test('behind a link: a commit of somebody else\'s copy is not taken for the repository\'s own', async () => {
+  const copy = 'f'.repeat(40)
+  const github = await smallGithub({ 'maker/tools': repo(pdf, { branches: ['main', 'next'], tags: { v1: 'commit', v2: 'tag' }, copies: [copy] }) })
+  const at = ref => github.fetcher().linked(readLink(`https://github.com/maker/tools/tree/${ref}/skills/pdf`))
+  const own = github.commitOf('maker/tools')
+  for (const ref of [copy, copy.slice(0, 7)]) {
+    const before = github.asked.length
+    await fails(at(ref), 'foreign-commit')
+    assert.ok(github.asked.slice(before).every(url => url.startsWith('/repos/') && !url.includes('trees')), 'nothing of it is loaded')
+  }
+  for (const ref of [own, own.slice(0, 7), 'main', 'v1', 'v2', 'HEAD']) assert.equal((await at(ref)).commit, own, ref)
+  // On a branch beside the main one: by the branch's or the tag's name yes, a bare commit of it no.
+  github.repos['maker/tools'].aside = true
+  for (const ref of ['next', 'v1', 'v2']) assert.equal((await at(ref)).commit, own, ref)
+  await fails(at(own), 'foreign-commit')
+  // A question GitHub does not answer is no yes.
+  github.answer = (url, res) => /compare|git\/ref/.test(url) && (res.writeHead(403, { 'x-ratelimit-remaining': '0' }).end('{}'), true)
+  await fails(at(own), 'github-limit')
+  await fails(at('main'), 'github-limit')
 })
 
 test('behind a link: GitHub says one thing and sends another', async () => {

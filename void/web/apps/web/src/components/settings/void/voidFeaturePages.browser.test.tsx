@@ -6,6 +6,7 @@ import { page } from "vite-plus/test/browser";
 import "../../../index.css";
 
 import { render } from "../../../../test/render";
+import { SidebarProvider } from "../../ui/sidebar";
 import { WhatsNewDialog } from "../../void/VoidWhatsNew";
 import { ExtensionSettingsPage } from "./ExtensionSettingsPage";
 import type { ExtensionPageId, ExtensionView } from "./extensions.logic";
@@ -392,10 +393,16 @@ describe("Telegram Remote", () => {
 
 describe("About Void Code", () => {
   it("leaves the version and the list of licences to T3 Code's rows", async () => {
-    await using _screen = await render(<VoidAboutPanel />);
+    // "First steps" leads to the sidebar, which the panel finds around it in the app.
+    await using _screen = await render(
+      <SidebarProvider>
+        <VoidAboutPanel />
+      </SidebarProvider>,
+    );
     expect(outline()).toEqual([
       "# About Void Code",
       "New in Void Code",
+      "First steps",
       "Source code",
       "# Licenses",
       "Void Code",

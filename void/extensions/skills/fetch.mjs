@@ -147,6 +147,33 @@ export function createFetcher({ raw = RAW, api = API, patience = PATIENCE, fetch
   /** A skill of the list: `entry.files` is [[path, size, sha256]]. */
   const listed = entry => load(entry, entry.files.map(([path, size, sum]) => ({ path, size, sum, mode: '100644' })), (file, content) => sha256(content) === file.sum)
 
+  /**
+   * Whether a commit is the repository's own. GitHub shows and serves the commits of every copy of a repository ("fork")
+   * under the original's name as well, so a link with a commit in it proves nothing: anybody can make one that reads
+   * "anthropics/skills". Its own are those on the main branch, and what a branch or a tag of its names right now.
+   */
+  async function isOwn(repo, ref, commit, signal) {
+    const answer = async route => {
+      try {
+        return await getJson(`/repos/${repo}/${route}`, signal)
+      } catch (error) {
+        // No such branch or tag, or nothing in common with the main branch.
+        if (error.code === 'not-on-github' || (error.code === 'github-failed' && /4(?:09|22)$/.test(error.message))) return null
+        throw error
+      }
+    }
+    const inMain = async () => ['behind', 'identical'].includes((await answer(`compare/HEAD...${commit}?per_page=1`))?.status)
+    const named = async () => {
+      if ((await answer(`git/ref/heads/${encodePath(ref)}`))?.object?.sha === commit) return true
+      const tag = (await answer(`git/ref/tags/${encodePath(ref)}`))?.object
+      if (tag?.type !== 'tag') return tag?.sha === commit
+      return isCommit(tag.sha) && (await answer(`git/tags/${tag.sha}`))?.object?.sha === commit
+    }
+    // The likelier one first: each question counts against the few GitHub answers in an hour.
+    const ways = /^[0-9a-f]{4,40}$/i.test(ref) ? [inMain, named] : [named, inMain]
+    return (await ways[0]()) || ways[1]()
+  }
+
   /** Which commit a link means, and what of it is still part of the path. */
   async function commitOf({ repo, rest }, signal) {
     const read = async ref => {
@@ -160,7 +187,9 @@ export function createFetcher({ raw = RAW, api = API, patience = PATIENCE, fetch
     for (let parts = 1; ; parts++) {
       try {
         const ref = rest.slice(0, parts).join('/')
-        return { ...(await read(ref)), ref, path: rest.slice(parts).join('/') }
+        const found = await read(ref)
+        if (ref !== 'HEAD' && !(await isOwn(repo, ref, found.commit, signal))) throw new SkillsError('foreign-commit')
+        return { ...found, ref, path: rest.slice(parts).join('/') }
       } catch (error) {
         const unknown = error.code === 'not-on-github' || (error.code === 'github-failed' && error.message.endsWith('422'))
         if (!unknown || parts >= Math.min(3, rest.length)) throw error
@@ -171,10 +200,11 @@ export function createFetcher({ raw = RAW, api = API, patience = PATIENCE, fetch
   /**
    * What lies behind a link: { choices: [path, …] } when it names several skills, otherwise the one skill,
    * { repo, commit, date, ref, path, folder, license, files }, with files null when their names already say no.
+   * `link.at`: { commit, date, ref, path } instead of `rest`, for one of the choices, at the commit they were read from.
    */
   async function linked(link) {
     const signal = AbortSignal.timeout(patience.all)
-    const { commit, date, ref, path: wanted } = await commitOf(link, signal)
+    const { commit, date, ref, path: wanted } = link.at ?? (await commitOf(link, signal))
     const tree = await getJson(`/repos/${link.repo}/git/trees/${commit}?recursive=1`, signal)
     if (!Array.isArray(tree?.tree)) throw new SkillsError('github-failed', 'no tree')
     if (tree.truncated === true) throw new SkillsError('repo-too-big')
@@ -186,7 +216,7 @@ export function createFetcher({ raw = RAW, api = API, patience = PATIENCE, fetch
     // One inside another belongs to the outer one.
     const outer = homes.sort((a, b) => a.length - b.length).reduce((kept, home) => (kept.some(other => other === '' || home.startsWith(`${other}/`)) ? kept : [...kept, home]), [])
     if (outer.length === 0) throw new SkillsError('no-skill-there')
-    if (outer.length > 1) return { choices: outer.sort().slice(0, 500), commit, ref }
+    if (outer.length > 1) return { choices: outer.sort().slice(0, 500), commit, date, ref }
     const [path] = outer
     const from = path === '' ? '' : `${path}/`
     const files = entries.filter(entry => entry.path.startsWith(from)).map(entry => ({ ...entry, path: entry.path.slice(from.length) }))

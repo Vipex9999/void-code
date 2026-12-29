@@ -13,11 +13,12 @@
 // the archive in the same transaction. What lies in Claude's copies from claude.ai stays there, switched off.
 //
 // state.json remembers where a skill came from, beside what else it says about it:
-//   origin  { source: "list" | "link", repo, path, ref, commit, date, license, hash, scripts, at, skipped? }
+//   origin  { source: "list" | "link", repo, path, ref, commit, date, listed?, license, hash, scripts, at, skipped? }
 //     hash: the folder as it came, so that a later look can tell what the user changed; scripts: whether it had any;
-//     skipped: the hash of a newer version the user doesn't want
+//     skipped: the hash of a newer version the user doesn't want; listed: from when the list was it came from
 import crypto from 'node:crypto'
 import path from 'node:path'
+import { isOlderList } from './catalog.mjs'
 import { LIMITS, checkSkill, isPlainPath, noteOf, textOf } from './check.mjs'
 import { readLink } from './fetch.mjs'
 import { CLOUD_PREFIX } from './library.mjs'
@@ -32,9 +33,9 @@ const sha256 = content => crypto.createHash('sha256').update(content).digest('he
 
 /**
  * `isRevoked({ repo, path, hash })` asks the list of harmful skills as it is right now; `find(id)` finds a skill of our
- * own list; `now` differs in tests.
+ * own list, and `listAt()` says from when that list is; `now` differs in tests.
  */
-export function createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find, now = Date.now }) {
+export function createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find, listAt = () => null, now = Date.now }) {
   const folder = path.join(store.dir, 'looked-at')
   const updated = path.join(store.dir, 'backup', 'updated')
   /** token -> { at, place, hash, name, origin, files, update } */
@@ -51,14 +52,19 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     const place = path.join(folder, token, name)
     await store.fs.mkdir(place, { recursive: true })
     const made = new Set([place])
-    for (const { path: file, content } of files) {
-      const target = path.join(place, ...file.split('/'))
-      const inside = path.relative(place, target)
-      if (!isPlainPath(file) || path.isAbsolute(inside) || inside.split(path.sep)[0] === '..') throw new SkillsError('failed', `a path that leads out: ${file}`)
-      if (!made.has(path.dirname(target))) await store.fs.mkdir(path.dirname(target), { recursive: true })
-      made.add(path.dirname(target))
-      // "wx": never into a file that is there. Not to be started either, on systems that know the difference.
-      await store.fs.writeFile(target, content, { flag: 'wx', mode: 0o644 })
+    try {
+      for (const { path: file, content } of files) {
+        const target = path.join(place, ...file.split('/'))
+        const inside = path.relative(place, target)
+        if (!isPlainPath(file) || path.isAbsolute(inside) || inside.split(path.sep)[0] === '..') throw new SkillsError('failed', `a path that leads out: ${file}`)
+        if (!made.has(path.dirname(target))) await store.fs.mkdir(path.dirname(target), { recursive: true })
+        made.add(path.dirname(target))
+        // "wx": never into a file that is there. Not to be started either, on systems that know the difference.
+        await store.fs.writeFile(target, content, { flag: 'wx', mode: 0o644 })
+      }
+    } catch (error) {
+      await forget(token)
+      throw error
     }
     return { token, place }
   }
@@ -89,7 +95,7 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
       const entry = await find(id)
       if (!entry) throw new SkillsError('not-in-list')
       if (isRevoked(entry)) throw new SkillsError('revoked')
-      return { ...entry, source: 'list', ref: null, folder: entry.path.split('/').at(-1), ...(await fetcher.listed(entry)) }
+      return { ...entry, source: 'list', listed: listAt(), ref: null, folder: entry.path.split('/').at(-1), ...(await fetcher.listed(entry)) }
     }
     const read = readLink(link)
     if (!read) throw new SkillsError('no-link')
@@ -99,7 +105,7 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     if (chosen === undefined) return found
     // One of those just offered, at the very same commit.
     if (!found.choices.includes(chosen)) throw new SkillsError('no-skill-there')
-    return { ...(await fetcher.linked({ repo: read.repo, rest: [found.commit, ...chosen.split('/')] })), source: 'link', ref: found.ref }
+    return { ...(await fetcher.linked({ repo: read.repo, at: { commit: found.commit, date: found.date, ref: found.ref, path: chosen } })), source: 'link' }
   }
 
   /** Every file in a folder, links left out: [{ path, content }]. */
@@ -124,7 +130,7 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     return { id, name: entry.name, real: entry.real, origin, hash, files: await filesIn(entry.real), yours: hash !== origin.hash }
   }
 
-  /** The version that is out there now, null when it is the one that came the last time or an older one. */
+  /** The version that is out there now, null when it is the one that came the last time or the list is older than it. */
   async function newest({ origin }) {
     const { source, repo, path: from, ref } = origin
     if (isRevoked({ repo, path: from })) throw new SkillsError('revoked')
@@ -132,14 +138,14 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
       const entry = await find(`${repo}/${from}`)
       if (!entry) throw new SkillsError('not-in-list')
       const same = hashOfFiles(entry.files.map(([file, , sum]) => ({ path: file, sum }))) === origin.hash
-      return same || entry.date < origin.date ? null : load({ id: `${repo}/${from}` })
+      return same || isOlderList(listAt(), origin) ? null : load({ id: `${repo}/${from}` })
     }
     const found = await fetcher.linked({ repo, rest: [...(ref ?? 'HEAD').split('/'), ...from.split('/').filter(Boolean)] })
     if (found.choices || found.path !== from) throw new SkillsError('no-skill-there')
     return { ...found, source, ref }
   }
 
-  /** What a newer version changes, new scripts and rights on their own: they are what somebody has to see first. */
+  /** What a newer version changes; scripts that are new or different, and rights, on their own: they have to be seen first. */
   async function difference(old, files, checked) {
     const sums = list => new Map(list.map(file => [file.path, sha256(file.content)]))
     const [was, is] = [sums(old.files), sums(files)]
@@ -160,12 +166,14 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     const before = small ? await checkSkill({ files: old.files, folder: null, source: 'list' }) : { scripts: [], notes: [], skill: { tools: [] } }
     const renamed = new Set(changed.filter(({ kind }) => kind === 'renamed').map(file => file.path))
     const known = new Set(before.scripts.map(script => script.path))
+    const other = new Set(changed.filter(({ path: file, was: name }) => name !== null && was.get(name) !== is.get(file)).map(file => file.path))
     return {
       id: old.id,
       date: old.origin.date,
       yours: old.yours,
       files: changed.sort((a, b) => (a.path < b.path ? -1 : 1)),
       scripts: checked.scripts.map(script => script.path).filter(file => !known.has(file) && !renamed.has(file)),
+      changedScripts: checked.scripts.map(script => script.path).filter(file => other.has(file) && (known.has(file) || renamed.has(file))),
       tools: checked.skill.tools.filter(tool => !before.skill.tools.includes(tool)),
       // Also what was there before, when there is more of it.
       notes: checked.notes.filter(({ code, count }) => code !== 'scripts' && count > (before.notes.find(note => note.code === code)?.count ?? 0)).map(({ code }) => code),
@@ -181,7 +189,7 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     const got = old ? await newest(old) : await load(request)
     if (got === null) return { upToDate: true }
     if (got.choices) return { choices: got.choices }
-    const { repo, commit, date, ref, path: from, source, files } = got
+    const { repo, commit, date, ref, path: from, source, listed, files } = got
     const checked = files ? await checkSkill({ files, folder: got.folder, source }) : { ...got.names, skill: { name: got.folder ?? repo.split('/')[1], description: '', license: null, tools: [] }, scripts: [] }
     const hash = files ? hashOfFiles(files.map(file => ({ path: file.path, sum: sha256(file.content) }))) : null
     if (isRevoked({ repo, path: from, hash })) throw new SkillsError('revoked')
@@ -214,7 +222,7 @@ export function createInstaller({ store, places, changes, editor, claude, fetche
     }
     if (report.stops.length > 0) return report
     const { token, place } = await put(name, files)
-    looked.set(token, { at: now(), place, hash, name, origin: { source, repo, path: from, ref, commit, date, license: got.license, hash, scripts: checked.scripts.length > 0 }, files: new Set(files.map(file => file.path)), update: old && { id: old.id, hash: old.hash, yours: old.yours, before: old.origin, real: old.real, files: new Set(old.files.map(file => file.path)) } })
+    looked.set(token, { at: now(), place, hash, name, origin: { source, repo, path: from, ref, commit, date, listed, license: got.license, hash, scripts: checked.scripts.length > 0 }, files: new Set(files.map(file => file.path)), update: old && { id: old.id, hash: old.hash, yours: old.yours, before: old.origin, real: old.real, files: new Set(old.files.map(file => file.path)) } })
     for (const [old, entry] of looked) if (looked.size > KEPT || now() - entry.at > KEPT_MS) await forget(old)
     return { ...report, token }
   }

@@ -34,6 +34,7 @@ export const VOID_SEARCH = [
   { id: 'void-thread-card-limits', page: 'token-optimizer', title: 'Limits in the card beside the chat', terms: ['usage quota allowance 5 hour weekly remaining top right thread details panel'] },
   { id: 'void-thread-card-context', page: 'token-optimizer', title: 'Context window in the card beside the chat', terms: ['context tokens full top right thread details panel'] },
   { id: 'void-about', page: 'void-about', title: 'About Void Code', terms: ["version licenses source code what's new changes"] },
+  { id: 'void-first-steps', page: 'void-about', title: 'First steps', terms: ['getting started guide tour help introduction beginner tutorial onboarding'] },
 ]
 
 // Settings → Projects & Git → Folders & worktrees → Project folders (void/folders-source.mjs writes these into the

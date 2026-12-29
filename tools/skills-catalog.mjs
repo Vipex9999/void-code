@@ -35,7 +35,8 @@ export const hashOf = entry => hashOfFiles(entry.files.map(([file, , sum]) => ({
 function git(folder, args, input) {
   // Nothing of this computer's own settings, no question for a password, no way but https and, in tests, a folder.
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'https:file' }
-  return execFileSync('git', ['-C', folder, ...args], { env, input, maxBuffer: 2 ** 31 - 1, timeout: 10 * 60_000, stdio: ['pipe', 'pipe', 'pipe'] })
+  // A repository that has moved is an error to look at, not a way to somewhere else.
+  return execFileSync('git', ['-c', 'http.followRedirects=false', '-C', folder, ...args], { env, input, maxBuffer: 2 ** 31 - 1, timeout: 10 * 60_000, stdio: ['pipe', 'pipe', 'pipe'] })
 }
 
 /** The newest commit of a repository without a working copy: { commit, date, entries, read(entries) }. */
@@ -99,7 +100,9 @@ const printableText = text => text.replace(UNSEEN, '').slice(0, 1024)
 
 /** What a newer state has that the one in the list has not: reasons for a person to look first. */
 function whatIsNew(old, fresh, before) {
-  const reasons = fresh.scripts.some(file => !old?.files.some(([name]) => name === file)) ? ['scripts'] : []
+  // Also one that is only different: whatever it does now, nobody has seen it.
+  const sums = new Map(old?.files.map(([file, , sum]) => [file, sum]))
+  const reasons = fresh.entry.files.some(([file, , sum]) => fresh.scripts.includes(printable(file)) && sums.get(file) !== sum) ? ['scripts'] : []
   for (const [code, count] of Object.entries(fresh.weight.notes)) {
     const had = before?.notes?.[code] ?? (old?.notes.includes(code) ? Infinity : 0)
     if (count > had) reasons.push(code)

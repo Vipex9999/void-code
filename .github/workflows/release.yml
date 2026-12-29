@@ -408,7 +408,7 @@ jobs:
           # had prepared for them. It would prepare the ones only our pages use in the middle of the run and load every
           # page anew, which fails them all, so it starts afresh.
           rm -rf apps/web/node_modules/.vite
-          (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/cloudSync.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/settings/LinkEnvironmentDialog.browser.test.tsx src/components/Sidebar.browser.test.tsx)
+          (cd apps/web && vp test run --project browser src/components/settings/void/skills/skills.browser.test.tsx src/components/settings/void/voidSettingsPages.browser.test.tsx src/components/settings/void/voidSettingsDesktop.browser.test.tsx src/components/settings/void/voidFeaturePages.browser.test.tsx src/components/settings/void/cloudSync.browser.test.tsx src/components/settings/void/voidSettingsMenu.browser.test.tsx src/components/settings/void/useExtensions.browser.test.tsx src/components/settings/SettingsSidebarNav.composition.browser.test.tsx src/components/settings/LinkEnvironmentDialog.browser.test.tsx src/components/Sidebar.browser.test.tsx src/components/void src/components/onboarding)
           # One case each the brand sed cannot get right: in ACP's a site's title stays "T3 Code"; Codex's is left out
           # of the sed, which would also change a log line its test waits for.
           (cd apps/server && vp test run src/orchestration-v2/Adapters/AcpAdapterV2.test.ts -t '^(?!.*projects ACP v2 fidelity updates into first-class orchestration items)')
@@ -419,7 +419,7 @@ jobs:
           LINT="vp lint"; [ -x node_modules/.bin/effect-tsgo ] && LINT="vp exec effect-tsgo vp lint"
           $LINT apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.cloud-sync.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts
           # The T3 Code files our anchors change (format stays T3 Code's: an inserted line may be longer than its width).
-          $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/settingsSearch.test.ts apps/web/src/routes/_chat.settings.general.tsx apps/web/src/routes/_chat.settings.appearance.tsx apps/web/src/routes/_chat.settings.chat.tsx apps/web/src/routes/_chat.settings.threads.tsx apps/web/src/routes/_chat.settings.worktrees.tsx apps/web/src/routes/_chat.settings.access.tsx apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx apps/web/src/components/settings/SettingsBreadcrumb.tsx apps/web/src/components/CommandPaletteSettingsItems.tsx apps/web/src/routes/_chat.settings.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/settings/LabsSettingsPanel.tsx apps/web/src/components/settings/settingsLayout.tsx apps/web/src/components/settings/AdvancedSettings.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/components/settings/WorktreesSettings.tsx
+          $LINT apps/web/src/components/chat/MessagesTimeline.logic.ts apps/web/src/session-logic.ts apps/web/src/components/chat/V2LifecycleRow.tsx apps/web/src/components/chat/ProviderStatusBanner.tsx apps/web/src/components/chat/ModelPickerSidebar.tsx apps/web/src/components/settings/providerStatus.ts apps/web/src/components/chat/ChatComposer.tsx apps/web/src/components/chat/DraftHeroHeadline.tsx apps/web/src/components/ChatView.tsx apps/web/src/components/Sidebar.tsx apps/web/src/components/settings/settingsSearch.ts apps/web/src/components/settings/settingsSearch.test.ts apps/web/src/routes/_chat.settings.general.tsx apps/web/src/routes/_chat.settings.appearance.tsx apps/web/src/routes/_chat.settings.chat.tsx apps/web/src/routes/_chat.settings.threads.tsx apps/web/src/routes/_chat.settings.worktrees.tsx apps/web/src/routes/_chat.settings.access.tsx apps/web/src/components/settings/SettingsSidebarNav.tsx apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx apps/web/src/components/settings/SettingsBreadcrumb.tsx apps/web/src/components/CommandPaletteSettingsItems.tsx apps/web/src/routes/_chat.settings.tsx apps/web/src/components/settings/SettingsScopeSentence.tsx apps/web/src/components/settings/SettingsPanels.tsx apps/web/src/components/settings/LabsSettingsPanel.tsx apps/web/src/components/settings/settingsLayout.tsx apps/web/src/components/settings/AdvancedSettings.tsx apps/web/src/components/onboarding/WelcomePage.tsx apps/web/src/routes/welcome.tsx apps/web/src/routes/__root.tsx apps/web/src/components/settings/WorktreesSettings.tsx
           vp fmt --check apps/server/src/cloudsync apps/web/src/components/settings/void apps/web/test/voidSettingsApp.tsx apps/web/src/components/void apps/web/src/routes/_chat.settings.typography.tsx apps/web/src/routes/_chat.settings.sidebar.tsx apps/web/src/routes/_chat.settings.models.tsx apps/web/src/routes/_chat.settings.extensions.tsx apps/web/src/routes/_chat.settings.computer-use.tsx apps/web/src/routes/_chat.settings.skills.tsx apps/web/src/routes/_chat.settings.telegram.tsx apps/web/src/routes/_chat.settings.cloud-sync.tsx apps/web/src/routes/_chat.settings.token-optimizer.tsx apps/web/src/routes/_chat.settings.void-about.tsx apps/web/src/components/chat/VoidComputerAccessCard.tsx apps/web/src/components/chat/VoidComputerWindowCards.tsx apps/web/src/components/chat/voidComputerCard.ts apps/web/src/components/chat/voidComputerCard.test.ts apps/web/src/void-theme.css
       - name: Build
         working-directory: src
@@ -650,6 +650,43 @@ jobs:
           path: screens-diff
           retention-days: 90
           if-no-files-found: ignore
+
+  # Someone new, with nothing in their folders, and people from before the list "First steps", who must not see it.
+  first-run:
+    name: First start (${{ matrix.lang }})
+    needs: [check, build]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [de, en]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        with: { name: fixture, path: fixture }
+      - uses: actions/download-artifact@v8
+        with: { name: texts, path: texts }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: Unpack and start
+        shell: bash
+        env:
+          VOID_UNTRANSLATED: texts/untranslated.json
+        run: |
+          7z x -y -oapp installer/*.exe > /dev/null
+          7z x -y -oapp/win 'app/$PLUGINSDIR/app-64.7z' > /dev/null
+          node tools/first-run-windows.mjs "app/win/Void Code.exe" fixture/statev2.sqlite first-run-out ${{ matrix.lang }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: first-run-${{ matrix.lang }}
+          path: first-run-out
+          retention-days: 7
 
   # Void Code's own tests once more on the system the app runs on: files, links, registry entries, locked files and
   # programs behave differently there. Only in temporary folders and without the real mouse; the installed app has its
@@ -1039,10 +1076,10 @@ jobs:
 
   publish:
     name: Publish
-    needs: [check, build, windows-tests, windows-fixes, smoke, update, cloud-sync, linux-build, linux-tests, release-files]
+    needs: [check, build, windows-tests, windows-fixes, smoke, first-run, update, cloud-sync, linux-build, linux-tests, release-files]
     # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
     # Every job before it has to be green by name; only without Linux ("linux" switched off) its two may be left out.
-    if: "!cancelled() && !failure() && needs.check.outputs.build == 'true' && needs.build.result == 'success' && needs.windows-tests.result == 'success' && needs.windows-fixes.result == 'success' && needs.smoke.result == 'success' && needs.update.result == 'success' && needs.cloud-sync.result == 'success' && needs.release-files.result == 'success' && (needs.check.outputs.linux == 'false' || (needs.linux-build.result == 'success' && needs.linux-tests.result == 'success')) && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)"
+    if: "!cancelled() && !failure() && needs.check.outputs.build == 'true' && needs.build.result == 'success' && needs.windows-tests.result == 'success' && needs.windows-fixes.result == 'success' && needs.smoke.result == 'success' && needs.first-run.result == 'success' && needs.update.result == 'success' && needs.cloud-sync.result == 'success' && needs.release-files.result == 'success' && (needs.check.outputs.linux == 'false' || (needs.linux-build.result == 'success' && needs.linux-tests.result == 'success')) && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -1157,7 +1194,7 @@ jobs:
 
   report:
     name: Report a failure
-    needs: [check, monitor, build, smoke, update, cloud-sync, linux-build, linux-tests, release-files, publish, evaluate, remind]
+    needs: [check, monitor, build, smoke, first-run, update, cloud-sync, linux-build, linux-tests, release-files, publish, evaluate, remind]
     # Only the automatic runs (schedule, or clock.yml through the bot) open an issue. A manual run or re-run
     # is watched by whoever started it. Automatic runs build nothing any more, so what fails there is the evaluation;
     # its title must never start with "Void Code could not be built" (that sets off the "issue → fix" thread) and it

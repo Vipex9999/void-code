@@ -441,7 +441,7 @@ describe("discovering skills", () => {
     };
     await using _screen = await lookAt();
     await expect.element(text("Installing starts nothing")).toBeVisible();
-    await expect.element(text("Check found nothing")).toBeVisible();
+    await expect.element(text("No known warning signs")).toBeVisible();
     expect(host.asks("POST discover/preview")[0]?.body).toEqual({ id: pdf!.id });
     expect(host.asks("POST discover/install")).toEqual([]);
     await button("Install").click();
@@ -507,7 +507,7 @@ describe("discovering skills", () => {
     await expect.element(text("SKILL.md, line 12")).toBeVisible();
     expect(button("Install").query()).toBeNull();
     expect(button("Replace").query()).toBeNull();
-    expect(text("Check passed").query()).toBeNull();
+    expect(text("What the check can't tell").query()).toBeNull();
   });
 
   it("says when GitHub can't be reached, and tries again on request", async () => {
@@ -665,7 +665,7 @@ describe("a newer version of a skill", () => {
     await using _screen = await look();
     await expect.element(text("1 shown")).toBeInTheDocument();
     await expect
-      .element(text("2 files changed · no new scripts · check found nothing"))
+      .element(text("2 files changed · no new or changed scripts · no known warning signs"))
       .toBeVisible();
     await expect.element(text("Ask for the first and the last frost, see FROST.md.")).toBeVisible();
     await expect.element(text("Ask for the last frost, see frost.md.")).toBeVisible();
@@ -688,6 +688,23 @@ describe("a newer version of a skill", () => {
     await expect.element(news).not.toBeInTheDocument();
     await expect.element(text("19 shown")).toBeInTheDocument();
     expect(host.asks("POST discover/forget")).toEqual([]);
+  });
+
+  it("shows a long change to its end when asked to", async () => {
+    const long = Array.from({ length: 400 }, (_, at) => `new line ${at}`).join("\n");
+    using _host = updating(newer, {
+      "GET discover/file": (_body, url) => {
+        const old = url.searchParams.get("old") === "1";
+        return { ok: true, text: old ? "" : long, cut: !old };
+      },
+    });
+    await using _screen = await look();
+    const more = page.getByRole("button", { name: "Show 100 more lines" }).first();
+    await expect.element(more).toBeVisible();
+    expect(text("new line 399").query()).toBeNull();
+    await more.click();
+    await expect.element(text("new line 399").first()).toBeInTheDocument();
+    await expect.element(text("The rest is too long to show here.").first()).toBeInTheDocument();
   });
 
   it("can wait, and then lets go of what was loaded", async () => {
@@ -713,6 +730,8 @@ describe("a newer version of a skill", () => {
     await using _screen = await look();
     await expect.element(text("You changed this skill yourself.")).toBeVisible();
     await expect.element(text("1 new script")).toBeVisible();
+    await expect.element(text("1 changed script")).toBeVisible();
+    await expect.element(text("scripts/moon.py").first()).toBeVisible();
     await expect
       .element(text("Your agent may use some tools for it without asking."))
       .toBeVisible();

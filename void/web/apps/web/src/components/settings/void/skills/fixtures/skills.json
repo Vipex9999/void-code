@@ -1218,7 +1218,7 @@
     "ok": true,
     "token": "3f0c9a4be2d15f7788a1c0de4b5f6a71",
     "name": "pdf",
-    "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+    "description": "Reads, splits, joins and fills in PDF files. Use it when a PDF comes in or one is asked for.",
     "from": {
       "source": "list",
       "repo": "anthropics/skills",
@@ -1352,7 +1352,7 @@
     "ok": true,
     "token": "3f0c9a4be2d15f7788a1c0de4b5f6a71",
     "name": "pdf",
-    "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+    "description": "Reads, splits, joins and fills in PDF files. Use it when a PDF comes in or one is asked for.",
     "from": {
       "source": "list",
       "repo": "anthropics/skills",
@@ -1655,6 +1655,7 @@
         }
       ],
       "scripts": [],
+      "changedScripts": [],
       "tools": [],
       "notes": []
     }
@@ -1747,6 +1748,7 @@
         }
       ],
       "scripts": ["scripts/sun.py"],
+      "changedScripts": ["scripts/moon.py"],
       "tools": ["Bash(python:*)"],
       "notes": ["allowed-tools"]
     }
@@ -1815,6 +1817,7 @@
         }
       ],
       "scripts": [],
+      "changedScripts": [],
       "tools": [],
       "notes": []
     }
