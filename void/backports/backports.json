@@ -3756,6 +3756,22 @@
         "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0261",
+      "pr": 62364,
+      "commit": "6524dc6a6adf146b4578d2fce91277528a89466c",
+      "kind": "fix",
+      "title": "fix(server): Antigravity threads recover after saved invalid media",
+      "why": "An Antigravity thread with a broken picture in its history can go on instead of failing at every message.",
+      "needs": [
+        "0074"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
