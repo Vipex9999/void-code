@@ -3632,6 +3632,20 @@
         "packages/client-runtime/src/authorization/remote.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0253",
+      "pr": 60633,
+      "commit": "4ef6a3c2e5c44f13ff97ca23853bdf7706bd5787",
+      "kind": "fix",
+      "title": "fix(server): one slow Codex resume no longer stalls every thread's turn",
+      "why": "One slow Codex thread no longer holds up the messages of all others.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
