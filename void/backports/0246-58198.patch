@@ -1,0 +1,14 @@
+diff --git a/apps/server/src/serviceLauncher.ts b/apps/server/src/serviceLauncher.ts
+index f745e6d53a7c0f940bfd345648bb4ac9a7b1578d..8dfcc7654949e77da21e36a4429f0ec6521a55c8 100644
+--- a/apps/server/src/serviceLauncher.ts
++++ b/apps/server/src/serviceLauncher.ts
+@@ -612,7 +612,8 @@ async function openDatabaseSnapshot(
+   dbPath: string,
+ ): Promise<{ readonly close: () => void } | undefined> {
+   const { DatabaseSync } = await import("node:sqlite");
+-  const snapshot = new DatabaseSync(dbPath, { readOnly: true });
++  // Another process opening or closing the database holds its locks briefly; wait as servers do.
++  const snapshot = new DatabaseSync(dbPath, { readOnly: true, timeout: 5_000 });
+   try {
+     snapshot.exec("BEGIN");
+     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();

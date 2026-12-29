@@ -3500,6 +3500,48 @@
         "apps/web/src/components/settings/ProjectSettingsPanel.logic.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0244",
+      "pr": 54316,
+      "commit": "a8c16f1c88cb3df66d104e63cdda1e22a01334df",
+      "kind": "fix",
+      "title": "fix(server): prevent rollback from restoring a partially deleted backup",
+      "why": "Before an update a backup of the database that is half deleted is never taken for a whole one.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/serviceLauncher.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0245",
+      "pr": 58112,
+      "commit": "8a35ffa0c49d23d4f480e152c13b40a275214734",
+      "kind": "fix",
+      "title": "fix(server): pre-update database backup no longer drops WAL commits another process checkpoints",
+      "why": "The backup before an update holds everything, also while another program closes the database.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/serviceLauncher.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0246",
+      "pr": 58198,
+      "commit": "ae36ca15a7ef696b160492b382f649e227c7ee65",
+      "kind": "fix",
+      "title": "fix(server): pre-update database backup waits out another process opening the database",
+      "why": "The backup before an update waits up to five seconds for another program instead of failing at once.",
+      "needs": [
+        "0245"
+      ],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
     }
   ]
 }
