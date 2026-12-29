@@ -3803,6 +3803,35 @@
         "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0264",
+      "pr": 63183,
+      "commit": "4b7b3edfa0299e4d9f902e0f83fa562e3b20e324",
+      "kind": "fix",
+      "title": "fix(server): a delegated result found during startup recovery starts its turn",
+      "why": "The result of a delegated task that is found right after a start reaches the thread.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ProjectionRecovery.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0265",
+      "pr": 59705,
+      "commit": "7391f5ddcd67a31eec62b7c5589dd065db58940c",
+      "kind": "fix",
+      "title": "fix(server): retry delegated completion wakes that fail before prompt delivery",
+      "why": "The result of a delegated task is delivered again when the thread's provider fails to start.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/RestartBackgroundNote.test.ts",
+        "apps/server/src/orchestration-v2/story/specs/delegated-completion.story.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
