@@ -3878,6 +3878,41 @@
         "apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0269",
+      "pr": 60876,
+      "commit": "121f8b82a4ddc8ef02f6dd3b1efa5fee64bff892",
+      "kind": "fix",
+      "title": "fix(server): reverting files keeps force-added ignored files that predate the turn",
+      "why": "A checkpoint also holds the ignored files Git has staged, so a rewind can bring them back.",
+      "needs": [
+        "0041"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts",
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0270",
+      "pr": 66387,
+      "commit": "906d78d0f018f4adbce429bfcc1d4ac9b92a7a75",
+      "kind": "fix",
+      "title": "fix(server): Revert files too keeps ignored files the turn added to Git",
+      "why": "A rewind with files no longer deletes ignored files such as .env that were there before the turn and that the turn staged.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
