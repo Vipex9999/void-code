@@ -3593,6 +3593,18 @@
         "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0250",
+      "pr": 58141,
+      "commit": "4fbbf3c6adeee931093e4f83e5cf67dfdcfe04bb",
+      "kind": "fix",
+      "title": "fix(web): a follow-up sends once the previous message's run has finished",
+      "why": "The message box is free again as soon as the answer is done, also when the reply to sending got lost.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "none"
     }
   ]
 }
