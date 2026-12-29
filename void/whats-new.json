@@ -21,6 +21,17 @@
       }
     },
     {
+      "extension": "token-optimizer",
+      "title": {
+        "en": "Quality only turns red when something goes wrong",
+        "de": "Qualität wird nur noch rot, wenn wirklich etwas schlecht läuft"
+      },
+      "text": {
+        "en": "Long threads stay green in the token bar, even after being summarised many times. A tap on the score tells you why it is what it is. For this, press \"Set up\" once for Token Optimizer in Settings.",
+        "de": "Lange Threads bleiben in der Token-Leiste grün, auch nach vielen Zusammenfassungen. Ein Tipp auf den Wert sagt dir, warum er so ist. Tippe dafür einmal in den Einstellungen bei Token Optimizer auf „Einrichten“."
+      }
+    },
+    {
       "title": {
         "en": "Your work is safer",
         "de": "Deine Arbeit ist sicherer"

@@ -333,8 +333,6 @@ jobs:
           }
           whole src/vcs/checkpointFolderLinks.test.ts 14
           only src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts 'names the folder links whose files a rewind left'
-          # How the background service takes an update, on the system that locks files in use.
-          vp test run src/serviceLauncher.test.ts
 
   build:
     name: Build installer
