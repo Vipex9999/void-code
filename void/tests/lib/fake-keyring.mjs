@@ -16,14 +16,20 @@ const NAMES = {
 
 /** A computer with a keyring service (or none) and the library, which writes into the kernel's keyring without one. */
 export function computer({ service = 'running', locked = false, programs = Object.keys(LISTS) } = {}) {
-  const pc = { service, locked, programs, kept: new Map(), kernel: new Map(), calls: [], asked: 0, touched: 0, answer: async () => 'opened', writesElsewhere: false }
+  const pc = { service, locked, programs, kept: new Map(), kernel: new Map(), calls: [], asked: 0, touched: 0, hides: false, onSearch: null, answer: async () => 'opened', writesElsewhere: false }
   pc.run = async (command, args) => {
     pc.calls.push([command, ...args].join(' '))
     if (!pc.programs.includes(command)) throw Object.assign(new Error('not there'), { code: 'ENOENT' })
     const line = args.join(' ')
     if (/ListNames/.test(line)) return NAMES[command](['org.freedesktop.DBus', ':1.0', ...(pc.service === 'running' ? ['org.freedesktop.secrets'] : [])])
     if (/ListActivatableNames/.test(line)) return NAMES[command](['org.freedesktop.DBus', ...(pc.service ? ['org.freedesktop.secrets'] : [])])
+    if (/Properties.*Locked/.test(line)) {
+      if (pc.locked === 'gone') throw new Error('no such object')
+      return { gdbus: `(<${Boolean(pc.locked)}>,)\n`, busctl: `v b ${Boolean(pc.locked)}\n`, 'dbus-send': `method return\n   variant       boolean ${Boolean(pc.locked)}\n` }[command]
+    }
     assert.match(line, /SearchItems/)
+    pc.onSearch?.()
+    if (pc.locked && pc.hides) return LISTS[command]({ open: [], locked: [] })
     const [, service, account] = /service'?[:,\s]+'?([\w.-]+)'?,?\s*'?username'?[:,\s]+'?([\w.-]+)/.exec(line)
     const there = pc.kept.has(`${service}/${account}`) ? ['/org/freedesktop/secrets/collection/login/1'] : []
     return LISTS[command]({ open: pc.locked ? [] : there, locked: pc.locked ? there : [] })
@@ -37,20 +43,27 @@ export function computer({ service = 'running', locked = false, programs = Objec
   class AsyncEntry {
     constructor(service, account) {
       this.key = `${service}/${account}`
+      // Settled here and for good, as the real one does it.
+      this.place = pc.service && !pc.writesElsewhere ? pc.kept : pc.kernel
       pc.touched++
     }
-    async setPassword(text) {
+    async reach() {
+      if (this.place === pc.kernel) return
+      if (!pc.service) throw new Error(`the name is gone ${[...pc.kept.values()].join()}`)
       await unlock()
-      ;(pc.service && !pc.writesElsewhere ? pc.kept : pc.kernel).set(this.key, text)
+    }
+    async setPassword(text) {
+      await this.reach()
+      this.place.set(this.key, text)
+      pc.onWrite?.()
     }
     async getPassword() {
-      await unlock()
-      return pc.kept.get(this.key) ?? pc.kernel.get(this.key)
+      if (this.place.has(this.key) || !pc.service) await this.reach()
+      return this.place.get(this.key) ?? null
     }
     async deleteCredential() {
-      if (pc.kept.has(this.key)) await unlock()
-      pc.kernel.delete(this.key)
-      return pc.kept.delete(this.key)
+      if (this.place.has(this.key)) await this.reach()
+      return this.place.delete(this.key)
     }
   }
   pc.library = async () => ({ AsyncEntry })

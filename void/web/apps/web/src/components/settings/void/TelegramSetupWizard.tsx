@@ -407,12 +407,12 @@ function KeyringNote({ telegram, locked }: { telegram: TelegramHandle; locked: b
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
         <div className="min-w-0 space-y-0.5">
           <p className="font-medium">
-            {locked ? gt`Your keyring is locked` : gt`No keyring found`}
+            {locked ? gt`Your keyring is locked` : gt`No keyring can be reached`}
           </p>
           <p className="text-muted-foreground text-xs">
             {locked
               ? gt`Unlock it and Telegram Remote goes on. Your token is still there.`
-              : gt`Telegram Remote keeps your token only there. Install gnome-keyring or KWallet and sign in to your computer again.`}
+              : gt`Telegram Remote keeps your token only there. Install gnome-keyring, or turn on “Secret Service” in the keyring you have. Then sign in to your computer again.`}
           </p>
         </div>
       </div>
@@ -525,7 +525,7 @@ function ProblemText({ problem }: { problem: TokenProblem }) {
       case "secret_store":
         return gt`The token couldn't be stored safely with this user account.`;
       case "no_keyring":
-        return gt`No keyring found. Install gnome-keyring or KWallet and sign in to your computer again.`;
+        return gt`No keyring can be reached. Install gnome-keyring, or turn on “Secret Service” in the keyring you have. Then sign in to your computer again.`;
       case "keyring_locked":
         return gt`Your keyring is locked. Unlock it and try again.`;
       case "unsupported":
