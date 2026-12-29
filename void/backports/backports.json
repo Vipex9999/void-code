@@ -3848,6 +3848,20 @@
         "apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0267",
+      "pr": 64490,
+      "commit": "aa4c17d319e909ac92fa7adf707a6d764b583a5a",
+      "kind": "fix",
+      "title": "fix(server): retry releasing a temporarily held Git status index lock",
+      "why": "A lock on Git's index that Windows holds on to for a moment is released later, so Git is not blocked for good.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriverCore.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

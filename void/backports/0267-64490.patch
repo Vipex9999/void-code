@@ -1,0 +1,164 @@
+diff --git a/apps/server/src/vcs/GitVcsDriverCore.ts b/apps/server/src/vcs/GitVcsDriverCore.ts
+index bc05bd63ba4f02af243580b06ed7a1dc2e1c6209..0bfbe7604005ec86842095456223f031cfed4a9e 100644
+--- a/apps/server/src/vcs/GitVcsDriverCore.ts
++++ b/apps/server/src/vcs/GitVcsDriverCore.ts
+@@ -53,6 +53,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+ import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
+ import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+ import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
++import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
+ import { branchNameFromHeadRef } from "./gitRefs.ts";
+ import * as GitVcsDriver from "./GitVcsDriver.ts";
+ import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
+@@ -4120,20 +4121,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+             { concurrency: 2 },
+           );
+           if (Buffer.from(refreshedBytes).equals(currentBytes)) return;
++          const lockPath = `${indexPath}.lock`;
++          let heldLock: string | undefined;
+           yield* Effect.try({
+             try: () => {
+-              const lockPath = `${indexPath}.lock`;
+               const lock = NodeFS.openSync(lockPath, "wx");
+               try {
+-                NodeFS.closeSync(lock);
++                try {
++                  heldLock = indexLockIdentity(NodeFS.fstatSync(lock, { bigint: true }));
++                } finally {
++                  NodeFS.closeSync(lock);
++                }
+                 // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
+                 if (stamp(indexPath).key === original.key) NodeFS.renameSync(copyPath, indexPath);
+               } finally {
+                 NodeFS.rmSync(lockPath, { force: true });
++                heldLock = undefined;
+               }
+             },
+             catch: saveFailed,
+-          });
++          }).pipe(
++            Effect.ensuring(
++              Effect.suspend(() =>
++                heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
++              ),
++            ),
++          );
+         }),
+       ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
+     ).pipe(Effect.ignore({ log: "Debug" }));
+@@ -4963,7 +4976,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+             }
+             yield* fileSystem.rename(backup, indexPath).pipe(Effect.uninterruptible);
+           }),
+-        () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
++        () => releaseIndexLock(lockPath),
+       ).pipe(Effect.ignore({ log: true }));
+       return {
+         recordStaged: listEntries.pipe(
+@@ -5018,7 +5031,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+               yield* fileSystem.rename(copy, indexPath).pipe(Effect.uninterruptible);
+               return indexSyncFailed;
+             }),
+-          () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
++          () => releaseIndexLock(lockPath),
+         );
+       }),
+     ).pipe(
+@@ -8600,19 +8613,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+       yield* refresh({ GIT_INDEX_FILE: copyPath });
+       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
+       // link fails when the lock exists; once it is ours, release it on any failure.
++      let heldLock: string | undefined;
+       yield* Effect.try({
+         try: () => {
++          const identity = indexLockIdentity(NodeFS.statSync(copyPath, { bigint: true }));
+           NodeFS.linkSync(copyPath, lockPath);
+-          try {
+-            if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
+-            else NodeFS.rmSync(lockPath);
+-          } catch (cause) {
+-            NodeFS.rmSync(lockPath, { force: true });
+-            throw cause;
+-          }
++          heldLock = identity;
++          if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
++          else NodeFS.rmSync(lockPath);
++          heldLock = undefined;
+         },
+         catch: swapFailed,
+-      });
++      }).pipe(
++        Effect.ensuring(
++          Effect.suspend(() =>
++            heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
++          ),
++        ),
++      );
+     }).pipe(
+       Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
+       Effect.ignore({ log: "Debug" }),
+@@ -9441,9 +9459,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+         return { headCommit: input.targetCommit, moved: true, onTarget: true };
+       }).pipe(
+         Effect.ensuring(
+-          Effect.sync(() => {
+-            if (lockHeld) NodeFS.rmSync(lockPath, { force: true });
+-          }),
++          Effect.suspend(() => (lockHeld ? releaseIndexLock(lockPath) : Effect.void)),
+         ),
+       );
+     });
+diff --git a/apps/server/src/vcs/gitIndexLock.ts b/apps/server/src/vcs/gitIndexLock.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ac6f5b413d06daf4143b808eeb3f890ae38d36d8
+--- /dev/null
++++ b/apps/server/src/vcs/gitIndexLock.ts
+@@ -0,0 +1,48 @@
++// oxlint-disable effecttsgo/node-builtin-import -- Telling a lock from its replacement needs a full-width file id.
++import * as NodeFS from "node:fs";
++
++import * as Effect from "effect/Effect";
++import * as Schedule from "effect/Schedule";
++import * as Schema from "effect/Schema";
++
++class GitIndexLockReleaseError extends Schema.TaggedError<GitIndexLockReleaseError>()(
++  "GitIndexLockReleaseError",
++  { lockPath: Schema.String, cause: Schema.Defect() },
++) {
++  override get message(): string {
++    return `Could not remove the Git index lock ${this.lockPath}.`;
++  }
++}
++
++const errorCode = (cause: unknown) => (cause as NodeJS.ErrnoException | undefined)?.code;
++
++export const indexLockIdentity = ({ dev, ino, birthtimeNs }: NodeFS.BigIntStats) =>
++  `${dev}:${ino}:${birthtimeNs}`;
++
++// Windows refuses to delete a file another program, such as a virus scanner, has open, and a lock
++// left behind blocks every later Git write. A caller whose own removal failed passes the identity
++// it read while holding the lock, since Git may have taken a new one. Untraced: the operation that
++// took the lock has the span.
++export const releaseIndexLock = Effect.fnUntraced(function* (lockPath: string, held?: string) {
++  let identity = held;
++  yield* Effect.tryPromise({
++    try: async () => {
++      const current = indexLockIdentity(await NodeFS.promises.stat(lockPath, { bigint: true }));
++      identity ??= current;
++      if (current === identity) await NodeFS.promises.rm(lockPath, { force: true });
++    },
++    catch: (cause) => new GitIndexLockReleaseError({ lockPath, cause }),
++  }).pipe(
++    Effect.retry({
++      times: 6,
++      // Without an identity, a later attempt could remove another Git command's lock.
++      while: ({ cause }) =>
++        identity !== undefined && ["EPERM", "EBUSY", "EACCES"].includes(errorCode(cause) ?? ""),
++      schedule: Schedule.exponential("50 millis"),
++    }),
++    Effect.catchTags({
++      GitIndexLockReleaseError: (error) =>
++        errorCode(error.cause) === "ENOENT" ? Effect.void : Effect.logWarning(error),
++    }),
++  );
++});
