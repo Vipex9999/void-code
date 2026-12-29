@@ -127,7 +127,7 @@ export async function assertPortsFree(ports) {
 }
 
 /** The processes that run with `home` as their home folder: the copy's own, also those that left its group. */
-export function processesIn(home, proc = '/proc') {
+function processesIn(home, proc = '/proc') {
   const own = `HOME=${home}`
   return fs.readdirSync(proc).filter(name => /^\d+$/.test(name) && Number(name) !== process.pid).filter(pid => {
     try {

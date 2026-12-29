@@ -35,8 +35,9 @@ const steps = {
       return lines.length ? [`${path.relative(APP, file)}: ${lines.join('; ')}`] : []
     })
     for (const line of missing) info(line)
-    // The helper for pictures of windows under KDE brings nothing of KDE's: it is only ever used inside KDE.
-    const needed = missing.filter(line => !line.startsWith('resources/kde-capture/'))
+    // The helper for pictures of windows under KDE brings nothing of KDE's: it is only ever used inside KDE. And turning
+    // speech into text uses the graphics card only where Vulkan is there; no other part asks for that file.
+    const needed = missing.filter(line => !/^resources\/kde-capture\/|\/libggml-vulkan\.so: libvulkan\.so\.1 => not found$/.test(line))
     check('every library the package needs is there', list.length > 5 && needed.length === 0, `${list.length} programs and libraries${needed.length ? `, ${needed.join(' | ')}` : ''}`)
     check('the command void-code leads to the app', fs.realpathSync('/usr/bin/void-code') === `${APP}/void-code`)
     check('it stands in the start menu', fs.existsSync('/usr/share/applications/void-code.desktop'))
@@ -78,7 +79,7 @@ const steps = {
       if (fs.existsSync(logs)) fs.cpSync(logs, path.join(out, 'logs'), { recursive: true })
       await stopApp(home)
     }
-    check('it ends when it is told to', mainProcess(home) === null)
+    check('it ends when it is told to', mainProcess() === null)
   },
 
   async removed({ check }, [home]) {

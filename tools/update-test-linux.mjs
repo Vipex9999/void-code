@@ -14,7 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { isolatedEnv } from './lib/isolated-app.mjs'
-import { THREAD, alive, connect, extensionHost, hasThread, mainProcess, onlyOnGitHub, readJson, report, start, stopApp, until, wait } from './lib/linux-app.mjs'
+import { THREAD, alive, appProcesses, connect, extensionHost, hasThread, mainProcess, onlyOnGitHub, readJson, report, start, stopApp, until, wait } from './lib/linux-app.mjs'
 
 onlyOnGitHub()
 const kind = process.argv[2]
@@ -112,7 +112,7 @@ try {
   const broken = await until('the end of the download', async () => { const s = await state(); return s.status !== 'downloading' && s }, 240_000)
   check('the app says that the download failed', broken.status !== 'downloaded' && Boolean(broken.message), JSON.stringify(broken).slice(0, 400))
   check('the package was asked for and cut', server.requests.some(r => r.includes(ours) && r.endsWith('(cut)')))
-  check('the installed app is as it was, and runs', installed() === before && hash(exe) === bytes && Boolean(mainProcess(home)))
+  check('the installed app is as it was, and runs', installed() === before && hash(exe) === bytes && Boolean(mainProcess()))
 
   step('the update')
   server.cut = false
@@ -122,11 +122,12 @@ try {
   const loaded = await until('the download', async () => { const s = await state(); return (s.status === 'downloaded' || s.status === 'error') && s }, 240_000)
   check('the download is accepted', loaded.status === 'downloaded', JSON.stringify(loaded).slice(0, 400))
   await app.shot('2-downloaded.png')
-  const old = mainProcess(home)
+  for (const p of appProcesses()) info(`${p.pid} (of ${p.parent}) ${p.args.join(' ').slice(0, 120)}, ${p.env}`)
+  const old = mainProcess()
   app.js(`window.desktopBridge.installUpdate()`).catch(() => {})
   const replaced = await until('the new app in its place', () => fs.existsSync(exe) && installed() !== before, 180_000).catch(error => { info(error.message); return false })
   check('the new version lies where the old one lay', replaced, exe)
-  const next = await until('the app starting again', () => { const pid = mainProcess(home); return pid && pid !== old && !alive(old) ? pid : null }, 120_000).catch(error => { info(error.message); return null })
+  const next = await until('the app starting again', () => { const pid = mainProcess(); return pid && pid !== old && !alive(old) ? pid : null }, 120_000).catch(error => { info(error.message); return null })
   check('the app started again by itself', Boolean(next), `process ${old} -> ${next}`)
   check('and is all there', await until('the extension host', extensionHost, 180_000).catch(() => false))
   app.close()
