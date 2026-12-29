@@ -1,5 +1,17 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "token-optimizer",
+      "title": {
+        "en": "Quality from the first moment",
+        "de": "Qualität vom ersten Moment an"
+      },
+      "text": {
+        "en": "A new Claude thread starts at 100 in the token bar and is measured while Claude works, no longer only after your second message. For this, press \"Set up\" once for Token Optimizer in Settings.",
+        "de": "Ein neuer Claude-Thread startet in der Token-Leiste bei 100 und wird schon gemessen, während Claude arbeitet, nicht mehr erst nach deiner zweiten Nachricht. Tippe dafür einmal in den Einstellungen bei Token Optimizer auf „Einrichten“."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.14",

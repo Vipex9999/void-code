@@ -17,6 +17,7 @@ import {
   warningKey,
   warningOf,
   withLiveContext,
+  withStartingQuality,
 } from "./voidTokenBar";
 
 const NOW = 1_800_000_000_000;
@@ -139,6 +140,40 @@ describe("resolveView", () => {
   it("shows nothing before the first figures", () => {
     expect(resolveView(null, "x", null)).toBeNull();
     expect(resolveView({ ok: true, enabled: false }, "x", null)).toBeNull();
+  });
+});
+
+describe("withStartingQuality", () => {
+  const start = { score: 100, grade: "S", start: true };
+  const quality = (patch: Partial<BarView>) =>
+    withStartingQuality(view({ quality: null, ...patch }))?.quality;
+
+  it("starts a new Claude thread at 100, in green and without a warning", () => {
+    const picked = resolveView(status, null, {
+      instanceId: "claudeAgent",
+      model: "claude-opus-5-5",
+    });
+    const v = withStartingQuality(picked);
+    expect(v?.quality).toEqual(start);
+    expect(chipsOf(v, NOW)[0]).toMatchObject({ id: "quality", tone: "good", pct: 100, grade: "S" });
+    expect(warningOf(v, NOW)).toBeNull();
+    const context = { pct: 5, tokens: 53_000, window: 1_000_000 };
+    expect(quality({ context, details: { toolCalls: 1 } })).toEqual(start);
+    expect(quality({ context: null, details: null })).toEqual(start);
+  });
+
+  it("does not hide that nothing measures", () => {
+    const context = { pct: 5, tokens: 53_000, window: 1_000_000 };
+    expect(quality({ context, details: { toolCalls: 10 } })).toBeNull();
+    expect(quality({ context: { ...context, pct: 20 }, details: { toolCalls: 0 } })).toBeNull();
+    // An old thread the service no longer lists.
+    expect(quality({ isNew: true, context })).toBeNull();
+  });
+
+  it("leaves measured threads and other providers alone", () => {
+    expect(withStartingQuality(view())?.quality).toEqual({ score: 86, grade: "A" });
+    expect(quality({ scored: false, context: null })).toBeNull();
+    expect(withStartingQuality(null)).toBeNull();
   });
 });
 

@@ -15,7 +15,8 @@ const HOUR = 3_600_000;
 const figures = (
   five: number,
   week: number,
-  quality: BarQuality = { score: 84, grade: "A" },
+  quality: BarQuality | null = { score: 84, grade: "A" },
+  toolCalls = 869,
 ): BarStatus => ({
   ok: true,
   threads: {
@@ -46,7 +47,7 @@ const figures = (
       },
       details: {
         startedAt: NOW - 45 * HOUR - 6 * 60_000,
-        toolCalls: 869,
+        toolCalls,
         compactions: 10,
         checkpointAt: NOW - 120_000,
       },
@@ -130,6 +131,17 @@ describe("the token bar", () => {
     ],
   ])("says why the quality is what it is (%s, %o)", async (locale, quality, said) => {
     await using _screen = await openBar(700, figures(14, 40, quality), locale);
+    document.querySelector<HTMLElement>('[data-void-token-open="figure"]')!.click();
+    await expect.poll(() => words('[data-void-token-tile="quality"]')).toContain(said);
+  });
+
+  it.each([
+    ["de", 1, "100", "Ein neuer Thread startet bei 100."],
+    ["en", 1, "100", "A new thread starts at 100."],
+    ["de", 40, "--", "Noch nicht gemessen."],
+  ])("starts at 100 until measured (%s, %s tool calls)", async (locale, calls, value, said) => {
+    await using _screen = await openBar(700, figures(14, 40, null, calls), locale);
+    await expect.poll(() => words('[data-void-token-chip="quality"]')).toContain(value);
     document.querySelector<HTMLElement>('[data-void-token-open="figure"]')!.click();
     await expect.poll(() => words('[data-void-token-tile="quality"]')).toContain(said);
   });

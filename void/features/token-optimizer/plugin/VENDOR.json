@@ -1,10 +1,11 @@
 {
   "upstream": "https://github.com/alexgreensh/token-optimizer",
   "commit": "7a2c98c90eef4dca432ff4a4965840451893de5f",
-  "version": "5.13.7802",
+  "version": "5.13.7803",
   "copied": "2026-12-02",
   "changes": [
     "5.13.7801: by Void Code, the PreToolUse and PostToolUse hooks leave out Void Code's Computer Use (hooks/hooks.json)",
-    "5.13.7802: by Void Code, the quality score (score_version 4) judges a compaction by how it went instead of counting it (_measure/quality_continuity.py, label in _measure/quality_archive.py), and Claude models on a 1M window get their own points for how full it is (measure.py, _measure/audit.py, _measure/quality_archive.py)"
+    "5.13.7802: by Void Code, the quality score (score_version 4) judges a compaction by how it went instead of counting it (_measure/quality_continuity.py, label in _measure/quality_archive.py), and Claude models on a 1M window get their own points for how full it is (measure.py, _measure/audit.py, _measure/quality_archive.py)",
+    "5.13.7803: by Void Code, a new session gets its first quality score with its first tool call instead of the second prompt (quality_cache_gate.py)"
   ]
 }

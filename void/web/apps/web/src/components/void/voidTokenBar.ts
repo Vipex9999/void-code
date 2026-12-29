@@ -54,6 +54,8 @@ export interface BarQuality {
   readonly ageS?: number | null;
   /** Measured by the rules before the current ones, which counted every compaction: no reason to act. */
   readonly old?: boolean;
+  /** Not measured yet: the full score every new thread starts with. */
+  readonly start?: boolean;
   readonly reason?: QualityReason | null;
 }
 
@@ -153,6 +155,23 @@ export function withLiveContext(view: BarView | null, live: LiveContext): BarVie
       window: maxTokens,
     },
   };
+}
+
+/** From here on a thread is no longer new: if nothing measured it by now, the bar says so instead of showing 100. */
+const START_TOOL_CALLS = 10;
+const START_CONTEXT_PCT = 20;
+
+/**
+ * A new Claude thread starts at 100: nothing has used up its context yet. Token Optimizer measures with the first tool
+ * call. A thread that runs on without a score has none (Token Optimizer is not set up, or fails), which 100 would hide.
+ */
+export function withStartingQuality(view: BarView | null): BarView | null {
+  if (!view?.scored || view.quality) return view;
+  const fresh = view.isNew
+    ? !view.context
+    : (view.details?.toolCalls ?? 0) < START_TOOL_CALLS &&
+      (view.context?.pct ?? 0) < START_CONTEXT_PCT;
+  return fresh ? { ...view, quality: { score: 100, grade: "S", start: true } } : view;
 }
 
 /** The open thread, else a new one with the picker's model: that provider's limits, nothing measured yet. */

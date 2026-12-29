@@ -37,6 +37,7 @@ import {
   warningOf,
   windowsOf,
   withLiveContext,
+  withStartingQuality,
 } from "./voidTokenBar";
 import { VOID_REFRESH_LIMITS_EVENT } from "./voidLimitsRefresh";
 import { setPickedModel, usePickedModel, useTokenStatus } from "./voidTokenStatus";
@@ -197,6 +198,11 @@ interface Worded {
 
 /** Why the score is what it is, and whether there is something to do. */
 function qualityLines(gt: GT, q: BarQuality): string[] {
+  if (q.start)
+    return [
+      gt`A new thread starts at 100.`,
+      gt`Measured as soon as Claude uses a tool, or with your next message.`,
+    ];
   if (q.old)
     return [
       gt`Measured by the old rules.`,
@@ -250,7 +256,7 @@ function wordChip(gt: GT, chip: Chip, view: BarView, f: Format, now: number): Wo
               ? [gt`Measured ${{ span: span(gt, q.ageS * 1000) }} ago.`]
               : []),
           ]
-        : [gt`Measured after a few turns.`],
+        : [gt`Not measured yet.`, gt`Your next message measures it.`],
     };
   }
   if (chip.id === "context") {
@@ -479,10 +485,12 @@ export function VoidTokenBar({
 
   const enabled = status !== null && status.enabled !== false;
   const view = enabled
-    ? withLiveContext(resolveView(status, threadId, { instanceId, model }), {
-        usedTokens: contextTokens,
-        maxTokens: contextWindow,
-      })
+    ? withStartingQuality(
+        withLiveContext(resolveView(status, threadId, { instanceId, model }), {
+          usedTokens: contextTokens,
+          maxTokens: contextWindow,
+        }),
+      )
     : null;
   const warning = warningOf(view, now);
 

@@ -18,10 +18,14 @@ Mirrors the pattern every other hook script already uses to stay measure-free:
 read_cache.py, bash_hook.py, bash_compress_hook.py, archive_result.py,
 context_intel.py, refetch_guard.py all avoid importing measure.py deliberately.
 
-HARD INVARIANT preserved: a throttle-only cache MISS (missing marker) never
-parses a transcript. The gate treats a missing marker as "not due" (OSError →
-False, mirroring ``_quality_cache_tick_due``) and exits 0 without importing
-measure.py at all.
+A throttle-only cache MISS (missing marker) is "not due" (OSError → False,
+mirroring ``_quality_cache_tick_due``) and exits 0 without importing measure.py,
+with ONE exception, added by Void Code: a session that was never scored gets its
+first score here. SessionStart and the first UserPromptSubmit run before Claude
+Code has written the transcript, so they cannot score a new session, and the
+score stayed empty until the user's second prompt, however long the first turn
+ran. ``_claim_first_score`` bounds the cost: one attempt per session, repeated
+at most once a minute while no score exists.
 """
 
 from __future__ import annotations
@@ -154,6 +158,41 @@ def _tick_due(
         return False
 
 
+_FIRST_SCORE_RETRY_S = 60
+
+
+def _claim_first_score(filepath, cache_dir: Path) -> bool:
+    """True when this call should create the session's first score.
+
+    Costs one stat() once a score exists. The marker is written BEFORE the work
+    (creating it is atomic, so of several parallel tool calls one wins): a
+    measurement that fails or is cut off by the hook budget is tried again after
+    a minute, never on every tool call. Named ``once-*.json`` so that
+    ``_cleanup_quality_cache`` ages it out.
+    """
+    if not filepath:
+        return False
+    try:
+        transcript = Path(filepath)
+        if (cache_dir / f"quality-cache-{transcript.stem}.json").exists():
+            return False
+        if not transcript.is_file():
+            return False
+        identity = re.sub(r"[^a-zA-Z0-9_-]", "_", transcript.stem)[:128]
+        marker = cache_dir / f"once-first-score-{identity}.json"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            return True
+        except FileExistsError:
+            if time.time() - marker.stat().st_mtime < _FIRST_SCORE_RETRY_S:
+                return False
+            os.utime(marker)
+            return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def _read_stdin_payload() -> dict:
     """Read the hook payload from stdin (transcript_path, session_id).
 
@@ -228,7 +267,11 @@ def main() -> int:
     if not force and _ENV_RESOLVED:
         cache_dir = _resolve_quality_cache_dir()
 
-        if not _tick_due(throttle, filepath, session_id, cache_dir):
+        if _claim_first_score(filepath, cache_dir):
+            # Never scored: measure now (quality_cache refuses to create a
+            # missing cache on a throttle-only tick unless it is forced).
+            force = True
+        elif not _tick_due(throttle, filepath, session_id, cache_dir):
             # Throttle ACTIVE (common case, ~97% of calls) — exit 0 immediately.
             # No measure.py import, no transcript parse, no cache write.
             # This is the entire point of the gate: a stat() instead of 682ms.

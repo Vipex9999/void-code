@@ -91,6 +91,48 @@ test('a score of the older rules is shown without a reason and marked as old', a
   assert.ok(dir.startsWith(root))
 })
 
+test('a new thread is scored with its first tool call, not only with the second message', { skip }, async () => {
+  const sid = 'first-score-0001'
+  const dir = path.join(home, '.claude', 'token-optimizer')
+  const transcript = path.join(home, '.claude', 'projects', 'p', `${sid}.jsonl`)
+  const file = path.join(dir, `quality-cache-${sid}.json`)
+  const marker = path.join(dir, `once-first-score-${sid}.json`)
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CODEX_|HERMES_|TOKEN_OPTIMIZER_|PYTHON)/i.test(name)))
+  Object.assign(env, { TOKEN_OPTIMIZER_RUNTIME: 'claude', CLAUDE_PLUGIN_ROOT: PLUGIN, PYTHONDONTWRITEBYTECODE: '1' })
+  const hook = (event, script) => {
+    const input = JSON.stringify({ session_id: sid, transcript_path: transcript, cwd: home, hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: { stdout: 'x' }, prompt: 'Hello' })
+    const r = spawnSync(PYTHON, [path.join(PLUGIN, 'hooks', 'run.py'), script], { encoding: 'utf8', env, input, timeout: 60_000 })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  const tool = () => hook('PostToolUse', 'hooks/posttooluse_runner.py')
+  // Claude Code writes the transcript only after the hooks of the first message.
+  hook('UserPromptSubmit', 'hooks/userpromptsubmit_runner.py')
+  tool()
+  assert.ok(!fs.existsSync(file) && !fs.existsSync(marker), 'nothing to measure yet')
+
+  const at = n => new Date(Date.UTC(2026, 11, 1, 8, 0, n)).toISOString()
+  const usage = { input_tokens: 10, cache_read_input_tokens: 53_000, cache_creation_input_tokens: 0, output_tokens: 50 }
+  fs.mkdirSync(path.dirname(transcript), { recursive: true })
+  fs.writeFileSync(transcript, [
+    { type: 'user', uuid: 'a', timestamp: at(0), message: { role: 'user', content: 'Hello' } },
+    { type: 'assistant', uuid: 'b', timestamp: at(1), message: { role: 'assistant', id: 'm', model: 'claude-opus-5-6', usage, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } }] } },
+    { type: 'user', uuid: 'c', timestamp: at(2), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'x' }] } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n')
+  tool()
+  const { score, old } = await qualityOf(sid)
+  assert.ok(score >= 90 && !old, `${score}`)
+
+  // A measurement that failed is not repeated with every tool call, only after a minute.
+  fs.rmSync(file)
+  tool()
+  assert.ok(!fs.existsSync(file), 'tried again at once')
+  const earlier = new Date(Date.now() - 120_000)
+  fs.utimesSync(marker, earlier, earlier)
+  for (const name of fs.readdirSync(dir)) if (name.endsWith('.qlease')) fs.rmSync(path.join(dir, name))
+  tool()
+  assert.ok(fs.existsSync(file), 'not tried again after a minute')
+})
+
 test("the plugin's rules and the bar's service speak of the same version", () => {
   const measure = fs.readFileSync(path.join(PLUGIN, 'skills', 'token-optimizer', 'scripts', 'measure.py'), 'utf8')
   const service = fs.readFileSync(path.join(PLUGIN, '..', 'service.mjs'), 'utf8')
