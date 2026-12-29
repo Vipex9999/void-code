@@ -221,8 +221,11 @@ export function createKeyring({ account, service = ownService(), run = runProgra
 
     /** Deletes the entry. No error when there is none. */
     async remove() {
-      if ((await entryState()) === null) return
-      await withEntry('remove', saveMs, entry => entry.deleteCredential())
+      const state = await entryState()
+      if (state === null) return
+      await withEntry('remove', saveMs, entry => entry.deleteCredential()).catch(error => {
+        throw state === 'locked' && error.code === 'failed' ? new KeyringError('locked', 'the keyring stayed locked') : error
+      })
       if ((await entryState()) !== null) throw new KeyringError('failed', 'the keyring kept the entry')
     },
   }

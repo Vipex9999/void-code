@@ -35,6 +35,7 @@ import { pausing, placeVault, twice } from './remote.mjs'
 import { createFolderRemote } from './remote-folder.mjs'
 import { createWebdavRemote } from './remote-webdav.mjs'
 import { createReport } from './report.mjs'
+import { withHashes } from './scratch.mjs'
 import { createSecrets } from './secrets.mjs'
 import { disconnect as takeBackPassword } from './login-nextcloud.mjs'
 import { openState } from './state.mjs'
@@ -615,7 +616,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         const onPurpose = collected.left.filter(({ what }) => what === 'picked' || what === 'parts'), stays = onPurpose.length ? JSON.stringify(onPurpose) : null
         const left = stays === st.header.stays ? collected.left.filter(part => !onPurpose.includes(part)) : collected.left
         state.atomically(() => {
-          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, stays, files: { ...st.header.files, ...hashes } } })
+          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, stays, files: withHashes(st.header.files, hashes) } })
           run.report.add('saved', {
             thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left, worktree: out.header.worktrees.length > 0,
           })
@@ -736,6 +737,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   }
 
   return {
+    /** Whether the access can be stored on this PC: "ready", "locked", "no_keyring" or "unsupported_platform". */
+    storage: async () => await secrets.state?.() ?? 'ready',
     /** For the page. Nothing in it is a secret, and nothing of it asks the cloud. */
     status: () => ({
       connected: stored !== null || secrets.exists(),
@@ -783,6 +786,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
      * @returns {Promise<{ created: boolean }>}
      */
     connect: ({ access, password, deviceName, replaceVault = false, unseen = false }) => alone('connect', async signal => {
+      // Where the access cannot be kept nothing begins: not a new vault in the cloud either.
+      await secrets.ready?.()
       const remote = openRemote(access, signal)
       const wait = { signal, ...patience }
       try {

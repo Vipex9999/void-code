@@ -35,9 +35,10 @@ export async function findCloudFolders({ env, home, drives = [...LETTERS].map(le
   const search = async () => {
     // For work and for home it is another folder; the plain one is one of the two.
     for (const name of ['OneDriveConsumer', 'OneDriveCommercial', 'OneDrive']) await add('OneDrive', env[name])
-    for (const base of [env.APPDATA, env.LOCALAPPDATA].filter(Boolean)) {
+    // On Linux it is a hidden folder in the home folder.
+    for (const base of [...[env.APPDATA, env.LOCALAPPDATA].filter(Boolean).map(base => path.join(base, 'Dropbox')), path.join(home, '.dropbox')]) {
       try {
-        const accounts = JSON.parse(await fs.promises.readFile(path.join(base, 'Dropbox', 'info.json'), 'utf8'))
+        const accounts = JSON.parse(await fs.promises.readFile(path.join(base, 'info.json'), 'utf8'))
         for (const account of Object.values(accounts)) await add('Dropbox', account?.path)
       } catch {}
     }

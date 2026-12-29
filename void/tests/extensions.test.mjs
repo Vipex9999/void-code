@@ -835,6 +835,6 @@ test('on Linux Computer Use is not there yet, the others are', () => {
   const dir = path.join(import.meta.dirname, '..', 'features')
   const on = (id, system) => isSupported(JSON.parse(fs.readFileSync(path.join(dir, id, 'feature.json'), 'utf8')), system)
   const ids = fs.readdirSync(dir).filter(id => fs.existsSync(path.join(dir, id, 'feature.json')))
-  assert.deepEqual(ids.filter(id => !on(id, { platform: 'linux', electron: '40.0.0' })), ['cloud-sync', 'computer-use'])
+  assert.deepEqual(ids.filter(id => !on(id, { platform: 'linux', electron: '40.0.0' })), ['computer-use'])
   for (const system of [{ platform: 'win32', electron: '40.0.0' }, { platform: 'linux', electron: undefined }]) assert.deepEqual(ids.filter(id => !on(id, system)), [])
 })

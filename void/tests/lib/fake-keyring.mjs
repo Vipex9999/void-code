@@ -48,6 +48,7 @@ export function computer({ service = 'running', locked = false, programs = Objec
       return pc.kept.get(this.key) ?? pc.kernel.get(this.key)
     }
     async deleteCredential() {
+      if (pc.kept.has(this.key)) await unlock()
       pc.kernel.delete(this.key)
       return pc.kept.delete(this.key)
     }
