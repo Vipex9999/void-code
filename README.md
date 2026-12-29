@@ -89,7 +89,7 @@ Questions, approvals, plans and finished runs of every thread reach you on Teleg
 
 - **Only when you are away.** By default nothing reaches the phone while you work at the PC. Lock the screen or step away and the open cards follow you, with quiet hours at night and one summary in the morning. Write to a thread from the phone and it answers there.
 - **Answer with a tap.** Questions keep their options as buttons, approvals offer *Allow once* and *Deny*, plans can be accepted. A text reply to a card goes to its thread, a plain message to the thread you were just talking to.
-- **Your bot, your PC.** You create the bot with BotFather, pair it with a QR code in three steps, and the token is kept with Windows' own encryption. Only your Telegram account gets answers; strangers are ignored.
+- **Your bot, your PC.** You create the bot with BotFather, pair it with a QR code in three steps, and the token is kept encrypted by your system. Only your Telegram account gets answers; strangers are ignored.
 
 <details>
 <summary><strong>More about Telegram Remote</strong></summary>
@@ -137,6 +137,8 @@ them, with your Claude plugins, on one page.
 
 <p align="center"><img src="assets/skills.webp" alt="Settings, Agents, Skills & plugins: a list of skills with how often and when each was last used, a switch for each, a search and the button Turn off unused" width="100%" /></p>
 
+- **Discover new ones.** Search over 600 skills from well-known makers, or paste a link from GitHub. Before you install
+  one, you see where it comes from, what is inside and what the check noticed.
 - **See what is worth its place.** How often Claude used each one, and how much room it takes in every new thread.
 - **On or off with a click.** Turn off what you never use, one by one or all at once.
 - **One set for all.** If you like, Claude, Codex and Antigravity use the same skills.
@@ -192,8 +194,10 @@ x64, tested on Ubuntu 22.04 and 24.04 and on Debian 12. Take one of the two from
 Both update from inside the app; for the `.deb`, Linux asks for your password. Your data is in `~/.void`, next to T3
 Code's. The packages are not signed, their checksums are in `SHA256SUMS`.
 
-**Not on Linux yet:** Computer Use, Telegram Remote and Cloud Sync. Their pages in the settings say so. Threads, agents,
-Token Optimizer and Skills & plugins work as on Windows. If something does not, please [tell us](../../issues/new/choose).
+**Not on Linux yet:** Computer Use, whose engine is made for Windows. Its page in the settings says so. Threads, agents,
+Telegram Remote, Cloud Sync, Token Optimizer and Skills & plugins work as on Windows. Telegram Remote and Cloud Sync
+need a keyring (GNOME Keyring or KWallet, which most desktops have), since they store nothing secret without one. If
+something does not work, please [tell us](../../issues/new/choose).
 
 <details>
 <summary><strong>You already use Void Code 0.1.16-void.8 or older?</strong></summary>
@@ -251,8 +255,8 @@ card in their threads itself. The other agents cannot use it yet.
 <details>
 <summary><strong>Does it run on macOS or Linux?</strong></summary>
 
-On Linux there is a [beta](#linux-beta), still without Computer Use, whose engine is made for Windows, Telegram Remote
-and Cloud Sync. macOS: not yet.
+On Linux there is a [beta](#linux-beta), still without Computer Use, whose engine is made for Windows. macOS: not
+yet.
 </details>
 
 <details>

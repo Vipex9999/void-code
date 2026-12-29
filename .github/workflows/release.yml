@@ -945,7 +945,7 @@ jobs:
           - { id: update-appimage, name: update of the AppImage, package: AppImage, run: update }
           - { id: update-deb, name: update of the .deb, package: deb, run: update }
           - { id: older, name: Ubuntu 22.04 and Debian 12, run: containers }
-          - { id: keyring, name: the real keyring and xdg-mime, run: keyring }
+          - { id: keyring, name: the real keyring and xdg-mime, package: deb, run: keyring }
     env:
       VERSION: ${{ needs.check.outputs.version }}
       PACKAGE: ${{ matrix.package }}
@@ -965,7 +965,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb dbus xdg-utils desktop-file-utils
+          sudo apt-get install -y -qq xvfb dbus xdg-utils desktop-file-utils gnome-keyring libsecret-tools xdotool imagemagick
           # As Ubuntu 24.04 comes: programs may not build a sandbox of their own unless a profile of AppArmor says so. The
           # .deb brings one, the AppImage has to manage without.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
@@ -979,7 +979,9 @@ jobs:
       - name: Walk through the app
         if: matrix.run == 'walk'
         timeout-minutes: 20
-        run: VOID_UNTRANSLATED="$PWD/walk/untranslated.json" xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- node tools/smoke-linux.mjs "$APP" walk/statev2.sqlite test-out "$LANGUAGE_OF_WALK"
+        run: |
+          # An open keyring, as after a sign-in with a password: Telegram Remote and Cloud Sync keep what is secret there.
+          VOID_UNTRANSLATED="$PWD/walk/untranslated.json" xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec node tools/smoke-linux.mjs "$APP" walk/statev2.sqlite test-out "$LANGUAGE_OF_WALK"'
       - name: Update to a next version
         if: matrix.run == 'update'
         timeout-minutes: 15
@@ -1027,6 +1029,10 @@ jobs:
             echo '::endgroup::'
           done
           if [[ -n "${failed:-}" ]]; then echo "::error::The .deb fails on$failed"; exit 1; fi
+      - name: Telegram Remote and Cloud Sync with the real keyring
+        if: matrix.run == 'keyring'
+        timeout-minutes: 10
+        run: xvfb-run -a -s '-screen 0 1400x1000x24' dbus-run-session -- node tools/keyring-linux.mjs "$APP" test-out/with with
       - name: The real keyring and the real xdg-mime
         if: matrix.run == 'keyring'
         run: |
@@ -1042,6 +1048,10 @@ jobs:
           pkill gnome-keyring-d || true
           VOID_TEST_KEYRING=none dbus-run-session -- node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/linux-keyring.test.mjs
           node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/links-linux.test.mjs void/tests/links.test.mjs
+      - name: And without a keyring
+        if: matrix.run == 'keyring'
+        timeout-minutes: 10
+        run: xvfb-run -a -s '-screen 0 1400x1000x24' dbus-run-session -- node tools/keyring-linux.mjs "$APP" test-out/without without
       - uses: actions/upload-artifact@v7
         if: always()
         with:
