@@ -309,6 +309,7 @@ describe("the page", () => {
     );
     expect(words(status())).toContain("deletes the old sign-in from it as soon as it can");
     service.set({ leftover: false });
+    window.dispatchEvent(new Event("focus"));
     await expect.poll(() => words(status())).toContain("Choose your cloud and a password");
   });
 });
