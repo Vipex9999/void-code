@@ -1,19 +1,26 @@
-// The first start (used by apply-source.mjs). T3 Code's Welcome page greets a new user as Void Code (VoidWelcome.tsx in
-// void/web/…/void/); the page itself, its guided setup of the agents and its import stay T3 Code's. When it is done, the
+// The first start (used by apply-source.mjs). First comes our welcome page with its moving picture, the phone app's
+// (VoidWelcomeIntro.tsx in void/web/…/void/), then T3 Code's Welcome page, which greets as Void Code (VoidWelcome.tsx);
+// that page itself, its guided setup of the agents and its import stay T3 Code's. When it is done, the
 // list "First steps" stands at the bottom of the sidebar (VoidFirstSteps.tsx), with examples for a first task under the
 // start screen's field (VoidExampleTasks.tsx). Two of its steps open a window of their own: the tour (VoidTour.tsx) and
 // "Pick features" (VoidPickFeatures.tsx).
+import fs from 'node:fs'
+
 const WELCOME = 'apps/web/src/components/onboarding/WelcomePage.tsx'
+
+/** The pictures of the welcome page: [path in the checkout, content]. They are the phone app's (void/assets/phone). */
+export const welcomePictures = () => ['horizon.jpg', 'orbits.png', 'mark.png', 'light.png', 'trail.png', 'spark.png']
+  .map(name => [`apps/web/src/assets/void-welcome-${name}`, fs.readFileSync(new URL(`./assets/phone/welcome-${name}`, import.meta.url))])
 
 export function applyWelcome(edit) {
   // The sign-in to T3 Connect no longer stands before everything else: nothing needs it at first, and the step did not
   // say whose account it is. It stays under "Phone" on this page and in the settings.
   edit('apps/web/src/routes/welcome.tsx',
     ['    // Plain first-run setup only: a shortcut into one part of setup goes straight there.\n    <DesktopSignInStep enabled={!reviewProjects && !resumeAgents && setupInstanceId === undefined}>\n',
-      '    // Void Code: never a sign-in to T3 Connect before setup; Phone and Settings offer it.\n    <DesktopSignInStep enabled={false}>\n'],
+      '    // Void Code: never a sign-in to T3 Connect before setup; Phone and Settings offer it.\n    <DesktopSignInStep enabled={false}>\n      <VoidWelcomeStart enabled={!reviewProjects && !resumeAgents && setupInstanceId === undefined} />\n'],
     // The end of the page starts the list, but only for someone who sees the page for the first time.
     ['import { useNewThreadHandler } from "../hooks/useHandleNewThread";\n',
-      'import { useNewThreadHandler } from "../hooks/useHandleNewThread";\nimport { useVoidWelcomeDone } from "../components/void/useVoidFirstSteps";\n'],
+      'import { useNewThreadHandler } from "../hooks/useHandleNewThread";\nimport { useVoidWelcomeDone } from "../components/void/useVoidFirstSteps";\nimport { VoidWelcomeStart } from "../components/void/VoidWelcomeIntro";\n'],
     ['  const openNewThread = useNewThreadHandler();\n', '  const openNewThread = useNewThreadHandler();\n  const voidWelcomeDone = useVoidWelcomeDone();\n'],
     ['          setDismissed(true);\n', '          setDismissed(true);\n          voidWelcomeDone();\n'])
   edit(WELCOME,
