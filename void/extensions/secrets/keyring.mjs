@@ -14,10 +14,13 @@
 // "locked", nothing is deleted, and whoever asks again later gets the value once it is open. A question the user closed is
 // not asked again and again, only when the user does something that needs it (save).
 //
+// A copy of the app that was started for a test (VOID_PORT_BASE) has entries of its own and never sees the user's.
+//
 // No error of this module holds anything of what is stored.
 import { execFile } from 'node:child_process'
 
 export const SERVICE = 'dev.vpex.voidcode'
+const ownService = (env = process.env) => (env.VOID_PORT_BASE ? `${SERVICE}.test` : SERVICE)
 
 /** What the window says about it. */
 export const KEYRING_TEXTS = {
@@ -99,7 +102,7 @@ const openLibrary = async () => {
  * @param {number} [options.loadMs]   how long reading may wait for the user to unlock the keyring
  * @param {number} [options.saveMs]   the same for writing: then the user is there and sees the question
  */
-export function createKeyring({ account, service = SERVICE, run = runProgram, library = openLibrary, askMs = 10_000, loadMs = 20_000, saveMs = 90_000 }) {
+export function createKeyring({ account, service = ownService(), run = runProgram, library = openLibrary, askMs = 10_000, loadMs = 20_000, saveMs = 90_000 }) {
   for (const name of [account, service]) if (!/^[a-z0-9.-]+$/i.test(name)) throw new Error('createKeyring: letters, digits, dots and dashes only')
   /** The program that gave a usable answer the last time. */
   let known = null
@@ -190,12 +193,16 @@ export function createKeyring({ account, service = SERVICE, run = runProgram, li
       throw new KeyringError('no_keyring', 'the keyring did not keep the entry')
     },
 
-    /** The stored value, null when nothing is stored. */
-    async load() {
+    /**
+     * The stored value, null when nothing is stored. A locked keyring asks the user: "once" not again after they closed
+     * the question, "again" also then (they just asked for it), "never" does not ask at all.
+     * @param {{ ask?: 'once'|'again'|'never' }} [options]
+     */
+    async load({ ask = 'once' } = {}) {
       const state = await entryState()
       if (state === null) return null
-      if (state === 'open') closedByUser = false
-      if (closedByUser) throw new KeyringError('locked', 'the keyring is locked')
+      if (state === 'open' || ask === 'again') closedByUser = false
+      if (closedByUser || (state === 'locked' && ask === 'never')) throw new KeyringError('locked', 'the keyring is locked')
       let text
       try {
         text = await withEntry('load', loadMs, entry => entry.getPassword())

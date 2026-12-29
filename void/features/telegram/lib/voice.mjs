@@ -2,10 +2,10 @@
 //   in   a voice note → lib/audio.mjs (Ogg/Opus → 16 kHz PCM) → T3's own speech recognition, the model the user set up
 //        in Void Code under Settings → General → Voice (POST /api/voice/transcribe). Nothing new to download, nothing leaves
 //        the PC. Without a model the thread gets the audio file as before, and the user is told how to set one up.
-//   out  an answer → speakable text (speechText) → a voice: the Windows voices (lib/systemvoice.mjs, default) or a
+//   out  an answer → speakable text (speechText) → a voice: the Windows voices (lib/systemvoice.mjs, default there) or a
 //        voice model of T3's own (Settings → General → Voice → Read aloud → Local model; POST /api/voice/synthesis/local/stream,
 //        then the MP3 from /api/voice/synthesis/audio) → a file for sendVoice (Ogg/Opus, or MP3, which Telegram
-//        also shows as a voice message).
+//        also shows as a voice message). Linux has no voices of its own for us: there T3's models speak.
 // A failure here never blocks a text: the transcript falls back to the file, the spoken answer to the text answer.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,7 +15,7 @@ import { AudioError, decodeOggOpus, encodeOggOpus, parseWav, speechRequestBody }
 export const VOICE_DEFAULTS = Object.freeze({
   voiceIn: true, // transcribe voice notes
   voiceReplies: 'voice', // 'off' | 'voice' (answer with a voice message when I spoke) | 'always'
-  voiceEngine: 'system', // 'system' (Windows voices) | 't3' (a voice model of T3)
+  voiceEngine: 'system', // 'system' (Windows voices; elsewhere the same as 't3') | 't3' (a voice model of T3)
   voiceName: '', // a Windows voice ('Microsoft Katja'), or the T3 model's voice; '' = the first for the language
   voiceModel: '', // the T3 voice model; '' = the first installed one that speaks the language
   voiceSpeed: 1.1, // 0.75 … 1.5; a touch faster than the voices' own pace, which sounds slow on a phone
@@ -245,7 +245,7 @@ export function createVoice({ t3, systemVoice = null, dir, settings = () => VOIC
     const s = cfg()
     const text = speechText(markdown, { lang })
     if (!text) return { ok: false, reason: 'empty' }
-    const order = s.voiceEngine === 't3' ? [speakT3, speakSystem] : [speakSystem, speakT3]
+    const order = !systemVoice?.supported ? [speakT3] : s.voiceEngine === 't3' ? [speakT3, speakSystem] : [speakSystem, speakT3]
     const errors = []
     for (const engine of order) {
       try {
