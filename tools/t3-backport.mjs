@@ -213,6 +213,8 @@ export function migrationProblems(folder, parts) {
 
 // ---- take
 
+/** What does not go into a patch: the files of nobody here, and so far those of the phone app. */
+const outside = part => part.kind === 'never' || part.kind === 'phone'
 const patchText = parts => Buffer.from(joinParts(parts), 'latin1')
 const HEAVY = /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$|^patches\//
 
@@ -288,7 +290,7 @@ export function take(hash, opts) {
   }
   for (const note of notes(all)) say(`Look closely: ${note}`)
   for (const line of later(repo, main, commit, pr, parts.filter(p => p.kind === 'code').map(p => p.file))) say(`Look closely, a later commit of T3 Code: ${line}`)
-  const left = all.filter(p => p.kind === 'never').map(p => p.file)
+  const left = all.filter(outside).map(p => p.file)
   if (left.length) say(`Left out: ${left.join(', ')}`)
 
   const folder = scratch(repo, dir)
@@ -363,7 +365,7 @@ function finish(folder, state, opts) {
   const stop = message => { throw new Unfinished(message, folder) }
   // What no build reads, and the tests when they are left out, goes back to how it was.
   let tree = stageAll(folder)
-  for (const part of treeParts(folder, state.head, tree).filter(p => p.kind === 'never' || (p.kind === 'test' && state.skipTests))) {
+  for (const part of treeParts(folder, state.head, tree).filter(p => outside(p) || (p.kind === 'test' && state.skipTests))) {
     say(`Left out: ${part.file}`)
     if (part.added) fs.rmSync(path.join(folder, part.file), { force: true })
     else git(folder, ['checkout', '-q', state.head, '--', part.file])

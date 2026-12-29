@@ -6,20 +6,31 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { git } from '../../void/apply-backports.mjs'
 
-// T3 Code's phone app, its servers and web pages, its papers, its measurements of agents, and the source of libraries
-// it keeps for reading. Nothing of it goes into Void Code.
+// T3 Code's second phone app, its servers and web pages, its papers, its measurements of agents, and the source of
+// libraries it keeps for reading. Nothing of it goes into Void Code.
 const NEVER = [
-  /^(?:apps|packages)\/mobile/, /^apps\/(?:marketing|docs)\//, /^(?:infra|docs|evals|\.github|\.repos)\//,
+  /^(?:apps\/mobile-|packages\/mobile)/, /^apps\/(?:marketing|docs)\//, /^(?:infra|docs|evals|\.github|\.repos)\//,
   /\.(?:md|snap)$/, /(?:^|\/)_gt\//,
 ]
 export const CATALOG = /^(apps\/(?:web|desktop))\/src\/i18n\/translations\/([\w-]+)\.json$/
 
-/** What a file of T3 Code is for Void Code: 'code', 'test', 'text' (a catalog), or 'never'. */
+/**
+ * What a file of T3 Code is for Void Code: 'code', 'test', 'text' (a catalog), 'phone' (all of the phone app, see
+ * phoneKind), or 'never'.
+ */
 export function kindOf(file) {
   if (NEVER.some(re => re.test(file))) return 'never'
+  if (file.startsWith('apps/mobile/')) return 'phone'
   if (CATALOG.test(file)) return 'text'
   if (/\/i18n\/translations\//.test(file)) return 'never'
   return /\.(?:test|story)\.[^/]*$/.test(file) ? 'test' : 'code'
+}
+
+/** A file of the phone app: 'code', 'test', 'text', or 'ios' (only in the iPhone's app, which Void Code does not build). */
+export function phoneKind(file) {
+  if (/\/i18n\/translations\//.test(file)) return 'text'
+  if (/\.(?:test|story)\.[^/]*$/.test(file)) return 'test'
+  return /\/ios\/|\.ios\.[^/]*$|\.swift$/.test(file) ? 'ios' : 'code'
 }
 
 /** T3 Code's tests that `vp test` can run here (its .story.ts files are tests of whole turns). */
@@ -92,22 +103,29 @@ const fits = async (dir, parts) => (await run(dir, ['apply', '--check', '--white
  * One commit against our version. `repo` holds the commit, `dir` is a checkout of our version (base plus patches).
  * result: 'fits' | 'adapt' (does not fit, but the old code is ours) | 'foreign' (it is not) | 'unclear' (does not fit
  * and removes nothing) | 'none' (nothing for Void Code in it); tests: 'fits' | 'adapt' | 'none'.
+ * phone: the same for its part in the phone app, without what only the iPhone's app has.
  */
 export async function judge(repo, dir, hash) {
   const { status, out } = await run(repo, [...RAW, 'diff-tree', ...DIFF, '-r', '--no-commit-id', hash])
   if (status !== 0) throw new Error(`no commit ${hash} in ${repo}`)
   const parts = splitPatch(out)
-  const code = parts.filter(p => p.kind === 'code'), tests = parts.filter(p => p.kind === 'test')
-  const common = { hash, parts, tests: tests.length ? await fits(dir, tests) ? 'fits' : 'adapt' : 'none' }
-  if (!code.length) return { ...common, result: 'none' }
-  if (await fits(dir, code)) return { ...common, result: 'fits' }
+  const tests = parts.filter(p => p.kind === 'test')
+  return {
+    hash, parts, tests: tests.length ? await fits(dir, tests) ? 'fits' : 'adapt' : 'none',
+    phone: (await judgeParts(dir, parts.filter(p => p.kind === 'phone' && phoneKind(p.file) === 'code'))).result,
+    ...await judgeParts(dir, parts.filter(p => p.kind === 'code')),
+  }
+}
+async function judgeParts(dir, code) {
+  if (!code.length) return { result: 'none' }
+  if (await fits(dir, code)) return { result: 'fits' }
   const { ours, all } = ourLines(code, file => {
     try { return fs.readFileSync(path.join(dir, file), 'utf8') } catch { return null }
   })
-  return { ...common, result: all === 0 ? 'unclear' : ours / all >= 0.5 ? 'adapt' : 'foreign', ours, all }
+  return { result: all === 0 ? 'unclear' : ours / all >= 0.5 ? 'adapt' : 'foreign', ours, all }
 }
 
-/** Judges many commits, `jobs` at a time, in their order. */
+/** Judges many commits, `jobs` at a time, in their order. Each with the names of its files in place of its parts. */
 export async function judgeAll(repo, dir, hashes, jobs) {
   const results = []
   let next = 0
@@ -115,27 +133,62 @@ export async function judgeAll(repo, dir, hashes, jobs) {
     while (next < hashes.length) {
       const at = next++
       const { parts, ...rest } = await judge(repo, dir, hashes[at])
-      results[at] = rest
+      results[at] = { ...rest, files: parts.map(p => p.file) }
     }
   }))
   return results
 }
 
+/**
+ * The files of the packages that an app is made of: what its code (and theirs) imports, as paths from the top. A change
+ * in one of them is in the app too, without a file of the app in it.
+ */
+export function reach(dir, app) {
+  const read = file => { try { return fs.readFileSync(path.join(dir, file), 'utf8') } catch { return null } }
+  const exported = new Map()
+  const resolve = (from, name) => {
+    if (name.startsWith('.')) return path.posix.join(path.posix.dirname(from), name)
+    const [, pkg, sub] = /^@t3tools\/([\w-]+)(\/.*)?$/.exec(name) ?? []
+    if (!pkg) return null
+    if (!exported.has(pkg)) exported.set(pkg, JSON.parse(read(`packages/${pkg}/package.json`) ?? '{}').exports ?? {})
+    const to = exported.get(pkg)[`.${sub ?? ''}`]
+    const target = typeof to === 'string' ? to : to?.import ?? to?.default ?? to?.types
+    return target ? path.posix.join('packages', pkg, target) : null
+  }
+  const imports = file => [...(read(file) ?? '').matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map(m => resolve(file, m[1]))
+    .filter(to => to?.startsWith('packages/'))
+  const found = new Set()
+  const open = fs.readdirSync(path.join(dir, app), { recursive: true }).map(f => `${app}/${f.split(path.sep).join('/')}`)
+    .filter(f => /\.[cm]?[jt]sx?$/.test(f) && !f.includes('/node_modules/') && !/\.(?:test|story)\./.test(f)).flatMap(imports)
+  while (open.length) {
+    const file = open.pop()
+    if (found.has(file)) continue
+    found.add(file)
+    open.push(...imports(file))
+  }
+  return found
+}
+
 /** The pull request a commit came from: the last (#123) of its title. */
 export const pullRequest = subject => Number(/\(#(\d+)\)\s*$/.exec(subject)?.[1]) || null
 
+/** Where T3 Code keeps the versions that can grow old on v0.1.16, by their name in "watch" of backports.json. */
+export const WATCHED = {
+  protocol: ['packages/contracts/src/environment.ts', /ORCHESTRATION_PROTOCOL_VERSION = (\d+)/, Number],
+  manifest: ['apps/server/src/provider/model-manifest.json', /"version": (\d+)/, Number],
+  electron: ['apps/desktop/package.json', /"electron": "([^"]+)"/, String],
+  node: ['package.json', /"node": "([^"]+)"/, String],
+  previewBrowser: ['apps/server/src/preview/PreviewBrowser.ts', /\bVERSION = "([^"]+)"/, String],
+}
+
 /**
- * The versions that can grow old on T3 Code v0.1.16, read from its files ("watch" in backports.json without the end of
- * the Electron line, which no file names). `read` returns a file's text; a value it cannot find is null.
+ * These versions, read from T3 Code's files (without the end of the Electron line, which no file names). `read` returns
+ * a file's text; a value it cannot find is null.
  */
 export function watchedValues(read) {
-  const find = (file, re) => { try { return re.exec(read(file) ?? '')?.[1] ?? null } catch { return null } }
-  const number = v => v === null ? null : Number(v)
-  return {
-    protocol: number(find('packages/contracts/src/environment.ts', /ORCHESTRATION_PROTOCOL_VERSION = (\d+)/)),
-    manifest: number(find('apps/server/src/provider/model-manifest.json', /"version": (\d+)/)),
-    electron: find('apps/desktop/package.json', /"electron": "([^"]+)"/),
-    node: find('package.json', /"node": "([^"]+)"/),
-    previewBrowser: find('apps/server/src/preview/PreviewBrowser.ts', /\bVERSION = "([^"]+)"/),
-  }
+  return Object.fromEntries(Object.entries(WATCHED).map(([key, [file, re, type]]) => {
+    let value
+    try { value = re.exec(read(file) ?? '')?.[1] } catch {}
+    return [key, value === undefined ? null : type(value)]
+  }))
 }

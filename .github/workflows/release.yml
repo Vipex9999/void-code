@@ -1,12 +1,13 @@
-name: T3 Code sync and release
+name: Release and T3 Code evaluation
 run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily T3 Code evaluation' || 'Manual run' }}
 
 # Void Code stays on one T3 Code version, the base in void/backports/backports.json. Single fixes and features from newer
 # ones are patches in void/backports, applied to T3 Code before anything of Void Code (void/apply-backports.mjs).
 # Once a day (started by clock.yml; the schedule is only the reserve): is there a stable T3 Code release newer than the
-# base? Then the daily run builds nothing: it opens one issue per version with the commits sorted ahead
-# (tools/t3-evaluate.mjs, label t3-auswertung), and a Void Code task on the owner's PC writes the assessment. Manual runs
-# build, test and publish. Anything red stops before publishing; in an automatic run an issue tells the owner.
+# last one evaluated? The daily run builds nothing: it opens one issue per version with the commits that fit on the base
+# (tools/t3-evaluate.mjs, label t3-auswertung), and a Void Code task on the owner's PC reads them. It also watches the
+# places where the base can grow old, and opens an issue for each that needs a look. Manual runs build, test and
+# publish. Anything red stops before publishing; in an automatic run an issue tells the owner.
 on:
   schedule:
     - cron: "23 4 * * *"
@@ -21,7 +22,15 @@ on:
         type: boolean
         default: true
       evaluate:
-        description: "Only evaluate T3 Code, build nothing"
+        description: "Only evaluate the newest T3 Code, build nothing"
+        type: boolean
+        default: false
+      from:
+        description: "With evaluate: the T3 Code version to start after, like v0.1.16 (empty: the last one evaluated)"
+        type: string
+        default: ""
+      dry:
+        description: "With evaluate: open no issue, only keep the files with the run"
         type: boolean
         default: false
       linux:
@@ -55,7 +64,7 @@ jobs:
     outputs:
       build: ${{ steps.v.outputs.build }}
       evaluate: ${{ steps.v.outputs.evaluate }}
-      base: ${{ steps.v.outputs.base }}
+      from: ${{ steps.v.outputs.from }}
       latest: ${{ steps.v.outputs.latest }}
       tag: ${{ steps.v.outputs.tag }}
       sha: ${{ steps.v.outputs.sha }}
@@ -69,6 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force || false }}
           EVALUATE: ${{ inputs.evaluate || false }}
+          FROM: ${{ inputs.from }}
           AUTOMATIC: ${{ github.event_name == 'schedule' || github.actor == 'github-actions[bot]' }}
         run: |
           set -euo pipefail
@@ -93,25 +103,28 @@ jobs:
           installed="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""')"
           build=true
           if [[ -n "$last" && "$FORCE" != "true" ]]; then build=false; fi
-          # A new T3 Code version is never built on its own: automatic runs and "evaluate" only evaluate it.
+          # A new T3 Code version is never built: automatic runs and "evaluate" only evaluate what came after the last
+          # one evaluated. That one stands in the titles of the issues, also of closed ones.
           evaluate=false
+          from="$base"
           if [[ "$AUTOMATIC" == "true" || "$EVALUATE" == "true" ]]; then
             build=false
-            newest="$(printf '%s\n' "$base" "$latest" | sort -V | tail -1)"
-            if [[ "$latest" == "$base" || "$newest" != "$latest" ]]; then
-              echo "Nothing new: T3 Code $latest, base $base." | tee -a "$GITHUB_STEP_SUMMARY"
+            if [[ -n "$FROM" ]]; then
+              [[ "$FROM" =~ $stable && "$(printf '%s\n' "$base" "$FROM" | sort -V | tail -1)" == "$FROM" ]] || { echo "Not a stable version of T3 Code from $base on." >&2; exit 1; }
+              from="$FROM"
             else
-              # One evaluation per version, also when the owner has closed it already.
-              titles="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&labels=t3-auswertung&per_page=100" --jq '.[].title' 2>/dev/null || true)"
-              if grep -qE "^T3 Code (v[0-9.]+ bis )?${latest//./\\.}: Auswertung$" <<<"$titles"; then
-                echo "T3 Code $latest has been evaluated already." | tee -a "$GITHUB_STEP_SUMMARY"
-              else
-                evaluate=true
-              fi
+              titles="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&labels=t3-auswertung&per_page=100" --jq '.[].title')"
+              from="$({ echo "$base"; sed -nE 's/^T3 Code (v[0-9]+\.[0-9]+\.[0-9]+ bis )?(v[0-9]+\.[0-9]+\.[0-9]+): Auswertung$/\2/p' <<<"$titles"; } | sort -V | tail -1)"
+            fi
+            newest="$(printf '%s\n' "$from" "$latest" | sort -V | tail -1)"
+            if [[ "$latest" == "$from" || "$newest" != "$latest" ]]; then
+              echo "Nothing new: T3 Code $latest, evaluated up to $from." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              evaluate=true
             fi
           fi
           version="${tag#v}-void.$(( ${last:-0} + 1 ))"
-          printf '%s\n' "build=$build" "evaluate=$evaluate" "base=$base" "latest=$latest" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "build=$build" "evaluate=$evaluate" "from=$from" "latest=$latest" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
           echo "T3 Code $tag (base $base, newest $latest), previous $previous, Void Code $version, build: $build, evaluate: $evaluate" >> "$GITHUB_STEP_SUMMARY"
 
   evaluate:
@@ -119,13 +132,14 @@ jobs:
     needs: check
     if: needs.check.outputs.evaluate == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write
     env:
-      BASE: ${{ needs.check.outputs.base }}
+      FROM: ${{ needs.check.outputs.from }}
       LATEST: ${{ needs.check.outputs.latest }}
+      SHA: ${{ needs.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -136,24 +150,23 @@ jobs:
             void
       - uses: actions/setup-node@v6
         with: { node-version: 24 }
-      # The whole history without file contents; the probe then checks out the new version as lean as the build does.
+      # The whole history with file contents (about 1 GB): every commit is tried out, and without them git would fetch
+      # each file on its own.
       - name: T3 Code history
-        run: |
-          git clone -q --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" t3
-          git -C t3 fetch -q --tags
-          git -C t3 sparse-checkout set --no-cone '/*' '!/.repos/'
-          git -C t3 checkout -q "$LATEST"
-      - name: Anchor probe
-        run: node overlay/void/apply-source.mjs t3 --probe > probe.json
-      # Z3: how many texts the new version adds without German. Only a number in the evaluation; never stops it.
-      - name: New texts without German
-        continue-on-error: true
+        run: git clone -q --no-checkout "https://github.com/$UPSTREAM.git" t3
+      - name: Our version, with the patches
         run: |
           set -euo pipefail
-          cat="apps/web/src/i18n/translations"
-          mkdir -p "base/$cat"
-          for f in en de; do git -C t3 show "$BASE:$cat/$f.json" > "base/$cat/$f.json"; done
-          node overlay/void/untranslated.mjs t3 --base base --out untranslated.json
+          git -C t3 worktree add -q --no-checkout --detach ../ours "$SHA"
+          git -C ours sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C ours checkout -q --detach "$SHA"
+          node overlay/void/apply-backports.mjs ours
+          # The files Void Code changes itself; the list goes with every commit that touches one of them.
+          node overlay/void/apply-source.mjs ours --probe > probe.json
+      - name: Where the base can grow old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node overlay/tools/t3-evaluate.mjs watch --out watch.json
       - name: Write the evaluation
         env:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -161,24 +174,34 @@ jobs:
         run: |
           set -euo pipefail
           date="$(gh api "repos/$UPSTREAM/releases/tags/$LATEST" --jq .published_at)"
-          texts=()
-          if [[ -s untranslated.json ]]; then texts=(--untranslated "$(node -p 'require("./untranslated.json").length')"); fi
-          node overlay/tools/t3-evaluate.mjs report --repo t3 --base "$BASE" --target "$LATEST" --probe probe.json \
-            --date "$date" --run "$RUN" --out body.md --title-out title.txt --summary "$GITHUB_STEP_SUMMARY" "${texts[@]}"
+          mkdir -p t3-auswertung
+          node overlay/tools/t3-evaluate.mjs report --repo t3 --dir ours --from "$FROM" --target "$LATEST" \
+            --probe probe.json --watch watch.json --date "$date" --run "$RUN" --out t3-auswertung/issue.md \
+            --title-out title.txt --json t3-auswertung/commits.json --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: t3-auswertung
+          path: t3-auswertung
+          if-no-files-found: error
+          retention-days: 90
       - name: Open the issue
+        if: ${{ !inputs.dry }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: node overlay/tools/t3-evaluate.mjs open --title "$(cat title.txt)" --body body.md
+        run: node overlay/tools/t3-evaluate.mjs open --title "$(cat title.txt)" --body t3-auswertung/issue.md
 
   remind:
-    name: Remind of waiting evaluations
+    name: Remind of waiting evaluations, watch the base
     if: github.repository == 'Vipex9999/void-code' && (github.event_name == 'schedule' || github.actor == 'github-actions[bot]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -186,11 +209,12 @@ jobs:
           sparse-checkout: |
             tools
             void/extensions
+            void/backports
       # An evaluation open for more than 14 days gets one reminder.
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: node tools/t3-evaluate.mjs remind --days 14
+      - run: node tools/t3-evaluate.mjs remind --days 14
+      # Something at T3 Code or Electron that our version does not keep up with gets one issue, which calls the PC.
+      - if: ${{ !cancelled() }}
+        run: node tools/t3-evaluate.mjs watch --issues
 
   clock:
     name: Keep the daily clock running
@@ -1117,7 +1141,9 @@ jobs:
           previous="$(jq -r '.upstream // ""' release.json)"
           gh api "repos/$UPSTREAM/releases/tags/$TAG" --jq .body > t3-notes.md || : > t3-notes.md
           node tools/whats-new.mjs stamp void/whats-new.json "$VERSION" "$TAG"
-          node tools/whats-new.mjs notes void/whats-new.json "$VERSION" "$TAG" "$previous" t3-notes.md > notes.md
+          # The fixes taken over from T3 Code, now and in the last release (0 when it did not count them).
+          node tools/whats-new.mjs notes void/whats-new.json "$VERSION" "$TAG" "$previous" t3-notes.md \
+            "$(jq '[.patches[] | select(.kind != "own")] | length' void/backports/backports.json)" "$(jq '.backports // 0' release.json)" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
           # A re-run after a later step failed finds the release already out (or a draft left halfway) and carries on.
           state="$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)"
@@ -1133,8 +1159,8 @@ jobs:
           fi
           # An earlier failure report for this version is settled now.
           gh issue list -R "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title | startswith("Void Code could not be built")) | .number' | xargs -r -n1 gh issue close -R "$GITHUB_REPOSITORY" --comment "Released as $VERSION."
-          # So are the evaluations up to this T3 Code version: the owner said yes to it.
-          GH_REPO="$GITHUB_REPOSITORY" node tools/t3-evaluate.mjs settle --tag "$TAG" --version "$VERSION"
+          # So are the evaluations the owner has decided on ("decidedUpTo" in void/backports/backports.json).
+          GH_REPO="$GITHUB_REPOSITORY" node tools/t3-evaluate.mjs settle --version "$VERSION"
       - name: Remember it (also keeps the daily schedule alive)
         env:
           VERSION: ${{ needs.check.outputs.version }}
@@ -1146,8 +1172,10 @@ jobs:
           stamped="$RUNNER_TEMP/whats-new.stamped.json"
           cp void/whats-new.json "$stamped"
           cp tools/whats-new.mjs "$RUNNER_TEMP/whats-new.mjs"
+          # Of this release, before a newer void comes in below.
+          backports="$(jq '[.patches[] | select(.kind != "own")] | length' void/backports/backports.json)"
           remember() {
-            printf '{ "version": "%s", "upstream": "%s", "released": "%s" }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" > release.json
+            printf '{ "version": "%s", "upstream": "%s", "released": "%s", "backports": %s }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" "$backports" > release.json
             node tools/badges.mjs
             git add release.json void/whats-new.json assets/badges
             git diff --cached --quiet || git commit -qm "Release $VERSION"
