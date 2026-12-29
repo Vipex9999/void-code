@@ -3913,6 +3913,25 @@
         "apps/server/src/vcs/GitVcsDriver.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0271",
+      "pr": 66901,
+      "commit": "815e3fdaff2d6dc15c8418a04d030a5e226e98ff",
+      "kind": "fix",
+      "title": "fix(server): reverting files on Windows no longer deletes files through a junction the turn made",
+      "why": "On Windows, a rewind with files no longer writes or deletes files outside the project through a folder link the turn made.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269",
+        "0270"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

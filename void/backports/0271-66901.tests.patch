@@ -1,0 +1,57 @@
+diff --git a/apps/server/src/vcs/GitVcsDriver.test.ts b/apps/server/src/vcs/GitVcsDriver.test.ts
+index d4a36fd5bb69042c4125dc46eeeac9682c12489a..5f09127a31752bf5e6238d523c9bf32c42e7e473 100644
+--- a/apps/server/src/vcs/GitVcsDriver.test.ts
++++ b/apps/server/src/vcs/GitVcsDriver.test.ts
+@@ -1,3 +1,5 @@
++// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink cannot make a Windows junction.
++import * as NodeFSP from "node:fs/promises";
+ import * as NodeNet from "node:net";
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+@@ -1792,6 +1794,46 @@ it.effect("changes nothing when the ignored files a restore must keep cannot be
+   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+ );
+ 
++it.effect("a restore does not reach files outside through a folder link the turn made", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-restore-link-" });
++    const cwd = path.join(root, "repo");
++    const outside = path.join(root, "outside");
++    yield* fs.makeDirectory(path.join(cwd, "skills"), { recursive: true });
++    yield* fs.makeDirectory(outside);
++    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
++      Effect.provideService(HostProcess.Platform, "win32"),
++    );
++    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
++    yield* fs.writeFileString(path.join(cwd, "skills", "review.md"), "project");
++    yield* TestClock.setTime(946_684_800_000);
++    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
++
++    // One link takes a folder's place, the other is new; both are staged.
++    yield* fs.remove(path.join(cwd, "skills"), { recursive: true });
++    for (const file of ["review.md", "deploy.md"]) {
++      yield* fs.writeFileString(path.join(outside, file), "outside");
++    }
++    for (const link of ["skills", "added"]) {
++      yield* Effect.promise(() => NodeFSP.symlink(outside, path.join(cwd, link), "junction"));
++    }
++    yield* git(["add", "-A"]);
++
++    assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
++
++    assert.deepStrictEqual((yield* fs.readDirectory(outside)).toSorted(), [
++      "deploy.md",
++      "review.md",
++    ]);
++    assert.equal(yield* fs.readFileString(path.join(outside, "review.md")), "outside");
++    assert.equal(yield* fs.readFileString(path.join(cwd, "skills", "review.md")), "project");
++    assert.deepStrictEqual(yield* fs.readDirectory(path.join(cwd, "skills")), ["review.md"]);
++    assert.isFalse(yield* fs.exists(path.join(cwd, "added")));
++  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
++);
++
+ it.effect("restores empty checkpoints without changing paths outside the workspace", () =>
+   Effect.gen(function* () {
+     const fileSystem = yield* FileSystem.FileSystem;
