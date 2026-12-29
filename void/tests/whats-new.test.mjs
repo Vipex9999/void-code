@@ -288,6 +288,19 @@ test('the texts in the repo are well formed', () => {
   }
 })
 
+test('the release notes count the fixes taken over from T3 Code, in the first release that counts them and whenever there are more', () => {
+  const data = stamp({ next: [item('A')], released: [] }, '0.1.16-void.12', 'v0.1.16')
+  const first = more => notes({ data, version: '0.1.16-void.12', upstream: 'v0.1.16', previousUpstream: 'v0.1.16', ...more }).split('\n')[0]
+  assert.equal(first({ backports: 237 }), '**v0.1.16-void.12** · 1 change in Void Code · based on T3 Code v0.1.16 · 237 fixes taken over from newer T3 Code so far')
+  assert.match(first({ backports: 238, previousBackports: 237 }), / · 238 fixes taken over/)
+  for (const same of [{}, { backports: 237, previousBackports: 237 }, { backports: 236, previousBackports: 237 }]) assert.doesNotMatch(first(same), /taken over/)
+  const text = workflow()
+  const count = "jq '[.patches[] | select(.kind != \"own\")] | length' void/backports/backports.json"
+  assert.equal(text.split(count).length, 3, 'in the notes and in what the release remembers')
+  assert.match(text, /jq '\.backports \/\/ 0' release\.json/)
+  assert.match(text, /"released": "%s", "backports": %s \}/)
+})
+
 const workflow = () => fs.readFileSync(path.join(import.meta.dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8')
 
 test('release run: the stable T3 Code before this one is looked up in all upstream releases, and its absence stops the run early', () => {
