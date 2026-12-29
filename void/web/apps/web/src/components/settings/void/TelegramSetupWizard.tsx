@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn, isWindowsPlatform } from "~/lib/utils";
 import { useNowSecond } from "../../../hooks/useNowSecond";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../../localApi";
@@ -469,11 +469,15 @@ function ProblemText({ problem }: { problem: TokenProblem }) {
       case "file_empty":
         return gt`The file is empty.`;
       case "path":
-        return gt`Enter the full path of the file, for example ${{ example: "C:\\Users\\you\\telegram.local.json" }}.`;
+        return gt`Enter the full path of the file, for example ${{ example: isWindowsPlatform(navigator.platform) ? "C:\\Users\\you\\telegram.local.json" : "/home/you/telegram.local.json" }}.`;
       case "secret_store":
-        return gt`The token couldn't be stored safely on this Windows account.`;
+        return gt`The token couldn't be stored safely with this user account.`;
+      case "no_keyring":
+        return gt`No keyring found. Install gnome-keyring or KWallet and sign in to your computer again.`;
+      case "keyring_locked":
+        return gt`Your keyring is locked. Unlock it and try again.`;
       case "unsupported":
-        return gt`Telegram Remote works on Windows for now.`;
+        return gt`Telegram Remote runs in the Void Code app on Windows and Linux.`;
       case "busy":
         return gt`Telegram Remote is still starting. Try again in a moment.`;
       case "service":

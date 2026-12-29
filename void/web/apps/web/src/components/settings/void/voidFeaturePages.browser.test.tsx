@@ -295,6 +295,39 @@ describe("Telegram Remote", () => {
       .toEqual(sent);
   });
 
+  it.each([
+    ["no_keyring", "No keyring found", "Install gnome-keyring or KWallet", "Check again"],
+    ["keyring_locked", "Your keyring is locked", "Your token is still there.", "Unlock"],
+  ] as const)("says on Linux what helps: %s", async (kind, title, help, button) => {
+    using services = fakeServices(FEATURES, {
+      ...TELEGRAM,
+      platform: "linux",
+      configured: false,
+      owner: null,
+      connection: { state: kind },
+    });
+    await using _screen = await open("telegram");
+    await expect.poll(() => words(row(title) ?? null)).toContain(help);
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect.poll(() => services.sent.map(({ path }) => path)).toContain("telegram/retry");
+  });
+
+  it("offers no Windows voice on Linux, and says when the window decides who is at the PC", async () => {
+    using _services = fakeServices(FEATURES, {
+      ...TELEGRAM,
+      platform: "linux",
+      presenceByWindow: true,
+      settings: { ...TELEGRAM.settings, voiceEngine: "t3" },
+    });
+    await using _screen = await openTelegram();
+    await expect.poll(outline).toEqual(TELEGRAM_PAGE.filter((title) => title !== "Who speaks"));
+    expect(words(row("When to report")!)).toContain("another window in front for 3 minutes");
+    await expect
+      .poll(() => words(row("Speaking voice")!))
+      .toContain("Until there is one, answers come as text only.");
+    expect(words(document.body)).not.toContain("Windows");
+  });
+
   it("sends to the extension host what belongs to it", async () => {
     using services = fakeServices();
     await using _screen = await openTelegram();
