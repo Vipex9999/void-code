@@ -3832,6 +3832,22 @@
         "apps/server/src/orchestration-v2/story/specs/delegated-completion.story.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0266",
+      "pr": 61154,
+      "commit": "6b99bc495a7d7cfddfbddbe977f7f3ea3a5511a7",
+      "kind": "fix",
+      "title": "fix(server): keep fresh scheduled runs moving after a provider error",
+      "why": "A scheduled task runs again at its next time after one run failed at the provider.",
+      "needs": [
+        "0177"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

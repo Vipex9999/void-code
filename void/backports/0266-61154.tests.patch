@@ -1,0 +1,35 @@
+diff --git a/apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts b/apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts
+index c94f2f3703c8a5db29640ee4a59131041400abd7..1e2e27a90dbac78432a3a75696455de92fcd05fb 100644
+--- a/apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts
++++ b/apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts
+@@ -46,6 +46,30 @@ describe("Spec: Queue and Holds", () => {
+     },
+   );
+ 
++  it.effect("starts a scheduled task's next fresh run after one failed at the provider", () => {
++    const story = Story.make({ name: "queue-scheduled-after-failure" });
++    const t1 = Thread.ref("scheduled-after-failure");
++    const tick = {
++      createdBy: "agent",
++      creationSource: "server",
++      freshContext: true,
++      scheduledTaskId: ScheduledTaskId.make("task:each-hour"),
++    } as const;
++    return story(
++      Story.when(Thread.create(t1)),
++      Story.when(Thread.send(t1, "tick one", tick)),
++      Story.turnStarts(t1, /tick one/),
++      Story.when(Thread.queue(t1, "tick two", tick), Thread.queue(t1, "user-follow-up")),
++      Story.emit(Provider.turnFailed(t1, { message: "Overloaded", class: "provider_error" })),
++      // Only the task's own next run goes on: the user's message waits for the user.
++      Story.turnStarts(t1, /tick two/),
++      Story.runs(t1, ["failed", "running", "queued:held"]),
++      // A tick that comes while that message is held does not wait with it.
++      Story.when(Thread.queue(t1, "tick three", tick)),
++      Story.runs(t1, ["failed", "running", "queued:held", "queued"]),
++    );
++  });
++
+   it.effect("releases held agent messages once a later run completes, not the user's", () => {
+     const story = Story.make({ name: "queue-release-held-agent" });
+     const t1 = Thread.ref("held-agent");
