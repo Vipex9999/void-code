@@ -2,6 +2,16 @@
   "next": [
     {
       "title": {
+        "en": "A new welcome",
+        "de": "Ein neues Willkommen"
+      },
+      "text": {
+        "en": "The first start now greets you with a moving picture. You can watch it any time under Settings → System → About Void Code.",
+        "de": "Der erste Start begrüßt dich jetzt mit einer Animation. Ansehen kannst du sie jederzeit unter Einstellungen → System → Über Void Code."
+      }
+    },
+    {
+      "title": {
         "en": "Fewer threads that hang",
         "de": "Weniger Threads, die hängen bleiben"
       },
