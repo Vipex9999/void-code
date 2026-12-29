@@ -3728,6 +3728,34 @@
         "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0259",
+      "pr": 53010,
+      "commit": "b9f893d2c0e9f1ec7d4d951dd4b44189b8e954de",
+      "kind": "fix",
+      "title": "fix(server): a late notice from an earlier Claude run no longer ends a resumed agent",
+      "why": "A late notice from an earlier run no longer ends a Claude agent that has started again.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0260",
+      "pr": 57071,
+      "commit": "346e9b9b1ee65bbe24716f6364c2c1eee7598528",
+      "kind": "fix",
+      "title": "fix(claude): a delegated task waits for its child's wake after a background Agent ends",
+      "why": "A delegated task is done only after Claude has worked through the result of its background agent.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

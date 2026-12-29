@@ -1,0 +1,27 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index d2c444be2d667290eaf9363b527965bc383cfbc5..751f9faafbbfe4f32a54cbb201d7391a83ed396a 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -15941,10 +15941,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+           if (shouldResume) {
+             yield* markOpenedNativeThread(nativeThreadId);
+           }
++          const newestTaskRuns = new Map<string, string>();
+           yield* querySession.messages.pipe(
+             Stream.runForEach((message) =>
+               sdkMessageLock.withPermits(1)(
+                 Effect.gen(function* () {
++                  if (
++                    message.type === "system" &&
++                    (message.subtype === "task_started" ||
++                      message.subtype === "task_progress" ||
++                      message.subtype === "task_notification") &&
++                    message.run_id !== undefined
++                  ) {
++                    // Run ids of one task sort in the order its runs opened, so an older one is late.
++                    if (message.run_id < (newestTaskRuns.get(message.task_id) ?? "")) return;
++                    newestTaskRuns.set(message.task_id, message.run_id);
++                  }
+                   let firstInit = false;
+                   if (
+                     (message.type === "assistant" || message.type === "user") &&

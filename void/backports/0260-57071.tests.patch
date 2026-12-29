@@ -1,0 +1,35 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index d250fc461bba58894d2f0940cb57475d0f576f9f..ff515a3916b7645558fe8fc25379392832437538 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -16348,6 +16348,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+         yield* Queue.offer(harness.sdkMessages, frame);
+       }
+       yield* harness.awaitContinuation(1);
++      const endedAt = () =>
++        harness.events.findIndex(
++          (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
++        );
++      yield* harness.until(() => endedAt() >= 0);
++      // A delegated task must not settle between the subagent's end and its wake's run.
++      const owedAt = harness.events.findIndex(
++        (event) =>
++          event.type === "provider_thread.updated" &&
++          event.providerThread.pendingBackgroundTasks?.some(
++            (task) => task.taskId === TASK_ID && task.kind === "background_task",
++          ) === true,
++      );
++      assert.isAtLeast(owedAt, 0);
++      assert.isBelow(owedAt, endedAt());
+       yield* Queue.offer(
+         harness.sdkMessages,
+         makeResultFrame({
+@@ -16370,6 +16385,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+       );
+       yield* harness.awaitTerminal(2);
+ 
++      assert.isFalse(publishedRoster(harness).some((task) => task.taskId === TASK_ID));
++
+       const finalRouting = subagentRouting(harness.events, [STRADDLING_BASH, IDLE_BASH]);
+       assert.deepEqual(finalRouting.assistantTexts(finalRouting.childThreadId), [
+         "Still auditing.",
