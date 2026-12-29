@@ -2425,6 +2425,24 @@ def _quality_curve_for_model(model):
     return "anthropic-default", _measure_facade._MRCR_CURVE, "fill_fraction"
 
 
+def _claude_1m_session(model, context_window):
+    """A Claude model on (about) its 1M window; other models and 200K windows keep the shared conversion."""
+    m = str(model or "").lower()
+    return (any(name in m for name in ("claude", "opus", "sonnet", "haiku", "fable", "mythos"))
+            and float(context_window or 0) >= 900_000)
+
+
+def _claude_1m_fill_score(fill_pct):
+    """Points (0-100) for how full a 1M Claude window is, without the whole-number steps of _interpolate_curve."""
+    _measure_facade = _compat.facade()
+    fill = max(0.0, min(1.0, float(fill_pct or 0)))
+    points = _measure_facade._CLAUDE_1M_FILL_POINTS
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if fill <= x1:
+            return y0 + (fill - x0) / (x1 - x0) * (y1 - y0)
+    return points[-1][1]
+
+
 def _estimate_quality_from_fill(fill_pct, model=None, context_window=None):
     """Estimate long-context retrieval quality from fill and model family."""
     _measure_facade = _compat.facade()

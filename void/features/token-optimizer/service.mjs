@@ -199,7 +199,34 @@ function transcriptPose(rows, now, cacheExpiresAt) {
 
 // ---- Token Optimizer's quality score (Claude sessions only) ----
 
-async function qualityOf(sid) {
+/** The rules a score was measured by (measure.py _QUALITY_SCORE_VERSION); older ones counted every compaction. */
+const SCORE_VERSION = 4
+
+/**
+ * Why the score is what it is, from the parts it is made of: a rough compaction is always named, a good score names its
+ * compactions if it had any, any other the part that took the most points.
+ */
+export function qualityReason(q) {
+  const score = q.resource_health ?? q.score
+  const compactions = Number.isInteger(q.compactions) && q.compactions > 0 ? q.compactions : 0
+  if (score >= 80 && !(q.continuity < 0.9)) {
+    if (!compactions) return { kind: 'fine' }
+    const last = q.recovery_evidence?.at?.(-1)?.status
+    // A rough start that has faded: nothing to name any more.
+    if (last === 'needs_attention') return { kind: 'fine' }
+    return { kind: last === 'no_concerning_signal_observed' ? 'compacted' : 'judging', count: compactions }
+  }
+  const lost = (points, weight) => (typeof points === 'number' ? (100 - points) * weight : 0)
+  const parts = [
+    ['rough', typeof q.continuity === 'number' ? (q.base_score ?? 0) * (1 - q.continuity) : 0],
+    ['full', lost(q.signals?.context_fill_degradation, 5 / 7)],
+    ['unused', lost(q.signals?.absolute_waste_tokens, 2 / 7)],
+  ]
+  const [kind, points] = parts.reduce((most, part) => (part[1] > most[1] ? part : most))
+  return points > 0 ? { kind } : null
+}
+
+export async function qualityOf(sid) {
   const dirs = [path.join(CLAUDE, 'token-optimizer')]
   const data = path.join(CLAUDE, 'plugins', 'data')
   for (const e of await attempt(() => fs.readdir(data, { withFileTypes: true }), [])) {
@@ -219,6 +246,9 @@ async function qualityOf(sid) {
   return {
     score: Math.round(score),
     grade: q.resource_health_grade ?? q.grade ?? null,
+    // Measured before the rules changed (or by an older Token Optimizer): shown, but no reason to act.
+    old: !(q.score_version >= SCORE_VERSION),
+    reason: q.score_version >= SCORE_VERSION && q.measured !== false ? qualityReason(q) : null,
     window: typeof q.model_context_window === 'number' ? q.model_context_window : null,
     checkpointAt: typeof q.last_checkpoint_epoch === 'number' ? q.last_checkpoint_epoch * 1000 : null,
     ageS: Math.round((Date.now() - best.mtimeMs) / 1000),
@@ -351,7 +381,7 @@ function dbPose(threadId, now, cacheExpiresAt, lastAt) {
 function moodOf(limits, quality, working, cacheExpiresAt, now) {
   const pcts = limits.kind === 'limits' ? (limits.windows ?? [limits.fiveHour, limits.week].filter(Boolean)).map(l => l.pct) : []
   if (pcts.some(p => p >= LIMIT_WARN)) return 'panic'
-  if (quality && quality.score < QUALITY_FLOOR) return 'worried'
+  if (quality && !quality.old && quality.score < QUALITY_FLOOR) return 'worried'
   if (!working && cacheExpiresAt && cacheExpiresAt - now < 10 * 60_000) return 'worried'
   return 'calm'
 }
@@ -473,7 +503,7 @@ async function describeThread(t, prov, now, index) {
     pose: poseInfo.pose,
     working: poseInfo.working,
     mood: moodOf(limits, quality, poseInfo.working, cache?.expiresAt ?? null, now),
-    quality: quality ? { score: quality.score, grade: quality.grade, ageS: quality.ageS } : null,
+    quality: quality ? { score: quality.score, grade: quality.grade, ageS: quality.ageS, old: quality.old, reason: quality.reason } : null,
     context,
     cache,
     cacheHit,
