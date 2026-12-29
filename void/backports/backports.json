@@ -3660,6 +3660,21 @@
         "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0255",
+      "pr": 63674,
+      "commit": "53ec244017c6454fd12f2e29adca0018566f3519",
+      "kind": "fix",
+      "title": "fix(codex): messaging a finished subagent no longer leaves the thread waiting",
+      "why": "A message to a Codex subagent that is already done no longer leaves the thread waiting for good.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
