@@ -1,0 +1,32 @@
+diff --git a/apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts b/apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts
+index 844d166ec1361314868db187d202628b3541d90a..36c4e499818788ac955d6e01870d100df512e0c3 100644
+--- a/apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts
++++ b/apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts
+@@ -652,6 +652,19 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
+         last,
+         yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
+       );
++      // Staged for a commit, then edited again.
++      for (const cwd of Object.values(folders)) {
++        yield* write(path.join(cwd, "staged.txt"), "staged");
++        yield* thread.run(cwd, "add", "a.txt", "staged.txt");
++        yield* write(path.join(cwd, "staged.txt"), "edited");
++      }
++      const staging = Effect.forEach(Object.values(folders), (cwd) =>
++        Effect.all([
++          thread.run(cwd, "ls-files", "--stage"),
++          thread.run(cwd, "status", "--porcelain"),
++        ]),
++      );
++      const before = yield* staging;
+       yield* write(lock, "");
+ 
+       const failed = yield* thread.rewind(1).pipe(Effect.flip);
+@@ -665,6 +678,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
+         ]),
+         ["2", "2", "2"],
+       );
++      assert.deepEqual(yield* staging, before);
+       const recorded = yield* thread.recorded;
+       assert.deepEqual(recorded.runs, ["completed", "completed"]);
+       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });

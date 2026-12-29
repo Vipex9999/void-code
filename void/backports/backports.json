@@ -3862,6 +3862,22 @@
         "apps/server/src/vcs/GitVcsDriverCore.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0268",
+      "pr": 63505,
+      "commit": "8c250e67f41718ccc207f907c7a19144d8a63c53",
+      "kind": "fix",
+      "title": "fix(server): a failed rewind keeps staged changes in every repository",
+      "why": "When a rewind with files fails, changes that were staged for a commit are staged again.",
+      "needs": [
+        "0041"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
