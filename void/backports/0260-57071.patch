@@ -1,0 +1,103 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 751f9faafbbfe4f32a54cbb201d7391a83ed396a..0628b5a6102c736dd04d9e45295dbf47e3f59f89 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -8291,6 +8291,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+               tasks.push(owed);
+             }
+           }
++          // A background subagent's notice reaches the agent only through the continuation it
++          // requested, so the thread still has work until that continuation starts.
++          const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
++          if (latch !== undefined && latch.retired === null) {
++            const subagents = yield* Ref.get(sessionSubagentsByTaskId);
++            for (const entry of (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? []) {
++              if (entry.type !== "system" || entry.subtype !== "task_notification") continue;
++              const registered = subagents.get(entry.task_id);
++              if (registered === undefined || tasks.some((owed) => owed.taskId === entry.task_id))
++                continue;
++              // Not "subagent": the Agent has ended, so it must not count as running.
++              tasks.push({
++                taskId: entry.task_id,
++                kind: "background_task",
++                ...(registered.task.title ? { description: registered.task.title } : {}),
++              });
++            }
++          }
+           return tasks;
+         });
+ 
+@@ -12249,6 +12267,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             return;
+           }
+           yield* offerWakeContinuation(wakeInput.nativeThreadId);
++          // Before the subagent's outcome, so a delegated task waits for the continuation's run.
++          if (isPendingSubagentNotification && (yield* Ref.get(activeTurn)) === null) {
++            yield* emitRosterUpdate(wakeInput.nativeThreadId, null);
++          }
+         });
+ 
+         const offerWakeContinuation = Effect.fnUntraced(function* (nativeThreadId: string) {
+@@ -16498,6 +16520,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+                   updated.delete(nativeThreadId);
+                   return updated;
+                 });
++                // The subagent wakes this continuation owed are now its run's work.
++                const subagents = yield* Ref.get(sessionSubagentsByTaskId);
++                if (
++                  (yield* Ref.get(lastProviderThreadByNativeThread))
++                    .get(nativeThreadId)
++                    ?.pendingBackgroundTasks?.some((task) => subagents.has(task.taskId))
++                ) {
++                  yield* emitRosterUpdate(nativeThreadId, context);
++                }
+                 // A root frame clears the absorbed marker, so behind a split it is the later wake's
+                 // and stays; the split wake was absorbed when its end is not a result.
+                 const wakeAbsorbed = leavesLaterWake
+diff --git a/apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/output.ts b/apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/output.ts
+index 0b9455c830d017e0815157094feadcdf70da9529..516c6edb3db67f0cef96827fedea3cd8db42efc6 100644
+--- a/apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/output.ts
++++ b/apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/output.ts
+@@ -66,13 +66,6 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
+     (message) => message.id === projection.runs[1]?.userMessageId,
+   );
+   assert.equal(wakeMessage?.text, "SUB_FINAL_REPORT");
+-  assert.isFalse(
+-    result.domainEvents.some(
+-      (event) =>
+-        event.type === "provider-thread.updated" &&
+-        (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
+-    ),
+-  );
+   if (subagent?.childThreadId == null) {
+     throw new Error("The background subagent is missing its child thread.");
+   }
+@@ -103,6 +96,28 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
+       event.payload.status === "starting",
+   );
+   assert.isAtLeast(continuationStartIndex, 0);
++  // Only the ended subagent's owed wake is pending, and only until its continuation runs.
++  const continuationEndIndex = result.domainEvents.findIndex(
++    (event) =>
++      event.type === "run.updated" &&
++      event.payload.id === projection.runs[1]?.id &&
++      event.payload.status === "completed",
++  );
++  const rosters = result.domainEvents.flatMap((event, index) =>
++    event.type === "provider-thread.updated"
++      ? [{ index, tasks: event.payload.pendingBackgroundTasks ?? [] }]
++      : [],
++  );
++  for (const { index, tasks } of rosters) {
++    if (tasks.length === 0) continue;
++    assert.isBelow(index, continuationEndIndex, "pending work outlives the wake's run");
++    assert.deepEqual(
++      tasks.map((task) => task.kind),
++      ["background_task"],
++      "only the subagent's owed wake is pending",
++    );
++  }
++  assert.deepEqual(rosters.at(-1)?.tasks, []);
+   const assertStoredWhileIdle = (
+     label: string,
+     matches: (event: OrchestrationV2DomainEvent) => boolean,

@@ -1,0 +1,53 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index d8486b3d6ebf6aa0d42d339cbb037c4c203e98f9..05b7a64ce215eb7e104eb933b71b6f4c0c61e4da 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -13107,6 +13107,48 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+     }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 
++  // regression: #60307 Claude Code starts the next call of a batch as soon as one moves to the background
++  it.effect.each([{ later: true }, { later: false }])(
++    "a steer leaves a foreground command in place while its batch waits on it (waits: $later)",
++    ({ later }) =>
++      Effect.gen(function* () {
++        const moves: Array<string> = [];
++        const h = yield* makeClaudeHarness({
++          backgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)),
++        });
++        const turn = yield* h.startTurn("Write result.txt, then read it.");
++        const write = {
++          type: "tool_use",
++          id: "toolu-batch-write",
++          name: "Bash",
++          input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
++        };
++        const read = {
++          type: "tool_use",
++          id: "toolu-batch-read",
++          name: "Read",
++          input: { file_path: "result.txt" },
++        };
++        yield* h.offerAndWait(
++          frame({
++            type: "assistant",
++            parent_tool_use_id: null,
++            user_message_uuids: [h.promptUuid(0)],
++            message: {
++              id: "msg_batch",
++              type: "message",
++              role: "assistant",
++              model: "claude-sonnet-4-6",
++              content: later ? [write, read] : [write],
++            },
++          }),
++        );
++        yield* h.steerTurn(turn, "hi", { messageId: MessageId.make("steer-behind-batch") });
++        yield* TestClock.adjust("10 seconds");
++        assert.deepEqual(moves, later ? [] : ["toolu-batch-write"]);
++      }).pipe(Effect.provide(layerAdapterTest)),
++  );
++
+   const publishedRoster = (harness: Effect.Success<typeof makeWakeHarness>) =>
+     providerThreadRosterEvents(harness.events).at(-1)?.providerThread.pendingBackgroundTasks ?? [];
+ 

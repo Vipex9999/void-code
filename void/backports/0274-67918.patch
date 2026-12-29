@@ -1,0 +1,174 @@
+diff --git a/apps/server/src/vcs/GitVcsDriver.ts b/apps/server/src/vcs/GitVcsDriver.ts
+index 18540cef82456440b8c27cb595a0dc02008899f4..59cc8061d3a9e94ac196a72859b5fa095a1b6645 100644
+--- a/apps/server/src/vcs/GitVcsDriver.ts
++++ b/apps/server/src/vcs/GitVcsDriver.ts
+@@ -1,4 +1,6 @@
+ import * as NodeBuffer from "node:buffer";
++// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's file info has no change time.
++import * as NodeFSP from "node:fs/promises";
+ 
+ import * as Arr from "effect/Array";
+ import * as Clock from "effect/Clock";
+@@ -2622,6 +2624,134 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+       ),
+     );
+ 
++  // More than this many files are not looked at: writing them all is then the cheaper way.
++  const REWRITE_PATHS_MAX_OUTPUT_BYTES = 256 * 1024;
++  const listRewritePaths = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
++    execute({
++      operation,
++      cwd,
++      args: [...longPaths, "-c", "diff.relative=false", ...args],
++      env: { GIT_OPTIONAL_LOCKS: "0" },
++      allowNonZeroExit: true,
++      maxOutputBytes: REWRITE_PATHS_MAX_OUTPUT_BYTES,
++      outputMode: "truncate",
++    }).pipe(
++      Effect.map((listed) =>
++        listed.exitCode === 0 && !listed.stdoutTruncated
++          ? listed.stdout.split("\0").filter((entry) => entry !== "")
++          : undefined,
++      ),
++    );
++
++  /**
++   * Git converts line endings when it writes, so a restore would change files nobody touched. With
++   * their stat in the index, it passes over them. Old times only select them, since a copy on
++   * Windows can keep its source's: adding hashes the content, so restore still writes what differs.
++   * Untraced: the restore has the span.
++   */
++  const stageUntouched = Effect.fnUntraced(function* (
++    operation: string,
++    cwd: string,
++    commitOid: string,
++    scope: ReadonlyArray<string>,
++    onSpawn: () => void,
++  ) {
++    const { folders, touched, untracked, capturedAt } = yield* Effect.all(
++      {
++        folders: execute({
++          operation,
++          cwd,
++          args: ["rev-parse", "--path-format=absolute", "--show-toplevel", "--show-prefix"],
++        }),
++        // The files a restore writes: every tracked one whose stat left the index, and every
++        // checkpoint file the index does not track.
++        touched: listRewritePaths(operation, cwd, [
++          "diff-files",
++          "--ignore-submodules=all",
++          "--diff-filter=AMT",
++          "-z",
++          "--name-only",
++          "--",
++          ...scope,
++        ]),
++        untracked: listRewritePaths(operation, cwd, [
++          "diff-index",
++          "--cached",
++          "--diff-filter=D",
++          "-z",
++          "--name-only",
++          commitOid,
++          "--",
++          ...scope,
++        ]),
++        capturedAt: readCapturedAt(operation, cwd, commitOid),
++      },
++      { concurrency: "unbounded" },
++    );
++    const [topLevel = "", prefix = ""] = folders.stdout.split("\n");
++    const untrackedPaths = new Set(untracked);
++    const rewritePaths = [...(touched ?? []), ...untrackedPaths];
++    const old = yield* Effect.filter(
++      // cat-file reads one path per line and drops a carriage return at its end.
++      rewritePaths.filter((entry) => !/[\r\n]/.test(entry)),
++      (entry) =>
++        Effect.promise(() =>
++          NodeFSP.lstat(path.join(topLevel, entry)).then(
++            (info) => info.isFile() && Math.max(info.mtimeMs, info.ctimeMs) < capturedAt,
++            () => false,
++          ),
++        ),
++      { concurrency: 32 },
++    );
++    if (old.length === 0) return false;
++    // Only files the checkpoint has: restore deletes any other from disk once the index lists it,
++    // even an ignored one from before the turn that the turn staged. It has every untracked path.
++    const tracked = old.filter((entry) => !untrackedPaths.has(entry));
++    const types =
++      tracked.length === 0
++        ? []
++        : yield* execute({
++            operation,
++            cwd,
++            args: ["cat-file", "--batch-check=%(objecttype)"],
++            stdin: tracked.map((entry) => `${commitOid}:${entry}\n`).join(""),
++          }).pipe(
++            Effect.map(({ stdout }) => stdout.split("\n")),
++            Effect.orElseSucceed((): ReadonlyArray<string> => []),
++          );
++    const untouched = [
++      ...old.filter((entry) => untrackedPaths.has(entry)),
++      ...tracked.filter((_, index) => types[index] === "blob"),
++    ];
++    if (untouched.length === 0) return false;
++    return yield* execute({
++      operation,
++      cwd,
++      args: [
++        ...longPaths,
++        "-c",
++        "core.safecrlf=false",
++        "update-index",
++        "--add",
++        "--replace",
++        "-z",
++        "--stdin",
++      ],
++      stdin: untouched.map((entry) => `${entry.slice(prefix.length)}\0`).join(""),
++      allowNonZeroExit: true,
++      // It runs the capture's clean filters. A timeout fails the restore: on Windows the stopped
++      // Git leaves the index locked, so writing the files could not work either.
++      timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS,
++      onSpawn,
++    }).pipe(
++      Effect.map(({ exitCode }) => exitCode === 0),
++      Effect.catchIf(
++        (error) => error._tag !== "VcsProcessTimeoutError",
++        () => Effect.succeed(false),
++      ),
++    );
++  });
++
+   /** The replaced folders where the checkpoint itself has a file. A submodule's folder is none. */
+   const replacedByFile = Effect.fnUntraced(function* (
+     operation: string,
+@@ -2981,9 +3111,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+       const onSpawn = () => {
+         mutationStarted = true;
+       };
++      let stagedUntouched = false;
+       // Queued commands preserve user staging; spawned children stop before this scope resets it.
+       yield* Effect.addFinalizer((exit) =>
+-        mutationStarted && Exit.hasInterrupts(exit) ? resetIndex.pipe(Effect.ignore) : Effect.void,
++        (stagedUntouched && Exit.isFailure(exit)) || (mutationStarted && Exit.hasInterrupts(exit))
++          ? resetIndex.pipe(Effect.ignore)
++          : Effect.void,
+       );
+       // restore deletes indexed files the checkpoint lacks, even an ignored one from before the turn
+       // that the turn staged. Untracked, it stays like any ignored file. A new .gitignore must still
+@@ -3117,6 +3250,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+       const ignoreCase = configEnabled("core.ignorecase");
+       // An empty index and checkpoint have nothing for git restore's pathspec to match.
+       if (hasTracked) {
++        stagedUntouched = yield* stageUntouched(
++          operation,
++          input.cwd,
++          commitOid,
++          restoreScope,
++          onSpawn,
++        );
+         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
+         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
+         // set by hand and capture recorded the file, so override them all.

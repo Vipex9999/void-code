@@ -1,0 +1,178 @@
+diff --git a/apps/server/src/checkpointing/CheckpointStore.ts b/apps/server/src/checkpointing/CheckpointStore.ts
+index b52bbd0c2119fce65cd8718bc4cd8e14816321a9..169f8b9416e95fc9c8836b4694c208b93a88ec00 100644
+--- a/apps/server/src/checkpointing/CheckpointStore.ts
++++ b/apps/server/src/checkpointing/CheckpointStore.ts
+@@ -98,6 +98,8 @@ export class CheckpointStore extends Context.Service<
+       input: RestoreCheckpointInput,
+     ) => Effect.Effect<boolean, CheckpointStoreError>;
+ 
++    readonly saveIndex: VcsCheckpointOps["saveIndex"];
++
+     readonly diffCheckpoints: (
+       input: DiffCheckpointsInput,
+     ) => Effect.Effect<string, CheckpointStoreError>;
+@@ -181,6 +183,14 @@ export const make = Effect.gen(function* () {
+     return yield* checkpoints.restoreCheckpoint(input);
+   });
+ 
++  const saveIndex: CheckpointStore["Service"]["saveIndex"] = Effect.fn("CheckpointStore.saveIndex")(
++    function* (cwd) {
++      const checkpoints = yield* resolveCheckpoints(cwd);
++      return yield* checkpoints.saveIndex(cwd);
++    },
++    Effect.orElseSucceed(() => Effect.void),
++  );
++
+   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(
+     "diffCheckpoints",
+   )(function* (input) {
+@@ -211,6 +221,7 @@ export const make = Effect.gen(function* () {
+     copyCheckpointRef,
+     copyCheckpointRefIfUnchanged,
+     restoreCheckpoint,
++    saveIndex,
+     diffCheckpoints,
+     listAuthoredPaths,
+     deleteCheckpointRefs,
+diff --git a/apps/server/src/orchestration-v2/CheckpointService.ts b/apps/server/src/orchestration-v2/CheckpointService.ts
+index 55bd3731b8a9254a941c9a7aa8286ed72e35add1..e4ea6d81b9abc98ab5c47e9c173c02033422c20b 100644
+--- a/apps/server/src/orchestration-v2/CheckpointService.ts
++++ b/apps/server/src/orchestration-v2/CheckpointService.ts
+@@ -957,7 +957,11 @@ export const layer: Layer.Layer<
+         const nested = yield* resolveNestedScopePaths(input.scopes);
+         const realPath = (cwd: string) =>
+           fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
+-        const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
++        const snapshots: Array<
++          Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead"> & {
++            readonly putIndexBack: Effect.Effect<void>;
++          }
++        > = [];
+         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
+         const unrecovered = new Set<string>();
+         yield* Effect.forEach(
+@@ -989,6 +993,10 @@ export const layer: Layer.Layer<
+                   cwd: target.scope.cwd,
+                   checkpointRef: preRewindRef,
+                 });
++                // Next to a kept snapshot, the index may be what the earlier attempt left behind.
++                const putIndexBack = kept
++                  ? Effect.void
++                  : yield* checkpointStore.saveIndex(folder.cwd);
+                 if (!kept) {
+                   yield* checkpointStore.captureCheckpoint({
+                     ...folder,
+@@ -996,7 +1004,7 @@ export const layer: Layer.Layer<
+                   });
+                   yield* Cache.invalidate(preparationAttempts, folder.cwd);
+                 }
+-                snapshots.push({ ...folder, checkpointRef: preRewindRef });
++                snapshots.push({ ...folder, checkpointRef: preRewindRef, putIndexBack });
+                 // What this process knew of the folder no longer holds.
+                 repositoryStates.delete(target.scope.id);
+                 const restored = yield* checkpointStore.restoreCheckpoint({
+@@ -1020,7 +1028,7 @@ export const layer: Layer.Layer<
+                     .pipe(
+                       Effect.flatMap((restored) =>
+                         restored
+-                          ? Effect.void
++                          ? snapshot.putIndexBack
+                           : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                       ),
+                     ),
+@@ -1055,6 +1063,7 @@ export const layer: Layer.Layer<
+           ),
+         );
+       },
++      Effect.scoped,
+     );
+ 
+     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
+diff --git a/apps/server/src/vcs/GitVcsDriver.ts b/apps/server/src/vcs/GitVcsDriver.ts
+index 3097c8e5b13bcbb46d68605a0decc16df8688bbc..e662ff671756f12c7578ee63d829247ea88fc634 100644
+--- a/apps/server/src/vcs/GitVcsDriver.ts
++++ b/apps/server/src/vcs/GitVcsDriver.ts
+@@ -2737,6 +2737,60 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+       return true;
+     }, Effect.scoped),
+ 
++    saveIndex: Effect.fn("GitVcsDriver.checkpoints.saveIndex")(
++      function* (cwd) {
++        const operation = "GitVcsDriver.checkpoints.saveIndex";
++        const submodules = yield* listSubmodules(cwd).pipe(Effect.orElseSucceed(() => []));
++        const putSubmodulesBack = yield* Effect.forEach(submodules, checkpoints.saveIndex);
++        const located = yield* execute({
++          operation,
++          cwd,
++          args: ["rev-parse", "--git-path", "index"],
++        });
++        const index = path.resolve(
++          yield* fileSystem.realPath(cwd),
++          located.stdout.replace(/\n$/, ""),
++        );
++        const directory = yield* Effect.acquireRelease(
++          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t3-index-" }),
++          (created) =>
++            fileSystem.remove(created, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
++        );
++        // The file keeps what a tree cannot: conflicts, intent-to-add and entry flags.
++        const copy = path.join(directory, "index");
++        const mtime = yield* Effect.fromOption((yield* fileSystem.stat(index)).mtime);
++        yield* fileSystem.copyFile(index, copy);
++        // Git's racy-entry check needs a copy no newer than the original.
++        const at = Math.floor(mtime.getTime() / 1000);
++        yield* fileSystem.utimes(copy, at, at);
++        // The shared half of a split index can expire while the copy still needs it.
++        yield* execute({
++          operation,
++          cwd,
++          args: [...longPaths, "-c", "core.splitIndex=false", "update-index", "--no-split-index"],
++          env: { GIT_INDEX_FILE: copy },
++        });
++        const lock = `${index}.lock`;
++        // Hold Git's own lock, so a Git command running now is not overwritten.
++        const putBack = Effect.acquireUseRelease(
++          fileSystem.writeFileString(lock, "", { flag: "wx" }),
++          () => fileSystem.rename(copy, index),
++          () => fileSystem.remove(lock, { force: true }).pipe(Effect.ignore),
++        ).pipe(
++          Effect.catch((cause) => Effect.logWarning("Could not put staging back", { cwd, cause })),
++        );
++        return Effect.all([putBack, ...putSubmodulesBack], { discard: true });
++      },
++      (effect, cwd) =>
++        effect.pipe(
++          Effect.catch((cause) =>
++            Effect.logWarning("Could not save staging before a rewind", { cwd, cause }).pipe(
++              Effect.as(Effect.void),
++            ),
++          ),
++        ),
++    ),
++
+     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
+       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";
+       if (input.filePaths?.length === 0) return "";
+diff --git a/apps/server/src/vcs/VcsDriver.ts b/apps/server/src/vcs/VcsDriver.ts
+index 4e40534f930fb3fb8efc9b0057d13098c7387085..048a517dbcb828422d40dafa43d824cd60274272 100644
+--- a/apps/server/src/vcs/VcsDriver.ts
++++ b/apps/server/src/vcs/VcsDriver.ts
+@@ -1,5 +1,6 @@
+ import * as Context from "effect/Context";
+ import type * as Effect from "effect/Effect";
++import type * as Scope from "effect/Scope";
+ 
+ import type {
+   VcsError,
+@@ -133,6 +134,11 @@ export interface VcsCheckpointOps {
+   readonly restoreCheckpoint: (
+     input: VcsRestoreCheckpointInput,
+   ) => Effect.Effect<boolean, VcsError>;
++  /**
++   * Copies the index of the folder's repository and its populated submodules until the scope closes.
++   * The returned effect puts the copies back; an index it cannot copy or put back is left alone.
++   */
++  readonly saveIndex: (cwd: string) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
+   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
+   readonly listAuthoredPaths: (
+     input: VcsListAuthoredPathsInput,

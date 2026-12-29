@@ -1,0 +1,114 @@
+{
+  "apps/web": {
+    "de": {
+      "2e8f39dc8677201f": "Einige verknüpfte Ordner wurden nicht zurückgespult",
+      "aada6211ce40585e": [
+        "Verknüpfungen auf andere Ordner behalten ihre Änderungen: ",
+        [
+          "links"
+        ],
+        ". Prüfe die Dateien dort."
+      ]
+    },
+    "en": {
+      "2e8f39dc8677201f": "Some linked folders were not rewound",
+      "aada6211ce40585e": [
+        "Links to other folders keep their changes: ",
+        [
+          "links"
+        ],
+        ". Check the files there."
+      ]
+    },
+    "es": {
+      "2e8f39dc8677201f": "Algunas carpetas enlazadas no se revirtieron",
+      "aada6211ce40585e": [
+        "Los enlaces a otras carpetas conservan sus cambios: ",
+        [
+          "links"
+        ],
+        ". Revisa los archivos allí."
+      ]
+    },
+    "fr": {
+      "2e8f39dc8677201f": "Certains dossiers liés n’ont pas été ramenés en arrière",
+      "aada6211ce40585e": [
+        "Les liens vers d’autres dossiers conservent leurs modifications : ",
+        [
+          "links"
+        ],
+        ". Vérifiez les fichiers à cet endroit."
+      ]
+    },
+    "ja": {
+      "2e8f39dc8677201f": "一部のリンク先フォルダーは巻き戻されませんでした",
+      "aada6211ce40585e": [
+        "別のフォルダーへのリンクでは変更が残ります: ",
+        [
+          "links"
+        ],
+        "。リンク先のファイルを確認してください。"
+      ]
+    },
+    "ko": {
+      "2e8f39dc8677201f": "일부 연결된 폴더는 되감지 못했습니다",
+      "aada6211ce40585e": [
+        "다른 폴더로 연결된 링크의 변경 사항은 그대로 유지됩니다: ",
+        [
+          "links"
+        ],
+        ". 그곳의 파일을 확인하세요."
+      ]
+    },
+    "pl": {
+      "2e8f39dc8677201f": "Część połączonych folderów nie została przewinięta",
+      "aada6211ce40585e": [
+        "Łącza do innych folderów zachowują swoje zmiany: ",
+        [
+          "links"
+        ],
+        ". Sprawdź tam pliki."
+      ]
+    },
+    "pt-BR": {
+      "2e8f39dc8677201f": "Algumas pastas vinculadas não foram revertidas",
+      "aada6211ce40585e": [
+        "Os links para outras pastas mantêm as alterações: ",
+        [
+          "links"
+        ],
+        ". Verifique os arquivos nesses locais."
+      ]
+    },
+    "ru": {
+      "2e8f39dc8677201f": "Некоторые связанные папки не были откачены",
+      "aada6211ce40585e": [
+        "Ссылки на другие папки сохраняют свои изменения: ",
+        [
+          "links"
+        ],
+        ". Проверьте файлы там."
+      ]
+    },
+    "sv": {
+      "2e8f39dc8677201f": "Vissa länkade mappar spolades inte tillbaka",
+      "aada6211ce40585e": [
+        "Länkar till andra mappar behåller sina ändringar: ",
+        [
+          "links"
+        ],
+        ". Kontrollera filerna där."
+      ]
+    },
+    "zh": {
+      "2e8f39dc8677201f": "部分链接的文件夹未回退",
+      "aada6211ce40585e": [
+        "指向其他文件夹的链接会保留其更改：",
+        [
+          "links"
+        ],
+        "。请在那里检查文件。"
+      ]
+    }
+  }
+}

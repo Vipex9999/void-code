@@ -1,0 +1,709 @@
+diff --git a/apps/server/src/checkpointing/CheckpointStore.ts b/apps/server/src/checkpointing/CheckpointStore.ts
+index 169f8b9416e95fc9c8836b4694c208b93a88ec00..99c2b303f6d0db10f7fc55fb9a8f868d289482e0 100644
+--- a/apps/server/src/checkpointing/CheckpointStore.ts
++++ b/apps/server/src/checkpointing/CheckpointStore.ts
+@@ -33,6 +33,8 @@ export interface RestoreCheckpointInput {
+   readonly fallbackToHead?: boolean;
+   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
+   readonly excludePaths?: ReadonlyArray<string>;
++  /** Told which folders below `cwd` keep their changes, since they lie behind an older folder link. */
++  readonly onKeptLinks?: (folders: ReadonlyArray<string>) => void;
+ }
+ 
+ export interface DiffCheckpointsInput {
+diff --git a/apps/server/src/orchestration-v2/CheckpointRollbackService.ts b/apps/server/src/orchestration-v2/CheckpointRollbackService.ts
+index 28a1df7cb6b86436956b6b08b824dc8288254d16..ecd444d4e0e9920710b6274d068afb0ce0c216b4 100644
+--- a/apps/server/src/orchestration-v2/CheckpointRollbackService.ts
++++ b/apps/server/src/orchestration-v2/CheckpointRollbackService.ts
+@@ -23,6 +23,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+ import type * as ServerConfig from "../config.ts";
+ import type * as ServerSettings from "../serverSettings.ts";
+ import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
++import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+ import * as TaskFolders from "../workspace/TaskFolders.ts";
+ import {
+   withCheckpointRestoreReservation,
+@@ -493,8 +494,28 @@ export const layer: Layer.Layer<
+               target: rollbackTarget,
+               providerThreadTurns,
+             });
++      const keptLinks: Array<string> = [];
+       if (restoreFiles) {
+-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
++        yield* checkpoints.restore({
++          targets: restoreTargets,
++          scopes: [scope, ...repositories],
++          onKeptLinks: (links) => {
++            for (const link of links) {
++              keptLinks.push(
++                isWithinRoot(path, link, scope.cwd) ? path.relative(scope.cwd, link) : link,
++              );
++            }
++          },
++        });
++        if (keptLinks.length > 0) {
++          yield* Effect.logWarning(
++            "Edit from here left the files behind folder links as they are",
++            {
++              threadId: input.threadId,
++              links: keptLinks,
++            },
++          );
++        }
+       }
+       // Lock against full-row thread writes that could restore the old native session after rollback.
+       yield* threadCommands.withLock(
+@@ -512,7 +533,7 @@ export const layer: Layer.Layer<
+             );
+           const events: Array<OrchestrationV2DomainEvent> = [];
+           // First, so a client that sees the runs rolled back already knows what was left.
+-          if (input.requestId !== undefined && unrestorable.length > 0) {
++          if (input.requestId !== undefined && (unrestorable.length > 0 || keptLinks.length > 0)) {
+             const thread = yield* projections.getThread(input.threadId);
+             events.push(
+               yield* makeEvent({
+@@ -527,6 +548,9 @@ export const layer: Layer.Layer<
+                     repositories: unrestorable.map(
+                       (repository) => repository.label ?? path.basename(repository.cwd),
+                     ),
++                    ...(keptLinks.length === 0
++                      ? {}
++                      : { links: keptLinks.map((link) => link.trim()) }),
+                   },
+                   updatedAt: now,
+                 },
+diff --git a/apps/server/src/orchestration-v2/CheckpointService.ts b/apps/server/src/orchestration-v2/CheckpointService.ts
+index e4ea6d81b9abc98ab5c47e9c173c02033422c20b..5662229b9e200e93a32c0ac7b0b1b8cbfcb31212 100644
+--- a/apps/server/src/orchestration-v2/CheckpointService.ts
++++ b/apps/server/src/orchestration-v2/CheckpointService.ts
+@@ -266,6 +266,8 @@ export interface CheckpointServiceV2Shape {
+     }>;
+     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
+     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
++    /** Told the full paths of folder links whose files were left as they are. */
++    readonly onKeptLinks?: (links: ReadonlyArray<string>) => void;
+   }) => Effect.Effect<void, CheckpointServiceV2Error>;
+   readonly deleteStaleRefs: (input: {
+     readonly scope: OrchestrationV2CheckpointScope;
+@@ -1011,6 +1013,8 @@ export const layer: Layer.Layer<
+                   ...folder,
+                   checkpointRef: target.checkpoint.ref,
+                   fallbackToHead: false,
++                  onKeptLinks: (links) =>
++                    input.onKeptLinks?.(links.map((link) => path.join(folder.cwd, link))),
+                 });
+                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
+               }),
+diff --git a/apps/server/src/vcs/GitVcsDriver.ts b/apps/server/src/vcs/GitVcsDriver.ts
+index eb0692aea3b0df6b40dd61f0551fbd761f180bd8..91802f4643bedbad4a340cc092b378f350aa3c12 100644
+--- a/apps/server/src/vcs/GitVcsDriver.ts
++++ b/apps/server/src/vcs/GitVcsDriver.ts
+@@ -53,6 +53,7 @@ import {
+ } from "./GitVcsDriverCore.ts";
+ import * as CheckoutCloner from "./CheckoutCloner.ts";
+ import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
++import * as FolderLinks from "./checkpointFolderLinks.ts";
+ import * as VcsDriver from "./VcsDriver.ts";
+ import * as VcsProcess from "./VcsProcess.ts";
+ 
+@@ -2513,59 +2514,146 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+       ),
+     );
+ 
+-  /** `folders` and every folder above them, below `cwd` only, outermost first. */
+-  const withParents = (cwd: string, folders: Iterable<string>) => {
+-    const directories = new Set<string>();
+-    for (const folder of folders) {
+-      let directory = path.join(cwd, folder);
+-      while (directory.startsWith(`${cwd}${path.sep}`) && !directories.has(directory)) {
+-        directories.add(directory);
+-        directory = path.dirname(directory);
++  /** The replaced folders where the checkpoint itself has a file. A submodule's folder is none. */
++  const replacedByFile = Effect.fnUntraced(function* (
++    operation: string,
++    cwd: string,
++    commitOid: string,
++    folders: ReadonlyArray<string>,
++  ) {
++    const files: Array<string> = [];
++    for (const chunk of Arr.chunksOf(folders, 100)) {
++      const { stdout } = yield* execute({
++        operation,
++        cwd,
++        args: ["ls-tree", "-z", commitOid, "--", ...chunk],
++      });
++      for (const entry of stdout.split("\0")) {
++        if (/^\d+ blob /.test(entry)) files.push(entry.slice(entry.indexOf("\t") + 1));
+       }
+     }
+-    return [...directories].toSorted((a, b) => a.length - b.length);
+-  };
++    return files;
++  });
+ 
+   /**
+-   * Git for Windows lists the files behind a junction as the repository's own, so deleting or
+-   * writing them changes the originals. Removes the links among `folders` and above that were made
+-   * since the checkpoint; the restore puts back what one replaced.
++   * Git for Windows takes a junction for a folder, so restoring and cleaning would write and delete
++   * the files behind it, wherever they are. A link made since the checkpoint goes, and the restore
++   * puts back what it replaced. An older one stays, and so does everything behind it: those files
++   * may have other owners, and nobody can tell their changes from the turn's.
+    */
+-  const removeNewLinks = Effect.fnUntraced(function* (
++  const settleFolderLinks = Effect.fnUntraced(function* (
+     operation: string,
+     cwd: string,
+     commitOid: string,
+-    folders: Iterable<string>,
++    tracked: FolderLinks.TrackedPaths,
+   ) {
+-    const links = (yield* Effect.forEach(
+-      withParents(path.resolve(cwd), folders),
+-      (folder) =>
+-        fileSystem.lstat(folder).pipe(
+-          Effect.map(({ type, birthtime }) =>
+-            type === "SymbolicLink" ? [{ folder, birthtime }] : [],
+-          ),
+-          Effect.orElseSucceed(() => []),
+-        ),
+-      { concurrency: 32 },
+-    )).flat();
+-    if (links.length === 0) return;
+-    const since = yield* readCapturedAt(operation, cwd, commitOid);
+-    // Inside an older link too: the restore goes through that one to undo the turn's edits.
+-    for (const { folder, birthtime } of links) {
+-      if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since)) {
+-        // Forced: a link inside one already removed is no longer there.
+-        yield* fileSystem
+-          .remove(folder, { force: true })
+-          .pipe(
+-            Effect.mapError(
+-              (cause) =>
+-                new VcsCheckpointLinkRemovalError({ operation, cwd, linkPath: folder, cause }),
+-            ),
++    const top = yield* Effect.promise(() => FolderLinks.scanFolderLinks(cwd, tracked));
++    const replaced =
++      top.replaced.length === 0
++        ? []
++        : yield* Effect.forEach(
++            yield* replacedByFile(operation, cwd, commitOid, top.replaced),
++            (folder) => Effect.promise(() => FolderLinks.scanReplacedFolder(cwd, folder)),
+           );
++    const links = [top, ...replaced].flatMap((scan) => scan.links);
++    const kept = new Set([top, ...replaced].flatMap((scan) => scan.unreadable));
++    const loose: Array<string> = [];
++    if (links.length > 0) {
++      const since = yield* readCapturedAt(operation, cwd, commitOid);
++      for (const link of links) {
++        if (link.madeAt < since) {
++          if (link.tracked) kept.add(link.within);
++          else loose.push(link.path);
++        } else if (link.tracked) {
++          yield* Effect.tryPromise({
++            try: () => FolderLinks.removeFolderLink(cwd, link.path),
++            catch: (cause) =>
++              new VcsCheckpointLinkRemovalError({
++                operation,
++                cwd,
++                linkPath: path.join(cwd, link.path),
++                cause,
++              }),
++          });
++        }
+       }
+     }
++    const folders = [...kept];
++    if (folders.length === 0 && loose.length === 0) return null;
++    const prefix = (yield* execute({
++      operation,
++      cwd,
++      args: ["rev-parse", "--show-prefix"],
++    })).stdout.replace(/\n$/, "");
++    const spellings = folders.flatMap((folder) => FolderLinks.gitSpellings(tracked, folder));
++    return {
++      folders,
++      prefix,
++      spellings,
++      pathspecs: spellings.map((folder) => `:(exclude,icase,literal)${folder}`),
++      // clean removes an untracked folder whole, whatever a pathspec excludes below it.
++      cleanRules: [...folders, ...loose].flatMap((folder) => [
++        "-e",
++        FolderLinks.exactIgnoreRule(`${prefix}${folder}`),
++      ]),
++    };
+   });
+ 
++  /** Those of the kept folders whose files differ from the checkpoint. All of them in doubt. */
++  const changedKeptFolders = Effect.fnUntraced(
++    function* (
++      operation: string,
++      cwd: string,
++      commitOid: string,
++      kept: {
++        readonly folders: ReadonlyArray<string>;
++        readonly prefix: string;
++        readonly spellings: ReadonlyArray<string>;
++      },
++    ) {
++      const directory = yield* fileSystem.makeTempDirectoryScoped({
++        directory: yield* resolveGitCommonDir(cwd),
++        prefix: "t3-checkpoint-links-",
++      });
++      const env = { GIT_INDEX_FILE: path.join(directory, "index") };
++      yield* execute({
++        operation,
++        cwd,
++        args: [...longPaths, ...indexConfig, "read-tree", commitOid],
++        env,
++      });
++      const status = yield* execute({
++        operation,
++        cwd,
++        args: [
++          ...longPaths,
++          ...indexConfig,
++          "status",
++          "--porcelain=v1",
++          "-z",
++          "--no-renames",
++          "--untracked-files=all",
++          "--ignore-submodules=none",
++          "--",
++          ...kept.spellings.map((folder) => `:(icase,literal)${folder}`),
++        ],
++        env,
++        outputMode: "error",
++      });
++      // The second letter compares the files with the scratch index, the checkpoint.
++      const changed = status.stdout
++        .split("\0")
++        .filter((entry) => entry.length > 3 && entry[1] !== " ")
++        .map((entry) => entry.slice(3 + kept.prefix.length));
++      return kept.folders.filter((folder) =>
++        changed.some((entry) => FolderLinks.isWithinAny(entry, [folder])),
++      );
++    },
++    Effect.scoped,
++    (effect, _operation, _cwd, _commitOid, kept) =>
++      effect.pipe(Effect.orElseSucceed(() => kept.folders)),
++  );
++
+   const checkpoints: VcsDriver.VcsCheckpointOps = {
+     // A kept index that turns out stale costs one more capture, rebuilt as before.
+     captureCheckpoint: (input) =>
+@@ -2857,8 +2945,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+         });
+       }
+ 
+-      let hasTracked = false;
+-      const trackedFolders = new Set<string>();
++      const tracked = FolderLinks.makeTrackedPaths();
+       yield* streamLines(
+         operation,
+         input.cwd,
+@@ -2872,15 +2959,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+           ...scope,
+         ],
+         (line) => {
+-          if (line === "") return;
+-          hasTracked = true;
+-          // Elsewhere a folder link is a symlink, which Git itself never goes through.
+-          if (hostPlatform === "win32") {
+-            trackedFolders.add(path.dirname(unquoteGitPatchPath(line)));
+-          }
++          if (line !== "") FolderLinks.addTrackedPath(tracked, unquoteGitPatchPath(line));
+         },
+       );
+-      yield* removeNewLinks(operation, input.cwd, commitOid, trackedFolders);
++      // Elsewhere a folder link is a symlink, which Git itself never goes through.
++      const kept =
++        hostPlatform === "win32"
++          ? yield* settleFolderLinks(operation, input.cwd, commitOid, tracked)
++          : null;
++      const hasTracked = FolderLinks.hasPathOutside(tracked, kept?.folders ?? []);
++      const restoreScope = [...scope, ...(kept?.pathspecs ?? [])];
++      const cleanArgs = [...keepDeviceFiles, ...(kept?.cleanRules ?? []), "--", ...restoreScope];
+       const config = hasTracked
+         ? yield* execute({
+             operation,
+@@ -2908,7 +2997,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+             ...restore,
+             ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
+             "--",
+-            ...scope,
++            ...restoreScope,
+           ],
+           onSpawn,
+         });
+@@ -2921,7 +3010,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+           const missing = yield* execute({
+             operation,
+             cwd: input.cwd,
+-            args: [...longPaths, "ls-files", "--deleted", "-z", "--", ...scope],
++            args: [...longPaths, "ls-files", "--deleted", "-z", "--", ...restoreScope],
+             maxOutputBytes: 1,
+             outputMode: "truncate",
+           });
+@@ -2938,7 +3027,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+               operation,
+               command: "git",
+               cwd: input.cwd,
+-              args: ["ls-files", "--full-name", "--sparse", "-v", "-z", "--", ...scope],
++              args: ["ls-files", "--full-name", "--sparse", "-v", "-z", "--", ...restoreScope],
+               maxOutputBytes: 4_096,
+               outputMode: "truncate",
+               // The index can be huge; keep only the "S "/"s " records of the NUL-delimited list.
+@@ -3000,7 +3089,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+       const clean = execute({
+         operation,
+         cwd: input.cwd,
+-        args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, "--", ...scope],
++        args: [...longPaths, "clean", "-fd", ...cleanArgs],
+         env: { LC_ALL: "C" },
+         allowNonZeroExit: true,
+         onSpawn,
+@@ -3020,7 +3109,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+         const remaining = yield* execute({
+           operation,
+           cwd: input.cwd,
+-          args: [...longPaths, "clean", "-dn", ...keepDeviceFiles, "--", ...scope],
++          args: [...longPaths, "clean", "-dn", ...cleanArgs],
+           env: { LC_ALL: "C" },
+         });
+         if (/^Would remove /m.test(remaining.stdout)) {
+@@ -3056,18 +3145,31 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+       }
+       yield* resetIndex;
+ 
++      if (kept !== null && kept.folders.length > 0 && input.onKeptLinks !== undefined) {
++        const changed = yield* changedKeptFolders(operation, input.cwd, commitOid, kept);
++        if (changed.length > 0) input.onKeptLinks(changed);
++      }
++
++      const belowWorkspace = (folder: string) =>
++        path.relative(input.cwd, folder).split(path.sep).join("/");
+       // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
+       // The root is already restored, so a failing submodule must not hide that from the caller.
+       yield* listSubmodules(input.cwd).pipe(
+         Effect.flatMap((submodules) =>
+           Effect.forEach(
+-            submodules,
++            submodules.filter(
++              (cwd) => !FolderLinks.isWithinAny(belowWorkspace(cwd), kept?.folders ?? []),
++            ),
+             (cwd) =>
+               checkpoints
+                 .restoreCheckpoint({
+                   cwd,
+                   checkpointRef: input.checkpointRef,
+                   fallbackToHead: false,
++                  onKeptLinks: (folders) =>
++                    input.onKeptLinks?.(
++                      folders.map((folder) => `${belowWorkspace(cwd)}/${folder}`),
++                    ),
+                 })
+                 .pipe(
+                   Effect.catch((cause) =>
+diff --git a/apps/server/src/vcs/VcsDriver.ts b/apps/server/src/vcs/VcsDriver.ts
+index 048a517dbcb828422d40dafa43d824cd60274272..2210408570464f639df5f71fd26bc35859c04e30 100644
+--- a/apps/server/src/vcs/VcsDriver.ts
++++ b/apps/server/src/vcs/VcsDriver.ts
+@@ -61,6 +61,11 @@ export interface VcsRestoreCheckpointInput {
+   readonly fallbackToHead?: boolean;
+   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
+   readonly excludePaths?: ReadonlyArray<string>;
++  /**
++   * Told which folders below `cwd` still differ from the checkpoint because they lie behind a
++   * folder link that is older than it. Their files may belong to something else.
++   */
++  readonly onKeptLinks?: (folders: ReadonlyArray<string>) => void;
+ }
+ 
+ export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
+diff --git a/apps/server/src/vcs/checkpointFolderLinks.ts b/apps/server/src/vcs/checkpointFolderLinks.ts
+new file mode 100755
+index 0000000000000000000000000000000000000000..0346ae87f060c3185651233ddad261b57de1e8ff
+--- /dev/null
++++ b/apps/server/src/vcs/checkpointFolderLinks.ts
+@@ -0,0 +1,194 @@
++// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's directory listing does not say which entries are links.
++import * as NodeFSP from "node:fs/promises";
++
++/**
++ * Finds the folder links a checkpoint restore would go through. Git for Windows takes a junction
++ * for a folder: it writes and deletes what lies behind it, wherever that is. All paths are
++ * relative to the workspace and use "/".
++ */
++
++/** Compares like a Windows volume, which ignores case. Keeps the length, so prefixes line up. */
++export const foldPath = (value: string) =>
++  value.replace(/\p{Lu}/gu, (letter) => {
++    const lower = letter.toLowerCase();
++    return lower.length === letter.length ? lower : letter;
++  });
++
++const isAtOrBelow = (folded: string, foldedFolder: string) =>
++  folded === foldedFolder || folded.startsWith(`${foldedFolder}/`);
++
++/** The paths Git would write or delete, with the folders above them. */
++export interface TrackedPaths {
++  /** Folded path to its spelling in Git. */
++  readonly files: Map<string, string>;
++  readonly folders: Set<string>;
++  readonly foldedFolders: Set<string>;
++}
++
++export const makeTrackedPaths = (): TrackedPaths => ({
++  files: new Map(),
++  folders: new Set(),
++  foldedFolders: new Set(),
++});
++
++export function addTrackedPath(tracked: TrackedPaths, file: string) {
++  tracked.files.set(foldPath(file), file);
++  for (let end = file.lastIndexOf("/"); end > 0; end = file.lastIndexOf("/", end - 1)) {
++    const folder = file.slice(0, end);
++    if (tracked.folders.has(folder)) return;
++    tracked.folders.add(folder);
++    tracked.foldedFolders.add(foldPath(folder));
++  }
++}
++
++export interface FolderLink {
++  readonly path: string;
++  /** Epoch milliseconds; 0 when the volume does not say. */
++  readonly madeAt: number;
++  /** What a restore has to leave out for the link to stay. */
++  readonly within: string;
++  /** Whether Git has paths there. It leaves any other link to `git clean`, which only unlinks. */
++  readonly tracked: boolean;
++}
++
++export interface FolderLinkScan {
++  readonly links: ReadonlyArray<FolderLink>;
++  /** Folders where Git has a file, which it would delete with all they hold. */
++  readonly replaced: ReadonlyArray<string>;
++  /** Folders that could not be read, so nobody knows what is a link in there. */
++  readonly unreadable: ReadonlyArray<string>;
++}
++
++const READ_CONCURRENCY = 32;
++
++const inBatches = async <T>(items: ReadonlyArray<T>, run: (item: T) => Promise<void>) => {
++  for (let start = 0; start < items.length; start += READ_CONCURRENCY) {
++    await Promise.all(items.slice(start, start + READ_CONCURRENCY).map(run));
++  }
++};
++
++const isGone = (error: unknown) => {
++  const code = (error as NodeJS.ErrnoException).code;
++  return code === "ENOENT" || code === "ENOTDIR";
++};
++
++async function readFolder(cwd: string, folder: string) {
++  const directory = `${cwd}/${folder}`;
++  const links: Array<{ readonly path: string; readonly madeAt: number }> = [];
++  const folders: Array<string> = [];
++  for (const entry of await NodeFSP.readdir(directory, { withFileTypes: true })) {
++    if (entry.isFile()) continue;
++    const path = folder === "" ? entry.name : `${folder}/${entry.name}`;
++    if (entry.isDirectory()) {
++      folders.push(path);
++      continue;
++    }
++    // A cloud drive's placeholder is listed like a link; its own stat tells.
++    const info = await NodeFSP.lstat(`${directory}/${entry.name}`).catch((error: unknown) => {
++      if (isGone(error)) return null;
++      throw error;
++    });
++    if (info?.isSymbolicLink()) links.push({ path, madeAt: info.birthtimeMs });
++    else if (info?.isDirectory()) folders.push(path);
++  }
++  return { links, folders };
++}
++
++/** Looks at the folders Git has paths in, and never through a link. */
++export async function scanFolderLinks(cwd: string, tracked: TrackedPaths): Promise<FolderLinkScan> {
++  const links: Array<FolderLink> = [];
++  const replaced: Array<string> = [];
++  const unreadable: Array<string> = [];
++  const closed = new Set<string>();
++  const byDepth: Array<Array<string>> = [[""]];
++  for (const folder of tracked.folders) (byDepth[folder.split("/").length] ??= []).push(folder);
++  // Outermost first: what lies behind a link is known before its own turn comes.
++  for (const level of byDepth) {
++    await inBatches(level ?? [], async (folder) => {
++      const folded = foldPath(folder);
++      if (closed.has(folded)) return;
++      if (folded.includes("/") && closed.has(folded.slice(0, folded.lastIndexOf("/")))) {
++        closed.add(folded);
++        return;
++      }
++      try {
++        const found = await readFolder(cwd, folder);
++        for (const link of found.links) {
++          const place = foldPath(link.path);
++          closed.add(place);
++          links.push({
++            ...link,
++            within: link.path,
++            tracked: tracked.files.has(place) || tracked.foldedFolders.has(place),
++          });
++        }
++        for (const path of found.folders) {
++          const place = foldPath(path);
++          const file = tracked.files.get(place);
++          if (file !== undefined && !tracked.foldedFolders.has(place)) replaced.push(file);
++        }
++      } catch (error) {
++        if (isGone(error)) return;
++        closed.add(folded);
++        unreadable.push(folder);
++      }
++    });
++  }
++  // The same folder can be listed under two spellings.
++  const once = new Map(links.map((link) => [foldPath(link.path), link]));
++  return { links: [...once.values()], replaced: [...new Set(replaced)], unreadable };
++}
++
++/** The links anywhere in a folder that Git would delete as a whole. */
++export async function scanReplacedFolder(cwd: string, within: string): Promise<FolderLinkScan> {
++  const links: Array<FolderLink> = [];
++  const unreadable: Array<string> = [];
++  const pending = [within];
++  while (pending.length > 0) {
++    const level = pending.splice(0);
++    await inBatches(level, async (folder) => {
++      try {
++        const found = await readFolder(cwd, folder);
++        for (const link of found.links) links.push({ ...link, within, tracked: true });
++        pending.push(...found.folders);
++      } catch (error) {
++        if (!isGone(error)) unreadable.push(within);
++      }
++    });
++  }
++  return { links, replaced: [], unreadable };
++}
++
++/** Unlinks and nothing else: it fails on a folder, whatever that holds. */
++export const removeFolderLink = async (cwd: string, link: string) => {
++  try {
++    await NodeFSP.unlink(`${cwd}/${link}`);
++  } catch (error) {
++    if (!isGone(error)) throw error;
++  }
++};
++
++/** `folder` as Git spells it, which a pathspec has to match beyond ASCII. */
++export function gitSpellings(tracked: TrackedPaths, folder: string): ReadonlyArray<string> {
++  const folded = foldPath(folder);
++  const spellings = new Set([folder]);
++  for (const [place, file] of tracked.files) {
++    if (isAtOrBelow(place, folded)) spellings.add(file.slice(0, folder.length));
++  }
++  return [...spellings];
++}
++
++export const isWithinAny = (path: string, folders: ReadonlyArray<string>) => {
++  const folded = foldPath(path);
++  return folders.some((folder) => isAtOrBelow(folded, foldPath(folder)));
++};
++
++/** Whether Git has a path that is in none of `folders`. */
++export const hasPathOutside = (tracked: TrackedPaths, folders: ReadonlyArray<string>) => {
++  if (folders.length === 0) return tracked.files.size > 0;
++  for (const file of tracked.files.values()) if (!isWithinAny(file, folders)) return true;
++  return false;
++};
++
++/** An ignore rule that names exactly `path`, from the top of the repository. */
++export const exactIgnoreRule = (path: string) => `/${path.replace(/[\\*?[\]!# ]/g, "\\$&")}`;
+diff --git a/apps/web/src/components/ChatView.logic.ts b/apps/web/src/components/ChatView.logic.ts
+index 80cd133f47a8556066c5528c1585ee401d28c6b6..e7cdcd0a79908d79f97c860ca6692040f3432157 100644
+--- a/apps/web/src/components/ChatView.logic.ts
++++ b/apps/web/src/components/ChatView.logic.ts
+@@ -1000,13 +1000,19 @@ export function getStartedThreadModelChangeBlockReason(
+   };
+ }
+ 
++/** What a rewind left as it was, by name: repositories without a snapshot, and folder links. */
++interface RewindLeftovers {
++  readonly repositories: ReadonlyArray<string>;
++  readonly links: ReadonlyArray<string>;
++}
++
+ export async function waitForRevertedMessage(
+   threadRef: ScopedThreadRef,
+   turnCount: number,
+   requestId: CommandId,
+   revert: () => Promise<void>,
+   timeoutMs = 120_000,
+-): Promise<ReadonlyArray<string>> {
++): Promise<RewindLeftovers> {
+   const threadAtom = environmentThreadDetails.stateAtom(threadRef);
+   const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
+   const initial = readProjection();
+@@ -1030,7 +1036,7 @@ export async function waitForRevertedMessage(
+   if (witness === undefined) {
+     throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
+   }
+-  return new Promise<ReadonlyArray<string>>((resolve, reject) => {
++  return new Promise<RewindLeftovers>((resolve, reject) => {
+     let settled = false;
+     let accepted = false;
+     let unsubscribe = () => {};
+@@ -1042,7 +1048,8 @@ export async function waitForRevertedMessage(
+       unsubscribe();
+       if (error !== undefined) return reject(error);
+       const unrestored = readProjection()?.thread.rollbackUnrestored;
+-      resolve(unrestored?.requestId === requestId ? unrestored.repositories : []);
++      const own = unrestored?.requestId === requestId ? unrestored : undefined;
++      resolve({ repositories: own?.repositories ?? [], links: own?.links ?? [] });
+     };
+     const inspect = () => {
+       const thread = readProjection();
+diff --git a/apps/web/src/components/chat/chatViewSend.ts b/apps/web/src/components/chat/chatViewSend.ts
+index b0d3d08df20bc8fe34bae39786dfa35ede94bdc9..bce00b142951375791fc94abaaf0f9f88dfcff59 100644
+--- a/apps/web/src/components/chat/chatViewSend.ts
++++ b/apps/web/src/components/chat/chatViewSend.ts
+@@ -235,7 +235,7 @@ export async function rewindToMessage(input: {
+       );
+     }
+     const commandId = CommandId.make(randomUUID());
+-    const unrestored = await waitForRevertedMessage(
++    const { repositories: unrestored, links } = await waitForRevertedMessage(
+       input.routeThreadRef,
+       input.turnCount,
+       commandId,
+@@ -270,6 +270,15 @@ export async function rewindToMessage(input: {
+         ),
+       });
+     }
++    if (links.length > 0) {
++      toastManager.add({
++        type: "warning",
++        title: m(msg("Some linked folders were not rewound")),
++        description: m(
++          msg`Links to other folders keep their changes: ${{ links: links.join(", ") }}. Check the files there.`,
++        ),
++      });
++    }
+     const records = message.context?.records ?? [];
+     // Page annotations go back as drafts; the store replaces by id, so a held id gets a fresh one.
+     const heldAnnotations = store.getComposerDraft(draftTarget)?.previewAnnotations ?? [];
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index d12f6404b910e452325e25dd797bbb8f18842afa..adbcc0d83c4bd6f44f227994d886874905ce0077 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -669,6 +669,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
+       Schema.Struct({
+         requestId: CommandId,
+         repositories: Schema.Array(TrimmedNonEmptyString),
++        /** Folder links whose files kept their changes: they lie elsewhere, so a rewind leaves them. */
++        links: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+       }),
+     ),
+   ),

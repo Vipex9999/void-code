@@ -1,0 +1,40 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index 05b7a64ce215eb7e104eb933b71b6f4c0c61e4da..d250fc461bba58894d2f0940cb57475d0f576f9f 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -16838,14 +16838,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+         [routing.childThreadId],
+       );
+ 
+-      yield* harness.offerAndWait(
+-        makeSubagentNotificationFrame({
+-          taskId: TASK_ID,
+-          toolUseId: LAUNCH,
+-          summary: "DONE",
+-          uuid: "00000000-0000-4000-8000-000000016109",
+-        }),
+-      );
++      const notice = (summary: string, runId: string, uuid: string) => ({
++        ...makeSubagentNotificationFrame({ taskId: TASK_ID, toolUseId: LAUNCH, summary, uuid }),
++        run_id: runId,
++      });
++      yield* harness.offerAndWait(notice("LATE", "run-1", "00000000-0000-4000-8000-000000016111"));
++      yield* harness.offerAndWait(roster([agentEntry("run-2")]));
++      assert.isTrue(yield* harness.hasPendingBackgroundWork);
++      assert.equal(subagentUpdates().at(-1)?.status, "running");
++
++      yield* harness.offerAndWait(notice("DONE", "run-2", "00000000-0000-4000-8000-000000016109"));
+       yield* harness.until(() => subagentUpdates().at(-1)?.result === "DONE");
+       assert.equal(subagentUpdates().at(-1)?.status, "completed");
+       yield* harness.until(() =>
+@@ -16860,7 +16862,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+         }
+       }
+       assert.deepEqual(
+-        [...childMessageTexts.values()].filter((text) => text === "WAITING" || text === "DONE"),
++        [...childMessageTexts.values()].filter(
++          (text) => text === "WAITING" || text === "LATE" || text === "DONE",
++        ),
+         ["WAITING", "DONE"],
+       );
+     }).pipe(Effect.provide(layerAdapterTest)),

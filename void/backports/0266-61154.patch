@@ -1,0 +1,97 @@
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index a177e29be3922aa572d7584700aaaf8bed717229..d03bf3726f1626299bf6325df9ab2ba891d03e8f 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -2860,8 +2860,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         failureClass !== "validation_error" &&
+         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
+       if (worktreeMissing || instanceDisabled || providerFailed) {
+-        // A buffered wake prompts nothing: it replays output the CLI already produced.
+-        const wakes =
++        // Holding the next fresh occurrence blocks every later tick of the same task.
++        const failedTaskId =
++          failedRun !== null &&
++          (failureClass === "provider_error" || failureClass === "transport_error")
++            ? scheduledRunTaskId(failedRun, projection.turnItems)
++            : undefined;
++        const unheld =
+           worktreeMissing || instanceDisabled
+             ? []
+             : queuedRunsInDeliveryOrder(projection).filter((run) => {
+@@ -2871,13 +2876,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+                 return (
+                   run.queueHeld !== true &&
+                   message !== undefined &&
+-                  isBufferedProviderNotification(message)
++                  (isBufferedProviderNotification(message) ||
++                    (run.freshContext === true &&
++                      failedTaskId !== undefined &&
++                      message.scheduledTaskId === failedTaskId))
+                 );
+               });
+         const now = yield* DateTime.now;
+         yield* writeSystemEvents(
+           projection.runs
+-            .filter((run) => run.status === "queued" && !wakes.some((wake) => wake.id === run.id))
++            .filter((run) => run.status === "queued" && !unheld.includes(run))
+             .map((run) => ({
+               type: "run.updated" as const,
+               threadId,
+@@ -2887,7 +2895,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+               payload: { ...run, queueHeld: true },
+             })),
+         );
+-        return wakes.length > 0;
++        return unheld.length > 0;
+       }
+       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
+       // Started runs have prompts; cancelled queued messages do not.
+@@ -3668,11 +3676,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       ),
+   );
+ 
+-  // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
++  // A second pass starts the first run exempt from the provider failure hold.
+   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+     startNextQueuedRunOnce(...args).pipe(
+-      Effect.flatMap((wakeLeftUnheld) =>
+-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
++      Effect.flatMap((runLeftUnheld) =>
++        runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+       ),
+     );
+ 
+@@ -9035,14 +9043,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       const queueIsHeld = projection.runs.some(
+         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
+       );
+-      // Card answers and buffered wakes must not inherit another message's hold.
+-      // Stop on the active turn still holds both.
++      // Card answers, buffered wakes and a fresh occurrence of the active run's task must not inherit
++      // another message's hold. Stop on the active turn still holds them all.
+       const skipsInheritedHold =
+         !worktreeSetupUnresolved &&
+         activeRun !== undefined &&
+         queueIsHeld &&
+         (options?.preserveQueueHold ||
+-          (command.createdBy === "agent" && command.creationSource === "provider")) &&
++          (command.createdBy === "agent" && command.creationSource === "provider") ||
++          (freshContext &&
++            command.scheduledTaskId !== undefined &&
++            command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
+         !(yield* stopReachedRun(command, command.threadId, activeRun.id));
+       let steerFollowUpQueuePosition: number | undefined;
+       if (command.steerFollowUpAfterRunOrdinal !== undefined) {
+diff --git a/apps/server/src/orchestration-v2/contextBoundary.ts b/apps/server/src/orchestration-v2/contextBoundary.ts
+index 4d38f83553db2d050e6210003f6152313537cefa..6c29f300b23044bcf6114ec4e8697a0106c33a1e 100644
+--- a/apps/server/src/orchestration-v2/contextBoundary.ts
++++ b/apps/server/src/orchestration-v2/contextBoundary.ts
+@@ -24,6 +24,8 @@ export function scheduledRunTaskId(
+   let prompt: OrchestrationV2ThreadProjection["turnItems"][number] | undefined;
+   for (const item of turnItems) {
+     if (item.type !== "user_message") continue;
++    // A notification can start the run, leaving a steer as its first user message.
++    if (item.inputIntent !== "turn_start" && item.inputIntent !== "queued_turn") continue;
+     if (item.runId === run.id) {
+       if (prompt?.runId !== run.id || item.ordinal < prompt.ordinal) prompt = item;
+     } else if (prompt === undefined && item.messageId === run.userMessageId) {

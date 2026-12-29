@@ -1,0 +1,85 @@
+diff --git a/apps/server/src/provider/acp/AntigravityTurnOutcome.ts b/apps/server/src/provider/acp/AntigravityTurnOutcome.ts
+index 729f1d2c8f7ba923db4e7b6b6984efbe4664551f..fc0c2762290fc3e686dc0e1ce971b23a230150ff 100644
+--- a/apps/server/src/provider/acp/AntigravityTurnOutcome.ts
++++ b/apps/server/src/provider/acp/AntigravityTurnOutcome.ts
+@@ -14,6 +14,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
+ import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
+ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+ 
++// CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
++const USER_INPUT_STEP_TYPE = 14;
+ // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
+ const ERROR_STEP_TYPE = 17;
+ // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
+@@ -158,7 +160,7 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
+ 
+ // The final step is the current prompt's own; whether the model answered spans the whole turn.
+ const lastStepAfter =
+-  (index: number, turnStartIndex: number) =>
++  (index: number, turnStartIndex: number, steered: boolean) =>
+   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
+     const columns = new Set(
+       database
+@@ -180,6 +182,14 @@ const lastStepAfter =
+     const status = typeof row.status === "number" ? row.status : null;
+     // A DONE planner step with tool calls still expects tool execution, not turn completion.
+     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
++    // A steer's reply only counts once agy has read the steer.
++    if (plannerFinal && steered) {
++      plannerFinal =
++        typeof row.idx === "number" &&
++        database
++          .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
++          .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
++    }
+     if (plannerFinal && hasFormat) {
+       if (row.format !== 0 || typeof row.idx !== "number") {
+         plannerFinal = false;
+@@ -496,7 +506,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
+       (before.identity === undefined ||
+         (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
+     const step = sameFile
+-      ? yield* readSteps(after.path, lastStepAfter(startIndex, turnStartIndex)).pipe(
++      ? yield* readSteps(
++          after.path,
++          lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
++        ).pipe(
+           Effect.tapError(() =>
+             Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+           ),
+diff --git a/packages/provider-acp/src/server/adapter.ts b/packages/provider-acp/src/server/adapter.ts
+index 59c54e7f043e2ae7f9181606a9b2d416f73b5fe5..29ec5a16dbf7d27ae61f5f193dbe9c7954eacc50 100644
+--- a/packages/provider-acp/src/server/adapter.ts
++++ b/packages/provider-acp/src/server/adapter.ts
+@@ -11282,6 +11282,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
+           }
+         });
+ 
++        // agy can answer a steer in one reply, with no step boundary that releases it.
++        const pendingPromptSteersSent = (context: ActiveAcpTurn) =>
++          context.pendingPromptSteers.every(
++            (steer) =>
++              steer.attemptDispatched !== null && Deferred.isDoneUnsafe(steer.attemptDispatched),
++          );
++
+         const retireFinishedSilentPrompt = Effect.fn("AcpAdapterV2.retireFinishedSilentPrompt")(
+           function* (
+             context: ActiveAcpTurn,
+@@ -11302,7 +11309,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
+                   context.unsettledReplyVerifyGeneration === verifyGeneration &&
+                   promptActivitySeq === activitySeq &&
+                   context.promptDispatched === dispatched &&
+-                  context.pendingPromptSteers.length === 0;
++                  pendingPromptSteersSent(context);
+                 if (!stillCurrent()) return "skipped" as const;
+                 if ((yield* Ref.get(activeTurn)) !== context) return "skipped" as const;
+                 if (!(yield* Deferred.isDone(context.promptDispatched))) return "skipped" as const;
+@@ -11423,7 +11430,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
+             context.finalized ||
+             context.interrupted ||
+             context.replyOpen ||
+-            context.pendingPromptSteers.length > 0 ||
++            !pendingPromptSteersSent(context) ||
+             context.inactivityOutcomeCheck === undefined
+           ) {
+             return;

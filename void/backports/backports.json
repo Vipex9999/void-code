@@ -3443,6 +3443,560 @@
       "adapted": false,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0240",
+      "pr": 58037,
+      "commit": "fb533d8a25b01ad1b3fff88786521a82df700a13",
+      "kind": "fix",
+      "title": "fix(server): storage cleanup keeps worktrees whose branch ref is missing",
+      "why": "The storage cleanup keeps a worktree when Git can no longer find its branch, instead of deleting it with commits nobody else has.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/storageCleanup.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0241",
+      "pr": 58128,
+      "commit": "586b93b4e8d90d903544c5e4c31db333c9424044",
+      "kind": "fix",
+      "title": "fix(server): protect worktrees after a failed settle dequeue",
+      "why": "The storage cleanup keeps a settled worktree also when the settling could not be finished in the database.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/PendingSettleScripts.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0242",
+      "pr": 60544,
+      "commit": "5d3c9a939fc61c9cc3838993d485a3d0c2e57c10",
+      "kind": "fix",
+      "title": "fix(server): keep PR refresh from moving worktrees with hidden changes",
+      "why": "Refreshing a pull request no longer moves a worktree that has changes Git's settings hide.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriverCore.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0243",
+      "pr": 56181,
+      "commit": "4d3880a8d5a521727b0236f069bf6d6441c999c5",
+      "kind": "fix",
+      "title": "fix(server): project delete refuses threads its confirm did not count",
+      "why": "'Removing a project deletes only the threads the question counted; if new ones came since, it says so and deletes nothing. The phone app keeps asking as before until its part follows there.'",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/project/ProjectService.deletion.test.ts",
+        "apps/web/src/components/settings/ProjectSettingsPanel.logic.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0244",
+      "pr": 54316,
+      "commit": "a8c16f1c88cb3df66d104e63cdda1e22a01334df",
+      "kind": "fix",
+      "title": "fix(server): prevent rollback from restoring a partially deleted backup",
+      "why": "Before an update a backup of the database that is half deleted is never taken for a whole one.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/serviceLauncher.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0245",
+      "pr": 58112,
+      "commit": "8a35ffa0c49d23d4f480e152c13b40a275214734",
+      "kind": "fix",
+      "title": "fix(server): pre-update database backup no longer drops WAL commits another process checkpoints",
+      "why": "The backup before an update holds everything, also while another program closes the database.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/serviceLauncher.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0246",
+      "pr": 58198,
+      "commit": "ae36ca15a7ef696b160492b382f649e227c7ee65",
+      "kind": "fix",
+      "title": "fix(server): pre-update database backup waits out another process opening the database",
+      "why": "The backup before an update waits up to five seconds for another program instead of failing at once.",
+      "needs": [
+        "0245"
+      ],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0247",
+      "pr": 65048,
+      "commit": "5eac913ebf95f74a121d495bb5a94abbcddd8f83",
+      "kind": "fix",
+      "title": "fix(web): leaving the page asks first while typed file text is not saved",
+      "why": "Text typed in the file editor is saved when the page is left, and the browser asks first while it is not.",
+      "needs": [
+        "0134",
+        "0135",
+        "0155",
+        "0201"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/files/fileSaveSessions.browser.test.tsx"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0248",
+      "pr": 56736,
+      "commit": "037e863e16a1429c760aea43366634a1a28e397a",
+      "kind": "fix",
+      "title": "fix(web): Escape stops a running turn from the composer",
+      "why": "Escape in the message box reaches the app: it stops the running turn also when text is typed.",
+      "needs": [
+        "0132"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0249",
+      "pr": 56887,
+      "commit": "9422b58c8e340a8db3316451be6dd67af7e23b96",
+      "kind": "fix",
+      "title": "fix(web): one Escape no longer both clears a selection and stops the turn",
+      "why": "Escape with selected text only clears the selection and no longer stops the running turn as well.",
+      "needs": [
+        "0136"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0250",
+      "pr": 58141,
+      "commit": "4fbbf3c6adeee931093e4f83e5cf67dfdcfe04bb",
+      "kind": "fix",
+      "title": "fix(web): a follow-up sends once the previous message's run has finished",
+      "why": "The message box is free again as soon as the answer is done, also when the reply to sending got lost.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0251",
+      "pr": 54481,
+      "commit": "d6866d1fc69b501b963a6b32d381de36e267a781",
+      "kind": "fix",
+      "title": "fix(client-runtime): hosts follow live rows again after a quiet resume",
+      "why": "The thread list follows changes again at once after a quiet reconnect.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0252",
+      "pr": 54180,
+      "commit": "42b24acdbdb24ec741f6a7c9a6232dc10e8e6280",
+      "kind": "fix",
+      "title": "fix(client-runtime): a hung first request after wake no longer stalls connecting",
+      "why": "A first request that hangs after the computer wakes is sent a second time after two seconds.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/authorization/layer.test.ts",
+        "packages/client-runtime/src/authorization/remote.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0253",
+      "pr": 60633,
+      "commit": "4ef6a3c2e5c44f13ff97ca23853bdf7706bd5787",
+      "kind": "fix",
+      "title": "fix(server): one slow Codex resume no longer stalls every thread's turn",
+      "why": "One slow Codex thread no longer holds up the messages of all others.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0254",
+      "pr": 57395,
+      "commit": "b8a813f74492dd9f4b0066d66697064de3061d73",
+      "kind": "fix",
+      "title": "fix(server): Codex restart continuations send the continue prompt",
+      "why": "After a restart of the app Codex gets the request to go on, instead of an empty message.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0255",
+      "pr": 63674,
+      "commit": "53ec244017c6454fd12f2e29adca0018566f3519",
+      "kind": "fix",
+      "title": "fix(codex): messaging a finished subagent no longer leaves the thread waiting",
+      "why": "A message to a Codex subagent that is already done no longer leaves the thread waiting for good.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0256",
+      "pr": 64825,
+      "commit": "5ea928fe36ef4368978921e83c04fc3c43df6f72",
+      "kind": "fix",
+      "title": "fix(claude): undoing a message after stopping Claude mid-thinking no longer breaks the thread",
+      "why": "Undoing a message after stopping Claude while it was thinking no longer breaks the thread.",
+      "needs": [
+        "0024",
+        "0167",
+        "0173"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0257",
+      "pr": 66843,
+      "commit": "83a32f08580803a6627efa1a10b3ffdc40e53f66",
+      "kind": "fix",
+      "title": "fix(claude): reverting to a finished /compact keeps the compaction",
+      "why": "Undoing back to a finished /compact keeps the compacted conversation.",
+      "needs": [
+        "0024",
+        "0167",
+        "0173",
+        "0256"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0258",
+      "pr": 60333,
+      "commit": "1b7ab4987537af62f431df44e71e596ac00a5fa9",
+      "kind": "fix",
+      "title": "fix(server): steering no longer backgrounds a command later calls in its batch wait on",
+      "why": "A message in between no longer moves a command to the background that Claude's next commands wait for.",
+      "needs": [
+        "0024"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0259",
+      "pr": 53010,
+      "commit": "b9f893d2c0e9f1ec7d4d951dd4b44189b8e954de",
+      "kind": "fix",
+      "title": "fix(server): a late notice from an earlier Claude run no longer ends a resumed agent",
+      "why": "A late notice from an earlier run no longer ends a Claude agent that has started again.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0260",
+      "pr": 57071,
+      "commit": "346e9b9b1ee65bbe24716f6364c2c1eee7598528",
+      "kind": "fix",
+      "title": "fix(claude): a delegated task waits for its child's wake after a background Agent ends",
+      "why": "A delegated task is done only after Claude has worked through the result of its background agent.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0261",
+      "pr": 62364,
+      "commit": "6524dc6a6adf146b4578d2fce91277528a89466c",
+      "kind": "fix",
+      "title": "fix(server): Antigravity threads recover after saved invalid media",
+      "why": "An Antigravity thread with a broken picture in its history can go on instead of failing at every message.",
+      "needs": [
+        "0074"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0262",
+      "pr": 56626,
+      "commit": "7d74ec0d40332a0a636aa363e7d8d1bfbba33e0a",
+      "kind": "fix",
+      "title": "fix(antigravity): delegated child completes when a detached command waits on stdin forever",
+      "why": "A delegated Antigravity task finishes also when a command it started waits for input for ever.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0263",
+      "pr": 58146,
+      "commit": "ff56ad18d30f080f5aa60f9b8ec9ccd41145c82f",
+      "kind": "fix",
+      "title": "fix(server): finish antigravity turns that agy leaves open after a steer's reply",
+      "why": "An Antigravity turn ends after the answer to a message in between, instead of staying open.",
+      "needs": [
+        "0262"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts",
+        "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0264",
+      "pr": 63183,
+      "commit": "4b7b3edfa0299e4d9f902e0f83fa562e3b20e324",
+      "kind": "fix",
+      "title": "fix(server): a delegated result found during startup recovery starts its turn",
+      "why": "The result of a delegated task that is found right after a start reaches the thread.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/ProjectionRecovery.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0265",
+      "pr": 59705,
+      "commit": "7391f5ddcd67a31eec62b7c5589dd065db58940c",
+      "kind": "fix",
+      "title": "fix(server): retry delegated completion wakes that fail before prompt delivery",
+      "why": "The result of a delegated task is delivered again when the thread's provider fails to start.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/RestartBackgroundNote.test.ts",
+        "apps/server/src/orchestration-v2/story/specs/delegated-completion.story.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0266",
+      "pr": 61154,
+      "commit": "6b99bc495a7d7cfddfbddbe977f7f3ea3a5511a7",
+      "kind": "fix",
+      "title": "fix(server): keep fresh scheduled runs moving after a provider error",
+      "why": "A scheduled task runs again at its next time after one run failed at the provider.",
+      "needs": [
+        "0177"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0267",
+      "pr": 64490,
+      "commit": "aa4c17d319e909ac92fa7adf707a6d764b583a5a",
+      "kind": "fix",
+      "title": "fix(server): retry releasing a temporarily held Git status index lock",
+      "why": "A lock on Git's index that Windows holds on to for a moment is released later, so Git is not blocked for good.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriverCore.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0268",
+      "pr": 63505,
+      "commit": "8c250e67f41718ccc207f907c7a19144d8a63c53",
+      "kind": "fix",
+      "title": "fix(server): a failed rewind keeps staged changes in every repository",
+      "why": "When a rewind with files fails, changes that were staged for a commit are staged again.",
+      "needs": [
+        "0041"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0269",
+      "pr": 60876,
+      "commit": "121f8b82a4ddc8ef02f6dd3b1efa5fee64bff892",
+      "kind": "fix",
+      "title": "fix(server): reverting files keeps force-added ignored files that predate the turn",
+      "why": "A checkpoint also holds the ignored files Git has staged, so a rewind can bring them back.",
+      "needs": [
+        "0041"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts",
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0270",
+      "pr": 66387,
+      "commit": "906d78d0f018f4adbce429bfcc1d4ac9b92a7a75",
+      "kind": "fix",
+      "title": "fix(server): Revert files too keeps ignored files the turn added to Git",
+      "why": "A rewind with files no longer deletes ignored files such as .env that were there before the turn and that the turn staged.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0271",
+      "pr": 66901,
+      "commit": "815e3fdaff2d6dc15c8418a04d030a5e226e98ff",
+      "kind": "fix",
+      "title": "fix(server): reverting files on Windows no longer deletes files through a junction the turn made",
+      "why": "On Windows, a rewind with files no longer writes or deletes files outside the project through a folder link the turn made.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269",
+        "0270"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0272",
+      "pr": null,
+      "commit": null,
+      "kind": "own",
+      "title": "Leave the files behind older folder links alone in a rewind, and say so",
+      "why": "On Windows, a rewind with files leaves the files behind folder links from before the turns as they are and names these links. It also removes a link that took the place of a file without touching what it leads to.",
+      "needs": [
+        "0041",
+        "0109",
+        "0164",
+        "0269",
+        "0270",
+        "0271"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts",
+        "apps/server/src/vcs/checkpointFolderLinks.test.ts",
+        "apps/web/src/components/ChatView.logic.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0273",
+      "pr": 67720,
+      "commit": "c9a7cf079f447b73dc6ede56211ab3427c14316b",
+      "kind": "fix",
+      "title": "fix(server): Revert files too keeps local files when a turn changes .gitignore",
+      "why": "A rewind with files keeps ignored local files when the turn changed .gitignore.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269",
+        "0270",
+        "0271",
+        "0272"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0274",
+      "pr": 67918,
+      "commit": "296f22ae5a06fc5ecd5fff0a0bd88dcd0d399d3e",
+      "kind": "fix",
+      "title": "fix(server): reverting files no longer changes files the turn never touched",
+      "why": "A rewind with files leaves the files alone that the turns did not touch, down to their line endings.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269",
+        "0270",
+        "0271",
+        "0272"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

@@ -1,0 +1,81 @@
+diff --git a/apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts b/apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts
+index d4fd772b00e..ff0ee72896d 100644
+--- a/apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts
++++ b/apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts
+@@ -1694,6 +1694,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
+               commands: (yield* thread.takeGitCommands).map(gitSubcommand),
+             };
+           });
++        // The first diff asks for ignored files Git has staged, which add passes over.
+         // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
+         // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
+         // second diff-tree checks no .gitattributes changed under it.
+@@ -1701,6 +1702,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
+           "rev-parse",
+           "log",
+           "config",
++          "diff",
+           "diff-tree",
+           "cat-file",
+           "add",
+diff --git a/apps/server/src/vcs/GitVcsDriver.test.ts b/apps/server/src/vcs/GitVcsDriver.test.ts
+index 2112ffdf552fed120f6b6ff5938c455ddf844e3c..20b075b282c39f242d6939866d2bd08fdfb8f8ca 100644
+--- a/apps/server/src/vcs/GitVcsDriver.test.ts
++++ b/apps/server/src/vcs/GitVcsDriver.test.ts
+@@ -1640,6 +1640,7 @@ it.effect.each(["committed", "unborn"] as const)(
+         "rev-parse",
+         ...(head === "committed" ? ["log"] : []),
+         "config",
++        "diff",
+         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
+         "add",
+         "write-tree",
+@@ -1663,6 +1664,48 @@ it.effect.each(["committed", "unborn"] as const)(
+     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+ );
+ 
++it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
++  "restores a staged %s addition present before the turn",
++  (kind) =>
++    Effect.gen(function* () {
++      const fs = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const root = yield* fs.makeTempDirectoryScoped();
++      const cwd = yield* fs.makeTempDirectoryScoped();
++      const driver = yield* GitVcsDriver.makeVcsDriverShape();
++      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
++      yield* git(["worktree", "add", "-b", "task", cwd]);
++      const file = path.join(cwd, "fixture.json");
++      if (kind === "ignored beside a large import") {
++        // Quoted as octal, each set of paths lists more than the 16 MiB output cap: one is
++        // committed and later ignored, the other a staged import.
++        const deep = path.join(...Array.from({ length: 12 }, () => "記事資料集目録".repeat(12)));
++        for (const folder of ["committed", "imported"]) {
++          yield* fs.makeDirectory(path.join(cwd, folder, deep), { recursive: true });
++          for (let index = 0; index < 1500; index++) {
++            yield* fs.writeFileString(path.join(cwd, folder, deep, `${index}.txt`), "x\n");
++          }
++          yield* git(["-C", cwd, "add", "--", folder]);
++          if (folder === "committed") yield* git(["-C", cwd, "commit", "-qm", "committed"]);
++        }
++      }
++      if (kind !== "ordinary") {
++        yield* fs.writeFileString(
++          path.join(root, ".git", "info", "exclude"),
++          "fixture.json\ncommitted/\n",
++        );
++      }
++      yield* fs.writeFileString(file, "[]\n");
++      yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
++      assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
++      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
++      yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
++      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
++      assert.isTrue(yield* fs.exists(file));
++      assert.equal(yield* fs.readFileString(file), "[]\n");
++    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
++);
++
+ it.effect("restores empty checkpoints without changing paths outside the workspace", () =>
+   Effect.gen(function* () {
+     const fileSystem = yield* FileSystem.FileSystem;

@@ -1,0 +1,22 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index a9df871e748be92eeb029b7d3a8570df7f584d18..09e582b07e50f47b8f8debe6f06e1ed847ef9208 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -13285,6 +13285,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             (message.type === "system" && message.subtype === "compact_boundary")
+           ) {
+             context.resumableEntryUuid = undefined;
++          } else if (
++            context.resumableEntryUuid === undefined &&
++            input.replayed !== true &&
++            message.uuid !== undefined &&
++            isClaudeLocalCommandEcho(message) &&
++            field(field(message, "local_command_run"), "command") === "compact"
++          ) {
++            // A finished /compact ends on its echoed output, not an assistant message. Resuming there
++            // keeps the summary and the messages Claude preserved.
++            context.nativeMessageCursor = message.uuid;
++            context.resumableEntryUuid = message.uuid;
+           }
+ 
+           if (message.type === "assistant" && input.replayed !== true) {
