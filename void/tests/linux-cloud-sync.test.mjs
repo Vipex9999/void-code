@@ -220,6 +220,18 @@ test('a name of two letters for one is the file that is here, and its known stat
   assert.deepEqual(withHashes({ [nfc]: '1', a: '2' }, { [nfd]: '3' }), { a: '2', [nfd]: '3' })
 })
 
+test('a spelling here that is too long or not safe keeps only this one file out', { skip: process.platform === 'win32' && 'needs names only Linux has' }, async () => {
+  // In two letters for one, the first is longer than a name may be, and the second holds a "<".
+  for (const name of [`${'ü'.repeat(80)}.txt`, 'a\u226e.txt']) {
+    const folder = place(), here = name.normalize('NFD')
+    fs.writeFileSync(path.join(folder, here), 'alt')
+    fs.writeFileSync(path.join(folder, 'z.txt'), 'alt')
+    const got = await placeFolder(folder, await stage({ 'a.txt': 'neu', [name]: 'neu', 'z.txt': 'neu' }))
+    assert.deepEqual([got.blocked, got.placed], [[name], ['a.txt', 'z.txt']])
+    assert.deepEqual([here, 'z.txt'].map(file => fs.readFileSync(path.join(folder, file), 'utf8')), ['alt', 'neu'])
+  }
+})
+
 const twoCases = (() => {
   const dir = place()
   fs.writeFileSync(path.join(dir, 'a'), '')

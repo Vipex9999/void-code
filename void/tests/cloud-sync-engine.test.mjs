@@ -1430,7 +1430,7 @@ test('the report says which files stay behind, once, and where a file is that wa
   await b.run('save')
   const got = await a.run('fetch')
   assert.deepEqual(got.items.find(item => item.what === 'files').aside, ['notiz.txt.void-backup'])
-  assert.match(describe(got, 'en').lines.map(({ text }) => text).join(), /changed on both PCs.*notiz\.txt\.void-backup/)
+  assert.match(describe(got, 'en').lines.map(({ text }) => text).join(), /different on the two PCs.*notiz\.txt\.void-backup/)
   assert.deepEqual(['notiz.txt', 'notiz.txt.void-backup'].map(name => fs.readFileSync(path.join(here, name), 'utf8')), ['von B', 'von A'])
   await w.close()
 })

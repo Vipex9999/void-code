@@ -9,7 +9,7 @@
 //     copied    original, from: both went on with a thread, and this is the other version of it
 //     renamed   before
 //     needed    came along for a fork
-//     files     aside: files that were changed here too, the names of their copies; blocked: files that found no place
+//     files     aside: files that were different here, the names of their copies; blocked: files that are not here yet
 //     skipped   reason, detail, from, project
 //   warnings: { code, device }
 
@@ -34,6 +34,8 @@ export function createReport(kind, startedAt, { before = [], onDone = () => {} }
       // New on this PC before the run was cut off, and newer still now: that is one thread, and it is new here.
       if (what === 'updated' && of('fetched') >= 0) return
       const item = { what, ...details }, at = of(what)
+      // Looked at more than once: what lies beside a new file stays there, and what is missing may have come since.
+      if (what === 'files' && at >= 0) item.aside = [...new Set([...items[at].aside, ...item.aside])]
       if (at < 0) items.push(item)
       else items[at] = Object.assign(item, items[at].isNew ? { isNew: true } : {})
       if (DONE.has(what)) onDone(items[at < 0 ? items.length - 1 : at])
@@ -65,12 +67,12 @@ const WORDS = {
       sessions: title => `Das Gedächtnis des Agents von ${title} ist zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: title => `Die Dateien von ${title} sind zu groß und bleiben nur auf diesem PC.`,
       picked: title => `${title} arbeitet in einem Ordner, den du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
-      parts: (title, names) => `Aus dem Ordner von ${title} bleibt auf diesem PC: ${names}. Cloud Sync nimmt keine Schlüssel, Git-Daten und fertigen Builds mit, und nichts, dessen Name nicht unter Windows und Linux geht.`,
+      parts: (title, names) => `Aus dem Ordner von ${title} bleibt auf diesem PC: ${names}. Cloud Sync nimmt keine Schlüssel, Git-Daten, fertigen Builds und Verknüpfungen mit. Auch was es nicht lesen kann, bleibt hier, und Namen, die nicht unter Windows und Linux gehen oder sich nur in Groß- und Kleinschreibung unterscheiden.`,
     },
     more: (names, n) => `${names} und ${n} mehr`,
     files: {
-      aside: (title, names) => `Dateien von ${title} waren auf beiden PCs geändert. Die neuere Fassung ist da, deine liegt daneben als ${names}.`,
-      blocked: (title, names) => `Nicht alle Dateien von ${title} haben Platz gefunden: ${names}. Hier liegt unter dem Namen schon ein Ordner oder eine Verknüpfung.`,
+      aside: (title, names) => `Dateien von ${title} waren auf beiden PCs verschieden. Die zuletzt gesicherte Fassung ist da, deine liegt daneben als ${names}.`,
+      blocked: (title, names) => `Von ${title} fehlt hier noch die neuere Fassung von: ${names}. Sie bleibt in der Cloud. Schließe Programme, die solche Dateien offen haben, und prüfe, ob sie oder der Ordner schreibgeschützt sind und ob dort schon ein Ordner oder eine Verknüpfung so heißt. Der nächste Abgleich versucht es noch einmal.`,
     },
     worktree: title => `${title} hat einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
     skipped: {
@@ -109,9 +111,9 @@ const WORDS = {
       sessions: n => `Bei ${n} ist das Gedächtnis des Agents zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: n => `Bei ${n} sind die Dateien zu groß und bleiben nur auf diesem PC.`,
       picked: n => `${n} arbeiten in Ordnern, die du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
-      aside: n => `Bei ${n} waren Dateien auf beiden PCs geändert. Die neuere Fassung ist da, deine liegt daneben und endet auf .void-backup.`,
-      blocked: n => `Bei ${n} haben nicht alle Dateien Platz gefunden. Hier liegt unter ihrem Namen schon ein Ordner oder eine Verknüpfung.`,
-      parts: n => `Aus den Ordnern von ${n} bleibt etwas auf diesem PC: Cloud Sync nimmt keine Schlüssel, Git-Daten und fertigen Builds mit, und nichts, dessen Name nicht unter Windows und Linux geht.`,
+      aside: n => `Bei ${n} waren Dateien auf beiden PCs verschieden. Die zuletzt gesicherte Fassung ist da, deine liegt daneben und endet auf .void-backup.`,
+      blocked: n => `Bei ${n} fehlt hier noch die neuere Fassung mancher Dateien. Sie bleibt in der Cloud. Schließe Programme, die solche Dateien offen haben, und prüfe, ob sie oder ihre Ordner schreibgeschützt sind. Der nächste Abgleich versucht es noch einmal.`,
+      parts: n => `Aus den Ordnern von ${n} bleibt etwas auf diesem PC. Cloud Sync nimmt keine Schlüssel, Git-Daten, fertigen Builds und Verknüpfungen mit. Auch was es nicht lesen kann, bleibt hier, und Namen, die nicht unter Windows und Linux gehen oder sich nur in Groß- und Kleinschreibung unterscheiden.`,
     },
     warnings: {
       device_waiting: pc => `Der neueste Stand von ${pc} ist noch nicht ganz in der Cloud angekommen.`,
@@ -181,12 +183,12 @@ const WORDS = {
       sessions: title => `The agent's memory of ${title} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: title => `The files of ${title} are too large and stay on this PC only.`,
       picked: title => `${title} works in a folder you chose. The files in it stay on this PC.`,
-      parts: (title, names) => `From the folder of ${title} this stays on this PC: ${names}. Cloud Sync takes no keys, Git data and finished builds along, and nothing whose name does not work on both Windows and Linux.`,
+      parts: (title, names) => `From the folder of ${title} this stays on this PC: ${names}. Cloud Sync takes no keys, Git data, finished builds and links along. What it cannot read stays here too, and so do names that do not work on both Windows and Linux or that differ only in upper and lower case.`,
     },
     more: (names, n) => `${names} and ${n} more`,
     files: {
-      aside: (title, names) => `Files of ${title} were changed on both PCs. The newer version is here, yours is next to it as ${names}.`,
-      blocked: (title, names) => `Not all files of ${title} found their place: ${names}. A folder or a link already has that name here.`,
+      aside: (title, names) => `Files of ${title} were different on the two PCs. The version saved last is here, yours is next to it as ${names}.`,
+      blocked: (title, names) => `${title} still lacks the newer version of these files here: ${names}. It stays in the cloud. Close programs that have such files open, and check that neither they nor the folder are write-protected and that no folder or link has one of these names there. The next sync tries again.`,
     },
     worktree: title => `${title} has a working folder of its own. The files in it stay on this PC.`,
     skipped: {
@@ -225,9 +227,9 @@ const WORDS = {
       sessions: n => `The agent's memory of ${n} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: n => `The files of ${n} are too large and stay on this PC only.`,
       picked: n => `${n} work in folders you chose. The files in them stay on this PC.`,
-      aside: n => `Files of ${n} were changed on both PCs. The newer version is here, yours is next to it and ends with .void-backup.`,
-      blocked: n => `Not all files of ${n} found their place. A folder or a link already has their name here.`,
-      parts: n => `Something from the folders of ${n} stays on this PC: Cloud Sync takes no keys, Git data and finished builds along, and nothing whose name does not work on both Windows and Linux.`,
+      aside: n => `Files of ${n} were different on the two PCs. The version saved last is here, yours is next to it and ends with .void-backup.`,
+      blocked: n => `${n} still lack the newer version of some files here. It stays in the cloud. Close programs that have such files open, and check that neither they nor their folders are write-protected. The next sync tries again.`,
+      parts: n => `Something from the folders of ${n} stays on this PC. Cloud Sync takes no keys, Git data, finished builds and links along. What it cannot read stays here too, and so do names that do not work on both Windows and Linux or that differ only in upper and lower case.`,
     },
     warnings: {
       device_waiting: pc => `The newest state of ${pc} has not fully arrived in the cloud yet.`,
@@ -288,7 +290,7 @@ const WORDS = {
 export const describeError = (code, language = 'en') => (WORDS[language] ?? WORDS.en).errors[code] ?? (WORDS[language] ?? WORDS.en).errors.other
 
 /** Whether something still has to follow. What the user deleted here stays away on purpose. */
-export const somethingWaits = ({ items, warnings }) => items.some(({ what, reason }) => what === 'skipped' && reason !== 'deleted')
+export const somethingWaits = ({ items, warnings }) => items.some(({ what, reason, blocked = [] }) => (what === 'skipped' && reason !== 'deleted') || blocked.length > 0)
   || warnings.some(({ code }) => ['device_waiting', 'device_too_new', 'device_rolled_back', 'device_damaged'].includes(code))
 
 /** The sentences for what a run or a look noticed about the cloud itself, such as another PC that has not fully arrived. */
