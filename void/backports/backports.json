@@ -3485,6 +3485,21 @@
         "apps/server/src/vcs/GitVcsDriverCore.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0243",
+      "pr": 56181,
+      "commit": "4d3880a8d5a521727b0236f069bf6d6441c999c5",
+      "kind": "fix",
+      "title": "fix(server): project delete refuses threads its confirm did not count",
+      "why": "'Removing a project deletes only the threads the question counted; if new ones came since, it says so and deletes nothing. The phone app keeps asking as before until its part follows there.'",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/project/ProjectService.deletion.test.ts",
+        "apps/web/src/components/settings/ProjectSettingsPanel.logic.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
