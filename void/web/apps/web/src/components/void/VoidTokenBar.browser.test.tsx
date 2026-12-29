@@ -6,13 +6,17 @@ import "../../index.css";
 
 import { render } from "../../../test/render";
 import { VoidTokenBar } from "./VoidTokenBar";
-import type { BarStatus } from "./voidTokenBar";
+import type { BarQuality, BarStatus } from "./voidTokenBar";
 import { publish } from "./voidTokenStatus";
 
 const NOW = Date.UTC(2026, 11, 28, 18, 55);
 const HOUR = 3_600_000;
 
-const figures = (five: number, week: number): BarStatus => ({
+const figures = (
+  five: number,
+  week: number,
+  quality: BarQuality = { score: 84, grade: "A" },
+): BarStatus => ({
   ok: true,
   threads: {
     open: {
@@ -24,7 +28,7 @@ const figures = (five: number, week: number): BarStatus => ({
       pose: "type",
       mood: "calm",
       working: true,
-      quality: { score: 84, grade: "A" },
+      quality,
       // What the service read last, before the thread was compacted.
       context: { pct: 37, tokens: 365_000, window: 1_000_000 },
       cache: { expiresAt: NOW + HOUR, lifetimeS: 3600 },
@@ -96,6 +100,38 @@ describe("the token bar", () => {
       const pill = document.querySelector<HTMLElement>("[data-void-token-pill]")!;
       expect(pill.scrollWidth).toBeLessThanOrEqual(pill.clientWidth + 1);
     }
+  });
+
+  it.each<[string, BarQuality, string]>([
+    [
+      "en",
+      { score: 97, grade: "S", reason: { kind: "compacted", count: 15 } },
+      "Compacted 15 times, handled well.Nothing to do.",
+    ],
+    [
+      "de",
+      { score: 97, grade: "S", reason: { kind: "compacted", count: 15 } },
+      "15-mal zusammengefasst, gut verkraftet.Nichts zu tun.",
+    ],
+    [
+      "de",
+      { score: 74, grade: "B", reason: { kind: "full" } },
+      "Der Kontext ist ziemlich voll.Noch nichts zu tun.",
+    ],
+    [
+      "de",
+      { score: 52, grade: "D", reason: { kind: "rough" } },
+      "Läuft seit dem Zusammenfassen schlechter.Nenne noch mal das Ziel oder starte einen neuen Thread.",
+    ],
+    [
+      "en",
+      { score: 59, grade: "C", old: true },
+      "Measured by the old rules.The next message measures again if Token Optimizer is up to date.",
+    ],
+  ])("says why the quality is what it is (%s, %o)", async (locale, quality, said) => {
+    await using _screen = await openBar(700, figures(14, 40, quality), locale);
+    document.querySelector<HTMLElement>('[data-void-token-open="figure"]')!.click();
+    await expect.poll(() => words('[data-void-token-tile="quality"]')).toContain(said);
   });
 
   it.each([

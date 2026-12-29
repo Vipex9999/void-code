@@ -41,6 +41,22 @@ export interface BarLimits {
   } | null;
 }
 
+/** What decides the quality score most: nothing to name, compactions that went well, one not judged yet, a rough one, a
+ * full context, or much in it that is no longer used. */
+export interface QualityReason {
+  readonly kind: "fine" | "compacted" | "judging" | "rough" | "full" | "unused";
+  readonly count?: number;
+}
+
+export interface BarQuality {
+  readonly score: number;
+  readonly grade?: string | null;
+  readonly ageS?: number | null;
+  /** Measured by the rules before the current ones, which counted every compaction: no reason to act. */
+  readonly old?: boolean;
+  readonly reason?: QualityReason | null;
+}
+
 export interface BarThread {
   readonly threadId?: string;
   readonly instance?: string | null;
@@ -52,11 +68,7 @@ export interface BarThread {
   readonly pose?: string | null;
   readonly mood?: string | null;
   readonly working?: boolean;
-  readonly quality?: {
-    readonly score: number;
-    readonly grade?: string | null;
-    readonly ageS?: number | null;
-  } | null;
+  readonly quality?: BarQuality | null;
   readonly context?: {
     readonly pct: number;
     readonly tokens?: number | null;
@@ -294,7 +306,7 @@ export function chipsOf(view: BarView | null, now: number): Chip[] {
     out.push({
       id: "quality",
       slot: "quality",
-      tone: q ? qualityTone(q.score) : "none",
+      tone: q && !q.old ? qualityTone(q.score) : "none",
       pct: q ? q.score : null,
       grade: q ? (q.grade ?? gradeOf(q.score)) : null,
     });
@@ -369,7 +381,8 @@ export type Warning =
       readonly tone: "bad";
       readonly grade: string;
       readonly focus: ChipId;
-      readonly action: "clean";
+      /** Null after a rough compaction: another one would not bring back what got lost. */
+      readonly action: "clean" | null;
     }
   | {
       readonly kind: "cold";
@@ -409,13 +422,13 @@ export function warningOf(view: BarView | null, now: number): Warning | null {
     };
   }
   const q = view.scored ? (view.quality ?? null) : null;
-  if (q && q.score < QUALITY_FLOOR) {
+  if (q && !q.old && q.score < QUALITY_FLOOR) {
     return {
       kind: "quality",
       tone: "bad",
       grade: q.grade ?? gradeOf(q.score),
       focus: "quality",
-      action: "clean",
+      action: q.reason?.kind === "rough" ? null : "clean",
     };
   }
   const left = cacheLeftMs(view, now);

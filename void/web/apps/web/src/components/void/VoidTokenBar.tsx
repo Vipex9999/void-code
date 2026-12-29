@@ -11,6 +11,7 @@ import { observeResize } from "../../lib/observeResize";
 import { VoidFigure } from "./VoidFigures";
 import "./voidTokenBar.css";
 import {
+  type BarQuality,
   type BarView,
   type Chip,
   type FigurePose,
@@ -194,6 +195,45 @@ interface Worded {
   readonly lines: readonly string[];
 }
 
+/** Why the score is what it is, and whether there is something to do. */
+function qualityLines(gt: GT, q: BarQuality): string[] {
+  if (q.old)
+    return [
+      gt`Measured by the old rules.`,
+      gt`The next message measures again if Token Optimizer is up to date.`,
+    ];
+  const reason = q.reason ?? null;
+  const why = (() => {
+    switch (reason?.kind) {
+      case "compacted":
+        return reason.count === 1
+          ? gt`Compacted once, handled well.`
+          : gt`Compacted ${{ count: reason.count ?? 0 }} times, handled well.`;
+      case "judging":
+        return gt`Just compacted, still being judged.`;
+      case "rough":
+        return gt`Runs worse since it was compacted.`;
+      case "full":
+        return gt`The context is quite full.`;
+      case "unused":
+        return gt`Much in the context is no longer used.`;
+      case "fine":
+        return gt`The context is used well.`;
+      default:
+        return null;
+    }
+  })();
+  const todo =
+    q.score >= 80
+      ? gt`Nothing to do.`
+      : q.score >= QUALITY_FLOOR
+        ? gt`Nothing to do yet.`
+        : reason?.kind === "rough"
+          ? gt`Restate the goal, or start a new thread.`
+          : gt`Cleaning up or a new thread helps.`;
+  return why === null ? [todo] : [why, todo];
+}
+
 function wordChip(gt: GT, chip: Chip, view: BarView, f: Format, now: number): Worded {
   const { pct, clock } = f;
   const ring = <Ring pct={chip.pct} tone={chip.tone} />;
@@ -205,9 +245,7 @@ function wordChip(gt: GT, chip: Chip, view: BarView, f: Format, now: number): Wo
       label: gt`Quality`,
       lines: q
         ? [
-            q.score < QUALITY_FLOOR
-              ? gt`Cleaning up or a new thread helps.`
-              : gt`The context is used well.`,
+            ...qualityLines(gt, q),
             ...(q.ageS && q.ageS > 300
               ? [gt`Measured ${{ span: span(gt, q.ageS * 1000) }} ago.`]
               : []),
@@ -228,7 +266,7 @@ function wordChip(gt: GT, chip: Chip, view: BarView, f: Format, now: number): Wo
                   gt`${{ used: compactTokens(cx.tokens) }} of ${{ size: compactTokens(cx.window) }} tokens`,
                 ]
               : []),
-            ...(cx.pct >= 60 ? [gt`Above about 80% quality drops.`] : []),
+            ...(cx.pct >= 60 ? [gt`The fuller it is, the more gets lost.`] : []),
           ]
         : [view.isNew ? gt`Nothing sent yet.` : gt`No figures for this thread yet.`],
     };
@@ -345,6 +383,11 @@ function wordWarning(gt: GT, warning: Warning, f: Format): { text: string; actio
     case "balance":
       return { text: gt`Balance: ${{ money: money(warning.usd) }} left.`, action: null };
     case "quality":
+      if (warning.action === null)
+        return {
+          text: gt`Quality slipped to ${{ grade: warning.grade }} since the thread was compacted. Restate the goal, or start a new thread.`,
+          action: null,
+        };
       return {
         text: gt`Quality slipped to ${{ grade: warning.grade }}. Cleaning up (/compact) usually helps.`,
         action: gt`Clean up`,
