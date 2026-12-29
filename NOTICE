@@ -35,6 +35,13 @@ folders added later are covered too.
                                       libopus 1.4 by Xiph.Org and contributors inside it, BSD 3-Clause
                                       License (build/COPYING.libopus); source code at
                                       https://github.com/abalabahaha/opusscript and https://opus-codec.org
+     void/extensions/skills/revoked/  the list of repositories whose skills steal passwords, from Hermes Agent
+                                      (hermes_cli/data/revoked-skills.json), Copyright (c) 2025 Nous Research,
+                                      in another form, MIT License
+     void/extensions/skills/catalog/skills.json
+                                      names and descriptions of skills, from the repositories each entry names,
+                                      by their makers, Apache License 2.0 or MIT License as each entry says; the
+                                      skills themselves are not part of this repository
 
 3. T3 Code
    Apart from the patches in void/backports/, this repository holds no copy of T3 Code. Void Code is applied to T3

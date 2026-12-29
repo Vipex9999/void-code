@@ -16,6 +16,7 @@ import { createClaude } from '../../extensions/skills/claude.mjs'
 import { createAntigravity } from '../../extensions/skills/antigravity.mjs'
 import { createChanges } from '../../extensions/skills/change.mjs'
 import { createEditor } from '../../extensions/skills/edit.mjs'
+import { createInstaller } from '../../extensions/skills/install.mjs'
 
 export const ORG = '11111111-1111-4111-8111-111111111111'
 export const USER = '22222222-2222-4222-8222-222222222222'
@@ -137,14 +138,15 @@ export function contents(places) {
   return found
 }
 
-/** The modules on these places. `more.fs`: another disk; `more.claudeJson`: what stands in for the Claude CLI. */
-export function open(places, { fs: disk = fsp, retry = [], claudeJson = fakeClaude(places), findClaude = () => 'claude', usage = null, now, log = () => {}, antigravity } = {}) {
+/** The modules on these places. `more.fs`: another disk; `more.claudeJson`: what stands in for the Claude CLI; `more.fetcher`, `find`: the net and the list of skills in it. */
+export function open(places, { fs: disk = fsp, retry = [], claudeJson = fakeClaude(places), findClaude = () => 'claude', usage = null, now, log = () => {}, antigravity, isRevoked, fetcher, find } = {}) {
   const store = createStore({ dir: places.data, fs: disk, retry, log, ...(now ? { now } : {}) })
   const claude = createClaude({ store, places, findClaude, claudeJson })
   const scan = () => readLibrary({ places, env: {}, usage })
-  const changes = createChanges({ store, places, claude, antigravity: antigravity ?? createAntigravity({ store, places }), scan })
+  const changes = createChanges({ store, places, claude, antigravity: antigravity ?? createAntigravity({ store, places }), scan, isRevoked })
   const editor = createEditor({ store, changes })
-  return { store, claude, changes, editor, scan, view: async () => (await scan()).view }
+  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked: isRevoked ?? (() => false), find, ...(now ? { now } : {}) })
+  return { store, claude, changes, editor, installer, scan, view: async () => (await scan()).view }
 }
 
 /** The Claude CLI as far as plugins go: writes enabledPlugins, and says "ok" whatever the name. */
@@ -229,13 +231,18 @@ export const twoDisks = file => (path.resolve(file).includes(`${path.sep}.void${
 /**
  * Runs `change(app)` on a world made of `parts` and cuts it off at every single write, in every way shakyDisk() knows.
  * After the next start the user's skills have to be exactly as before or exactly as after, nothing may be lost, and the
- * change has to go through when it is made again. `before(app)` comes first and is not cut off.
+ * change has to go through when it is made again. `before(app)` comes first and is not cut off. `app`: more for open().
  */
-export async function cutOffAnywhere({ parts, before = () => {}, change, otherDisk = null }) {
-  const look = async places => ({ tree: picture(places, { empty: false }), flags: flags(await open(places).view()) })
+export async function cutOffAnywhere({ parts, before = () => {}, change, otherDisk = null, app = {} }) {
+  const look = async places => {
+    const { view, found } = await open(places).scan()
+    // A skill that is switched off lies in Void Code's folder, outside the picture: its text, and the version it is said to be.
+    const texts = Object.fromEntries([...found].filter(([, entry]) => entry.real).map(([id, entry]) => [id, [fs.readFileSync(path.join(entry.real, 'SKILL.md'), 'utf8'), entry.from?.hash]]))
+    return { tree: picture(places, { empty: false }), flags: flags(view), texts }
+  }
   const prepare = async () => {
     const places = world(...parts)
-    await before(open(places, { fs: shakyDisk({ otherDisk }).fs }))
+    await before(open(places, { ...app, fs: shakyDisk({ otherDisk }).fs }))
     return places
   }
   // Once without trouble: what before and after look like, and how many writes there are.
@@ -247,7 +254,7 @@ export async function cutOffAnywhere({ parts, before = () => {}, change, otherDi
     return all.filter(hash => !left.has(hash))
   }
   const disk = shakyDisk({ otherDisk })
-  await change(open(calm, { fs: disk.fs }))
+  await change(open(calm, { ...app, fs: disk.fs }))
   const is = await look(calm)
   assert.notDeepEqual(is, was)
   assert.deepEqual(lost(calm), [])
@@ -256,11 +263,11 @@ export async function cutOffAnywhere({ parts, before = () => {}, change, otherDi
   const cut = async (at, mode) => {
     const places = await prepare()
     const shaky = shakyDisk({ at, mode, otherDisk })
-    await Promise.resolve(change(open(places, { fs: shaky.fs }))).catch(() => {})
+    await Promise.resolve(change(open(places, { ...app, fs: shaky.fs }))).catch(() => {})
     const where = `${mode} write ${at} (${shaky.hit})`
     // A write that fails leaves the program running: also without a new start nothing may be half done.
     const early = mode === 'once' ? picture(places, { empty: false }) : null
-    const next = open(places, { fs: shakyDisk({ otherDisk }).fs })
+    const next = open(places, { ...app, fs: shakyDisk({ otherDisk }).fs })
     await next.changes.start()
     const now = await look(places)
     const which = JSON.stringify(now) === JSON.stringify(was) ? was : is

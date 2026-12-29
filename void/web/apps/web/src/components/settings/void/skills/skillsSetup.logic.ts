@@ -226,10 +226,14 @@ export function setupStep(
   return { step: "choose" };
 }
 
-/** Whether the page asks by itself: until it was answered once, and only when there is something to ask about. */
+/**
+ * Whether the page asks by itself: until it was answered once, and only when there is something to ask about. A skill
+ * of the library is where it belongs, so installing the first one from "Discover" brings up no question.
+ */
 export function asksByItself(view: Pick<SkillsView, "setup" | "skills" | "plugins">): boolean {
   return (
     (view.setup.state === "open" || view.setup.state === "later") &&
-    view.skills.length + view.plugins.filter((plugin) => !plugin.managed).length > 0
+    (view.skills.some(({ source }) => source !== "library") ||
+      view.plugins.some((plugin) => !plugin.managed))
   );
 }

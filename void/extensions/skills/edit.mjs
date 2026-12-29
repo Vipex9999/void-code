@@ -4,11 +4,12 @@
 // archive/ and can come back.
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { contentHash } from './library.mjs'
+import { contentHash, putAwayBy } from './library.mjs'
 import { SkillsError } from './state.mjs'
 
 export function createEditor({ store, changes }) {
   const archive = path.join(store.dir, 'archive')
+  const updated = path.join(store.dir, 'backup', 'updated')
 
   function editable(entry) {
     if (!entry.editable) throw new SkillsError('not-editable')
@@ -42,8 +43,11 @@ export function createEditor({ store, changes }) {
     return { hash: after, changeId }
   }
 
-  /** Changes of one skill, newest first: { id, at, kind, canUndo }. It keeps them when it moves into the library or back. */
-  async function history(id, hash = null) {
+  /**
+   * Changes of one skill, newest first: { id, at, kind, canUndo }. It keeps them when it moves into the library or back.
+   * `hash`: of its text as it is now; `tree`: of its whole folder, for one that came from the net.
+   */
+  async function history(id, hash = null, tree = null) {
     const names = new Set([id])
     const lines = []
     let undoable = hash !== null
@@ -53,7 +57,7 @@ export function createEditor({ store, changes }) {
       names.add(line.skill)
       if (line.kind === 'adopted' && Array.isArray(line.from)) line.from.forEach(name => names.add(name))
       // Only the change that led to the text as it is now can be taken back.
-      const canUndo = undoable && line.kind === 'edited' && line.after === hash
+      const canUndo = undoable && ((line.kind === 'edited' && line.after === hash) || (line.kind === 'updated' && line.after === tree))
       if (canUndo) undoable = false
       lines.push({ id: line.id, at: line.at, kind: line.kind, canUndo })
     }
@@ -75,7 +79,9 @@ export function createEditor({ store, changes }) {
     const lines = await store.ledger()
     const change = lines.find(line => line.id === changeId)
     if (!change) throw new SkillsError('unknown-id')
-    if (change.kind === 'archived') return restore(change, lines, found, archived.get(changeId))
+    const put = putAwayBy(change)
+    if (put) return restore({ ...put, id: change.id }, lines, found, archived.get(changeId))
+    if (change.kind === 'updated') return undoUpdate(change, lines, found)
     if (change.kind !== 'edited') throw new SkillsError('nothing-to-undo')
     const id = nameNow(lines, change)
     const entry = editable(changes.known(found, id))
@@ -88,23 +94,49 @@ export function createEditor({ store, changes }) {
     return { id, changeId: undone }
   }
 
+  /** The version from before an update comes back, folder for folder; the newer one stays in the backup. */
+  async function undoUpdate(change, lines, found) {
+    const id = nameNow(lines, change)
+    const entry = editable(changes.known(found, id))
+    if ((await store.treeHash(entry.real)) !== change.after) throw new SkillsError('changed')
+    const from = path.join(updated, path.basename(String(change.folder)))
+    if (!(await store.there(from))?.isDirectory() || (await store.treeHash(from)) !== change.before) throw new SkillsError('backup-missing', change.folder)
+    const plan = changes.createPlan()
+    const kept = await plan.free(updated, `${entry.name}-${new Date(store.now()).toISOString().slice(0, 10)}`)
+    await plan.move(entry.folder, kept)
+    await plan.move(from, entry.folder)
+    const undone = await store.transaction({
+      steps: plan.steps,
+      // Not offered again: the user has just gone back from it.
+      commit: state => changes.setRecord(state, id, { ...state.skills[id], origin: { ...change.origin, skipped: change.after } }),
+      change: { kind: 'undone', skill: id, undoes: change.id, before: change.after, after: change.before, folder: path.basename(kept) },
+    })
+    return { id, changeId: undone }
+  }
+
   async function putAway(id) {
     const { found } = await changes.ready()
     const entry = editable(changes.known(found, id))
-    await store.keepCopy(entry.real, entry.name)
     const plan = changes.createPlan()
+    const put = await planPutAway(plan, entry, await store.load())
+    const changeId = await store.transaction({
+      steps: plan.steps,
+      commit: state => settle(state, entry.source, id, null),
+      change: { kind: 'archived', ...put },
+    })
+    await changes.connect()
+    return { changeId }
+  }
+
+  /** The steps that put a skill away, and what the ledger has to say so that it can come back. */
+  async function planPutAway(plan, entry, state) {
+    editable(entry)
+    await store.keepCopy(entry.real, entry.name)
     const links = await changes.claudeLinksOf(entry)
     links.forEach(plan.unlink)
     const to = await plan.free(archive, `${entry.name}-${new Date(store.now()).toISOString().slice(0, 10)}`)
     await plan.move(entry.folder, to)
-    const record = (await store.load()).skills[id] ?? null
-    const changeId = await store.transaction({
-      steps: plan.steps,
-      commit: state => settle(state, entry.source, id, null),
-      change: { kind: 'archived', skill: id, folder: path.basename(to), from: entry.folder, links, record },
-    })
-    await changes.connect()
-    return { changeId }
+    return { skill: entry.id, folder: path.basename(to), from: entry.folder, links, record: state.skills[entry.id] ?? null }
   }
 
   function settle(state, source, id, record) {
@@ -137,6 +169,9 @@ export function createEditor({ store, changes }) {
   }
 
   return {
+    /** Without waiting for its turn: only for a change that has it. */
+    putAway,
+    planPutAway,
     history,
     save: (id, markdown, baseHash) => changes.change(() => save(id, markdown, baseHash)),
     undo: changeId => changes.change(() => undo(changeId)),

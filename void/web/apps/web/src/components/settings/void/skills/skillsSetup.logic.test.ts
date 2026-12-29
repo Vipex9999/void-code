@@ -165,5 +165,9 @@ describe("what the dialog shows", () => {
       expect(asksByItself(at(state))).toBe(false);
     const managed = view.plugins.filter((plugin) => plugin.managed);
     expect(asksByItself({ ...at("open"), skills: [], plugins: managed })).toBe(false);
+    const inLibrary = view.skills.filter(({ source }) => source === "library");
+    expect(inLibrary.length).toBeGreaterThan(0);
+    expect(asksByItself({ ...at("open"), skills: inLibrary, plugins: managed })).toBe(false);
+    expect(asksByItself({ ...at("open"), skills: view.skills, plugins: managed })).toBe(true);
   });
 });

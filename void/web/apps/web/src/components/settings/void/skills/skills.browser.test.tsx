@@ -8,7 +8,7 @@ import { toastManager } from "../../../ui/toast";
 import fixtures from "./fixtures/skills.json";
 import { SkillsPanel } from "./SkillsPanel";
 
-type Answer = object | ((body: unknown) => object);
+type Answer = object | ((body: unknown, url: URL) => object);
 
 // The question about taking the skills over is already answered; its own tests ask it again.
 const open = fixtures["GET /v1/skills"];
@@ -30,7 +30,7 @@ function service(initial: Readonly<Record<string, Answer>> = { "GET ": first }) 
     asked.push({ route, body });
     const answer = answers[route];
     if (!answer) throw new TypeError("Failed to fetch");
-    return Response.json(typeof answer === "function" ? answer(body) : answer);
+    return Response.json(typeof answer === "function" ? answer(body, url) : answer);
   });
   return {
     answers,
@@ -359,6 +359,421 @@ describe("archived skills", () => {
       description: "There is already a skill with this name in that place.",
     });
     await expect.element(bring).toBeEnabled();
+  });
+});
+
+describe("discovering skills", () => {
+  const start = fixtures["GET /v1/skills/discover?q=&lang=en"];
+  const hits = fixtures["GET /v1/skills/discover?q=pdf&lang=en"];
+  const report = fixtures["POST /v1/skills/discover/preview"];
+  const inTheWay =
+    fixtures[
+      "POST /v1/skills/discover/preview (with something to know, and one of that name is there)"
+    ];
+  const file = fixtures["GET /v1/skills/discover/file?token=…&path=SKILL.md"];
+  const forgotten = fixtures["POST /v1/skills/discover/forget"];
+  const search = page.getByRole("searchbox", { name: "Search skills to install" });
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  const [pdf] = start.skills;
+  const discover = (more: Readonly<Record<string, Answer>> = {}) =>
+    service({
+      "GET ": first,
+      "GET discover": start,
+      "GET discover/file": file,
+      "POST discover/forget": forgotten,
+      "POST discover/preview": report,
+      ...more,
+    });
+  const lookAt = async (props: Partial<Parameters<typeof SkillsPanel>[0]> = {}) => {
+    const screen = await render(<SkillsPanel desktop tab="discover" {...props} />);
+    await page.getByRole("button", { name: `Install ${pdf!.title}`, exact: true }).click();
+    return screen;
+  };
+
+  it("offers a few to start with, and says which ones are there", async () => {
+    using _host = discover();
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("tab", { name: "Discover" }).click();
+    await expect.element(text("Good to start with")).toBeVisible();
+    // docx is there as claude.ai's copy.
+    await expect.element(text("There already, from claude.ai")).toBeVisible();
+    const docx = start.skills.find(({ name }) => name === "docx")!;
+    expect(
+      page.getByRole("button", { name: `Install ${docx.title}`, exact: true }).query(),
+    ).toBeNull();
+  });
+
+  it("searches on this computer alone, and shows what of it is there", async () => {
+    using host = discover();
+    await using _screen = await render(<SkillsPanel desktop tab="discover" />);
+    await expect.element(text("Good to start with")).toBeVisible();
+    host.answers["GET discover"] = hits;
+    await search.fill("bird pdf");
+    await expect.element(text("2 hits")).toBeVisible();
+    await expect.element(text("What you type stays here")).toBeVisible();
+    host.answers["GET discover"] = { ...hits, found: 0, skills: [] };
+    await search.fill("bird");
+    await expect.element(text("There is nothing for this yet.")).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "You have already" })).toBeVisible();
+    await page.getByRole("button", { name: "Show bird-calls", exact: true }).first().click();
+    await expect.element(dialog).toBeVisible();
+    // Every question went to Void Code's own service; the stand-in for the net answers nothing else.
+    expect(host.asks("GET discover").length).toBeGreaterThan(1);
+  });
+
+  it("installs only after it was looked at, and exactly that", async () => {
+    using host = discover();
+    host.answers["POST discover/install"] = () => {
+      host.answers["GET "] = {
+        ...first,
+        skills: [
+          ...first.skills,
+          {
+            ...first.skills[0]!,
+            id: "library:pdf",
+            name: "pdf",
+            origin: { ...pdf, source: "list", license: "Apache-2.0" },
+          },
+        ],
+      };
+      return fixtures["POST /v1/skills/discover/install"];
+    };
+    await using _screen = await lookAt();
+    await expect.element(text("Installing starts nothing")).toBeVisible();
+    await expect.element(text("Check found nothing")).toBeVisible();
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({ id: pdf!.id });
+    expect(host.asks("POST discover/install")).toEqual([]);
+    await button("Install").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(host.asks("POST discover/install")[0]?.body).toEqual({
+      token: report.token,
+      replace: [],
+    });
+    expect(host.toasts[0]).toMatchObject({
+      type: "success",
+      title: `${pdf!.title} is installed`,
+    });
+    await expect.element(text("Installed")).toBeVisible();
+    expect(host.asks("POST discover/forget")).toEqual([]);
+  });
+
+  it("shows a file as plain text and draws nothing in it", async () => {
+    using _host = discover();
+    await using _screen = await lookAt();
+    await button("Read the instructions").click();
+    await expect.element(text("<b>Start here.</b>")).toBeVisible();
+    expect(dialog.element().querySelector("b, script, iframe, img")).toBeNull();
+  });
+
+  it("lets go of what was looked at when the window closes without installing", async () => {
+    using host = discover();
+    await using _screen = await lookAt();
+    await expect.element(button("Install")).toBeEnabled();
+    await button("Cancel").click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST discover/forget")[0]?.body).toEqual({ token: report.token }),
+    );
+    expect(host.asks("POST discover/install")).toEqual([]);
+  });
+
+  it("replaces a skill of the same name only by name, and says where the old one goes", async () => {
+    using host = discover({
+      "POST discover/preview": inTheWay,
+      "POST discover/install": fixtures["POST /v1/skills/discover/install"],
+    });
+    await using _screen = await lookAt();
+    await expect.element(text("yours goes to the archive")).toBeVisible();
+    await expect.element(text("It needs a key or an account of a service.")).toBeVisible();
+    await expect.element(text("Without asking: Bash(git:*), Read")).toBeVisible();
+    expect(button("Install").query()).toBeNull();
+    await button("Replace").click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST discover/install")[0]?.body).toEqual({
+        token: inTheWay.token,
+        replace: ["library:tide-table"],
+      }),
+    );
+  });
+
+  it("offers no way to install what the check stopped", async () => {
+    using _host = discover({
+      "POST discover/preview":
+        fixtures["POST /v1/skills/discover/preview (stopped, nothing to install)"],
+    });
+    await using _screen = await lookAt();
+    await expect.element(text("Void Code doesn't install this skill")).toBeVisible();
+    await expect.element(text("It holds a program.")).toBeVisible();
+    await expect.element(text("SKILL.md, line 12")).toBeVisible();
+    expect(button("Install").query()).toBeNull();
+    expect(button("Replace").query()).toBeNull();
+    expect(text("Check passed").query()).toBeNull();
+  });
+
+  it("says when GitHub can't be reached, and tries again on request", async () => {
+    using host = discover({
+      "POST discover/preview":
+        fixtures["POST /v1/skills/discover/preview (no connection, status 409)"],
+    });
+    await using _screen = await lookAt();
+    await expect.element(text("There is no connection to GitHub")).toBeVisible();
+    await expect.element(button("Install")).toBeDisabled();
+    host.answers["POST discover/preview"] = report;
+    await button("Try again").click();
+    await expect.element(button("Install")).toBeEnabled();
+  });
+
+  it("looks again when it was looked at too long ago", async () => {
+    using host = discover({
+      "POST discover/install":
+        fixtures["POST /v1/skills/discover/install (looked at too long ago, status 409)"],
+    });
+    await using _screen = await lookAt();
+    await button("Install").click();
+    await expect.element(text("You looked at it a while ago")).toBeVisible();
+    await vi.waitFor(() => expect(host.asks("POST discover/preview")).toHaveLength(2));
+    await expect.element(button("Install")).toBeEnabled();
+  });
+
+  it("takes a search along from the list of skills", async () => {
+    using _host = discover({ "GET discover": hits });
+    await using _screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("searchbox", { name: "Search skills" }).fill("pdf");
+    await page.getByRole("button", { name: "2 more to install" }).click();
+    await expect.element(search).toHaveValue("pdf");
+    await expect.element(text("2 hits")).toBeVisible();
+  });
+
+  it("gets a skill from a link: which one, where it names several, and then the same look first", async () => {
+    const several = fixtures["POST /v1/skills/discover/preview (a link that names several)"];
+    using host = discover({
+      "POST discover/preview": (body) =>
+        "path" in (body as object)
+          ? { ...report, name: "star-map", from: { ...report.from, source: "link" } }
+          : several,
+      "POST discover/install": fixtures["POST /v1/skills/discover/install"],
+    });
+    await using _screen = await render(<SkillsPanel desktop tab="discover" />);
+    await page.getByRole("button", { name: "GitHub link …" }).click();
+    const field = dialog.getByRole("textbox", { name: "Link to the skill on GitHub" });
+    await field.fill("https://example.com/a/b");
+    await expect.element(button("Look")).toBeDisabled();
+    await field.fill(" https://github.com/night-sky/skills ");
+    await button("Look").click();
+    await expect.element(text("There are 2 skills behind this link.")).toBeVisible();
+    const link = "https://github.com/night-sky/skills";
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({ link });
+    expect(button("Install").query()).toBeNull();
+    await button("skills/star-map").click();
+    await expect.element(text("Install star-map?")).toBeVisible();
+    await expect.element(text("Not in Void Code's list")).toBeVisible();
+    expect(host.asks("POST discover/preview")[1]?.body).toEqual({ link, path: "skills/star-map" });
+    expect(host.asks("POST discover/install")).toEqual([]);
+    await button("Install").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(host.toasts[0]).toMatchObject({ title: "star-map is installed" });
+  });
+
+  it("takes a link that was pasted into the search, and says what is wrong with it", async () => {
+    using host = discover({ "POST discover/preview": { ok: false, error: "no-skill-there" } });
+    await using _screen = await render(
+      <SkillsPanel desktop tab="discover" query="github.com/night-sky/empty" />,
+    );
+    await page.getByRole("button", { name: "Paste link …" }).click();
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Link to the skill on GitHub" }))
+      .toHaveValue("github.com/night-sky/empty");
+    await button("Look").click();
+    await expect.element(text("There is no skill behind this link")).toBeVisible();
+    await expect.element(button("Install")).toBeDisabled();
+    await button("Other link").click();
+    await expect.element(button("Look")).toBeEnabled();
+    expect(host.asks("POST discover/preview")).toHaveLength(1);
+  });
+
+  it("starts a thread with what was looked for", async () => {
+    using _host = discover();
+    const prompts: string[] = [];
+    await using _screen = await render(
+      <SkillsPanel
+        desktop
+        tab="discover"
+        query="water my plants"
+        onStartThread={(prompt) => void prompts.push(prompt)}
+      />,
+    );
+    await page.getByRole("button", { name: "Open thread" }).click();
+    expect(prompts[0]).toContain("It should be able to do this: water my plants");
+  });
+
+  it("fits into a narrow window", async () => {
+    using _host = discover({ "POST discover/preview": inTheWay });
+    await page.viewport(320, 700);
+    try {
+      await using _screen = await lookAt();
+      await expect.element(button("Replace")).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBe(320);
+      expect(dialog.element().scrollWidth).toBeLessThanOrEqual(320);
+    } finally {
+      await page.viewport(1280, 900);
+    }
+  });
+});
+
+describe("a newer version of a skill", () => {
+  const PREVIEW = "POST /v1/skills/discover/preview";
+  const newer = fixtures[`${PREVIEW} (a newer version of one that is here)`];
+  const own = fixtures[`${PREVIEW} (a newer version with a new script, of one the user changed)`];
+  const stopped = fixtures[`${PREVIEW} (a newer version that is stopped)`];
+  const review = page.getByRole("region", { name: "New version of garden-planner" });
+  const button = (name: string) => review.getByRole("button", { name, exact: true });
+  const news = text("There is a new version of 1 skill.");
+  const updating = (preview: object, more: Readonly<Record<string, Answer>> = {}) =>
+    service({
+      "GET ": first,
+      "POST discover/preview": preview,
+      "GET discover/file": (_body, url) =>
+        url.searchParams.get("path") === "SKILL.md"
+          ? url.searchParams.get("old") === "1"
+            ? fixtures["GET /v1/skills/discover/file?token=…&path=SKILL.md&old=1"]
+            : fixtures["GET /v1/skills/discover/file?token=…&path=SKILL.md (of the newer version)"]
+          : { ok: true, text: "print(1)\n", cut: false },
+      "POST discover/forget": fixtures["POST /v1/skills/discover/forget"],
+      ...more,
+    });
+  /** The list once the newer version is here, or the user stays with theirs. */
+  const settled = (update: object | null) => ({
+    ...first,
+    skills: first.skills.map((skill) =>
+      skill.id === "library:garden-planner"
+        ? { ...skill, origin: { ...skill.origin, update } }
+        : skill,
+    ),
+  });
+  const look = async () => {
+    const screen = await render(<SkillsPanel desktop />);
+    await page.getByRole("button", { name: "Look", exact: true }).click();
+    return screen;
+  };
+
+  it("shows every line that changes before anything is replaced", async () => {
+    using host = updating(newer);
+    host.answers["POST discover/update"] = () => {
+      host.answers["GET "] = settled(null);
+      return fixtures["POST /v1/skills/discover/update"];
+    };
+    await using _screen = await look();
+    await expect.element(text("1 shown")).toBeInTheDocument();
+    await expect
+      .element(text("2 files changed · no new scripts · check found nothing"))
+      .toBeVisible();
+    await expect.element(text("Ask for the first and the last frost, see FROST.md.")).toBeVisible();
+    await expect.element(text("Ask for the last frost, see frost.md.")).toBeVisible();
+    await expect.element(text("Leave a third of the bed empty.")).toBeVisible();
+    await expect.element(button("frost.md → FROST.md renamed")).toBeVisible();
+    await expect.element(text("The text is the same.")).toBeVisible();
+    // What is the same further away is left out.
+    expect(text("Garden planner").query()).toBeNull();
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({
+      update: "library:garden-planner",
+    });
+    expect(host.asks("POST discover/update")).toEqual([]);
+    await button("Update").click();
+    await expect.element(review).not.toBeInTheDocument();
+    expect(host.asks("POST discover/update")[0]?.body).toEqual({ token: newer.token, mine: false });
+    expect(host.toasts[0]).toMatchObject({
+      type: "success",
+      title: "garden-planner is up to date",
+    });
+    await expect.element(news).not.toBeInTheDocument();
+    await expect.element(text("19 shown")).toBeInTheDocument();
+    expect(host.asks("POST discover/forget")).toEqual([]);
+  });
+
+  it("can wait, and then lets go of what was loaded", async () => {
+    using host = updating(newer);
+    await using _screen = await look();
+    await button("Later").click();
+    await vi.waitFor(() =>
+      expect(host.asks("POST discover/forget")[0]?.body).toEqual({ token: newer.token }),
+    );
+    await expect.element(news).toBeVisible();
+    await page.getByRole("button", { name: "Show all skills" }).click();
+    await expect.element(text("19 shown")).toBeInTheDocument();
+  });
+
+  it("never replaces what the user changed without their word, and names new scripts first", async () => {
+    using host = updating(own, {
+      "POST discover/update": fixtures["POST /v1/skills/discover/update"],
+      "POST discover/skip": () => {
+        host.answers["GET "] = settled({ date: newer.from.date, skipped: true });
+        return fixtures["POST /v1/skills/discover/skip"];
+      },
+    });
+    await using _screen = await look();
+    await expect.element(text("You changed this skill yourself.")).toBeVisible();
+    await expect.element(text("1 new script")).toBeVisible();
+    await expect
+      .element(text("Your agent may use some tools for it without asking."))
+      .toBeVisible();
+    await expect.element(text("Without asking: Bash(python:*)")).toBeVisible();
+    await expect.element(text("print(1)")).toBeVisible();
+    expect(button("Update").query()).toBeNull();
+    await button("Take the new one").click();
+    await expect.element(review).not.toBeInTheDocument();
+    expect(host.asks("POST discover/update")[0]?.body).toEqual({ token: own.token, mine: true });
+    await page.getByRole("button", { name: "new version", exact: true }).click();
+    await button("Keep mine").click();
+    await expect.element(news).not.toBeInTheDocument();
+    expect(host.asks("POST discover/skip")[0]?.body).toEqual({ token: own.token });
+    expect(host.asks("POST discover/update")).toHaveLength(1);
+  });
+
+  it("looks again when the skill was changed in the meantime", async () => {
+    using host = updating(newer, {
+      "POST discover/update":
+        fixtures["POST /v1/skills/discover/update (the user changed it, status 409)"],
+    });
+    await using _screen = await look();
+    await expect.element(button("Update")).toBeEnabled();
+    host.answers["POST discover/preview"] = own;
+    await button("Update").click();
+    await expect.element(text("so it was not replaced")).toBeVisible();
+    await expect.element(button("Keep mine")).toBeEnabled();
+    expect(host.toasts).toEqual([]);
+  });
+
+  it("offers no newer version the check stopped", async () => {
+    using _host = updating(stopped);
+    await using _screen = await look();
+    await expect.element(text("Void Code doesn't install the new version")).toBeVisible();
+    await expect.element(text("It holds characters nobody can see.")).toBeVisible();
+    await expect.element(text("Your version stays as it is.")).toBeVisible();
+    expect(button("Update").query()).toBeNull();
+  });
+
+  it("asks about a skill from a link only when told to", async () => {
+    using host = updating(fixtures[`${PREVIEW} (there is no newer version)`]);
+    await using _screen = await render(<SkillsPanel desktop />);
+    await expect.element(news).toBeVisible();
+    expect(host.asks("POST discover/preview")).toEqual([]);
+    await page.getByRole("button", { name: "More for star-map" }).click();
+    await page.getByRole("menuitem", { name: "Look for a new version" }).click();
+    await expect.element(text("You have the newest version.")).toBeVisible();
+    expect(host.asks("POST discover/preview")[0]?.body).toEqual({ update: "library:star-map" });
+  });
+
+  it("fits into a narrow window", async () => {
+    using _host = updating(own);
+    await page.viewport(320, 700);
+    try {
+      await using _screen = await look();
+      await expect.element(button("Take the new one")).toBeVisible();
+      await expect.element(text("print(1)")).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBe(320);
+    } finally {
+      await page.viewport(1280, 900);
+    }
   });
 });
 

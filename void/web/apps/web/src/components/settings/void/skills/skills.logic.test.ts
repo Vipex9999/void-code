@@ -14,6 +14,7 @@ import {
   unusedOf,
   usageOf,
   visibleSkills,
+  withNewVersion,
   whenOf,
   type Skill,
   type SkillsView,
@@ -92,6 +93,19 @@ describe("the skill list", () => {
 
   it("knows a skill that only Claude's own settings keep out", () => {
     expect(names(view.skills.filter(isKeptOutOfClaude))).toEqual(["tide-table"]);
+  });
+
+  it("has news of a newer version until the user has decided to stay with theirs", () => {
+    expect(names(withNewVersion(view.skills))).toEqual(["garden-planner"]);
+    const kept = view.skills.map((entry) =>
+      entry.origin?.update
+        ? {
+            ...entry,
+            origin: { ...entry.origin, update: { ...entry.origin.update, skipped: true } },
+          }
+        : entry,
+    );
+    expect(withNewVersion(kept)).toEqual([]);
   });
 });
 

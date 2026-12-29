@@ -32,7 +32,8 @@ const isPlugin = entry => entry.prefix !== undefined
 const isCloud = entry => entry.source === 'claude-cloud'
 const samePlace = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
 
-export function createChanges({ store, places, claude, antigravity, scan }) {
+/** `isRevoked(from)`: whether a skill that came from there is known to be harmful (revoked.mjs). */
+export function createChanges({ store, places, claude, antigravity, scan, isRevoked = () => false }) {
   const { there } = store
   const disabled = path.join(store.dir, 'disabled')
   const claudeSkills = path.join(places.claude, 'skills')
@@ -154,6 +155,7 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
   }
 
   async function switchOn(entry) {
+    if (entry.from && isRevoked(entry.from)) throw new SkillsError('revoked')
     const plan = createPlan()
     const { off, folder, link, raw, links, override, ...record } = (await store.load()).skills[entry.id] ?? {}
     if (isCloud(entry)) {
@@ -269,6 +271,14 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
     for (const entry of entries) results.push(await attempt(entry.id, () => switchOne(entry, on)))
     await connect()
     return results
+  }
+
+  const harmful = found => [...found.values()].filter(entry => entry.from && isRevoked(entry.from))
+  /** Switches off every skill that turned out to be harmful. Its files stay, for whoever has to look into it. */
+  async function revoke() {
+    const { found } = await ready()
+    for (const entry of harmful(found)) if (entry.on) await attempt(entry.id, () => switchOne(entry, false))
+    await connect()
   }
 
   async function attempt(id, work) {
@@ -688,6 +698,8 @@ export function createChanges({ store, places, claude, antigravity, scan }) {
     setRecord,
     connect,
     placeOf,
+    harmful,
+    revoke,
     switch: (ids, on) => change(() => switchMany(ids, on)),
     share: (id, on) => change(() => share(id, on)),
     setupView: () => store.queue(setupView),

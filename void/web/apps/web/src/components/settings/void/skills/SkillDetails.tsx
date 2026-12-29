@@ -1,7 +1,7 @@
 // Void Code: one skill in full: its text to read and to edit, its files, and what was changed on it. Saving names the
 // text it started from, so a change made elsewhere in the meantime is never overwritten.
-import { useGT, useLocale } from "gt-react";
-import { ArchiveIcon, FolderOpenIcon, PencilIcon } from "lucide-react";
+import { useGT, useLocale, useMessages } from "gt-react";
+import { ArchiveIcon, ExternalLinkIcon, FolderOpenIcon, PencilIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import ChatMarkdown from "../../../ChatMarkdown";
@@ -29,7 +29,8 @@ import {
   type SkillItem,
 } from "./SkillDetails.logic";
 import { Question } from "./Question";
-import { isTakingOver, type SkillsView } from "./skills.logic";
+import { githubUrl } from "./discover.logic";
+import { isTakingOver, makerOf, type SkillsView } from "./skills.logic";
 import {
   historyText,
   skillErrorText,
@@ -111,6 +112,7 @@ function Details({
   readonly onUnsaved: (unsaved: boolean) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // The text being edited, null while it is only read.
@@ -122,6 +124,9 @@ function Details({
   const item = loaded.state === "ready" ? loaded.item : null;
   const skill = item?.skill ?? listed;
   const locked = busy || isTakingOver(view);
+  const date = skill?.origin?.date ?? null;
+  const asOf =
+    date === null ? null : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
 
   const edit = (text: string | null) => {
     setDraft(text);
@@ -167,10 +172,30 @@ function Details({
         {skill ? (
           <p className="text-muted-foreground text-xs">
             {[
-              sourceName(skill.source),
+              sourceName(skill.source, m),
               sizeText(skill.sizeBytes, locale),
-              gt`${{ tokens: tokensText(skill.tokens, locale) }} per new thread`,
+              gt`${{ tokens: tokensText(skill.tokens, locale, m) }} per new thread`,
             ].join(" · ")}
+          </p>
+        ) : null}
+        {skill?.origin ? (
+          <p className="text-muted-foreground text-xs">
+            {[
+              gt`by ${{ name: makerOf(skill.origin) }}`,
+              asOf === null ? null : gt`as of ${{ date: asOf }}`,
+            ]
+              .filter((fact) => fact !== null)
+              .join(" · ")}
+            {" · "}
+            <a
+              href={githubUrl(skill.origin)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline"
+            >
+              {gt`${{ repository: skill.origin.repo }} on GitHub`}
+              <ExternalLinkIcon aria-hidden className="size-3" />
+            </a>
           </p>
         ) : null}
       </DialogHeader>
@@ -191,7 +216,7 @@ function Details({
                 </Button>
               }
             >
-              {skillErrorText(loaded.error)}
+              {skillErrorText(loaded.error, m)}
             </VoidNotice>
           </SettingsGroup>
         ) : item === null ? (
@@ -254,7 +279,7 @@ function Details({
                 >
                   {problem === "changed"
                     ? gt`Another program changed this skill in the meantime, so nothing was saved. Your text is still here: copy what you need before you load the new one.`
-                    : skillErrorText(problem)}
+                    : skillErrorText(problem, m)}
                 </VoidNotice>
               </SettingsGroup>
             )}
@@ -364,6 +389,7 @@ function History({
   readonly onUndo: (changeId: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const [all, setAll] = useState(false);
   const { history } = item;
@@ -375,7 +401,7 @@ function History({
       <SettingsGroup>
         {rows.map((entry) => (
           <div key={entry.id} className="flex min-h-9 items-center gap-3 px-3 py-1.5 text-xs">
-            <span className="min-w-0 flex-1 text-foreground">{historyText(entry.kind)}</span>
+            <span className="min-w-0 flex-1 text-foreground">{historyText(entry.kind, m)}</span>
             {entry.canUndo ? (
               <Button
                 size="xs"
@@ -386,7 +412,7 @@ function History({
                 {gt`Undo`}
               </Button>
             ) : null}
-            <span className="text-muted-foreground">{whenText(entry.at, now, locale)}</span>
+            <span className="text-muted-foreground">{whenText(entry.at, now, locale, m)}</span>
           </div>
         ))}
       </SettingsGroup>
