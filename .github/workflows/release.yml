@@ -999,12 +999,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/library"
           (cd "$RUNNER_TEMP/library" && npm init -y > /dev/null && npm install --no-audit --no-fund --ignore-scripts @napi-rs/keyring@1.3.0)
           export VOID_TEST_KEYRING_LIBRARY="$RUNNER_TEMP/library/node_modules/@napi-rs/keyring"
-          dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets; node --test --test-reporter=spec void/tests/linux-keyring.test.mjs'
+          dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets; node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/linux-keyring.test.mjs'
           # And without one: nobody may start it on demand either.
           sudo rm -f /usr/share/dbus-1/services/org.freedesktop.secrets.service /usr/share/dbus-1/services/org.gnome.keyring.service
           pkill gnome-keyring-d || true
-          VOID_TEST_KEYRING=none dbus-run-session -- node --test --test-reporter=spec void/tests/linux-keyring.test.mjs
-          node --test --test-reporter=spec void/tests/links-linux.test.mjs void/tests/links.test.mjs
+          VOID_TEST_KEYRING=none dbus-run-session -- node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/linux-keyring.test.mjs
+          node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/links-linux.test.mjs void/tests/links.test.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:

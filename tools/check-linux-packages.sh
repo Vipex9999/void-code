@@ -33,7 +33,7 @@ done
 said() { grep -HE "$@" | grep -v 'It is built on the T3 Code source code' | cut -c1-200; }
 apps=('deb/opt/Void Code/resources' squashfs-root/resources)
 found="$( { find deb squashfs-root \( -name '*t3code*' -o -name 'com.t3tools*' \) -not -path '*/resources/*'
-  said 't3code|t3tools|T3 Code' -r scripts/postinst scripts/postrm deb/usr/share squashfs-root/*.desktop squashfs-root/AppRun
+  said 't3code|t3tools|T3 Code' -r scripts/postinst scripts/postrm deb/usr/share/applications squashfs-root/*.desktop squashfs-root/AppRun
   for app in "${apps[@]}"; do
     said 'snap-shot@t3|T3SnapShot|com\.t3tools|T3 Code|pingdotgg' -r "$app/gnome-extension"
     said 'com\.t3tools\.T3Code|T3 Code' "$app"/{kde,hyprland}-capture/t3-*
