@@ -104,11 +104,17 @@ const fits = async (dir, parts) => (await run(dir, ['apply', '--check', '--white
  * result: 'fits' | 'adapt' (does not fit, but the old code is ours) | 'foreign' (it is not) | 'unclear' (does not fit
  * and removes nothing) | 'none' (nothing for Void Code in it); tests: 'fits' | 'adapt' | 'none'.
  * phone: the same for its part in the phone app, without what only the iPhone's app has.
+ * `moved` (see movedFiles) finds the files T3 Code has renamed since; such a change never fits by itself.
  */
-export async function judge(repo, dir, hash) {
+export async function judge(repo, dir, hash, moved = new Map()) {
   const { status, out } = await run(repo, [...RAW, 'diff-tree', ...DIFF, '-r', '--no-commit-id', hash])
   if (status !== 0) throw new Error(`no commit ${hash} in ${repo}`)
-  const parts = splitPatch(out)
+  const theirs = splitPatch(out), names = new Set(theirs.map(p => p.file))
+  const parts = theirs.map(p => {
+    const file = moved.get(p.file)
+    // The commit that renames it, or gives the name to something new, is about both files.
+    return !file || p.added || p.deleted || names.has(file) ? p : { ...p, file, moved: true, text: named(p.text, p.file, file) }
+  })
   const tests = parts.filter(p => p.kind === 'test')
   return {
     hash, parts, tests: tests.length ? await fits(dir, tests) ? 'fits' : 'adapt' : 'none',
@@ -116,23 +122,35 @@ export async function judge(repo, dir, hash) {
     ...await judgeParts(dir, parts.filter(p => p.kind === 'code')),
   }
 }
+const named = (text, from, to) => {
+  const end = text.search(/^@@/m)
+  return end < 0 ? text : text.slice(0, end).replaceAll(`a/${from}`, () => `a/${to}`).replaceAll(`b/${from}`, () => `b/${to}`) + text.slice(end)
+}
 async function judgeParts(dir, code) {
   if (!code.length) return { result: 'none' }
-  if (await fits(dir, code)) return { result: 'fits' }
+  if (await fits(dir, code)) return { result: code.some(p => p.moved) ? 'adapt' : 'fits' }
   const { ours, all } = ourLines(code, file => {
     try { return fs.readFileSync(path.join(dir, file), 'utf8') } catch { return null }
   })
   return { result: all === 0 ? 'unclear' : ours / all >= 0.5 ? 'adapt' : 'foreign', ours, all }
 }
 
+/** The files T3 Code has renamed between two versions: its name in the later one → its name in ours. */
+export function movedFiles(repo, from, to) {
+  const fields = git(repo, ['-c', 'diff.renameLimit=20000', 'diff-tree', '-r', '-M', '--diff-filter=R', '--name-status', '-z', from, to, '--', 'apps', 'packages', 'native', 'scripts']).stdout.split('\0')
+  const moved = new Map()
+  for (let i = 0; i + 2 < fields.length; i += 3) if (['code', 'test', 'phone'].includes(kindOf(fields[i + 1]))) moved.set(fields[i + 2], fields[i + 1])
+  return moved
+}
+
 /** Judges many commits, `jobs` at a time, in their order. Each with the names of its files in place of its parts. */
-export async function judgeAll(repo, dir, hashes, jobs) {
+export async function judgeAll(repo, dir, hashes, jobs, moved) {
   const results = []
   let next = 0
   await Promise.all(Array.from({ length: jobs }, async () => {
     while (next < hashes.length) {
       const at = next++
-      const { parts, ...rest } = await judge(repo, dir, hashes[at])
+      const { parts, ...rest } = await judge(repo, dir, hashes[at], moved)
       results[at] = { ...rest, files: parts.map(p => p.file) }
     }
   }))

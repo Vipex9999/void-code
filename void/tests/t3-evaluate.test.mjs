@@ -12,7 +12,7 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { lines, run, smallT3, write } from './lib/small-t3.mjs'
-import { judge, reach } from '../../tools/lib/t3-patch.mjs'
+import { judge, movedFiles, reach } from '../../tools/lib/t3-patch.mjs'
 import {
   BODY_LIMIT, KEYS_CHANGE, LABEL, MINT_KEYS, REMINDER, WAKE, buildBody, buildSummary, classify, commitLine, de, deDate, evaluatedUpTo, fitOf,
   issueTitle, openEvaluation, parseArgs, parseSubject, readCommits, readMintKeys, readWatched, remind, report, safeText, settle, sideOf,
@@ -270,6 +270,9 @@ test('from the clone to the files: judged on our version with its patches, PC an
     phone: t3.commit({ [PHONE]: swap('phone9 = 9;', 'phone9 = 90;') }, 'fix(mobile): nine (#107)'),
     paper: t3.commit({ 'docs/run.md': 'Now\n', 'apps/mobile/src/i18n/translations/de.json': '{}' }, 'docs: now (#108)'),
   }
+  // T3 Code gives a file another name, and repairs it there.
+  t3.commit({ 'apps/server/src/old.ts': null, 'apps/server/src/new.ts': lines('old', 3) }, 'refactor(server): another name (#109)')
+  at.moved = t3.commit({ 'apps/server/src/new.ts': swap('old1 = 1;', 'old1 = 10;') }, 'fix(server): under its new name (#110)')
   run(t3.root, 'tag', 'v0.1.17')
   run(t3.root, 'tag', 'v0.1.17-nightly.1')
   const dir = path.join(root, 'ours')
@@ -283,11 +286,15 @@ test('from the clone to the files: judged on our version with its patches, PC an
   assert.deepEqual(await verdict(at.both), ['fits', 'fits'])
   assert.deepEqual(await verdict(at.phone), ['none', 'fits'])
   assert.deepEqual(await verdict(at.paper), ['none', 'none'])
+  assert.deepEqual(await verdict(at.moved), ['foreign', 'none'])
+  const moved = movedFiles(t3.root, t3.base, 'v0.1.17')
+  assert.deepEqual([...moved], [['apps/server/src/new.ts', 'apps/server/src/old.ts']])
+  assert.equal((await judge(t3.root, dir, at.moved, moved)).result, 'adapt', 'ours, but not without a hand on it')
 
   const out = name => path.join(root, name)
   fs.writeFileSync(out('probe.json'), JSON.stringify({ files: [PAGE], missing: [] }))
   fs.writeFileSync(out('watch.json'), JSON.stringify({ points: [{ text: 'Ein Punkt', alarm: null }] }))
-  const backports = { base: { tag: 'v0.1.16' }, patches: [{ id: '0001', commit: null }, { id: '0002', commit: at.newer }] }
+  const backports = { base: { tag: 'v0.1.16', commit: t3.base }, patches: [{ id: '0001', commit: null }, { id: '0002', commit: at.newer }] }
   const { title, commits } = await report({
     repo: t3.root, dir, from: 'v0.1.16', target: 'v0.1.17', probe: out('probe.json'), watch: out('watch.json'), date: '2026-12-19T03:00:00Z',
     out: out('body.md'), 'title-out': out('title.txt'), json: out('commits.json'), summary: out('summary.md'), backports,
@@ -295,10 +302,10 @@ test('from the clone to the files: judged on our version with its patches, PC an
   assert.equal(title, 'T3 Code v0.1.17: Auswertung')
   assert.equal(fs.readFileSync(out('title.txt'), 'utf8'), 'T3 Code v0.1.17: Auswertung\n')
   const body = fs.readFileSync(out('body.md'), 'utf8')
-  assert.match(body, /Geprüft: v0\.1\.17 \(19\.12\.2026\), 8 Commits\n- Passt direkt: 3 · Mit Anpassung: 1 · Eher nicht unser Code: 1 · Unklar: 1 · Ohne Code: 1\n- Nur iPhone: 0 · Schon übernommen: 1/)
+  assert.match(body, /Geprüft: v0\.1\.17 \(19\.12\.2026\), 10 Commits\n- Passt direkt: 4 · Mit Anpassung: 2 · Eher nicht unser Code: 1 · Unklar: 1 · Ohne Code: 1\n- Nur iPhone: 0 · Schon übernommen: 1/)
   assert.match(body, /Ein Punkt/)
   const saved = JSON.parse(fs.readFileSync(out('commits.json'), 'utf8'))
-  assert.equal(saved.commits.length, 8)
+  assert.equal(saved.commits.length, 10)
   const both = saved.commits.find(c => c.sha === at.both)
   assert.deepEqual([both.side, both.section, both.touchesOurs, both.files], ['both', 'feat', true, [PHONE, PAGE]])
   assert.equal(commits.find(c => c.sha === at.newer).taken, '0002')

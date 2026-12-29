@@ -24,7 +24,7 @@ import os from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { loadBackports } from '../void/apply-backports.mjs'
 import { compareVersions } from '../void/extensions/whats-new.mjs'
-import { judgeAll, kindOf, phoneKind, reach, WATCHED, watchedValues } from './lib/t3-patch.mjs'
+import { judgeAll, kindOf, movedFiles, phoneKind, reach, WATCHED, watchedValues } from './lib/t3-patch.mjs'
 
 export const LABEL = 't3-auswertung'
 // Setting this label is what calls the task on the owner's PC, and the task takes it off when its assessment is written.
@@ -299,7 +299,7 @@ export async function report(opts) {
   const versions = versionsBetween(git(repo, ['tag', '-l', 'v*']).split('\n'), from, target)
   if (!versions.includes(target)) versions.push(target)
   const found = readCommits(repo, from, target)
-  const judged = await judgeAll(repo, dir, found.map(c => c.sha), os.availableParallelism())
+  const judged = await judgeAll(repo, dir, found.map(c => c.sha), os.availableParallelism(), movedFiles(repo, base.commit, target))
   const pc = new Set(['apps/web', 'apps/desktop', 'apps/server'].filter(app => fs.existsSync(`${dir}/${app}`)).flatMap(app => [...reach(dir, app)]))
   const phone = fs.existsSync(`${dir}/apps/mobile`) ? reach(dir, 'apps/mobile') : new Set()
   const about = { reached: { pc, phone }, ours: new Set(read(opts.probe)?.files ?? []), taken: new Map(patches.filter(p => p.commit).map(p => [p.commit, p.id])) }
