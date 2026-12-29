@@ -140,7 +140,7 @@ try {
   }
 
   step('looking at everything')
-  await stopApp(home)
+  await stopApp()
   app = await open(9412)
   await looks(app, 'after')
   const now = await state()
@@ -153,7 +153,7 @@ try {
   check('after: the command void answers', again.includes(version), again)
   await app.shot('3-after.png')
   app.close()
-  await stopApp(home)
+  await stopApp()
 } catch (error) {
   check('the test ran to its end', false, String(error?.stack ?? error).split('\n').slice(0, 4).join(' '))
 } finally {
@@ -161,7 +161,7 @@ try {
   feed.closeAllConnections()
   fs.writeFileSync(path.join(out, 'requests.txt'), server.requests.join('\n'))
   for (const [name, place] of [['logs', path.join(userdata, 'logs')], ['host.log', path.join(voidHome, 'void', 'host.log')]]) if (fs.existsSync(place)) fs.cpSync(place, path.join(out, name), { recursive: true })
-  await stopApp(home).catch(error => info(error.message))
+  await stopApp().catch(error => info(error.message))
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
   await log.finish()
 }

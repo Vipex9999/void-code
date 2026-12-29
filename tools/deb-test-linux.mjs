@@ -47,6 +47,8 @@ const steps = {
     const home = os.homedir(), userdata = path.join(home, '.void', 'userdata')
     if (process.getuid() === 0) throw new Error('the walk is for a normal user')
     fs.mkdirSync(userdata, { recursive: true })
+    // The project of the thread in the database: a terminal opens only in a folder that is there.
+    fs.mkdirSync('/tmp/t3-launch-check-workspace', { recursive: true })
     fs.copyFileSync(seed, path.join(userdata, 'statev2.sqlite'))
     fs.writeFileSync(path.join(userdata, 'client-settings.json'), JSON.stringify({ settings: { language: 'de', onboardingCompletedAt: '2026-11-01T00:00:00.000Z' } }))
     step('starting the app')
@@ -77,7 +79,7 @@ const steps = {
     } finally {
       const logs = path.join(userdata, 'logs')
       if (fs.existsSync(logs)) fs.cpSync(logs, path.join(out, 'logs'), { recursive: true })
-      await stopApp(home)
+      await stopApp()
     }
     check('it ends when it is told to', mainProcess() === null)
   },

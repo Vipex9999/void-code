@@ -3,7 +3,6 @@
 // (windows-app.mjs); nothing in what is taken from there asks for Windows.
 import fs from 'node:fs'
 import { spawn } from 'node:child_process'
-import { endCopy } from './isolated-app.mjs'
 import { isThrowaway } from './throwaway.mjs'
 import { until } from './windows-app.mjs'
 
@@ -42,14 +41,12 @@ export const mainProcess = () => {
 }
 export const alive = pid => fs.existsSync(`/proc/${pid}`)
 
-/** Ends the app as a session does that logs out, so Chromium writes down what it still holds; then whatever is left. */
-export async function stopApp(home) {
+/** Ends the app as a session does that logs out, so Chromium writes down what it still holds. Nothing may stay behind. */
+export async function stopApp() {
   const pid = mainProcess()
-  if (pid) {
-    process.kill(pid, 'SIGTERM')
-    await until('the app to end', () => !alive(pid), 30_000).catch(error => console.log(error.message))
-  }
-  const ended = await endCopy({ unref() {} }, home)
+  if (pid) process.kill(pid, 'SIGTERM')
+  if (await until('the app to end', () => appProcesses().length === 0, 30_000).catch(() => false)) return
   const left = appProcesses()
-  if (!ended || left.length) throw new Error(`something of the app is still running: ${left.map(p => `${p.pid} (of ${p.parent}) ${p.args.join(' ').slice(0, 160)}, ${p.env}`).join(' | ')}`)
+  for (const p of left) try { process.kill(p.pid, 'SIGKILL') } catch {}
+  throw new Error(`still running half a minute after its end: ${left.map(p => `${p.pid} (of ${p.parent}) ${p.args.join(' ').slice(0, 160)}, ${p.env}`).join(' | ')}`)
 }
