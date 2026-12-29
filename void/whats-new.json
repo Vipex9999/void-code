@@ -1,98 +1,103 @@
 {
-  "next": [
-    {
-      "title": {
-        "en": "A new welcome",
-        "de": "Ein neues Willkommen"
-      },
-      "text": {
-        "en": "The first start now greets you with a moving picture. You can watch it any time under Settings → System → About Void Code.",
-        "de": "Der erste Start begrüßt dich jetzt mit einer Animation. Ansehen kannst du sie jederzeit unter Einstellungen → System → Über Void Code."
-      }
-    },
-    {
-      "title": {
-        "en": "Fewer threads that hang",
-        "de": "Weniger Threads, die hängen bleiben"
-      },
-      "text": {
-        "en": "Subagents deliver their result also after a restart, a message to a finished Codex subagent no longer waits forever, and Antigravity tasks come to an end.",
-        "de": "Unteragenten liefern ihr Ergebnis auch nach einem Neustart, eine Nachricht an einen fertigen Codex-Unteragenten wartet nicht mehr ewig, und Aufgaben an Antigravity werden fertig."
-      }
-    },
-    {
-      "title": {
-        "en": "Rewinding files stays inside your project",
-        "de": "Dateien zurücksetzen bleibt im Projekt"
-      },
-      "text": {
-        "en": "When you rewind a thread along with its files, Void Code leaves files behind links to other folders alone and tells you which links these are. Local files such as .env are kept too.",
-        "de": "Wenn du einen Thread samt Dateien zurückspulst, lässt Void Code Dateien hinter Verknüpfungen auf andere Ordner in Ruhe und sagt dir, welche das sind. Auch lokale Dateien wie .env bleiben erhalten."
-      }
-    },
-    {
-      "extension": "token-optimizer",
-      "title": {
-        "en": "Quality only turns red when something goes wrong",
-        "de": "Qualität wird nur noch rot, wenn wirklich etwas schlecht läuft"
-      },
-      "text": {
-        "en": "Long threads stay green in the token bar, even after being summarised many times. A tap on the score tells you why it is what it is. For this, press \"Set up\" once for Token Optimizer in Settings.",
-        "de": "Lange Threads bleiben in der Token-Leiste grün, auch nach vielen Zusammenfassungen. Ein Tipp auf den Wert sagt dir, warum er so ist. Tippe dafür einmal in den Einstellungen bei Token Optimizer auf „Einrichten“."
-      }
-    },
-    {
-      "title": {
-        "en": "Your work is safer",
-        "de": "Deine Arbeit ist sicherer"
-      },
-      "text": {
-        "en": "Storage cleanup, removing a project and refreshing a pull request leave everything alone that you were not asked about or that still holds work.",
-        "de": "Speicher aufräumen, ein Projekt löschen und einen Pull Request aktualisieren lassen alles stehen, wonach du nicht gefragt wurdest oder worin noch Arbeit liegt."
-      }
-    },
-    {
-      "title": {
-        "en": "Escape always stops the answer",
-        "de": "Escape stoppt immer die Antwort"
-      },
-      "text": {
-        "en": "Also when there is text in the message field. With selected text, the first Escape only clears the selection.",
-        "de": "Auch wenn schon Text im Nachrichtenfeld steht. Ist Text markiert, hebt das erste Escape nur die Markierung auf."
-      }
-    },
-    {
-      "title": {
-        "en": "Undo works after stopping Claude",
-        "de": "Rückgängig klappt auch nach dem Stoppen von Claude"
-      },
-      "text": {
-        "en": "The thread goes on when you stopped Claude while it was thinking, and the summary of /compact is kept.",
-        "de": "Der Thread geht weiter, wenn du Claude beim Nachdenken gestoppt hast, und die Zusammenfassung von /compact bleibt."
-      }
-    },
-    {
-      "title": {
-        "en": "Scheduled tasks go on after an error",
-        "de": "Geplante Aufgaben laufen nach einem Fehler weiter"
-      },
-      "text": {
-        "en": "If a run fails because the AI is overloaded, the next one starts as planned.",
-        "de": "Scheitert ein Lauf, weil die KI überlastet ist, startet der nächste wie geplant."
-      }
-    },
-    {
-      "title": {
-        "en": "Up to date after sleep",
-        "de": "Nach dem Aufwachen sofort aktuell"
-      },
-      "text": {
-        "en": "The thread list and the message field no longer hang after sleep or a short loss of the connection.",
-        "de": "Thread-Liste und Nachrichtenfeld hängen nach dem Ruhezustand oder einem kurzen Aussetzer nicht mehr."
-      }
-    }
-  ],
+  "next": [],
   "released": [
+    {
+      "version": "0.1.16-void.14",
+      "upstream": "v0.1.16",
+      "items": [
+        {
+          "title": {
+            "en": "A new welcome",
+            "de": "Ein neues Willkommen"
+          },
+          "text": {
+            "en": "The first start now greets you with a moving picture. You can watch it any time under Settings → System → About Void Code.",
+            "de": "Der erste Start begrüßt dich jetzt mit einer Animation. Ansehen kannst du sie jederzeit unter Einstellungen → System → Über Void Code."
+          }
+        },
+        {
+          "title": {
+            "en": "Fewer threads that hang",
+            "de": "Weniger Threads, die hängen bleiben"
+          },
+          "text": {
+            "en": "Subagents deliver their result also after a restart, a message to a finished Codex subagent no longer waits forever, and Antigravity tasks come to an end.",
+            "de": "Unteragenten liefern ihr Ergebnis auch nach einem Neustart, eine Nachricht an einen fertigen Codex-Unteragenten wartet nicht mehr ewig, und Aufgaben an Antigravity werden fertig."
+          }
+        },
+        {
+          "title": {
+            "en": "Rewinding files stays inside your project",
+            "de": "Dateien zurücksetzen bleibt im Projekt"
+          },
+          "text": {
+            "en": "When you rewind a thread along with its files, Void Code leaves files behind links to other folders alone and tells you which links these are. Local files such as .env are kept too.",
+            "de": "Wenn du einen Thread samt Dateien zurückspulst, lässt Void Code Dateien hinter Verknüpfungen auf andere Ordner in Ruhe und sagt dir, welche das sind. Auch lokale Dateien wie .env bleiben erhalten."
+          }
+        },
+        {
+          "extension": "token-optimizer",
+          "title": {
+            "en": "Quality only turns red when something goes wrong",
+            "de": "Qualität wird nur noch rot, wenn wirklich etwas schlecht läuft"
+          },
+          "text": {
+            "en": "Long threads stay green in the token bar, even after being summarised many times. A tap on the score tells you why it is what it is. For this, press \"Set up\" once for Token Optimizer in Settings.",
+            "de": "Lange Threads bleiben in der Token-Leiste grün, auch nach vielen Zusammenfassungen. Ein Tipp auf den Wert sagt dir, warum er so ist. Tippe dafür einmal in den Einstellungen bei Token Optimizer auf „Einrichten“."
+          }
+        },
+        {
+          "title": {
+            "en": "Your work is safer",
+            "de": "Deine Arbeit ist sicherer"
+          },
+          "text": {
+            "en": "Storage cleanup, removing a project and refreshing a pull request leave everything alone that you were not asked about or that still holds work.",
+            "de": "Speicher aufräumen, ein Projekt löschen und einen Pull Request aktualisieren lassen alles stehen, wonach du nicht gefragt wurdest oder worin noch Arbeit liegt."
+          }
+        },
+        {
+          "title": {
+            "en": "Escape always stops the answer",
+            "de": "Escape stoppt immer die Antwort"
+          },
+          "text": {
+            "en": "Also when there is text in the message field. With selected text, the first Escape only clears the selection.",
+            "de": "Auch wenn schon Text im Nachrichtenfeld steht. Ist Text markiert, hebt das erste Escape nur die Markierung auf."
+          }
+        },
+        {
+          "title": {
+            "en": "Undo works after stopping Claude",
+            "de": "Rückgängig klappt auch nach dem Stoppen von Claude"
+          },
+          "text": {
+            "en": "The thread goes on when you stopped Claude while it was thinking, and the summary of /compact is kept.",
+            "de": "Der Thread geht weiter, wenn du Claude beim Nachdenken gestoppt hast, und die Zusammenfassung von /compact bleibt."
+          }
+        },
+        {
+          "title": {
+            "en": "Scheduled tasks go on after an error",
+            "de": "Geplante Aufgaben laufen nach einem Fehler weiter"
+          },
+          "text": {
+            "en": "If a run fails because the AI is overloaded, the next one starts as planned.",
+            "de": "Scheitert ein Lauf, weil die KI überlastet ist, startet der nächste wie geplant."
+          }
+        },
+        {
+          "title": {
+            "en": "Up to date after sleep",
+            "de": "Nach dem Aufwachen sofort aktuell"
+          },
+          "text": {
+            "en": "The thread list and the message field no longer hang after sleep or a short loss of the connection.",
+            "de": "Thread-Liste und Nachrichtenfeld hängen nach dem Ruhezustand oder einem kurzen Aussetzer nicht mehr."
+          }
+        }
+      ]
+    },
     {
       "version": "0.1.16-void.13",
       "upstream": "v0.1.16",
@@ -938,6 +943,6 @@
       ]
     }
   ],
-  "current": "0.1.16-void.13",
+  "current": "0.1.16-void.14",
   "upstream": "v0.1.16"
 }
