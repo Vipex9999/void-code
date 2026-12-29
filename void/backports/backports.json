@@ -3605,6 +3605,33 @@
       "adapted": true,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0251",
+      "pr": 54481,
+      "commit": "d6866d1fc69b501b963a6b32d381de36e267a781",
+      "kind": "fix",
+      "title": "fix(client-runtime): hosts follow live rows again after a quiet resume",
+      "why": "The thread list follows changes again at once after a quiet reconnect.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [],
+      "tests": "none"
+    },
+    {
+      "id": "0252",
+      "pr": 54180,
+      "commit": "42b24acdbdb24ec741f6a7c9a6232dc10e8e6280",
+      "kind": "fix",
+      "title": "fix(client-runtime): a hung first request after wake no longer stalls connecting",
+      "why": "A first request that hangs after the computer wakes is sent a second time after two seconds.",
+      "needs": [],
+      "adapted": false,
+      "testFiles": [
+        "packages/client-runtime/src/authorization/layer.test.ts",
+        "packages/client-runtime/src/authorization/remote.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }

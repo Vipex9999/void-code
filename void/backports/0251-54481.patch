@@ -1,0 +1,19 @@
+diff --git a/packages/client-runtime/src/state/steadyShells.ts b/packages/client-runtime/src/state/steadyShells.ts
+index 4f8b3476a05e2f751d007d21bc16265bf3c573f2..7fee0a0ac3518f565593452cbdaf8d3d8b33498d 100644
+--- a/packages/client-runtime/src/state/steadyShells.ts
++++ b/packages/client-runtime/src/state/steadyShells.ts
+@@ -387,6 +387,14 @@ export function stepSteadyShells(
+     put(input.environmentId, next);
+   }
+ 
++  // Nothing waits or is owed, as after a quiet resume or reconnect, so no update ends the wait.
++  if (!waitingRows && !owed) {
++    for (const environmentId of ready) {
++      const shell = shells.get(environmentId);
++      if (shell?.mode === "waiting") put(environmentId, { ...shell, mode: "following" });
++    }
++  }
++
+   let releaseAt = waitingRows ? releaseBy : null;
+   let trailingAt = trailingBy;
+   // The trailing update, or a request, ends the wait for what missed the last update.

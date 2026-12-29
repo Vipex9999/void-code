@@ -1,0 +1,96 @@
+diff --git a/packages/client-runtime/src/authorization/remote.ts b/packages/client-runtime/src/authorization/remote.ts
+index eea75f36bce3d18519c4038d9222c8345d55bc14..68299df0cf88d018d61f458d3988f6f6126640d5 100644
+--- a/packages/client-runtime/src/authorization/remote.ts
++++ b/packages/client-runtime/src/authorization/remote.ts
+@@ -18,6 +18,7 @@ import { environmentEndpointUrl } from "../environment/endpoint.ts";
+ import * as ClientCapabilities from "../platform/capabilities.ts";
+ import {
+   executeEnvironmentHttpRequest,
++  hedgeIdempotentRequest,
+   makeEnvironmentHttpApiGroupClient,
+   RemoteEnvironmentAuthUndeclaredStatusError,
+   type RemoteEnvironmentRequestError,
+@@ -228,9 +229,13 @@ export const issueRemoteWebSocketTicket = Effect.fn(
+     executeEnvironmentHttpRequest(
+       environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+       input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+-      use === undefined
+-        ? client.webSocketTicket({ headers })
+-        : client.webSocketTicketFor({ headers, params: { use } }),
++      // Bearer tickets are stateless and short-lived, so an unused duplicate is harmless.
++      // DPoP tickets are not hedged: the server rejects a replayed proof.
++      hedgeIdempotentRequest(
++        use === undefined
++          ? client.webSocketTicket({ headers })
++          : client.webSocketTicketFor({ headers, params: { use } }),
++      ),
+     ),
+   );
+ });
+diff --git a/packages/client-runtime/src/environment/descriptor.ts b/packages/client-runtime/src/environment/descriptor.ts
+index 1f92b296c5e333b37f82ec49184dce885a0f195f..0d58b943fe7249f8eccf58ea495864782fad7b7e 100644
+--- a/packages/client-runtime/src/environment/descriptor.ts
++++ b/packages/client-runtime/src/environment/descriptor.ts
+@@ -1,7 +1,11 @@
+ import * as Effect from "effect/Effect";
+ 
+ import { environmentEndpointUrl } from "./endpoint.ts";
+-import { executeEnvironmentHttpRequest, makeEnvironmentHttpApiGroupClient } from "../rpc/http.ts";
++import {
++  executeEnvironmentHttpRequest,
++  hedgeIdempotentRequest,
++  makeEnvironmentHttpApiGroupClient,
++} from "../rpc/http.ts";
+ 
+ const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
+ 
+@@ -12,6 +16,6 @@ export const fetchRemoteEnvironmentDescriptor = Effect.fn(
+   return yield* executeEnvironmentHttpRequest(
+     environmentEndpointUrl(input.httpBaseUrl, "/.well-known/t3/environment"),
+     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+-    client.descriptor(),
++    hedgeIdempotentRequest(client.descriptor()),
+   );
+ });
+diff --git a/packages/client-runtime/src/rpc/http.ts b/packages/client-runtime/src/rpc/http.ts
+index 103688f4be013b2a2b80040a11174e9e2fd70aed..18f1eccad98061982efd8278e3598fac431d5c9d 100644
+--- a/packages/client-runtime/src/rpc/http.ts
++++ b/packages/client-runtime/src/rpc/http.ts
+@@ -14,6 +14,7 @@ import {
+ import * as HttpObservability from "@t3tools/shared/httpObservability";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
++import * as Fiber from "effect/Fiber";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
+ import * as Schema from "effect/Schema";
+@@ -206,6 +207,29 @@ const failRemoteRequest = (
+   );
+ };
+ 
++const REMOTE_REQUEST_HEDGE_DELAY = Duration.seconds(2);
++
++/**
++ * Starts one identical attempt if an idempotent request has not settled after
++ * `REMOTE_REQUEST_HEDGE_DELAY`: Tailscale can black-hole the first connection after a wake.
++ * Once both run, the first success wins; it fails only when both attempts fail.
++ */
++export const hedgeIdempotentRequest = <A, E, R>(
++  request: Effect.Effect<A, E, R>,
++): Effect.Effect<A, E, R> =>
++  Effect.scopedWith((scope) =>
++    Effect.forkIn(request, scope, { startImmediately: true }).pipe(
++      Effect.flatMap((first) =>
++        Fiber.join(first).pipe(
++          Effect.timeoutOrElse({
++            duration: REMOTE_REQUEST_HEDGE_DELAY,
++            orElse: () => Effect.race(Fiber.join(first), request),
++          }),
++        ),
++      ),
++    ),
++  );
++
+ export const executeEnvironmentHttpRequest = <A, E, R>(
+   requestUrl: string,
+   timeoutMs: number,
