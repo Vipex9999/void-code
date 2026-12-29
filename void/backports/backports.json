@@ -3443,6 +3443,34 @@
       "adapted": false,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0240",
+      "pr": 58037,
+      "commit": "fb533d8a25b01ad1b3fff88786521a82df700a13",
+      "kind": "fix",
+      "title": "fix(server): storage cleanup keeps worktrees whose branch ref is missing",
+      "why": "The storage cleanup keeps a worktree when Git can no longer find its branch, instead of deleting it with commits nobody else has.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/storageCleanup.test.ts"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0241",
+      "pr": 58128,
+      "commit": "586b93b4e8d90d903544c5e4c31db333c9424044",
+      "kind": "fix",
+      "title": "fix(server): protect worktrees after a failed settle dequeue",
+      "why": "The storage cleanup keeps a settled worktree also when the settling could not be finished in the database.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/PendingSettleScripts.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
