@@ -110,10 +110,11 @@ async function start() {
     async page(tab, name) {
       // What is new in this version stands before everything else, once.
       await window.js(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Verstanden')?.click()`)
-      if (!(await window.js(`Boolean(document.querySelector('[data-settings-tabs]'))`))) {
-        await window.js(`[...document.querySelectorAll('a,button')].find(e => /^(Einstellungen|Settings)$/.test((e.getAttribute('aria-label') ?? e.textContent).trim()) && e.getClientRects().length)?.click()`)
-        await until('the settings', () => window.js(`Boolean(document.querySelector('[data-settings-tabs]'))`), 20_000)
-      }
+      // Pressed again until it opens: a window that has just waited for the keyring may lose a click.
+      await until('the settings', () => window.js(`Boolean(document.querySelector('[data-settings-tabs]')) || ([...document.querySelectorAll('a,button')].find(e => /^(Einstellungen|Settings)$/.test((e.getAttribute('aria-label') ?? e.textContent).trim()) && e.getClientRects().length)?.click(), false)`), 30_000, 1000).catch(async error => {
+        await window.shot(`failed-${name}`).catch(() => {})
+        throw error
+      })
       const menu = await openTab(window.js, tab)
       if (menu?.active !== tab) throw new Error(`${tab} did not open: ${JSON.stringify(menu)}`)
       await wait(2500)
