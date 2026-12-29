@@ -1,0 +1,13 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index e4d18335a31070da61ef7066fad44c5d80b777e1..2c16fa0bc18d6882dfb85e2f525e4c5d9a628274 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -9818,7 +9818,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+               }
+               yield* startNativeTurn(
+                 turnInput,
+-                !continuation
++                turnInput.resume !== true
+                   ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                   : [],
+                 continuesRestartGoal,

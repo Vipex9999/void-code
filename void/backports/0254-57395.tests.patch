@@ -1,0 +1,94 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+index 9cc694ab4c53b21c0c2da770fb06bf339ac657dd..798764decaaa38e4d08e7328e3e672510f14f8c8 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+@@ -2175,6 +2175,62 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+   );
+ 
++  it.effect("sends the restart continuation prompt to Codex when no goal is active", () =>
++    Effect.gen(function* () {
++      const nativeThreadId = "restart-continuation-thread";
++      const nativeTurnId = "restart-continuation-turn";
++      const prompt = "Continue where you left off.";
++      // The replay accepts only a turn/start whose input is this prompt.
++      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
++      const harness = yield* makeCodexReplayHarness(
++        makeCodexReplayTranscript({
++          scenario: "restart-continuation-without-goal",
++          entries: [
++            ...preamble.slice(0, 5),
++            {
++              type: "expect_outbound",
++              label: "thread/goal/get",
++              frame: { id: 3, method: "thread/goal/get", params: { threadId: nativeThreadId } },
++            },
++            { type: "emit_inbound", frame: { id: 3, result: { goal: null } } },
++            ...preamble
++              .slice(5)
++              .map((entry) =>
++                entry.type !== "runtime_exit" &&
++                Predicate.isObject(entry.frame) &&
++                entry.frame.id === 3
++                  ? withReplayRequestId(entry, 4)
++                  : entry,
++              ),
++            {
++              type: "emit_inbound",
++              frame: {
++                method: "turn/completed",
++                params: {
++                  threadId: nativeThreadId,
++                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
++                },
++              },
++            },
++          ],
++        }),
++      );
++      yield* harness.runtime.startTurn({
++        ...makeCodexTestTurnInput({
++          threadId: harness.threadId,
++          providerThread: harness.providerThread,
++          now: yield* DateTime.now,
++          attemptId: RunAttemptId.make("restart-continuation"),
++          text: prompt,
++        }),
++        nativeThreadHasTurns: true,
++        restartContinuationOfRunId: RunId.make("run-before-restart"),
++      });
++      yield* harness.firstTerminal;
++      assert.equal(harness.terminalEvents()[0]?.status, "completed");
++    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
++  );
++
+   it.effect.each(["native"] as const)(
+     "resumes Codex without a prompt only for an existing conversation (%s)",
+     (mode) =>
+@@ -12683,10 +12739,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+           ? "What is the status?"
+           : active
+             ? `${restartText}\n\nThis thread's goal was not paused or changed, and it is still active. Do not call create_goal. For context, the goal is: ${objective}`
+-            : undefined;
++            : restartText;
+         const turnStart = yield* CodexAdapterV2.buildCodexTurnStartParams({
+           nativeThreadId,
+-          codexInput: text === undefined ? [] : [{ type: "text", text }],
++          codexInput: [{ type: "text", text }],
+           runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+           modelSelection: CODEX_TEST_MODEL_SELECTION,
+         });
+@@ -12896,11 +12952,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+           pauseFails === "turn" || reloads
+             ? "What is the status?"
+             : ends || unsupported || pauseFails !== undefined
+-              ? undefined
++              ? restartText
+               : goalMessage;
+         const turnStart = yield* CodexAdapterV2.buildCodexTurnStartParams({
+           nativeThreadId,
+-          codexInput: text === undefined ? [] : [{ type: "text", text }],
++          codexInput: [{ type: "text", text }],
+           runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+           modelSelection: CODEX_TEST_MODEL_SELECTION,
+         });
