@@ -2,7 +2,7 @@
 // row names the T3 Code it builds on. The version with its update button and the list of open source licences are T3
 // Code's own rows, on the same page below. Void Code sends no usage data (Z5), so there is no switch for it.
 import { useGT } from "gt-react";
-import { ExternalLinkIcon, GiftIcon, InfoIcon, ListChecksIcon } from "lucide-react";
+import { ExternalLinkIcon, GiftIcon, InfoIcon, ListChecksIcon, OrbitIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -12,6 +12,7 @@ import { useSidebar } from "../../ui/sidebar";
 import { VoidIcon } from "../../void/ui/VoidIcon";
 import { VoidSection } from "../../void/ui/VoidSection";
 import { firstSteps } from "../../void/useVoidFirstSteps";
+import { openVoidWelcome } from "../../void/voidGuideBus";
 import { UPSTREAM_NAME } from "../../void/voidUpstream";
 import { openWhatsNew } from "../../void/voidWhatsNew";
 import { SettingsPageContainer, SettingsRow } from "../settingsLayout";
@@ -86,6 +87,23 @@ export function VoidAboutPanel() {
               onClick={showFirstSteps}
             >
               <ListChecksIcon />
+              {gt({ context: "button that opens a window" })`Show`}
+            </Button>
+          }
+        />
+        <SettingsRow
+          id="void-welcome"
+          title={gt`Welcome animation`}
+          description={gt`The first thing you see after installing, to watch at any time.`}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!isElectron}
+              data-void-open-welcome
+              onClick={openVoidWelcome}
+            >
+              <OrbitIcon />
               {gt({ context: "button that opens a window" })`Show`}
             </Button>
           }

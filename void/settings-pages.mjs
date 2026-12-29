@@ -35,6 +35,7 @@ export const VOID_SEARCH = [
   { id: 'void-thread-card-context', page: 'token-optimizer', title: 'Context window in the card beside the chat', terms: ['context tokens full top right thread details panel'] },
   { id: 'void-about', page: 'void-about', title: 'About Void Code', terms: ["version licenses source code what's new changes"] },
   { id: 'void-first-steps', page: 'void-about', title: 'First steps', terms: ['getting started guide tour help introduction beginner tutorial onboarding'] },
+  { id: 'void-welcome', page: 'void-about', title: 'Welcome animation', terms: ['greeting intro page picture first start again'] },
 ]
 
 // Settings → Projects & Git → Folders & worktrees → Project folders (void/folders-source.mjs writes these into the

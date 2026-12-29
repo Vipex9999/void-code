@@ -91,8 +91,9 @@ describe("a first start", () => {
       environment: { providers: [] },
     });
     await using _app = app;
+    await page.getByRole("button", { name: "Let's go" }).click();
     await expect
-      .element(page.getByRole("heading", { name: "Welcome to Void Code. Connect an agent first." }))
+      .element(page.getByRole("heading", { name: "Connect an agent first.", exact: true }))
       .toBeVisible();
     // This version counts as seen, so the next update shows its points and not these.
     await expect.poll(() => service.seen()).toBe(true);
