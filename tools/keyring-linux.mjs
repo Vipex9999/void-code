@@ -4,11 +4,11 @@
 // of this run, and everything else lies in throwaway folders (lib/isolated-app.mjs).
 // Only on GitHub: it starts and ends the keyring of the session.
 //   dbus-run-session -- node tools/keyring-linux.mjs <exe> <out dir> with|without
-// "with" needs gnome-keyring and libsecret-tools; for "without" no keyring may be running, nor one that D-Bus would start.
+// "with" needs gnome-keyring, libsecret-tools and xdotool, which answers the question of the keyring as a person does; for "without" no keyring may be running, nor one that D-Bus would start.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { ask } from './lib/ask.mjs'
 import { assertPortsFree, endCopy, isolatedEnv, realAppChanges, realAppState } from './lib/isolated-app.mjs'
 import { openTab } from './lib/settings-menu.mjs'
@@ -51,6 +51,36 @@ async function endKeyring() {
   await until('the keyring to be gone', () => !secretsOn(), 20_000)
 }
 const lockKeyring = () => execFileSync('gdbus', ['call', '--session', '--dest', 'org.freedesktop.secrets', '--object-path', '/org/freedesktop/secrets', '--method', 'org.freedesktop.Secret.Service.Lock', "['/org/freedesktop/secrets/collection/login']"], { encoding: 'utf8' })
+/** The windows in which the system asks for the password of the keyring. */
+const questions = () => {
+  try {
+    return execFileSync('xdotool', ['search', '--onlyvisible', '--class', 'gcr-prompter'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n').filter(Boolean)
+  } catch {
+    return []
+  }
+}
+/** Cancels every question of the keyring until the work is done; says how many there were. */
+async function cancelling(work) {
+  let busy = true, count = 0, open = false
+  const answers = (async () => {
+    for (; busy; await wait(400)) {
+      const asked = questions().length > 0
+      if (asked && !open) {
+        count++
+        await wait(600)
+        spawnSync('import', ['-window', 'root', path.join(outDir, `question-${count}.png`)], { stdio: 'ignore' })
+      }
+      open = asked
+      if (asked) spawnSync('xdotool', ['key', 'Escape'], { stdio: 'ignore' })
+    }
+  })()
+  try {
+    return { result: await work(), count }
+  } finally {
+    busy = false
+    await answers
+  }
+}
 /** What the system's own tool finds, whoever wrote it. */
 const lookUp = account => {
   try {
@@ -80,11 +110,17 @@ async function start() {
     async page(tab, name) {
       // What is new in this version stands before everything else, once.
       await window.js(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Verstanden')?.click()`)
-      await openTab(window.js, tab)
+      if (!(await window.js(`Boolean(document.querySelector('[data-settings-tabs]'))`))) {
+        await window.js(`[...document.querySelectorAll('a,button')].find(e => /^(Einstellungen|Settings)$/.test((e.getAttribute('aria-label') ?? e.textContent).trim()) && e.getClientRects().length)?.click()`)
+        await until('the settings', () => window.js(`Boolean(document.querySelector('[data-settings-tabs]'))`), 20_000)
+      }
+      const menu = await openTab(window.js, tab)
+      if (menu?.active !== tab) throw new Error(`${tab} did not open: ${JSON.stringify(menu)}`)
       await wait(2500)
       await window.shot(name)
       return await window.js('document.body.innerText') ?? ''
     },
+    click: name => window.js(`(b => { b?.click(); return Boolean(b) })([...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(name)} && b.getClientRects().length))`),
     async stop() {
       window.close()
       if (!(await endCopy(child, home))) info('something of the copy is still running')
@@ -93,7 +129,9 @@ async function start() {
 }
 const turnOn = async id => {
   const answer = await call('extensions', `extensions/${id}/enabled`, { enabled: true })
-  check(`${id} can be switched on under Linux`, answer.ok && answer.extension?.enabled === true && !answer.extension.unsupported, JSON.stringify(answer).slice(0, 300))
+  // Telegram Remote is only switched on once it is set up, as on Windows; it is there to be set up.
+  const taken = id === 'telegram' ? answer.error === 'setup-required' : answer.ok && answer.extension?.enabled === true
+  check(`${id} is offered under Linux`, taken && !answer.extension?.unsupported, JSON.stringify({ error: answer.error, enabled: answer.extension?.enabled, unsupported: answer.extension?.unsupported }))
 }
 /** Files of the copy that hold one of these words. */
 const holding = words => fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile() && !entry.parentPath.startsWith(keys)).map(entry => path.join(entry.parentPath, entry.name)).filter(file => {
@@ -142,15 +180,24 @@ try {
 
     step('third start: the keyring is locked')
     lockKeyring()
-    app = await start()
-    const locked = await until('the locked keyring', async () => { const state = await telegram(); return state.connection?.state === 'keyring_locked' ? state : null }, 60_000).catch(telegram)
+    // The app itself asks too: it keeps its own sign-ins there, like every app of its kind, and its window waits for the answer.
+    const { result: locked, count } = await cancelling(async () => {
+      app = await start()
+      return until('the locked keyring', async () => { const state = await telegram(); return state.connection?.state === 'keyring_locked' ? state : null }, 60_000).catch(telegram)
+    })
+    info(`the system asked ${count} times for the password`)
     check('a locked keyring is said', locked.connection?.state === 'keyring_locked', JSON.stringify(locked.connection))
     const page = await app.page('/settings/telegram', 'telegram-locked.png')
     check('and the page says what helps', page.includes('Dein Schlüsselbund ist gesperrt') && page.includes('Entsperren'))
-    await endKeyring()
-    await openKeyring()
-    const open = await until('Telegram Remote going on', async () => { const state = await telegram(); return state.configured ? state : null }, 90_000).catch(telegram)
-    check('once it is open it goes on by itself, and nothing was lost', open.configured === true, JSON.stringify(open.connection))
+    check('its button is there', await app.click('Entsperren'))
+    check('and lets the system ask for the password', await until('the question', () => questions().length > 0, 20_000).catch(() => false))
+    await wait(1000)
+    spawnSync('xdotool', ['type', '--delay', '60', 'invented'], { stdio: 'ignore' })
+    spawnSync('xdotool', ['key', 'Return'], { stdio: 'ignore' })
+    const open = await until('Telegram Remote going on', async () => { const state = await telegram(); return state.configured && state.connection?.state !== 'keyring_locked' ? state : null }, 60_000).catch(telegram)
+    check('with the password it goes on, and nothing was lost', open.configured === true && open.connection?.state === 'not_paired', JSON.stringify(open.connection))
+    const cloudOpen = await until('Cloud Sync going on', async () => { const state = await cloudState(); return state.connected && state.storage === 'ready' ? state : null }, 60_000).catch(cloudState)
+    check('and so does Cloud Sync', cloudOpen.connected === true && cloudOpen.storage === 'ready', JSON.stringify(cloudOpen).slice(0, 300))
     const gone = await call('cloudSync', 'cloud-sync/disconnect', {})
     check('disconnecting takes the entry out of the keyring', gone.ok && lookUp('cloud-sync') === null, JSON.stringify(gone))
   } else {
