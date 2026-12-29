@@ -3,12 +3,12 @@
     {
       "extension": "cloud-sync",
       "title": {
-        "en": "Cloud Sync: the newer file always stays",
-        "de": "Cloud Sync: Die neuere Datei bleibt immer"
+        "en": "Cloud Sync: newer files no longer get lost",
+        "de": "Cloud Sync: Neuere Dateien gehen nicht mehr verloren"
       },
       "text": {
-        "en": "If a PC could not replace a file of a thread without a project, for example because it was open, its old version could later overwrite the newer one on your other PC. That is fixed, and the report names the file. It is best to update all your PCs.",
-        "de": "Konnte ein PC eine Datei eines Threads ohne Projekt nicht ersetzen, etwa weil sie gerade offen war, konnte seine alte Fassung später die neuere auf deinem anderen PC überschreiben. Das ist behoben, und der Bericht nennt die Datei. Aktualisiere am besten alle deine PCs."
+        "en": "If a PC could not replace a file, for example because it was open, its old version could later overwrite the newer one on your other PC. Now each file knows what it was made from. When it is unclear which one is newer, both stay and the report tells you. It is best to update all your PCs.",
+        "de": "Konnte ein PC eine Datei nicht ersetzen, zum Beispiel weil sie offen war, konnte seine alte Fassung später die neuere auf deinem anderen PC überschreiben. Jetzt weiß jede Datei, woraus sie entstanden ist. Ist unklar, welche neuer ist, bleiben beide, und der Bericht sagt es dir. Aktualisiere am besten alle deine PCs."
       }
     },
     {
