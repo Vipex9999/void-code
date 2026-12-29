@@ -137,9 +137,10 @@ test('release.yml: every test here runs, on Linux and on Windows', () => {
   assert.deepEqual(all.filter(name => !run(windows, name)), [], 'on Windows')
 })
 
+const jobs = Object.fromEntries(release.slice(release.indexOf('\njobs:\n')).split(/\n  (?=[\w-]+:\n)/).slice(1).map(job => [job.slice(0, job.indexOf(':')), job]))
+const condition = name => (/^ {4}if: (.*)$/m.exec(jobs[name])?.[1] ?? '').replace(/^"(.*)"$/, '$1')
+const needs = name => /^ {4}needs: \[?(.*?)\]?$/m.exec(jobs[name])[1].split(', ')
 test('release.yml: only the main branch publishes, and nothing else writes to the repository of a trial run', () => {
-  const jobs = Object.fromEntries(release.slice(release.indexOf('\njobs:\n')).split(/\n  (?=[\w-]+:\n)/).slice(1).map(job => [job.slice(0, job.indexOf(':')), job]))
-  const condition = name => /^ {4}if: (.*)$/m.exec(jobs[name])?.[1] ?? ''
   assert.match(condition('publish'), /&& github\.ref == 'refs\/heads\/void' && \(github\.event_name == 'schedule' \|\| inputs\.publish\)$/)
   const writes = Object.keys(jobs).filter(name => /^ {6}(contents|issues|packages|pages|id-token|deployments|releases): write$/m.test(jobs[name]))
   assert.deepEqual(writes.sort(), ['evaluate', 'keepalive', 'publish', 'remind', 'report'])
@@ -147,6 +148,85 @@ test('release.yml: only the main branch publishes, and nothing else writes to th
   assert.equal(condition('evaluate'), "needs.check.outputs.evaluate == 'true'")
   for (const name of ['keepalive', 'remind', 'report']) assert.match(condition(name), /github\.event_name == 'schedule' \|\| github\.(triggering_)?actor == 'github-actions\[bot\]'/, name)
   assert.match(release, /^permissions:\n  contents: read\n\n/m)
+})
+
+/** What a condition of a job comes to: GitHub's own rules, with the results of the jobs before it. */
+const decide = (name, { results, linux = 'true', build = 'true', ref = 'refs/heads/void', event = 'workflow_dispatch', publish = true, cancelled = false }) => {
+  const context = {
+    needs: Object.fromEntries(needs(name).map(job => [job, { result: results[job] ?? 'success', outputs: { build, linux } }])),
+    github: { ref, event_name: event }, inputs: { publish },
+    cancelled: () => cancelled, failure: () => needs(name).some(job => results[job] === 'failure'),
+  }
+  const code = condition(name).replace(/needs\.([\w-]+)/g, "needs['$1']").replaceAll('==', '===')
+  return Boolean(new Function(...Object.keys(context), `return ${code}`)(...Object.values(context)))
+}
+
+test('release.yml: a release needs every job green, and does without Linux only when it is switched off', () => {
+  assert.equal(decide('publish', { results: {} }), true)
+  for (const job of needs('publish')) for (const result of ['failure', 'skipped', 'cancelled']) {
+    // "check" is where the run begins: when it did not succeed, it says nothing about building.
+    if (job === 'check') assert.equal(decide('publish', { results: { check: result }, build: '' }), false)
+    else assert.equal(decide('publish', { results: { [job]: result } }), false, `${job} ${result}`)
+  }
+  const without = { 'linux-build': 'skipped', 'linux-tests': 'skipped' }
+  assert.equal(decide('publish', { results: without, linux: 'false' }), true)
+  assert.equal(decide('publish', { results: without, linux: '' }), false)
+  assert.equal(decide('publish', { results: { ...without, smoke: 'failure' }, linux: 'false' }), false)
+  // Trial runs: another branch, or without "publish".
+  assert.equal(decide('publish', { results: {}, ref: 'refs/heads/versuch/linux' }), false)
+  assert.equal(decide('publish', { results: {}, publish: false }), false)
+  assert.equal(decide('publish', { results: {}, cancelled: true }), false)
+  assert.equal(decide('release-files', { results: {} }), true)
+  assert.equal(decide('release-files', { results: { 'linux-build': 'skipped' }, linux: 'false' }), true)
+  assert.equal(decide('release-files', { results: { 'linux-build': 'failure' } }), false)
+})
+
+test('release.yml: Linux runs beside the build for Windows, and the app for phones is not in a release', () => {
+  assert.deepEqual(needs('linux-build'), ['check'])
+  assert.equal(needs('build').some(job => job.startsWith('linux')), false)
+  assert.match(release, /^ {6}linux: \$\{\{ github\.event_name != 'workflow_dispatch' \|\| inputs\.linux \}\}$/m)
+  for (const job of ['linux-build', 'linux-tests', 'release-files']) assert.ok(needs('report').includes(job), job)
+  assert.doesNotMatch(release, /\.apk|\.aab|assembleRelease|expo |handy/i)
+  // Only the step that publishes touches releases for writing.
+  for (const [name, job] of Object.entries(jobs)) if (!['publish', 'remind', 'evaluate'].includes(name)) assert.doesNotMatch(job, /gh release (create|upload|edit|delete)/, name)
+})
+
+const bash = process.platform !== 'win32' && spawnSync('bash', ['--version']).status === 0
+const tool = name => path.join(import.meta.dirname, '..', '..', 'tools', name)
+test('release-files.sh: the files a release holds, no more, no less, and their checksums', { skip: !bash && 'needs bash' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'void-files-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const linux = (dir, version) => {
+    const files = ['Void-Code-x86_64.AppImage', `Void-Code-${version}-amd64.deb`]
+    for (const name of files) fs.writeFileSync(path.join(dir, name), `${name} ${version}`)
+    const entry = name => { const data = fs.readFileSync(path.join(dir, name)); return `  - url: ${name}\n    sha512: ${crypto.createHash('sha512').update(data).digest('base64')}\n    size: ${data.length}\n` }
+    fs.writeFileSync(path.join(dir, 'latest-linux.yml'), `version: ${version}\nfiles:\n${files.map(entry).join('')}path: ${files[0]}\nsha512: x\nreleaseDate: 'x'\n`)
+  }
+  const windows = dir => { for (const name of ['Void-Code-1.0.0-x64.exe', 'Void-Code-1.0.0-x64.exe.blockmap', 'latest.yml']) fs.writeFileSync(path.join(dir, name), name) }
+  const folder = (name, ...fill) => { const dir = path.join(root, name); fs.mkdirSync(dir); for (const f of fill) f(dir); return dir }
+  // A gh that only knows one release, with the packages of 0.9.0.
+  const last = folder('last', dir => linux(dir, '0.9.0')), bin = folder('bin')
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncase "$1 $2" in "release view") [ "$3" = v0.9.0 ] && ls '${last}';; "release download") cp '${last}'/* .;; *) exit 9;; esac\n`, { mode: 0o755 })
+  const run = (...args) => spawnSync('bash', [tool('release-files.sh'), ...args], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'a/b' } })
+  const holds = dir => fs.readdirSync(dir).filter(name => /AppImage|deb$|linux/.test(name)).sort()
+
+  const full = folder('full', windows, dir => linux(dir, '1.0.0'))
+  assert.equal(run(full, '1.0.0', 'true', 'v0.9.0').status, 0)
+  const sums = fs.readFileSync(path.join(full, 'SHA256SUMS'), 'utf8').trim().split('\n')
+  assert.deepEqual(sums.map(line => line.split('  ')[1]).sort(), ['Void-Code-1.0.0-amd64.deb', 'Void-Code-1.0.0-x64.exe', 'Void-Code-1.0.0-x64.exe.blockmap', 'Void-Code-x86_64.AppImage', 'latest-linux.yml', 'latest.yml'])
+  assert.equal(run(full, '1.0.0', 'true', 'v0.9.0').status, 0, 'a second time, over its own SHA256SUMS')
+
+  const carried = folder('carried', windows)
+  assert.equal(run(carried, '1.0.0', 'false', 'v0.9.0').status, 0)
+  assert.deepEqual(holds(carried), ['Void-Code-0.9.0-amd64.deb', 'Void-Code-x86_64.AppImage', 'latest-linux.yml'])
+  const never = folder('never', windows)
+  assert.equal(run(never, '1.0.0', 'false', 'v0.8.0').status, 0)
+  assert.deepEqual(holds(never), [])
+
+  assert.notEqual(run(folder('missing', windows), '1.0.0', 'true', 'v0.9.0').status, 0, 'Linux was built, but is not there')
+  assert.notEqual(run(folder('phone', windows, dir => linux(dir, '1.0.0'), dir => fs.writeFileSync(path.join(dir, 'app.apk'), '')), '1.0.0', 'true').status, 0, 'one file too many')
+  assert.notEqual(run(folder('other', windows, dir => linux(dir, '0.9.0')), '1.0.0', 'true').status, 0, 'packages of another version')
+  assert.notEqual(run(folder('broken', windows, dir => linux(dir, '1.0.0'), dir => fs.appendFileSync(path.join(dir, 'Void-Code-x86_64.AppImage'), 'x')), '1.0.0', 'true').status, 0, 'a file that changed')
 })
 
 test('release.yml: the fault test says itself that it ran out of time, before GitHub cuts it off', () => {
@@ -187,5 +267,16 @@ test('the tools that install and remove the real app refuse to run on a computer
     assert.notEqual(r.status, 0)
     assert.match(r.stderr, /Only for GitHub Actions on Windows/, tool)
     assert.ok(!fs.existsSync(out), `${tool} did nothing before it refused`)
+  }
+})
+
+test('the tools that start the real Linux packages refuse to run on a computer in use', () => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'GITHUB_ACTIONS'))
+  for (const [name, ...args] of [['update-test-linux', 'AppImage', 'a', 'b', 'c', 'OUT', '1.0.0'], ['deb-test-linux', 'walk', 'a', 'OUT', '1.0.0']]) {
+    const out = path.join(os.tmpdir(), `void-refused-linux-${process.pid}`)
+    const r = spawnSync(process.execPath, [tool(`${name}.mjs`), ...args.map(arg => arg === 'OUT' ? out : arg)], { encoding: 'utf8', env })
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /Only for GitHub Actions on Linux/, name)
+    assert.ok(!fs.existsSync(out), `${name} did nothing before it refused`)
   }
 })

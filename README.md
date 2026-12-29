@@ -5,12 +5,13 @@
 <h3 align="center">Your coding agents, with the tools they were missing.</h3>
 
 <p align="center">
-  Claude Code, Codex and more, side by side in one Windows app.<br />
+  Claude Code, Codex and more, side by side in one app.<br />
   They use your desktop apps, reach you on your phone and show what they use.
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img src="assets/badges/download.svg" alt="Download for Windows" height="52" /></a>
+  <a href="../../releases/latest"><img src="assets/badges/download.svg" alt="Download for Windows" height="52" /></a><br />
+  <sub>Also for <a href="#linux-beta">Linux (beta)</a></sub>
 </p>
 
 <p align="center">
@@ -26,6 +27,7 @@
   <a href="https://github.com/pingdotgg/t3code/releases"><img src="assets/badges/t3-code.svg" alt="Based on T3 Code" /></a>
   <a href="../../actions/workflows/release.yml"><img src="assets/badges/build.svg" alt="Built in public" /></a>
   <a href="#install"><img src="assets/badges/windows.svg" alt="Windows x64" /></a>
+  <a href="#linux-beta"><img src="assets/badges/linux.svg" alt="Linux beta" /></a>
   <a href="#license"><img src="assets/badges/license.svg" alt="Free to use, all rights reserved" /></a>
 </p>
 
@@ -161,6 +163,8 @@ on walks you through what it needs. A golden dot at a tab says that it is on.
 
 ## Install
 
+### Windows
+
 Windows 10 or 11, x64.
 
 1. Download `Void-Code-<version>-x64.exe` from the [latest release](../../releases/latest).
@@ -174,6 +178,22 @@ Windows 10 or 11, x64.
 You need at least one coding agent that is installed and signed in, for example
 [Claude Code](https://claude.com/product/claude-code) or [Codex](https://developers.openai.com/codex/), as with
 T3 Code. The first time you use it, Windows may ask once whether Void Code may use the network.
+
+### Linux (beta)
+
+x64, tested on Ubuntu 22.04 and 24.04 and on Debian 12. Take one of the two from the
+[latest release](../../releases/latest):
+
+- **Ubuntu, Debian and their relatives:** `Void-Code-<version>-amd64.deb`, the better choice there. It adds Void Code to
+  your apps. Double-click it, or run `sudo apt install ./Void-Code-<version>-amd64.deb`.
+- **Any other distribution:** `Void-Code-x86_64.AppImage`. Keep it in a folder of yours, make it executable
+  (`chmod +x Void-Code-x86_64.AppImage`) and start it from there. It adds nothing to your apps.
+
+Both update from inside the app; for the `.deb`, Linux asks for your password. Your data is in `~/.void`, next to T3
+Code's. The packages are not signed, their checksums are in `SHA256SUMS`.
+
+**Not on Linux yet:** Computer Use, Telegram Remote and Cloud Sync. Their pages in the settings say so. Threads, agents,
+Token Optimizer and Skills & plugins work as on Windows. If something does not, please [tell us](../../issues/new/choose).
 
 <details>
 <summary><strong>You already use Void Code 0.1.16-void.8 or older?</strong></summary>
@@ -201,8 +221,8 @@ too are taken over one by one.
 
 Every Void Code release is built in public: it runs T3 Code's own tests for the parts Void Code touches, starts the app
 in English and German, updates the previous Void Code to the new build on a clean Windows, data included, and installs
-it next to the official T3 Code. Only when all of that is green is the release published; otherwise you simply stay on
-the version you have.
+it next to the official T3 Code. The Linux packages are installed, started in both languages and updated as well. Only
+when all of that is green is the release published; otherwise you simply stay on the version you have.
 </details>
 
 ## FAQ
@@ -231,7 +251,8 @@ card in their threads itself. The other agents cannot use it yet.
 <details>
 <summary><strong>Does it run on macOS or Linux?</strong></summary>
 
-Not yet. Releases are built and tested for Windows x64, and Computer Use's engine is made for Windows.
+On Linux there is a [beta](#linux-beta), still without Computer Use, whose engine is made for Windows, Telegram Remote
+and Cloud Sync. macOS: not yet.
 </details>
 
 <details>
@@ -283,6 +304,7 @@ names the exact place it changes, and a place that moved stops the build instead
 | `void/web/`, `void/add-texts.mjs`, `void/i18n/` | Void Code's own screens, built from T3 Code's UI parts, with their German |
 | `void/apply-dist.mjs`, `void/host.mjs`, `void/extensions/` | the extension host, added after the build |
 | `void/identity-source.mjs`, `void/names-source.mjs`, `void/desktop/`, `void/assets/installer/` | Void Code's own data folder, app identity, links and command, and the one-time move from `~/.t3` |
+| `void/linux-source.mjs` | what is different on Linux: names, packages, links, helpers |
 | `void/features/` | the extensions, one folder each; their `feature.json` also feeds the README's feature list |
 | `void/whats-new.json`, `tools/whats-new.mjs` | what each version brings, for the app and the release notes |
 | `void/tests/`, `tools/` | tests, local builds, icons, the README tour, the preview picture and the checks of the release workflow |

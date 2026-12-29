@@ -24,6 +24,10 @@ on:
         description: "Only evaluate T3 Code, build nothing"
         type: boolean
         default: false
+      linux:
+        description: "Build the Linux packages too (off only in an emergency: Linux users then stay on the last version)"
+        type: boolean
+        default: true
       cloud_sync_large:
         description: "Also measure Cloud Sync with 300 threads and 30,000 messages"
         type: boolean
@@ -58,6 +62,7 @@ jobs:
       previous: ${{ steps.v.outputs.previous }}
       installed: ${{ steps.v.outputs.installed }}
       version: ${{ steps.v.outputs.version }}
+      linux: ${{ github.event_name != 'workflow_dispatch' || inputs.linux }}
     steps:
       - id: v
         env:
@@ -389,7 +394,7 @@ jobs:
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
           # our own beside them. Left out are the ones for the names of T3 Code's Beta, and "t3 theme" (one case needs a
           # folder its user cannot write to).
-          (cd apps/desktop && vp test run src/app src/backend src/settings src/snapShot src/wsl -t '^(?!.*uses a valid native User-Agent product name)')
+          (cd apps/desktop && vp test run src/app src/backend src/settings src/snapShot gnome-extension src/wsl -t '^(?!.*uses a valid native User-Agent product name)')
           (cd packages/shared && vp test run src/voidLinks.test.ts src/voidMcpToolNames.test.ts)
           vp test run packages/provider-acp packages/provider-core packages/provider-cursor packages/provider-muse packages/provider-opencode packages/provider-pi scripts/build-desktop-artifact.test.ts scripts/voidLinuxPackage.test.ts scripts/linux-glibc.test.ts scripts/linux-after-pack.test.ts scripts/dev-runner.test.ts
           (cd apps/server && vp test run src/cli/app.test.ts src/cli/browser.test.ts src/cli/install.test.ts src/cli/policy.test.ts src/cli/thread.test.ts src/cli/update.test.ts src/cli/config.test.ts src/cli/doctor.test.ts src/cli/invocation.test.ts src/cli/pair.test.ts src/cli/up.test.ts src/cloud/VoidReleases.test.ts src/cloud/CliTokenManager.test.ts src/cloud/HostEnrollment.test.ts src/cloud/bootService.test.ts src/cloud/selfUpdate.test.ts src/serviceLauncher.test.ts src/serverRuntimeState.test.ts src/feedback src/terminal/Manager.test.ts src/preview/ServerBrowserStream.test.ts src/preview/PreviewBrowser.test.ts src/provider/CodexManagedRuntime.test.ts src/orchestration-v2/voidToolNames.test.ts src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRecovery.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts)
@@ -833,11 +838,248 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The Linux packages (beta), from the same patched source, on a machine of their own: the build for Windows does not
+  # wait for them, and they are done long before it. Its tests, types and lint cover both systems.
+  linux-build:
+    name: Build AppImage and .deb
+    needs: check
+    if: needs.check.outputs.build == 'true' && needs.check.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+      - name: T3 Code source with the patches
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+          node overlay/void/apply-backports.mjs src
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          working-directory: src
+          run-install: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libsecret-1-dev pkg-config patchelf libatomic1 build-essential python3 imagemagick desktop-file-utils
+      - run: vp install
+        working-directory: src
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Apply Void Code and build
+        working-directory: src
+        run: |
+          grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example > "$RUNNER_TEMP/public.env"
+          cat "$RUNNER_TEMP/public.env" >> "$GITHUB_ENV"
+          set -a; . "$RUNNER_TEMP/public.env"; set +a
+          node ../overlay/void/apply-source.mjs .
+          node ../overlay/void/rename-texts.mjs .
+          node ../overlay/void/add-texts.mjs .
+          mkdir -p "$RUNNER_TEMP/walk"
+          node ../overlay/void/untranslated.mjs . --out "$RUNNER_TEMP/walk/untranslated.json"
+          cp scripts/fixtures/desktop-launch/statev2.sqlite "$RUNNER_TEMP/walk/"
+          node scripts/update-release-package-versions.ts "$VERSION"
+          vp run build:desktop
+          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+          node ../overlay/tools/whats-new.mjs stamp ../overlay/void/whats-new.json "$VERSION" "$TAG"
+          node ../overlay/void/apply-dist.mjs .
+      # Outside the checkout: cargo cannot read a partial clone. The two for pictures of windows have texts of ours.
+      - name: Small programs in Rust
+        working-directory: src
+        run: |
+          for one in resource-monitor kde-snap-shot hyprland-snap-shot; do
+            cp -r "native/$one" "$RUNNER_TEMP/$one"
+            if [[ "$one" != resource-monitor ]]; then cargo test --locked --manifest-path "$RUNNER_TEMP/$one/Cargo.toml"; fi
+            cargo build --locked --release --manifest-path "$RUNNER_TEMP/$one/Cargo.toml" --target x86_64-unknown-linux-gnu
+            mkdir -p "native/$one/target/x86_64-unknown-linux-gnu/release"
+            find "$RUNNER_TEMP/$one/target/x86_64-unknown-linux-gnu/release" -maxdepth 1 -type f -perm -u+x -exec cp {} "native/$one/target/x86_64-unknown-linux-gnu/release/" \;
+          done
+      - name: Package
+        working-directory: src
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
+          T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: true
+        run: |
+          export T3CODE_DESKTOP_UPDATE_REPOSITORY="$(jq -r .updateRepository ../overlay/void/brand.json)"
+          node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 --build-version "$VERSION" --skip-build --verbose
+          mkdir -p "$RUNNER_TEMP/installer-linux"
+          mv release/Void-Code-x86_64.AppImage "release/Void-Code-$VERSION-amd64.deb" release/latest-linux.yml "$RUNNER_TEMP/installer-linux/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-linux
+          path: ${{ runner.temp }}/installer-linux
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: What the packages say
+        run: bash overlay/tools/check-linux-packages.sh "$RUNNER_TEMP/installer-linux" "$VERSION" "$(jq -r .updateRepository overlay/void/brand.json)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: walk-linux
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: error
+          retention-days: 7
+
+  # The packages as people get them: the walk through the app, updates, older systems, and the real keyring.
+  linux-tests:
+    name: "Linux: ${{ matrix.name }}"
+    needs: [check, linux-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: appimage-de, name: "the AppImage (de)", package: AppImage, run: walk, lang: de }
+          - { id: appimage-en, name: "the AppImage (en)", package: AppImage, run: walk, lang: en }
+          - { id: deb-de, name: "the .deb (de)", package: deb, run: walk, lang: de }
+          - { id: deb-en, name: "the .deb (en)", package: deb, run: walk, lang: en }
+          - { id: update-appimage, name: update of the AppImage, package: AppImage, run: update }
+          - { id: update-deb, name: update of the .deb, package: deb, run: update }
+          - { id: older, name: Ubuntu 22.04 and Debian 12, run: containers }
+          - { id: keyring, name: the real keyring and xdg-mime, run: keyring }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PACKAGE: ${{ matrix.package }}
+      LANGUAGE_OF_WALK: ${{ matrix.lang }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: installer-linux, path: installer }
+      - uses: actions/download-artifact@v8
+        with: { name: walk-linux, path: walk }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: A screen, a session, and the package
+        if: matrix.package
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb dbus xdg-utils desktop-file-utils
+          # As Ubuntu 24.04 comes: programs may not build a sandbox of their own unless a profile of AppArmor says so. The
+          # .deb brings one, the AppImage has to manage without.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          if [[ "$PACKAGE" == deb ]]; then
+            sudo apt-get install -y ./installer/*.deb
+            echo "APP=/opt/Void Code/void-code" >> "$GITHUB_ENV"
+          else
+            chmod +x installer/*.AppImage
+            echo "APP=$PWD/installer/Void-Code-x86_64.AppImage" >> "$GITHUB_ENV"
+          fi
+      - name: Walk through the app
+        if: matrix.run == 'walk'
+        timeout-minutes: 20
+        run: VOID_UNTRANSLATED="$PWD/walk/untranslated.json" xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- node tools/smoke-linux.mjs "$APP" walk/statev2.sqlite test-out "$LANGUAGE_OF_WALK"
+      - name: Update to a next version
+        if: matrix.run == 'update'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          # Somebody has to type the password; this machine asks for none.
+          printf '#!/bin/sh\n[ "$1" = --disable-internal-agent ] && shift\nexec sudo "$@"\n' | sudo tee /usr/local/bin/pkexec > /dev/null
+          sudo chmod 755 /usr/local/bin/pkexec
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- node tools/update-test-linux.mjs "$PACKAGE" "$APP" installer walk/statev2.sqlite test-out/next "$VERSION"
+      - name: Update from the last release
+        if: matrix.run == 'update'
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLED: ${{ needs.check.outputs.installed }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$INSTALLED" ]]; then exit 0; fi
+          mkdir -p earlier
+          if ! gh release download "$INSTALLED" -R "$GITHUB_REPOSITORY" -p "*.$PACKAGE" -D earlier; then
+            # Only the first release with Linux has none before it.
+            names="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INSTALLED" --jq '.assets[].name')"
+            if grep -qE '\.(AppImage|deb)$' <<<"$names"; then echo "::error::The packages of $INSTALLED could not be fetched."; exit 1; fi
+            echo "::notice::$INSTALLED has no Linux package, nothing to update from."
+            exit 0
+          fi
+          app="$APP"
+          if [[ "$PACKAGE" == deb ]]; then
+            sudo apt-get remove -y void-code && sudo apt-get install -y ./earlier/*.deb
+          else
+            app="$(ls "$PWD"/earlier/*.AppImage)"
+          fi
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- node tools/update-test-linux.mjs "$PACKAGE" "$app" installer walk/statev2.sqlite test-out/last "$VERSION"
+      - name: Nothing of the app is left running
+        if: always() && matrix.package
+        run: |
+          if ps -eo pid,ppid,etimes,args | grep -iE '/opt/void code|\.appimage|\.mount_' | grep -v grep; then exit 1; fi
+      - name: In fresh systems
+        if: matrix.run == 'containers'
+        timeout-minutes: 25
+        run: |
+          for system in ubuntu:22.04 debian:12; do
+            echo "::group::$system"
+            bash tools/deb-in-container.sh "$system" "test-out/${system/:/-}" || failed="${failed:-} $system"
+            echo '::endgroup::'
+          done
+          if [[ -n "${failed:-}" ]]; then echo "::error::The .deb fails on$failed"; exit 1; fi
+      - name: The real keyring and the real xdg-mime
+        if: matrix.run == 'keyring'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gnome-keyring libsecret-tools xdg-utils desktop-file-utils dbus
+          mkdir -p "$RUNNER_TEMP/library"
+          (cd "$RUNNER_TEMP/library" && npm init -y > /dev/null && npm install --no-audit --no-fund --ignore-scripts @napi-rs/keyring@1.3.0)
+          export VOID_TEST_KEYRING_LIBRARY="$RUNNER_TEMP/library/node_modules/@napi-rs/keyring"
+          dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets; node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/linux-keyring.test.mjs'
+          # And without one: nobody may start it on demand either.
+          sudo rm -f /usr/share/dbus-1/services/org.freedesktop.secrets.service /usr/share/dbus-1/services/org.gnome.keyring.service
+          pkill gnome-keyring-d || true
+          VOID_TEST_KEYRING=none dbus-run-session -- node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/linux-keyring.test.mjs
+          node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/links-linux.test.mjs void/tests/links.test.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-${{ matrix.id }}
+          path: test-out
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Puts the files of the release together and lists them, in trial runs too. It cannot publish: it may only read.
+  release-files:
+    name: What the release holds
+    needs: [check, build, linux-build]
+    if: "!cancelled() && !failure() && needs.build.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - uses: actions/download-artifact@v8
+        with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        if: needs.check.outputs.linux == 'true'
+        with: { name: installer-linux, path: installer }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          LINUX: ${{ needs.check.outputs.linux }}
+          INSTALLED: ${{ needs.check.outputs.installed }}
+        run: bash tools/release-files.sh installer "$VERSION" "$LINUX" "$INSTALLED"
+
   publish:
     name: Publish
-    needs: [check, build, windows-tests, windows-fixes, smoke, first-run, update, cloud-sync]
+    needs: [check, build, windows-tests, windows-fixes, smoke, first-run, update, cloud-sync, linux-build, linux-tests, release-files]
     # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
-    if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
+    # Every job before it has to be green by name; only without Linux ("linux" switched off) its two may be left out.
+    if: "!cancelled() && !failure() && needs.check.outputs.build == 'true' && needs.build.result == 'success' && needs.windows-tests.result == 'success' && needs.windows-fixes.result == 'success' && needs.smoke.result == 'success' && needs.first-run.result == 'success' && needs.update.result == 'success' && needs.cloud-sync.result == 'success' && needs.release-files.result == 'success' && (needs.check.outputs.linux == 'false' || (needs.linux-build.result == 'success' && needs.linux-tests.result == 'success')) && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -847,14 +1089,19 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
         with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        if: needs.check.outputs.linux == 'true'
+        with: { name: installer-linux, path: installer }
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
           TAG: ${{ needs.check.outputs.tag }}
+          LINUX: ${{ needs.check.outputs.linux }}
+          INSTALLED: ${{ needs.check.outputs.installed }}
         run: |
           set -euo pipefail
-          (cd installer && sha256sum * > SHA256SUMS)
+          bash tools/release-files.sh installer "$VERSION" "$LINUX" "$INSTALLED"
           # What is new: Void Code's own points from void/whats-new.json, and when this release moves to another
           # T3 Code version, T3 Code's notes word for word. release.json still names the T3 Code of the last release.
           previous="$(jq -r '.upstream // ""' release.json)"
@@ -947,7 +1194,7 @@ jobs:
 
   report:
     name: Report a failure
-    needs: [check, monitor, build, smoke, first-run, update, cloud-sync, publish, evaluate, remind]
+    needs: [check, monitor, build, smoke, first-run, update, cloud-sync, linux-build, linux-tests, release-files, publish, evaluate, remind]
     # Only the automatic runs (schedule, or clock.yml through the bot) open an issue. A manual run or re-run
     # is watched by whoever started it. Automatic runs build nothing any more, so what fails there is the evaluation;
     # its title must never start with "Void Code could not be built" (that sets off the "issue → fix" thread) and it

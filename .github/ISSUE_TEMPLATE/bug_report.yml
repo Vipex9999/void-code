@@ -25,6 +25,7 @@ body:
         - Threads and agents
         - Computer Use
         - Telegram Remote
+        - Cloud Sync
         - Token Optimizer
         - Skills & plugins
         - Settings
@@ -55,7 +56,8 @@ body:
       description: Optional. Please remove tokens, paths or anything else private first.
       render: text
   - type: input
-    id: windows
+    id: system
     attributes:
-      label: Windows version
-      placeholder: Windows 11 24H2
+      label: Your system
+      description: On Linux also whether you use the .deb or the AppImage, and your desktop (GNOME, KDE …).
+      placeholder: Windows 11 24H2, or Ubuntu 24.04, .deb, GNOME

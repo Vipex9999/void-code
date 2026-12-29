@@ -1,0 +1,32 @@
+diff --git a/apps/desktop/src/app/DesktopClockFormat.ts b/apps/desktop/src/app/DesktopClockFormat.ts
+index 3490f109be8a5866855e4c62c9a5080849d23f92..5b6e18061343aed6d79b6833b1d19b0fb5039a38 100644
+--- a/apps/desktop/src/app/DesktopClockFormat.ts
++++ b/apps/desktop/src/app/DesktopClockFormat.ts
+@@ -17,7 +17,7 @@ export class DesktopClockFormat extends Context.Service<
+ const clockFormatQuery = ChildProcess.make(
+   "gsettings",
+   ["get", "org.gnome.desktop.interface", "clock-format"],
+-  { stdin: "ignore", stderr: "ignore" },
++  { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" },
+ );
+ 
+ export const readGnomeHourCycle = Effect.gen(function* () {
+diff --git a/apps/desktop/src/app/DesktopPrimaryPaste.ts b/apps/desktop/src/app/DesktopPrimaryPaste.ts
+index 2c7aa59a7989c7c9353698d56fa4b024422b2581..c8e5db21c73ff28497cb7630b1d28deec1b4f8b6 100644
+--- a/apps/desktop/src/app/DesktopPrimaryPaste.ts
++++ b/apps/desktop/src/app/DesktopPrimaryPaste.ts
+@@ -19,12 +19,12 @@ export class DesktopPrimaryPaste extends Context.Service<
+ const gsettingsQuery = ChildProcess.make(
+   "gsettings",
+   ["get", "org.gnome.desktop.interface", "gtk-enable-primary-paste"],
+-  { stdin: "ignore", stderr: "ignore" },
++  { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" },
+ );
+ const dconfQuery = ChildProcess.make(
+   "dconf",
+   ["read", "/org/gnome/desktop/interface/gtk-enable-primary-paste"],
+-  { stdin: "ignore", stderr: "ignore" },
++  { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" },
+ );
+ 
+ export const readGtkPrimaryPasteEnabled = Effect.gen(function* () {
