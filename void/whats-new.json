@@ -1,5 +1,27 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "cloud-sync",
+      "title": {
+        "en": "Cloud Sync: the newer file always stays",
+        "de": "Cloud Sync: Die neuere Datei bleibt immer"
+      },
+      "text": {
+        "en": "If a PC could not replace a file of a thread without a project, for example because it was open, its old version could later overwrite the newer one on your other PC. That is fixed, and the report names the file. It is best to update all your PCs.",
+        "de": "Konnte ein PC eine Datei eines Threads ohne Projekt nicht ersetzen, etwa weil sie gerade offen war, konnte seine alte Fassung später die neuere auf deinem anderen PC überschreiben. Das ist behoben, und der Bericht nennt die Datei. Aktualisiere am besten alle deine PCs."
+      }
+    },
+    {
+      "title": {
+        "en": "Void Code for Linux (beta)",
+        "de": "Void Code für Linux (Beta)"
+      },
+      "text": {
+        "en": "As a .deb for Ubuntu and Debian and as an AppImage for the rest, with updates inside the app. Telegram Remote and Cloud Sync run there too and keep what is secret in the keyring of your system. Computer Use is still missing there.",
+        "de": "Als .deb für Ubuntu und Debian und als AppImage für alle anderen, mit Updates in der App. Telegram Remote und Cloud Sync laufen dort auch und legen Geheimes im Schlüsselbund deines Systems ab. Computer Use fehlt dort noch."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.12",

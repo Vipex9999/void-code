@@ -1014,7 +1014,7 @@ jobs:
           # Somebody has to type the password; this machine asks for none.
           printf '#!/bin/sh\n[ "$1" = --disable-internal-agent ] && shift\nexec sudo "$@"\n' | sudo tee /usr/local/bin/pkexec > /dev/null
           sudo chmod 755 /usr/local/bin/pkexec
-          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- node tools/update-test-linux.mjs "$PACKAGE" "$APP" installer walk/statev2.sqlite test-out/next "$VERSION"
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec node "$@"' _ tools/update-test-linux.mjs "$PACKAGE" "$APP" installer walk/statev2.sqlite test-out/next "$VERSION"
       - name: Update from the last release
         if: matrix.run == 'update'
         timeout-minutes: 15
@@ -1038,7 +1038,7 @@ jobs:
           else
             app="$(ls "$PWD"/earlier/*.AppImage)"
           fi
-          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- node tools/update-test-linux.mjs "$PACKAGE" "$app" installer walk/statev2.sqlite test-out/last "$VERSION"
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec node "$@"' _ tools/update-test-linux.mjs "$PACKAGE" "$app" installer walk/statev2.sqlite test-out/last "$VERSION"
       - name: Nothing of the app is left running
         if: always() && matrix.package
         run: |
