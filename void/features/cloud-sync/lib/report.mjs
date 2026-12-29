@@ -13,6 +13,8 @@
 //     skipped   reason, detail, from, project
 //   warnings: { code, device }
 
+import { KEYRING_TEXTS } from '../../../extensions/secrets/keyring.mjs'
+
 /** What a run has done, as opposed to what it could not do: nobody finds that out by looking again. */
 const DONE = new Set(['saved', 'fetched', 'updated', 'copied', 'renamed', 'needed', 'files'])
 
@@ -63,7 +65,7 @@ const WORDS = {
       sessions: title => `Das Gedächtnis des Agents von ${title} ist zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: title => `Die Dateien von ${title} sind zu groß und bleiben nur auf diesem PC.`,
       picked: title => `${title} arbeitet in einem Ordner, den du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
-      parts: (title, names) => `Aus dem Ordner von ${title} bleibt auf diesem PC: ${names}. Schlüssel, Git-Daten und fertige Builds nimmt Cloud Sync nie mit.`,
+      parts: (title, names) => `Aus dem Ordner von ${title} bleibt auf diesem PC: ${names}. Cloud Sync nimmt keine Schlüssel, Git-Daten und fertigen Builds mit, und nichts, dessen Name nicht unter Windows und Linux geht.`,
     },
     more: (names, n) => `${names} und ${n} mehr`,
     files: {
@@ -109,7 +111,7 @@ const WORDS = {
       picked: n => `${n} arbeiten in Ordnern, die du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
       aside: n => `Bei ${n} waren Dateien auf beiden PCs geändert. Die neuere Fassung ist da, deine liegt daneben und endet auf .void-backup.`,
       blocked: n => `Bei ${n} haben nicht alle Dateien Platz gefunden. Hier liegt unter ihrem Namen schon ein Ordner oder eine Verknüpfung.`,
-      parts: n => `Aus den Ordnern von ${n} bleibt etwas auf diesem PC: Schlüssel, Git-Daten und fertige Builds nimmt Cloud Sync nie mit.`,
+      parts: n => `Aus den Ordnern von ${n} bleibt etwas auf diesem PC: Cloud Sync nimmt keine Schlüssel, Git-Daten und fertigen Builds mit, und nichts, dessen Name nicht unter Windows und Linux geht.`,
     },
     warnings: {
       device_waiting: pc => `Der neueste Stand von ${pc} ist noch nicht ganz in der Cloud angekommen.`,
@@ -149,7 +151,9 @@ const WORDS = {
       decrypt_failed: 'Die gespeicherte Anmeldung lässt sich auf diesem PC nicht öffnen. Verbinde die Cloud noch einmal.',
       bad_file: 'Die gespeicherte Anmeldung ist beschädigt. Verbinde die Cloud noch einmal.',
       blocked: 'Windows erlaubt hier den Schutz der Anmeldung nicht. Das legt meist die Firma fest.',
-      unsupported_platform: 'Cloud Sync gibt es auf diesem System noch nicht.',
+      unsupported_platform: 'Cloud Sync läuft in der App von Void Code unter Windows und Linux.',
+      no_keyring: KEYRING_TEXTS.no_keyring.de,
+      locked: KEYRING_TEXTS.locked.de,
       not_ours: 'In diesem Ordner liegt schon etwas anderes unter dem Namen von Cloud Sync. Wähle einen anderen Ordner.',
       too_large: 'Die Cloud nimmt so große Dateien nicht an.',
       expired: 'Die Anmeldung hat zu lange gedauert. Versuche es noch einmal.',
@@ -177,7 +181,7 @@ const WORDS = {
       sessions: title => `The agent's memory of ${title} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: title => `The files of ${title} are too large and stay on this PC only.`,
       picked: title => `${title} works in a folder you chose. The files in it stay on this PC.`,
-      parts: (title, names) => `From the folder of ${title} this stays on this PC: ${names}. Cloud Sync never takes keys, Git data and finished builds along.`,
+      parts: (title, names) => `From the folder of ${title} this stays on this PC: ${names}. Cloud Sync takes no keys, Git data and finished builds along, and nothing whose name does not work on both Windows and Linux.`,
     },
     more: (names, n) => `${names} and ${n} more`,
     files: {
@@ -223,7 +227,7 @@ const WORDS = {
       picked: n => `${n} work in folders you chose. The files in them stay on this PC.`,
       aside: n => `Files of ${n} were changed on both PCs. The newer version is here, yours is next to it and ends with .void-backup.`,
       blocked: n => `Not all files of ${n} found their place. A folder or a link already has their name here.`,
-      parts: n => `Something from the folders of ${n} stays on this PC: Cloud Sync never takes keys, Git data and finished builds along.`,
+      parts: n => `Something from the folders of ${n} stays on this PC: Cloud Sync takes no keys, Git data and finished builds along, and nothing whose name does not work on both Windows and Linux.`,
     },
     warnings: {
       device_waiting: pc => `The newest state of ${pc} has not fully arrived in the cloud yet.`,
@@ -263,7 +267,9 @@ const WORDS = {
       decrypt_failed: 'The stored sign-in cannot be opened on this PC. Connect the cloud once more.',
       bad_file: 'The stored sign-in is damaged. Connect the cloud once more.',
       blocked: 'Windows does not allow the sign-in to be protected here. Usually the company decides that.',
-      unsupported_platform: 'Cloud Sync does not work on this system yet.',
+      unsupported_platform: 'Cloud Sync runs in the Void Code app on Windows and Linux.',
+      no_keyring: KEYRING_TEXTS.no_keyring.en,
+      locked: KEYRING_TEXTS.locked.en,
       not_ours: 'Something else already has the name of Cloud Sync in this folder. Choose another folder.',
       too_large: 'The cloud does not take files this large.',
       expired: 'The sign-in took too long. Try again.',

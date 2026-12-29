@@ -3,7 +3,7 @@
   "desktop": "presence.cjs",
   "panel": "telegram",
   "port": 24863,
-  "platforms": ["win32"],
+  "platforms": ["win32", "linux"],
   "name": "Telegram Remote",
   "description": {
     "en": "Your threads reach you on Telegram when you are away from the PC, or whenever you write to them from the phone: questions, approvals, plans and finished runs arrive as cards, and you answer with a tap or a reply. Everything runs on this PC with your own bot; nothing goes through a server of Void Code.",

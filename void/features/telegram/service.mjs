@@ -39,6 +39,7 @@ import { createPoller } from './lib/poller.mjs'
 import { createOutbox } from './lib/outbox.mjs'
 import { createPairing, deepLinks } from './lib/pairing.mjs'
 import { findToken, readCredentialsFile } from './lib/importfile.mjs'
+import { ownApp, ownLinux } from '../../extensions/platform.mjs'
 import { createSecrets } from './lib/secrets.mjs'
 import { createT3Client } from './lib/t3client.mjs'
 import { createWatcher, createKvMemory, lastAssistantText } from './lib/watcher.mjs'
@@ -52,7 +53,7 @@ import { createPinBar } from './lib/pinbar.mjs'
 import { createImageRenderer } from './lib/imagecards.mjs'
 import { createTopics } from './lib/topics.mjs'
 import { createVoice } from './lib/voice.mjs'
-import { createSystemVoice } from './lib/systemvoice.mjs'
+import { createSystemVoice, systemVoiceSupported } from './lib/systemvoice.mjs'
 import { createCommands, pairingReply, KV } from './lib/commands.mjs'
 import {
   decodeCallback, CB, offlineLine, onlineAgain, welcomeCard, takeoverAsk, strangerNotice, overviewCard, notice, escapeHtml,
@@ -76,6 +77,8 @@ export const DEFAULT_SERVICE_TIMING = Object.freeze({
   disableBudgetMs: 3_000,
   /** "Wieder da – n Nachrichten nachgeholt" waits this long after the first round, so the backlog is counted. */
   backAgainDelayMs: 3 * SECOND,
+  /** A stored token that could not be read (a busy logon, a locked keyring) is tried again after this long. */
+  secretRetryMs: 30 * SECOND,
   /** A token is checked with getMe again after this long (checks of the extension page). */
   verifyFreshMs: 10 * MINUTE,
   /** The pairing link is shown only after the poller adopted the bot (K16), at most this long. */
@@ -335,6 +338,7 @@ function makeLogger({ sink, tokens }) {
  * @param {(id: string) => boolean|undefined} [deps.option]  the host's on/off options (keepAwake, quietHours)
  * @param {NodeJS.ProcessEnv} [deps.env]
  * @param {string} [deps.platform]
+ * @param {string} [deps.electron]                process.versions.electron: on Linux only the server of the app itself runs this
  * @param {{ now(): number, setTimeout: Function, clearTimeout: Function }} [deps.clock]
  * @param {(level: string, line: string) => void} [deps.logSink]   default: warnings and errors to the console
  * @param {{ save(v: unknown): Promise<void>, load(): Promise<any>, remove(): Promise<void> }} [deps.secrets]
@@ -357,6 +361,7 @@ export function createTelegramService(deps) {
     option = () => undefined,
     env = process.env,
     platform = process.platform,
+    electron = process.versions.electron,
     clock = realClock,
     createApi = createBotApi,
     createT3 = opts => createT3Client(opts),
@@ -368,7 +373,11 @@ export function createTelegramService(deps) {
   const now = () => clock.now()
   const pcName = deps.pcName ?? (env.COMPUTERNAME || os.hostname() || 'PC')
   const baseUrl = env.VOID_TELEGRAM_BASE_URL || 'https://api.telegram.org'
-  const secrets = deps.secrets ?? createSecrets({ dir: dataDir, platform })
+  const secrets = deps.secrets ?? createSecrets({ dir: dataDir, platform, electron })
+  /** Windows and Void Code's app on Linux; not a server in the WSL or one without the app. */
+  const supported = ownApp({ platform, electron }) || !!deps.secrets
+  /** The token lies in the user's keyring, which may be missing or locked for a while and come back by itself. */
+  const inKeyring = ownLinux({ platform, electron })
   const storeFile = deps.storeFile ?? path.join(dataDir, 'state.sqlite')
   const configFile = path.join(dataDir, 'config.json')
   const tokenFile = path.join(dataDir, 'token')
@@ -378,6 +387,7 @@ export function createTelegramService(deps) {
   let secret = null // { botToken, installSecret } once loaded; never leaves this closure
   let secretsError = null
   let secretsLoaded = null // promise
+  let secretsTimer = null
   const log = makeLogger({ sink: deps.logSink, tokens: () => [secret?.botToken].filter(Boolean) })
 
   // ---- process-level state ----
@@ -385,6 +395,7 @@ export function createTelegramService(deps) {
   let server = null
   let standbyTimer = null
   let presenceToken = null
+  let presenceByWindow = false
   let stopped = false
   let setupUntil = 0
   let wizardRequest = null
@@ -460,7 +471,7 @@ export function createTelegramService(deps) {
     try {
       mutedUntil = store ? Number(store.kvGet(KV.muted, 0)) || null : null
     } catch {}
-    return resolveSettings({ ...config, quiet, lang: lang(), mutedUntil })
+    return resolveSettings({ ...config, ...(systemVoiceSupported(platform) ? {} : { voiceEngine: 't3' }), quiet, lang: lang(), mutedUntil })
   }
 
   // ---- small helpers ----
@@ -495,19 +506,21 @@ export function createTelegramService(deps) {
 
   // Failures worth another try (a busy logon, PowerShell slow to start): the next caller tries again. Only a
   // secret that really cannot be decrypted here (another Windows account or PC) or a damaged file is final.
-  const SECRET_FINAL = new Set(['decrypt_failed', 'bad_file', 'unsupported_platform'])
-  const SECRET_RETRY_MS = 30 * SECOND
+  const SECRET_FINAL = new Set(['decrypt_failed', 'bad_file', 'bad_entry', 'unsupported_platform'])
   let secretsRetryAt = 0
 
-  function loadSecrets({ force = false } = {}) {
+  /** `again`: the user asked for it just now, so a locked keyring may ask for its password once more. */
+  function loadSecrets({ force = false, again = false } = {}) {
     if (force) {
       secretsLoaded = null
       secretsRetryAt = 0
     }
     if (secretsLoaded && secretsError && !SECRET_FINAL.has(secretsError) && now() >= secretsRetryAt) secretsLoaded = null
     secretsLoaded ??= (async () => {
+      secretsRetryAt = Infinity // not a second time while this one still waits
       try {
-        const value = await secrets.load()
+        // A keyring only asks for its password when Telegram Remote is meant to run.
+        const value = await (inKeyring ? secrets.load({ ask: again ? 'again' : enabled() ? 'once' : 'never' }) : secrets.load())
         if (value && typeof value === 'object' && typeof value.botToken === 'string') {
           secret = { botToken: value.botToken, installSecret: typeof value.installSecret === 'string' && value.installSecret ? value.installSecret : null }
           if (!secret.installSecret) {
@@ -519,11 +532,28 @@ export function createTelegramService(deps) {
       } catch (error) {
         // A secret from another Windows user or PC, a blocked PowerShell: the panel says so; nothing polls.
         secretsError = String(error?.code ?? 'failed')
-        secretsRetryAt = now() + SECRET_RETRY_MS
+        secretsRetryAt = now() + T.secretRetryMs
         log.warn(`the stored token could not be read (${secretsError})${SECRET_FINAL.has(secretsError) ? '' : '; trying again later'}`)
+        followKeyring()
       }
     })()
     return secretsLoaded
+  }
+
+  const keyringWaits = () => inKeyring && !!secretsError && !SECRET_FINAL.has(secretsError)
+
+  /** Nobody tells us when a keyring appears or is unlocked: while Telegram Remote is on, look now and then. */
+  function followKeyring() {
+    if (secretsTimer || !keyringWaits() || !enabled() || stopped) return
+    secretsTimer = clock.setTimeout(() => {
+      secretsTimer = null
+      if (!stopped) void lookAgain()
+    }, T.secretRetryMs + 50)
+    secretsTimer?.unref?.()
+  }
+  async function lookAgain() {
+    await loadSecrets()
+    if (!secretsError && !stopped) await reconcile()
   }
 
   // ---- store, pairing ----
@@ -872,7 +902,7 @@ export function createTelegramService(deps) {
     },
   }
 
-  /** Voice messages both ways (lib/voice.mjs): T3's speech recognition in, the Windows voices or T3's out. */
+  /** Voice messages both ways (lib/voice.mjs): T3's speech recognition in, the Windows voices (there) or T3's out. */
   function voice() {
     voiceEngine ??= createVoice({
       t3: { http: (...a) => (engine.t3 ?? offlineT3).http(...a) },
@@ -1535,8 +1565,10 @@ export function createTelegramService(deps) {
   async function acceptToken(raw, { chatId = null } = {}) {
     const token = typeof raw === 'string' ? findToken(raw) : null
     if (!token) return [400, { ok: false, error: 'no_token' }]
-    if (platform !== 'win32' && !deps.secrets) return [409, { ok: false, error: 'unsupported_platform' }]
+    if (!supported) return [409, { ok: false, error: 'unsupported_platform' }]
     if (!canPoll()) return [409, { ok: false, error: 'test_copy' }]
+    // Without a keyring nothing can be stored, so Telegram is not even asked. A locked one asks the user when it stores.
+    if (inKeyring && (await secrets.status()) === 'no_keyring') return [409, { ok: false, error: 'no_keyring' }]
     const api = createApi({ token, baseUrl, fetch: deps.fetch ?? globalThis.fetch, log })
     let me
     try {
@@ -1567,7 +1599,9 @@ export function createTelegramService(deps) {
     try {
       await secrets.save({ botToken: token, installSecret })
     } catch (error) {
-      return [500, { ok: false, error: 'secret_store', code: String(error?.code ?? 'failed') }]
+      const code = String(error?.code ?? 'failed')
+      if (inKeyring && (code === 'no_keyring' || code === 'locked')) return [409, { ok: false, error: code === 'locked' ? 'keyring_locked' : code }]
+      return [500, { ok: false, error: 'secret_store', code }]
     }
     ensureStore()
     // The old token's poller goes first, through the reconcile chain so nothing restarts it in between: a long poll
@@ -1667,6 +1701,7 @@ export function createTelegramService(deps) {
     const n = engine.notifier
     if (n) safe(() => n.reportPresence(body))
     const ev = typeof body?.event === 'string' ? body.event : null
+    if (!ev) presenceByWindow = body?.byWindow === true
     // A quit that did not happen (the window vetoed it): reports keep coming, so the PC is back.
     if (!ev && engine.offlineSent && now() - engine.offlineAt > 10 * SECOND) comeBack()
     if (ev === 'suspend') await goOffline('suspend')
@@ -1726,11 +1761,13 @@ export function createTelegramService(deps) {
   // ---- the panel's view ----
 
   function connectionState() {
-    if (platform !== 'win32' && !deps.secrets) return { state: 'unsupported' }
+    if (!supported) return { state: 'unsupported' }
     if (role === 'standby') return { state: 'standby' }
     if (role === 'off') return { state: 'off', reason: 'ports' }
     if (!canPoll()) return { state: 'test_copy' }
     if (secretsError && SECRET_FINAL.has(secretsError)) return { state: 'secret_error', reason: secretsError }
+    if (inKeyring && secretsError === 'no_keyring') return { state: 'no_keyring' }
+    if (inKeyring && secretsError === 'locked') return { state: 'keyring_locked' }
     // A passing failure (timeout at a busy logon) is not "enter the token again": it is tried again shortly.
     if (secretsError) return { state: 'connecting', reason: `secret_${secretsError}` }
     if (!secret?.botToken) return { state: 'not_set_up' }
@@ -1811,6 +1848,8 @@ export function createTelegramService(deps) {
       t3: engine.t3 ? { state: engine.t3.state } : { state: 'off' },
       openRequests: safe(() => store.listOpenRequests({ states: ['open'] }).length, 0),
       presence: safe(() => engine.notifier?.presence() ?? null),
+      // This desktop does not say how long nobody used it, so presence.cjs goes by its own window.
+      presenceByWindow,
       quietNow: safe(() => engine.notifier?.quietNow() ?? false, false),
       locked: !!safe(() => store?.kvGet(KV.locked, null)),
       settings: { ...s, keepAwake: keepAwakeWanted(), alwaysAsk: config.alwaysAsk === true, lang: config.lang ?? null, uiLang: config.uiLang ?? null },
@@ -1851,7 +1890,11 @@ export function createTelegramService(deps) {
     const [, , , ...rest] = pathname.split('/') // '', 'v1', 'telegram', ...
     const route = rest.join('/')
     if (method === 'GET') {
-      if (route === 'state') return [200, stateView()]
+      if (route === 'state') {
+        // Somebody looks at the page: a keyring that came or was unlocked meanwhile shows with the next answer.
+        if (keyringWaits() && now() >= secretsRetryAt) void lookAgain()
+        return [200, stateView()]
+      }
       if (route === 'pairing/status') return [200, { ok: true, ...(pairingView() ?? {}), owner: stateView().owner }]
       if (route === 'diagnostics') return [200, diagnostics()]
       return [404, { ok: false, error: 'not-found' }]
@@ -1861,7 +1904,7 @@ export function createTelegramService(deps) {
     // A test copy (VOID_PORT_BASE without a fake Bot API on this machine) never touches a real bot: no getMe, no
     // renaming, no webhook removal, nothing sent, even when someone feeds it the user's token.
     if (BOT_ROUTES.has(route) && !canPoll()) return [409, { ok: false, error: 'test_copy' }]
-    await loadSecrets({ force: route === 'retry' })
+    await loadSecrets({ force: route === 'retry', again: route === 'retry' })
     ensureStore()
     switch (route) {
       case 'token':
@@ -2139,7 +2182,7 @@ export function createTelegramService(deps) {
   const api = {
     /** Listens and returns at once; DPAPI, the store and the T3 connection follow in the background. */
     start() {
-      if (platform !== 'win32' && !deps.secrets) {
+      if (!supported) {
         role = 'off'
         return Promise.resolve(role)
       }
@@ -2152,6 +2195,8 @@ export function createTelegramService(deps) {
       if (role !== 'active') return
       if (on) {
         if (engine.notifying) return
+        // Switched on: now a locked keyring may ask.
+        if (keyringWaits()) await loadSecrets({ force: true })
         await reconcile()
         return
       }
@@ -2203,6 +2248,7 @@ export function createTelegramService(deps) {
     stopped = true
     if (standbyTimer) clearTimeout(standbyTimer)
     if (setupTimer) clock.clearTimeout(setupTimer)
+    if (secretsTimer) clock.clearTimeout(secretsTimer)
     if (cleanupTimer) clearInterval(cleanupTimer)
     await reconciling
     stopNotifying()

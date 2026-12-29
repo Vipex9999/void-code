@@ -37,7 +37,7 @@ const isUnmissed = name => /^(?:node_modules|\.venv)$/i.test(name) || BACKUP.tes
 export const missedOf = skipped => [...new Set(skipped.map(({ name }) => path.posix.basename(name)).filter(name => !isUnmissed(name)))].sort()
 
 const lstat = file => fs.promises.lstat(file).catch(error => error.code === 'ENOENT' || error.code === 'ENOTDIR' ? null : Promise.reject(error))
-/** What Windows and macOS take for the same name. */
+/** What Windows and macOS take for the same name; on Linux both can lie side by side. */
 const folded = name => name.normalize('NFC').toLowerCase()
 
 // ---- reading ----
@@ -297,6 +297,8 @@ export async function putFile(root, { name, staged }, { grows = false, known } =
     await moveOver(staged, target, check)
     return { result: 'placed' }
   }
+  // On Linux a script stays one that can be started, and what others may read stays so.
+  if (process.platform !== 'win32') await fs.promises.chmod(staged, there.mode & 0o777)
   const { size } = await fs.promises.lstat(staged)
   const start = (there.size === size || grows) && await sameStart(target, staged, Math.min(there.size, size))
   if (start && there.size === size) return { result: 'same' }
@@ -338,6 +340,38 @@ export async function claimFolder(root, name) {
 }
 
 /**
+ * How a file from the cloud is spelled here. "Notes.md" of a Windows PC is the "notes.md" that is here already, and "ü" of
+ * one letter is the one of two: otherwise Linux would keep both side by side, and the old one would go back to the cloud.
+ */
+function spelling(root) {
+  const folders = new Map()
+  const namesIn = async dir => {
+    if (!folders.has(dir)) {
+      const entries = await fs.promises.readdir(dir).catch(() => [])
+      folders.set(dir, { exact: new Set(entries), folded: new Map(entries.sort().reverse().map(name => [folded(name), name])) })
+    }
+    return folders.get(dir)
+  }
+  return async name => {
+    const parts = []
+    for (const part of name.split('/')) {
+      const known = await namesIn(path.join(root, ...parts))
+      const own = known.exact.has(part) ? part : known.folded.get(folded(part)) ?? part
+      known.exact.add(own)
+      known.folded.set(folded(own), own)
+      parts.push(own)
+    }
+    return parts.join('/')
+  }
+}
+
+/** `known` of placeFolder() after an upload: one state for each file, however it was spelled before. */
+export function withHashes(known = {}, hashes = {}) {
+  const now = new Set(Object.keys(hashes).map(folded))
+  return { ...Object.fromEntries(Object.entries(known).filter(([name]) => !now.has(folded(name)))), ...hashes }
+}
+
+/**
  * Puts the staged files of a thread without a project into its folder. Nothing is ever deleted: a file that was
  * removed on the other PC is only named.
  * @param {string} folder
@@ -349,14 +383,15 @@ export async function claimFolder(root, name) {
 export async function placeFolder(folder, files, known = {}) {
   checkNames(files.map(file => file.name))
   const placed = [], backups = [], blocked = [], leftover = [], next = {}
+  const seen = new Map(Object.entries(known).map(([name, hash]) => [folded(name), hash])), here = spelling(folder)
   for (const file of files) {
-    const { result, backup } = await putFile(folder, file, { known: Object.hasOwn(known, file.name) ? known[file.name] : undefined })
+    const { result, backup } = await putFile(folder, { ...file, name: await here(file.name) }, { known: seen.get(folded(file.name)) })
     if (result === 'blocked') blocked.push(file.name)
     else next[file.name] = file.hash
     if (result === 'placed') placed.push(file.name)
     if (backup) backups.push(backup)
   }
-  const names = new Set(files.map(file => file.name))
-  for (const name of Object.keys(known)) if (!names.has(name) && await lstat(below(folder, name))) leftover.push(name)
+  const names = new Set(files.map(file => folded(file.name)))
+  for (const name of Object.keys(known)) if (!names.has(folded(name)) && await lstat(below(folder, name))) leftover.push(name)
   return { placed, backups, blocked, leftover, known: next }
 }

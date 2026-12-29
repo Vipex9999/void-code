@@ -4,12 +4,14 @@
 //   service.mjs   the service inside Void Code's server (127.0.0.1:24863, base + 3): polls Telegram, talks to T3,
 //                 answers the settings panel; puts the lib/ modules together
 //   presence.cjs  in the desktop app's main process: here or away (idle, lock, sleep), the "offline" line on quit,
-//                 keeping Windows awake while agents work and the user is away
+//                 keeping the PC awake while agents work and the user is away
 //   lib/          Bot API client, store, routing, pairing, T3 client, notifier, responder, commands
 //
 // Settings live in <data>/config.json (written by the panel through the service). The host's two on/off options
 // below are mirrored into it, so the panel and Settings → Connections → Telegram Remote always show the same values; config.json
 // is the source of truth when both were set.
+import { ownApp, ownLinux } from '../../extensions/platform.mjs'
+import { KEYRING_TEXTS } from '../../extensions/secrets/keyring.mjs'
 import { createTelegramService } from './service.mjs'
 
 let service = null
@@ -17,8 +19,14 @@ let service = null
 const userError = (en, de) => Object.assign(new Error(en), { userMessage: { en, de } })
 
 function need() {
-  if (!service) throw userError('Telegram runs on Windows only for now.', 'Telegram läuft vorerst nur unter Windows.')
+  if (!service) throw userError('Telegram Remote runs in the Void Code app on Windows and Linux.', 'Telegram Remote läuft in der App von Void Code unter Windows und Linux.')
   return service
+}
+
+const unreadable = t => t('The stored token cannot be read with this user account. Enter it again.', 'Der gespeicherte Token lässt sich mit diesem Benutzerkonto nicht lesen. Gib ihn neu ein.')
+const keyringText = (t, state) => {
+  const { en, de } = KEYRING_TEXTS[state === 'keyring_locked' ? 'locked' : 'no_keyring']
+  return t(en, de)
 }
 
 /** The check of the connection to Telegram, from the service's view. */
@@ -53,7 +61,10 @@ function connectionCheck(t, view) {
     case 'test_copy':
       return { ...base, state: 'skipped', detail: t('A test copy of Void Code never uses your bot.', 'Eine Testkopie von Void Code nutzt deinen Bot nie.') }
     case 'secret_error':
-      return { ...base, state: 'error', action: 'wizard', detail: t('The stored token cannot be read on this Windows account. Enter it again.', 'Der gespeicherte Token lässt sich unter diesem Windows-Konto nicht lesen. Gib ihn neu ein.') }
+      return { ...base, state: 'error', action: 'wizard', detail: unreadable(t) }
+    case 'no_keyring':
+    case 'keyring_locked':
+      return { ...base, state: 'skipped', detail: keyringText(t, c.state) }
     default:
       return { ...base, state: 'skipped', detail: t('Starts when Telegram Remote is switched on.', 'Startet, wenn Telegram Remote eingeschaltet ist.') }
   }
@@ -63,7 +74,8 @@ export default {
   version: '1.0.0',
 
   start(ctx) {
-    if (process.platform !== 'win32') return
+    // A server in the WSL, or one without the app, starts nothing.
+    if (!ownApp()) return
     service = createTelegramService({
       dataDir: ctx.paths.data,
       t3Home: ctx.paths.base,
@@ -72,7 +84,7 @@ export default {
       // The bot's language: ctx.text only builds texts for the window to translate, so the server never learns the
       // window's language here. The settings panel reports it (setting uiLang); until then the bot speaks German.
     })
-    // Returns at once: the bind is quick; the stored token (DPAPI), the store and T3 follow in the background.
+    // Returns at once: the bind is quick; the stored token (DPAPI, the keyring), the store and T3 follow in the background.
     service.start().catch(error => console.error('[void] telegram: start failed:', error?.message ?? error))
   },
 
@@ -85,8 +97,8 @@ export default {
       id: 'keepAwake',
       label: { en: 'Keep the PC awake while agents work', de: 'PC wach halten, solange Agents arbeiten' },
       description: {
-        en: 'While a thread runs and you are away, Windows does not go to sleep, so your answers from Telegram still reach it. The screen may still turn off.',
-        de: 'Solange ein Thread läuft und du weg bist, geht Windows nicht in den Ruhezustand, damit deine Antworten aus Telegram noch ankommen. Der Bildschirm darf trotzdem ausgehen.',
+        en: 'While a thread runs and you are away, the PC does not go to sleep, so your answers from Telegram still reach it. The screen may still turn off.',
+        de: 'Solange ein Thread läuft und du weg bist, geht der PC nicht in den Ruhezustand, damit deine Antworten aus Telegram noch ankommen. Der Bildschirm darf trotzdem ausgehen.',
       },
       default: true,
     },
@@ -111,8 +123,8 @@ export default {
 
   async checks(ctx) {
     const t = ctx.text
-    if (process.platform !== 'win32' || !service) {
-      return [{ id: 'platform', icon: 'alert', required: true, state: 'error', title: t('Windows only', 'Nur Windows'), detail: t('Telegram Remote works on Windows for now.', 'Telegram Remote läuft vorerst nur unter Windows.') }]
+    if (!ownApp() || !service) {
+      return [{ id: 'platform', icon: 'alert', required: true, state: 'error', title: t('Not on this system', 'Nicht auf diesem System'), detail: t('Telegram Remote runs in the Void Code app on Windows and Linux.', 'Telegram Remote läuft in der App von Void Code unter Windows und Linux.') }]
     }
     const view = await service.checkState()
     const checks = []
@@ -128,13 +140,15 @@ export default {
         'A bot of your own in Telegram. Its key is stored encrypted and never leaves this PC.',
         'Ein eigener Bot in Telegram. Sein Schlüssel wird verschlüsselt gespeichert und verlässt diesen PC nie.',
       ),
-      tech: t(
-        'Made with @BotFather. The token is encrypted for your Windows account (DPAPI).',
-        'Angelegt mit @BotFather. Der Token ist für dein Windows-Konto verschlüsselt (DPAPI).',
-      ),
+      tech: ownLinux()
+        ? t('Made with @BotFather. The token lies in the keyring of your user account.', 'Angelegt mit @BotFather. Der Token liegt im Schlüsselbund deines Benutzerkontos.')
+        : t('Made with @BotFather. The token is encrypted for your Windows account (DPAPI).', 'Angelegt mit @BotFather. Der Token ist für dein Windows-Konto verschlüsselt (DPAPI).'),
     }
-    if (view.secretsError) {
-      checks.push({ ...tokenCheck, state: 'error', action: 'wizard', detail: t('The stored token cannot be read on this Windows account. Enter it again.', 'Der gespeicherte Token lässt sich unter diesem Windows-Konto nicht lesen. Gib ihn neu ein.') })
+    const waits = view.connection?.state
+    if (waits === 'no_keyring' || waits === 'keyring_locked') {
+      checks.push({ ...tokenCheck, state: 'error', detail: keyringText(t, waits) })
+    } else if (view.secretsError) {
+      checks.push({ ...tokenCheck, state: 'error', action: 'wizard', detail: unreadable(t) })
     } else if (!view.configured) {
       checks.push({ ...tokenCheck, state: 'missing', action: 'wizard', detail: t('Not set up yet.', 'Noch nicht eingerichtet.') })
     } else if (v.ok === false) {

@@ -12,61 +12,10 @@ import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { createKeyring, KEYRING_TEXTS, SERVICE } from '../extensions/secrets/keyring.mjs'
+import { computer, LISTS } from './lib/fake-keyring.mjs'
 import { createSecrets, KEYRING_ACCOUNT } from '../features/telegram/lib/secrets.mjs'
 
 const TOKEN = { botToken: '123456:not-a-real-token', installSecret: 'ab"c\'d ü' }
-const LISTS = {
-  gdbus: ({ open, locked }) => { const list = found => (found.length ? `[objectpath ${found.map(p => `'${p}'`).join(', ')}]` : '@ao []'); return `(${list(open)}, ${list(locked)})\n` },
-  busctl: ({ open, locked }) => { const list = found => [found.length, ...found.map(p => `"${p}"`)].join(' '); return `aoao ${list(open)} ${list(locked)}\n` },
-  'dbus-send': ({ open, locked }) => { const list = found => `   array [\n${found.map(p => `      object path "${p}"\n`).join('')}   ]\n`; return `method return time=1.2 sender=:1.5 -> destination=:1.9 serial=5 reply_serial=2\n${list(open)}${list(locked)}` },
-}
-const NAMES = {
-  gdbus: names => `([${names.map(name => `'${name}'`).join(', ')}],)\n`,
-  busctl: names => `as ${names.length} ${names.map(name => `"${name}"`).join(' ')}\n`,
-  'dbus-send': names => `method return\n   array [\n${names.map(name => `      string "${name}"\n`).join('')}   ]\n`,
-}
-
-/** A computer with a keyring service (or none) and the library, which writes into the kernel's keyring without one. */
-function computer({ service = 'running', locked = false, programs = Object.keys(LISTS) } = {}) {
-  const pc = { service, locked, programs, kept: new Map(), kernel: new Map(), calls: [], asked: 0, touched: 0, answer: async () => 'opened', writesElsewhere: false }
-  pc.run = async (command, args) => {
-    pc.calls.push([command, ...args].join(' '))
-    if (!pc.programs.includes(command)) throw Object.assign(new Error('not there'), { code: 'ENOENT' })
-    const line = args.join(' ')
-    if (/ListNames/.test(line)) return NAMES[command](['org.freedesktop.DBus', ':1.0', ...(pc.service === 'running' ? ['org.freedesktop.secrets'] : [])])
-    if (/ListActivatableNames/.test(line)) return NAMES[command](['org.freedesktop.DBus', ...(pc.service ? ['org.freedesktop.secrets'] : [])])
-    assert.match(line, /SearchItems/)
-    const there = pc.kept.size > 0 ? ['/org/freedesktop/secrets/collection/login/1'] : []
-    return LISTS[command]({ open: pc.locked ? [] : there, locked: pc.locked ? there : [] })
-  }
-  const unlock = async () => {
-    if (!pc.locked) return
-    pc.asked++
-    if ((await pc.answer()) !== 'opened') throw new Error(`prompt dismissed ${TOKEN.botToken}`)
-    pc.locked = false
-  }
-  class AsyncEntry {
-    constructor(service, account) {
-      this.key = `${service}/${account}`
-      pc.touched++
-    }
-    async setPassword(text) {
-      await unlock()
-      ;(pc.service && !pc.writesElsewhere ? pc.kept : pc.kernel).set(this.key, text)
-    }
-    async getPassword() {
-      await unlock()
-      return pc.kept.get(this.key) ?? pc.kernel.get(this.key)
-    }
-    async deleteCredential() {
-      pc.kernel.delete(this.key)
-      return pc.kept.delete(this.key)
-    }
-  }
-  pc.library = async () => ({ AsyncEntry })
-  pc.keyring = (options = {}) => createKeyring({ account: 'demo', run: pc.run, library: pc.library, loadMs: 40, saveMs: 40, ...options })
-  return pc
-}
 const code = expected => error => error.code === expected && !error.message.includes(TOKEN.botToken) && !String(error.cause ?? '').includes(TOKEN.botToken)
 
 test('stores in the keyring, reads back after a restart, replaces and deletes, whichever program asks D-Bus', async () => {
@@ -148,6 +97,36 @@ test('a question the user closed is not asked again by itself, and unlocking it 
   assert.equal(pc.kept.size, 1)
   pc.locked = false
   assert.deepEqual(await keyring.load(), TOKEN)
+})
+
+test('who asks: never while nobody needs it, again when the user wants it now', async () => {
+  const pc = computer()
+  await pc.keyring().save(TOKEN)
+  pc.locked = true
+  pc.answer = async () => 'closed'
+  const keyring = pc.keyring()
+  await assert.rejects(keyring.load({ ask: 'never' }), code('locked'))
+  assert.equal(pc.asked, 0)
+  await assert.rejects(keyring.load(), code('locked'))
+  await assert.rejects(keyring.load(), code('locked'))
+  assert.equal(pc.asked, 1)
+  pc.answer = async () => 'opened'
+  assert.deepEqual(await keyring.load({ ask: 'again' }), TOKEN)
+  assert.equal(pc.asked, 2)
+})
+
+test('a copy of the app started for a test never sees the entries of the real one', async () => {
+  const pc = computer()
+  await pc.keyring().save(TOKEN)
+  process.env.VOID_PORT_BASE = '31000'
+  try {
+    assert.equal(await pc.keyring().load(), null)
+    await pc.keyring().save({ of: 'the copy' })
+    await pc.keyring().remove()
+  } finally {
+    delete process.env.VOID_PORT_BASE
+  }
+  assert.deepEqual(await pc.keyring().load(), TOKEN)
 })
 
 test('a damaged entry says so and stays', async () => {

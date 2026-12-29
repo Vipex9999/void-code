@@ -82,6 +82,18 @@ describe("the page", () => {
     expect(buttons(status())).toEqual(["Set up"]);
   });
 
+  it("says on Linux that a keyring is missing, and goes on once there is one", async () => {
+    using service = fakeCloud({ storage: "no_keyring" });
+    await using _screen = await open();
+    await expect.poll(statusKind).toBe("no_keyring");
+    expect(words(status())).toContain("No keyring found");
+    expect(words(status())).toContain("Install gnome-keyring or KWallet");
+    expect(buttons(status())).toEqual(["Check again"]);
+    service.set({ storage: "ready" });
+    await button("Check again").click();
+    await expect.poll(statusKind).toBe("not_connected");
+  });
+
   it("has everything in its order once it is connected", async () => {
     using service = fakeCloud(connected({ report: reportOf({ waits: true }) }));
     service.now.report = reportOf();

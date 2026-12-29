@@ -151,6 +151,8 @@ function useStatusText(status: CloudStatus): string {
       return cloudErrorText(status.error, gt);
     case "not_connected":
       return gt`Not connected with a cloud yet`;
+    case "no_keyring":
+      return gt`No keyring found`;
     case "running":
       return runningText(status.run, gt);
     case "paused":
@@ -248,6 +250,10 @@ function StatusRow({
           {gt`Set up`}
         </Button>
       );
+      break;
+    case "no_keyring":
+      about = gt`Cloud Sync keeps the sign-in to your cloud only there. Install gnome-keyring or KWallet and sign in to your computer again.`;
+      buttons = small(gt`Check again`, () => void cloud.refresh());
       break;
     case "running":
       buttons = <RunButtons run={status.run} busy={busy} onOrder={order} />;

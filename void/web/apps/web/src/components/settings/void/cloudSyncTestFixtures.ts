@@ -17,6 +17,7 @@ export const FRESH: CloudSyncState = {
   state: "ready",
   error: null,
   connected: false,
+  storage: "ready",
   cloud: null,
   device: { name: "Laptop" },
   selection: { all: true },

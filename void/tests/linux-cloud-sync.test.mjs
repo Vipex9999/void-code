@@ -1,0 +1,264 @@
+// Cloud Sync in Void Code's app on Linux: the key and the way into the cloud lie in the user's keyring or nowhere, what
+// Windows has stored stays readable there, a server in the WSL starts nothing, and threads go between Windows and Linux
+// both ways. The keyring is lib/fake-keyring.mjs, the PCs are those of fixtures/cloud-sync. No real cloud, key or chat.
+import { root } from './lib/isolate.mjs'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { SERVICE } from '../extensions/secrets/keyring.mjs'
+import extension from '../features/cloud-sync/extension.mjs'
+import { findCloudFolders } from '../features/cloud-sync/lib/cloud-folders.mjs'
+import { describeError } from '../features/cloud-sync/lib/report.mjs'
+import { collectFolder, hashFile, placeFolder, stageFiles, withHashes } from '../features/cloud-sync/lib/scratch.mjs'
+import { ACCOUNT, createSecrets } from '../features/cloud-sync/lib/secrets.mjs'
+import { createCloudSyncService } from '../features/cloud-sync/service.mjs'
+import { assertSame, store, world } from './fixtures/cloud-sync/world.mjs'
+import { createServer } from './fixtures/cloud-sync/fake-server.mjs'
+import { computer } from './lib/fake-keyring.mjs'
+
+const VALUE = { vault: { id: 'v', dataKey: 'geheimer Schlüssel', revision: 1 }, access: { kind: 'webdav', password: 'geheimes App-Passwort' }, name: 'Laptop' }
+const ENTRY = `${SERVICE}/${ACCOUNT}`
+const LINUX = { platform: 'linux', electron: '44.10.1' }
+let places = 0
+const place = () => {
+  const dir = path.join(root, `linux-cloud-${++places}`)
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+const on = (pc, dir = place()) => createSecrets({ dir, ...LINUX, keyring: pc.keyring({ account: ACCOUNT }) })
+/** Everything in a folder and all below it, as one text. */
+const written = dir => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => fs.readFileSync(path.join(entry.parentPath, entry.name), 'latin1')).join('\n')
+
+test('the access lies in the keyring, the file only says so, and it is there after a restart', async () => {
+  const pc = computer(), secrets = on(pc), dir = path.dirname(secrets.file)
+  await secrets.ready()
+  assert.deepEqual([await secrets.load(), secrets.exists(), await secrets.state()], [null, false, 'ready'])
+  await secrets.save(VALUE)
+  assert.deepEqual(fs.readdirSync(dir), ['secrets.json'])
+  assert.equal(fs.readFileSync(secrets.file, 'utf8'), '{"v":1,"store":"keyring"}\n')
+  assert.deepEqual([...pc.kept.keys()], [ENTRY])
+  assert.equal(pc.kernel.size, 0)
+  assert.ok(!pc.calls.join().includes('geheim'), 'nothing of it on a command line')
+
+  const again = on(pc, dir)
+  assert.equal(again.exists(), true)
+  assert.deepEqual(await again.load(), VALUE)
+  await again.save({ ...VALUE, name: 'neu' })
+  assert.equal((await on(pc, dir).load()).name, 'neu')
+  await again.remove()
+  assert.deepEqual([pc.kept.size, again.exists(), await again.load()], [0, false, null])
+  await again.remove()
+})
+
+test('without a keyring, or with one that only looks like it, nothing is stored anywhere', async () => {
+  for (const pc of [computer({ service: null }), computer({ programs: [] })]) {
+    const secrets = on(pc)
+    assert.equal(await secrets.state(), 'no_keyring')
+    await assert.rejects(secrets.ready(), { code: 'no_keyring' })
+    await assert.rejects(secrets.save(VALUE), { code: 'no_keyring' })
+    assert.deepEqual([pc.kept.size, pc.kernel.size, pc.touched, fs.readdirSync(path.dirname(secrets.file))], [0, 0, 0, []])
+  }
+  const pc = Object.assign(computer(), { writesElsewhere: true }), secrets = on(pc)
+  await assert.rejects(secrets.save(VALUE), { code: 'no_keyring' })
+  assert.deepEqual([pc.kept.size, pc.kernel.size, secrets.exists()], [0, 0, false])
+})
+
+test('a locked keyring: what is stored stays, and it goes on once it is open', async () => {
+  const pc = computer(), secrets = on(pc)
+  await secrets.save(VALUE)
+  pc.locked = true
+  pc.answer = async () => 'closed'
+  assert.equal(await secrets.state(), 'locked')
+  await assert.rejects(secrets.load(), { code: 'locked' })
+  await assert.rejects(secrets.remove(), { code: 'locked' })
+  assert.deepEqual([secrets.exists(), pc.kept.size], [true, 1])
+  // The user presses the button once more, and types the password this time.
+  pc.answer = async () => 'opened'
+  assert.deepEqual(await secrets.load(), VALUE)
+})
+
+test('a folder of another computer, a damaged entry and a file of Windows: said, and never touched', async () => {
+  const pc = computer(), secrets = on(pc)
+  fs.writeFileSync(secrets.file, '{"v":1,"store":"keyring"}\n')
+  await assert.rejects(secrets.load(), { code: 'decrypt_failed' })
+  pc.kept.set(ENTRY, '{"vault"')
+  await assert.rejects(secrets.load(), { code: 'bad_file' })
+  const ofWindows = '{"v":1,"store":"dpapi","blob":"AQAAANCMnd8="}\n'
+  fs.writeFileSync(secrets.file, ofWindows)
+  await assert.rejects(secrets.load(), { code: 'bad_file' })
+  assert.equal(fs.readFileSync(secrets.file, 'utf8'), ofWindows)
+  // The keyring went away for good: disconnecting still works.
+  pc.service = null
+  await secrets.remove()
+  assert.equal(secrets.exists(), false)
+})
+
+test('Windows: what an earlier version has stored is read, and what is stored now looks the same', async () => {
+  const dir = place(), dpapi = { ...store, name: 'dpapi' }
+  // As 0.1.16-void.11 writes it.
+  const before = `${JSON.stringify({ v: 1, store: 'dpapi', blob: Buffer.from(JSON.stringify(VALUE)).reverse().toString('base64') })}\n`
+  fs.writeFileSync(path.join(dir, 'secrets.json'), before)
+  const secrets = createSecrets({ dir, platform: 'win32', store: dpapi })
+  await secrets.ready()
+  assert.deepEqual([secrets.exists(), await secrets.state(), await secrets.load()], [true, 'ready', VALUE])
+  await secrets.save(VALUE)
+  assert.equal(fs.readFileSync(secrets.file, 'utf8'), before)
+})
+
+test('a server in the WSL or without the app has no store and starts nothing', async () => {
+  const dir = place()
+  const secrets = createSecrets({ dir, platform: 'linux', electron: undefined })
+  assert.equal(await secrets.state(), 'unsupported_platform')
+  for (const act of [() => secrets.ready(), () => secrets.save(VALUE)]) await assert.rejects(act, { code: 'unsupported_platform' })
+  assert.deepEqual(fs.readdirSync(dir), [])
+})
+
+test('the extension itself starts nothing where the app is not, whatever its switch says', { skip: process.platform === 'win32' }, async () => {
+  // These tests run in a plain Node.js, just like a server in the WSL.
+  const ctx = { paths: { data: path.join(root, 'never') }, enabledNow: () => true, text: (en, de) => ({ en, de }) }
+  await extension.start(ctx)
+  assert.deepEqual(extension.checks(ctx).map(({ id, state }) => [id, state]), [['platform', 'error']])
+  assert.equal(fs.existsSync(ctx.paths.data), false)
+})
+
+test('without a keyring no cloud is set up: nothing is written there, and the page says what to do', async t => {
+  const base = place(), cloud = path.join(base, 'cloud'), pc = computer({ service: null })
+  fs.mkdirSync(cloud)
+  const server = createServer({ root: base, name: 'Laptop' })
+  server.addScratch()
+  const dataDir = path.join(base, 'data')
+  const service = createCloudSyncService({ dataDir, enabled: () => true, deps: {
+    port: 0, env: {}, storageMs: 0, lookMs: 5,
+    bridge: () => ({ ...server.bridge, host: async () => server.host, ready: Promise.resolve() }), engine: { secrets: on(pc, dataDir) },
+  } })
+  t.after(() => service.close())
+  await service.settle()
+  const until = async check => {
+    for (const end = Date.now() + 10_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 10))) if (await check()) return
+    assert.fail('did not happen')
+  }
+  await until(() => service.address())
+  const call = async (method, name, body) => (await fetch(`http://127.0.0.1:${service.address().port}/v1/cloud-sync/${name}?language=de`, { method, ...(body ? { body: JSON.stringify(body) } : {}) })).json()
+  await until(async () => (await call('GET', 'state')).storage === 'no_keyring')
+  const access = { kind: 'folder', folder: cloud }, password = 'eine lange Passphrase'
+  const refused = await call('POST', 'connect', { access, password, deviceName: 'Laptop' })
+  assert.deepEqual([refused.ok, refused.error, refused.text], [false, 'no_keyring', describeError('no_keyring', 'de')])
+  assert.match(refused.text, /gnome-keyring oder KWallet/)
+  assert.deepEqual([fs.readdirSync(cloud), pc.kernel.size, fs.existsSync(path.join(dataDir, 'secrets.json'))], [[], 0, false])
+  // The user installs one and signs in again.
+  pc.service = 'running'
+  await until(async () => (await call('GET', 'state')).storage === 'ready')
+  assert.equal((await call('POST', 'connect', { access, password, deviceName: 'Laptop' })).created, true)
+  assert.equal((await call('GET', 'state')).connected, true)
+  assert.ok(!written(dataDir).includes(JSON.parse(pc.kept.get(ENTRY)).vault.dataKey), 'the key is in no file')
+})
+
+test('the errors of the keyring have sentences in both languages', () => {
+  for (const code of ['no_keyring', 'locked', 'unsupported_platform']) {
+    for (const language of ['de', 'en']) assert.notEqual(describeError(code, language), describeError('other', language))
+    assert.notEqual(describeError(code, 'de'), describeError(code, 'en'))
+  }
+})
+
+test('a PC with Windows and one with Linux: a new password and a restart, and both go on', async () => {
+  const w = world(), pc = computer()
+  try {
+    const windows = await w.pc('Büro-PC'), linux = await w.pc('Laptop', { secrets: { ...LINUX, keyring: pc.keyring({ account: ACCOUNT }) } })
+    windows.say('thread:1', 'aus Windows')
+    linux.say('thread:2', 'aus Linux', { project: null })
+    await assertSame(windows, linux)
+    await linux.engine.changePassword({ password: 'eine andere Passphrase' })
+    await linux.restart()
+    linux.say('thread:1', 'weiter unter Linux')
+    windows.say('thread:2', 'weiter unter Windows')
+    await assertSame(windows, linux)
+    pc.locked = true
+    pc.answer = async () => 'closed'
+    await linux.restart()
+    const report = await linux.engine.sync()
+    assert.deepEqual([report.end, report.error, linux.engine.status().connected], ['failed', 'locked', true])
+    pc.locked = false
+    await assertSame(windows, linux)
+    await linux.engine.disconnect()
+    assert.deepEqual([pc.kept.size, linux.engine.status().connected], [0, false])
+  } finally {
+    await w.close()
+  }
+})
+
+test('one cloud between a Windows PC and a Linux PC, each in its own process, both ways', async () => {
+  const shared = place()
+  const ends = await Promise.all(['windows', 'linux'].map(role => new Promise(resolve => {
+    const child = spawn(process.execPath, [path.join(import.meta.dirname, 'fixtures', 'cloud-sync', 'two-systems.mjs'), shared, role], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let said = ''
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { said += chunk })
+    child.on('close', code => resolve({ role, code, said }))
+  })))
+  for (const { role, code, said } of ends) assert.equal(code, 0, `${role}: ${said}`)
+})
+
+// ---- names ----
+
+const stage = async files => {
+  const all = Object.entries(files).map(([name, text]) => ({ name, size: Buffer.byteLength(text), text }))
+  return stageFiles(path.join(place(), 'staged'), all, async function* ({ text }) { yield Buffer.from(text) })
+}
+
+test('a name of two letters for one is the file that is here, and its known state needs no copy', async () => {
+  const folder = place(), nfc = 'Größe.txt'.normalize('NFC'), nfd = 'Größe.txt'.normalize('NFD')
+  fs.writeFileSync(path.join(folder, nfd), 'alt')
+  const known = { [nfd]: await hashFile(path.join(folder, nfd)) }
+  const first = await placeFolder(folder, await stage({ [nfc]: 'neu' }), known)
+  assert.deepEqual([first.placed, first.backups, first.leftover, fs.readdirSync(folder)], [[nfc], [], [], [nfd]])
+  assert.equal(fs.readFileSync(path.join(folder, nfd), 'utf8'), 'neu')
+  // Unknown to the cloud: it stays beside the new one.
+  fs.writeFileSync(path.join(folder, nfd), 'von Hand')
+  const second = await placeFolder(folder, await stage({ [nfc]: 'noch neuer' }), first.known)
+  assert.deepEqual([second.backups.map(file => path.basename(file)), fs.readFileSync(second.backups[0], 'utf8')], [[`${nfd}.void-backup`], 'von Hand'])
+  assert.deepEqual(withHashes({ [nfc]: '1', a: '2' }, { [nfd]: '3' }), { a: '2', [nfd]: '3' })
+})
+
+const twoCases = (() => {
+  const dir = place()
+  fs.writeFileSync(path.join(dir, 'a'), '')
+  return !fs.existsSync(path.join(dir, 'A'))
+})()
+test('"Docs/Plan.md" of Windows is the "docs/plan.md" that is here; two that differ only in this both stay', { skip: !twoCases && 'needs a system that tells "a" from "A"' }, async () => {
+  const folder = place()
+  fs.mkdirSync(path.join(folder, 'docs'))
+  fs.writeFileSync(path.join(folder, 'docs', 'plan.md'), 'von Hand')
+  const { backups } = await placeFolder(folder, await stage({ 'Docs/Plan.md': 'neu', 'Docs/mehr.md': 'dazu' }))
+  assert.deepEqual(fs.readdirSync(folder), ['docs'])
+  assert.deepEqual(fs.readdirSync(path.join(folder, 'docs')).sort(), ['mehr.md', 'plan.md', 'plan.md.void-backup'])
+  assert.deepEqual([fs.readFileSync(path.join(folder, 'docs', 'plan.md'), 'utf8'), fs.readFileSync(backups[0], 'utf8')], ['neu', 'von Hand'])
+
+  const both = place()
+  for (const name of ['Plan.md', 'plan.md']) fs.writeFileSync(path.join(both, name), name)
+  const { files, skipped } = await collectFolder(both)
+  assert.deepEqual([files.map(({ name }) => name), skipped], [['Plan.md'], [{ name: 'plan.md', reason: 'name' }]], 'Windows could not have both')
+  await placeFolder(both, await stage({ 'plan.md': 'neu' }), { 'plan.md': await hashFile(path.join(both, 'plan.md')) })
+  assert.deepEqual(['Plan.md', 'plan.md'].map(name => fs.readFileSync(path.join(both, name), 'utf8')), ['Plan.md', 'neu'])
+})
+
+test('names Windows does not take stay on Linux, and scripts can still be started', { skip: process.platform === 'win32' && 'needs names only Linux has' }, async () => {
+  const folder = place()
+  for (const name of ['a:b.txt', 'ende.', 'aux.log', 'gut.txt', 'zurück\\.txt']) fs.writeFileSync(path.join(folder, name), name)
+  const { files, skipped } = await collectFolder(folder)
+  assert.deepEqual(files.map(({ name }) => name), ['gut.txt'])
+  assert.deepEqual(new Set(skipped.map(({ name, reason }) => `${reason} ${name}`)), new Set(['name a:b.txt', 'name ende.', 'name aux.log', 'name zurück\\.txt']))
+  fs.chmodSync(path.join(folder, 'gut.txt'), 0o754)
+  await placeFolder(folder, await stage({ 'gut.txt': 'neu' }))
+  assert.equal(fs.statSync(path.join(folder, 'gut.txt')).mode & 0o777, 0o754)
+  assert.equal(fs.readdirSync(folder).length, 6, 'the others are still there, and the copy')
+})
+
+test('Dropbox on Linux says in the home folder where it is', async () => {
+  const home = place(), folder = path.join(home, 'anderswo')
+  fs.mkdirSync(folder)
+  fs.mkdirSync(path.join(home, '.dropbox'))
+  fs.mkdirSync(path.join(home, 'Nextcloud'))
+  fs.writeFileSync(path.join(home, '.dropbox', 'info.json'), JSON.stringify({ personal: { path: folder } }))
+  assert.deepEqual(await findCloudFolders({ env: {}, home, drives: [] }), [{ name: 'Dropbox', folder }, { name: 'Nextcloud', folder: path.join(home, 'Nextcloud') }])
+})
