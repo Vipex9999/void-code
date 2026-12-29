@@ -3932,6 +3932,29 @@
         "apps/server/src/vcs/GitVcsDriver.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0272",
+      "pr": null,
+      "commit": null,
+      "kind": "own",
+      "title": "Leave the files behind older folder links alone in a rewind, and say so",
+      "why": "On Windows, a rewind with files leaves the files behind folder links from before the turns as they are and names these links. It also removes a link that took the place of a file without touching what it leads to.",
+      "needs": [
+        "0041",
+        "0109",
+        "0164",
+        "0269",
+        "0270",
+        "0271"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts",
+        "apps/server/src/vcs/checkpointFolderLinks.test.ts",
+        "apps/web/src/components/ChatView.logic.test.ts"
+      ],
+      "tests": "own"
     }
   ]
 }
