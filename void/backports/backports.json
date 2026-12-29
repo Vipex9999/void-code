@@ -3561,6 +3561,38 @@
         "apps/web/src/components/files/fileSaveSessions.browser.test.tsx"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0248",
+      "pr": 56736,
+      "commit": "037e863e16a1429c760aea43366634a1a28e397a",
+      "kind": "fix",
+      "title": "fix(web): Escape stops a running turn from the composer",
+      "why": "Escape in the message box reaches the app: it stops the running turn also when text is typed.",
+      "needs": [
+        "0132"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx"
+      ],
+      "tests": "own"
+    },
+    {
+      "id": "0249",
+      "pr": 56887,
+      "commit": "9422b58c8e340a8db3316451be6dd67af7e23b96",
+      "kind": "fix",
+      "title": "fix(web): one Escape no longer both clears a selection and stops the turn",
+      "why": "Escape with selected text only clears the selection and no longer stops the running turn as well.",
+      "needs": [
+        "0136"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx"
+      ],
+      "tests": "adapted"
     }
   ]
 }

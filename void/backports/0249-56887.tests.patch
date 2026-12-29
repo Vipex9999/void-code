@@ -1,0 +1,40 @@
+diff --git a/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx b/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx
+index 01139a9f85ed59c440abf4bcb06a5f70cca18541..c186731dbf1033bf1b4ba7bb1001fd8f1a8dc6a2 100644
+--- a/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx
++++ b/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx
+@@ -572,7 +572,7 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
+   await userEvent.keyboard("{Escape}");
+   expect(stops).toEqual(["main"]);
+ });
+-// The real composer is a ProseMirror editor, which calls preventDefault on every Escape keydown.
++// The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
+ function ProseMirrorComposer() {
+   const mount = (element: HTMLDivElement | null) => {
+     if (!element) return;
+@@ -586,6 +586,7 @@ function ProseMirrorComposer() {
+     const view = new EditorView(element, {
+       state: EditorState.create({ schema }),
+       attributes: { "aria-label": "Composer" },
++      handleDOMEvents: { keydown: (_view, event) => event.key === "Escape" },
+     });
+     return () => view.destroy();
+   };
+@@ -594,6 +595,10 @@ function ProseMirrorComposer() {
+ 
+ it("stops the run on bare Escape from an empty ProseMirror composer", async () => {
+   const stops: string[] = [];
++  // Like clearing a sidebar thread selection, which listens on window before the chat mounts.
++  const claim = (event: KeyboardEvent) => event.preventDefault();
++  window.addEventListener("keydown", claim, { once: true });
++  using _claim = { [Symbol.dispose]: () => window.removeEventListener("keydown", claim) };
+   await using screen = await render(
+     <>
+       <Chat composerKeys={[]} stops={stops} />
+@@ -603,5 +608,7 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
+   );
+   await userEvent.click(screen.getByLabelText("Composer"));
+   await userEvent.keyboard("{Escape}");
++  expect(stops).toEqual([]);
++  await userEvent.keyboard("{Escape}");
+   expect(stops).toEqual(["main"]);
+ });
