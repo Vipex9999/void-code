@@ -15,6 +15,7 @@ import crypto from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { joinPieces, pieces, prepareBlob } from './blobs.mjs'
 import { fail } from './crypto.mjs'
+import { cut, outgoing } from './lines.mjs'
 import { collectSessions, projectFolder, stageSessions } from './native-claude.mjs'
 import { createFolderMap, isSafeName, samePath } from './paths.mjs'
 import { isWhole, twice } from './remote.mjs'
@@ -217,7 +218,8 @@ export async function collect(run, { header, place, project }) {
   if (project === null && place.own && !await hasOwnFiles(run, place)) left.push({ what: 'picked' })
   else if (project === null && place.own) {
     const folder = await collectFolder(place.folder).catch(error => error.code === 'ENOENT' ? { files: [], skipped: [] } : Promise.reject(error))
-    const names = missedOf(folder.skipped)
+    // One that another program only keeps for now does not stay here for good (heldChanges of owed.mjs).
+    const names = missedOf(folder.skipped.filter(({ held }) => !held))
     if (folder.over) left.push({ what: 'folder' })
     else {
       own = { skipped: folder.skipped }
@@ -268,11 +270,12 @@ function uploads(run) {
 
 /**
  * Puts a package into the cloud, all but its place in a manifest.
- * @returns {Promise<{ parts: object[], hashes: Record<string, string> }>}  hashes: of the files in the thread's own folder
+ * @param {(name: string) => object|null} [noteOf]  what is noted of a file in the thread's own folder (lines.mjs)
+ * @returns {Promise<{ parts: object[], notes: Record<string, object> }>}  notes: of those files as they are in the cloud now
  */
-export async function upload(run, out, collected) {
-  const queue = uploads(run)
-  const parts = [], hashes = {}
+export async function upload(run, out, collected, noteOf = () => null) {
+  const queue = uploads(run), count = collected.files.length
+  const parts = [], notes = {}
   const add = async (part, source) => {
     const blobs = []
     let size = 0
@@ -282,6 +285,7 @@ export async function upload(run, out, collected) {
       blobs.push(await queue.add(piece))
     }
     parts.push({ ...part, size, blobs })
+    return parts.at(-1)
   }
   try {
     await add({ role: 'header' }, [Buffer.from(JSON.stringify({ header: out.header }), 'utf8')])
@@ -289,22 +293,25 @@ export async function upload(run, out, collected) {
     for (const entry of collected.files) {
       // It is in the cloud already and not here (owed.mjs).
       if (entry.blobs) {
-        parts.push({ role: entry.role, name: entry.name, size: entry.size, blobs: entry.blobs })
+        parts.push(entry)
         continue
       }
       const hash = crypto.createHash('sha256')
-      await add({ role: entry.role, name: entry.name }, (async function* () {
+      const part = await add({ role: entry.role, name: entry.name }, (async function* () {
         for await (const chunk of readEntry(entry)) {
           if (entry.role === 'file') hash.update(chunk)
           yield chunk
         }
       })())
-      if (entry.role === 'file') hashes[entry.name] = hash.digest('hex')
+      if (entry.role !== 'file') continue
+      const found = hash.digest('hex'), from = outgoing(found, noteOf(entry.name))
+      Object.assign(part, from, { line: cut(from.line, count) })
+      notes[entry.name] = { hash: found, ...from, line: part.line, stat: [entry.size, entry.mtimeMs] }
     }
   } finally {
     await queue.end()
   }
-  return { parts, hashes }
+  return { parts, notes }
 }
 
 // ---- out of the cloud ----

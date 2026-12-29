@@ -11,7 +11,8 @@ import { SERVICE } from '../extensions/secrets/keyring.mjs'
 import extension from '../features/cloud-sync/extension.mjs'
 import { findCloudFolders } from '../features/cloud-sync/lib/cloud-folders.mjs'
 import { describeError } from '../features/cloud-sync/lib/report.mjs'
-import { collectFolder, hashFile, placeFolder, stageFiles, withHashes } from '../features/cloud-sync/lib/scratch.mjs'
+import { notesOf, outgoing, withNotes } from '../features/cloud-sync/lib/lines.mjs'
+import { collectFolder, hashFile, placeFolder, stageFiles } from '../features/cloud-sync/lib/scratch.mjs'
 import { ACCOUNT, createSecrets } from '../features/cloud-sync/lib/secrets.mjs'
 import { createCloudSyncService } from '../features/cloud-sync/service.mjs'
 import { assertSame, store, world } from './fixtures/cloud-sync/world.mjs'
@@ -271,19 +272,22 @@ const stage = async files => {
   const all = Object.entries(files).map(([name, text]) => ({ name, size: Buffer.byteLength(text), text }))
   return stageFiles(path.join(place(), 'staged'), all, async function* ({ text }) { yield Buffer.from(text) })
 }
+/** As a PC sends them that has these notes: each says what it was made from. */
+const goingOn = (files, header) => files.map(file => ({ ...file, ...outgoing(file.hash, notesOf(header)(file.name)) }))
 
 test('a name of two letters for one is the file that is here, and its known state needs no copy', async () => {
   const folder = place(), nfc = 'Größe.txt'.normalize('NFC'), nfd = 'Größe.txt'.normalize('NFD')
   fs.writeFileSync(path.join(folder, nfd), 'alt')
-  const known = { [nfd]: await hashFile(path.join(folder, nfd)) }
-  const first = await placeFolder(folder, await stage({ [nfc]: 'neu' }), known)
+  const before = { files: { [nfd]: await hashFile(path.join(folder, nfd)) } }
+  const first = await placeFolder(folder, goingOn(await stage({ [nfc]: 'neu' }), before), before)
   assert.deepEqual([first.placed, first.backups, first.leftover, fs.readdirSync(folder)], [[nfc], [], [], [nfd]])
   assert.equal(fs.readFileSync(path.join(folder, nfd), 'utf8'), 'neu')
   // Unknown to the cloud: it stays beside the new one.
   fs.writeFileSync(path.join(folder, nfd), 'von Hand')
-  const second = await placeFolder(folder, await stage({ [nfc]: 'noch neuer' }), first.known)
+  const known = withNotes(before, first.notes)
+  const second = await placeFolder(folder, goingOn(await stage({ [nfc]: 'noch neuer' }), known), known)
   assert.deepEqual([second.backups.map(file => path.basename(file)), fs.readFileSync(second.backups[0], 'utf8')], [[`${nfd}.void-backup`], 'von Hand'])
-  assert.deepEqual(withHashes({ [nfc]: '1', a: '2' }, { [nfd]: '3' }), { a: '2', [nfd]: '3' })
+  assert.deepEqual(withNotes({ files: { [nfc]: '1', a: '2' } }, { [nfd]: { hash: '3', line: ['x'] } }), { files: { a: '2', [nfd]: '3' }, lines: { ['größe.txt'.normalize('NFC')]: { hash: '3', line: ['x'] } } })
 })
 
 test('a spelling here that is too long or not safe keeps only this one file out', { skip: process.platform === 'win32' && 'needs names only Linux has' }, async () => {
@@ -316,8 +320,9 @@ test('"Docs/Plan.md" of Windows is the "docs/plan.md" that is here; two that dif
   for (const name of ['Plan.md', 'plan.md']) fs.writeFileSync(path.join(both, name), name)
   const { files, skipped } = await collectFolder(both)
   assert.deepEqual([files.map(({ name }) => name), skipped], [['Plan.md'], [{ name: 'plan.md', reason: 'name' }]], 'Windows could not have both')
-  await placeFolder(both, await stage({ 'plan.md': 'neu' }), { 'plan.md': await hashFile(path.join(both, 'plan.md')) })
-  assert.deepEqual(['Plan.md', 'plan.md'].map(name => fs.readFileSync(path.join(both, name), 'utf8')), ['Plan.md', 'neu'])
+  const known = { files: { 'plan.md': await hashFile(path.join(both, 'plan.md')) } }
+  await placeFolder(both, goingOn(await stage({ 'plan.md': 'neu' }), known), known)
+  assert.deepEqual(fs.readdirSync(both).sort().map(name => fs.readFileSync(path.join(both, name), 'utf8')), ['Plan.md', 'neu'])
 })
 
 test('names Windows does not take stay on Linux, and scripts can still be started', { skip: process.platform === 'win32' && 'needs names only Linux has' }, async () => {

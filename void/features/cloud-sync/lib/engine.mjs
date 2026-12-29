@@ -22,11 +22,12 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import { loadOwed, noteUnmet, owes, readFormerNotes, reportFiles, withOwed } from './owed.mjs'
+import { heldChanges, loadOwed, noteUnmet, owes, readFormerNotes, reportFiles, withOwed } from './owed.mjs'
 import { backUp, tidyBackups } from './backups.mjs'
 import { blobPath } from './blobs.mjs'
-import { decide, deleteAgain, finishRest, reasonOf, settle, settleRest, settleWithSources } from './bring.mjs'
+import { decide, deleteAgain, finishRest, NotNow, reasonOf, settle, settleRest, settleWithSources } from './bring.mjs'
 import { CloudSyncError, deriveKeys, fail } from './crypto.mjs'
+import { lineIn, notesOf, withNotes } from './lines.mjs'
 import { advance, forgetCloud, isHere, isKnown, lookAtAll, markSeen, note } from './look.mjs'
 import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPath, parseManifestPath, sealManifest } from './manifest.mjs'
 import { cloudProject, collect, sizeOf, takeOut, upload } from './pack.mjs'
@@ -36,7 +37,6 @@ import { pausing, placeVault, twice } from './remote.mjs'
 import { createFolderRemote } from './remote-folder.mjs'
 import { createWebdavRemote } from './remote-webdav.mjs'
 import { createReport } from './report.mjs'
-import { seenNow } from './scratch.mjs'
 import { createSecrets } from './secrets.mjs'
 import { disconnect as takeBackPassword } from './login-nextcloud.mjs'
 import { openState } from './state.mjs'
@@ -362,7 +362,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   }
 
   async function readOthers(run, numbers) {
-    const names = state.get('devices', {})
+    const names = state.get('devices', {}), older = new Map()
     let done = 0
     for (const [id, list] of numbers) {
       run.progress('read', done++, numbers.size)
@@ -377,6 +377,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         for (const project of manifest.projects) run.cloudProjects.set(project.id, project)
         for (const entry of manifest.packages) {
           const { clock, fingerprint, info } = entry
+          const unmarked = entry.parts.filter(part => part.role === 'file' && !part.via && !lineIn(part))
+          if (unmarked.length > 0) older.set(id, [...older.get(id) ?? [], ...info.by?.id === id ? unmarked : []])
           run.cloud.set(entry.id, [...run.cloud.get(entry.id) ?? [], { clock, fingerprint, info: { ...info, by: info.by ?? { id, name: manifest.device.name } }, entry, writtenAt: manifest.writtenAt }])
         }
       } catch (error) {
@@ -388,6 +390,9 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         run.report.warn(`device_${error.code === 'too_new' || error.code === 'rolled_back' ? error.code : 'damaged'}`, { device: names[id] ?? null })
       }
     }
+    // An older Void Code does not say where a file comes from. When only one PC still has it, what it sends as its own
+    // surely lay there, and what it sends next was made from that (lines.mjs). Between two of them nobody can tell.
+    if (older.size === 1) for (const [id, parts] of older) for (const part of parts) part.via = id
     state.set('devices', names)
     state.set('projects', Object.fromEntries(run.cloudProjects))
   }
@@ -537,10 +542,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }
   }
 
-  const skip = (run, id, info, { reason, detail, other = null }) => {
+  const skip = (run, id, info, { reason, detail, other = null, names }) => {
     run.report.add('skipped', {
       // Some details are what went wrong in the words of JSON.parse, which quote what they stumbled over.
-      thread: id, title: info.title ?? '', reason, detail: /^[\w:.%-]{1,200}$/.test(detail ?? ' ') ? detail : null, other, from: info.by?.name ?? null,
+      thread: id, title: info.title ?? '', reason, detail: /^[\w:.%-]{1,200}$/.test(detail ?? ' ') ? detail : null, other, from: info.by?.name ?? null, ...(names ? { names } : {}),
       project: ['project_unmapped', 'folder_missing'].includes(reason) ? { id: info.project, title: run.cloudProjects.get(info.project)?.title ?? null } : null,
     })
   }
@@ -622,8 +627,11 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         let st = note(run, out)
         if (st.fingerprint !== out.header.fingerprint) st = advance(run, st)
         if (state.thread(id).header.owed?.some(({ unseen }) => unseen)) await loadOwed(run, id, state.thread(id).header.owed)
-        const { collected, owed } = await withOwed(run, id, await collect(run, out))
-        const { parts, hashes } = await upload(run, out, collected)
+        const found = await collect(run, out)
+        const held = heldChanges(run, id, found)
+        if (held.length > 0) throw new NotNow('in_use', null, null, held.map(name => path.posix.basename(name)))
+        const { collected, owed } = await withOwed(run, id, found)
+        const { parts, notes } = await upload(run, out, collected, notesOf(state.thread(id).header))
         run.at('uploaded')
         // Rows and files were read one after the other. When something happened in between they do not belong together.
         if (await bridge.revision(id) !== out.header.revision) fail('changed', 'the thread went on while it was saved')
@@ -632,7 +640,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         const { header } = state.thread(id)
         const left = stays === header.stays ? collected.left.filter(part => !onPurpose.includes(part)) : collected.left
         state.atomically(() => {
-          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...header, stays, ...seenNow(header, hashes) } })
+          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...header, stays, ...withNotes(header, notes) } })
           run.report.add('saved', {
             thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left, worktree: out.header.worktrees.length > 0,
           })

@@ -15,7 +15,8 @@
 // A locked keyring asks the user for its password on its own. That is waited for, but not without end: then the answer is
 // "locked", nothing is deleted, and whoever asks again later gets the value once it is open. A question the user closed is
 // not asked again and again, only when the user does something that needs it (save). What was given up is taken back when
-// it comes through after all: whoever asked has long been told that nothing was stored.
+// it comes through after all: whoever asked has long been told that nothing was stored. When the keyring ends right after
+// the writing, that happens at the next question to it.
 //
 // Some keyrings (KeePassXC) do not even name their entries while they are locked. Only a caller who knows that something
 // was stored can tell that from an empty one: it says so with `stored`.
@@ -122,6 +123,10 @@ export function createKeyring({ account, service = ownService(), run = runProgra
   /** What the library still works on: { kind, done }. It cannot be called off, and one question to the user is enough. */
   let working = null
   let closedByUser = false
+  /** Values that may have stayed although their save failed, as the keyring went away: { texts, old }, old null when there was none. */
+  let stray = null
+  const isStray = text => stray !== null && stray.texts.includes(text)
+  const putBack = (entry, old) => (old === null ? entry.deleteCredential() : entry.setPassword(old))
 
   async function available() {
     for (const program of known ? [known, ...PROGRAMS.filter(other => other !== known)] : PROGRAMS) {
@@ -214,7 +219,7 @@ export function createKeyring({ account, service = ownService(), run = runProgra
       const isKept = async another => (await entryState()) !== null && (await another().getPassword()) === text && (await entryState()) !== null
       try {
         await withEntry('save', saveMs, async (entry, { another, isLate }) => {
-          let old = null
+          let old = null, texts = [text]
           if (before !== null) {
             old = await entry.getPassword().catch(error => {
               if (before === 'locked') throw error
@@ -222,6 +227,7 @@ export function createKeyring({ account, service = ownService(), run = runProgra
             })
             // The service has one, so this entry lies somewhere else.
             if (old === null) throw new KeyringError('no_keyring', 'the keyring went away')
+            if (isStray(old)) [texts, old] = [[text, ...stray.texts], stray.old]
           }
           if (isLate()) throw new KeyringError('locked', 'the keyring opened too late')
           let failure
@@ -232,9 +238,11 @@ export function createKeyring({ account, service = ownService(), run = runProgra
           } catch (error) {
             failure = error
           }
-          if (!failure) return
-          if (typeof old === 'string') await entry.setPassword(old).catch(() => {})
-          else if (before === null && !isHidden) await entry.deleteCredential().catch(() => {})
+          if (!failure) {
+            stray = null
+            return
+          }
+          if (typeof old === 'string' || (old === null && !isHidden)) await putBack(entry, old).then(() => { stray = null }, () => { stray = { texts, old } })
           throw failure
         })
       } catch (error) {
@@ -258,7 +266,15 @@ export function createKeyring({ account, service = ownService(), run = runProgra
       if (closedByUser || (state === 'locked' && ask === 'never')) throw new KeyringError('locked', 'the keyring is locked')
       let text
       try {
-        text = await withEntry('load', loadMs, entry => entry.getPassword())
+        const answer = await withEntry('load', loadMs, async entry => {
+          const there = await entry.getPassword()
+          if (!isStray(there)) return { text: there }
+          const { old } = stray
+          await putBack(entry, old).then(() => { stray = null }, () => {})
+          return { text: old, isNone: old === null }
+        })
+        if (answer.isNone) return null
+        text = answer.text
       } catch (error) {
         if (state !== 'locked' || error.code !== 'failed') throw error
         closedByUser = true
@@ -287,6 +303,7 @@ export function createKeyring({ account, service = ownService(), run = runProgra
         throw state === 'locked' && error.code === 'failed' ? new KeyringError('locked', 'the keyring stayed locked') : error
       })
       if ((await entryState()) !== null) throw new KeyringError('failed', 'the keyring kept the entry')
+      stray = null
     },
   }
 }

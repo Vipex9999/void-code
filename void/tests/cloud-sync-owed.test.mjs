@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import { arrived, cut, judge, notesOf, outgoing } from '../features/cloud-sync/lib/lines.mjs'
 import { describe, somethingWaits } from '../features/cloud-sync/lib/report.mjs'
 import { openState } from '../features/cloud-sync/lib/state.mjs'
 import { assertSame, PowerGone, reasons, settleAll, what, world } from './fixtures/cloud-sync/world.mjs'
@@ -240,7 +241,7 @@ test('a file that cannot be read now is not deleted: what the cloud has of it st
   for (const name of ['a.txt', 'z.txt']) write(a, name, 'v1')
   await settleAll(a, b)
   const { open } = fs.promises
-  fs.promises.open = (file, ...rest) => file === at(b, 'z.txt') ? Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })) : open.call(fs.promises, file, ...rest)
+  fs.promises.open = (file, ...rest) => file === at(b, 'z.txt') ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })) : open.call(fs.promises, file, ...rest)
   b.say(ID, 'weiter auf B')
   write(b, 'a.txt', 'v2')
   const saved = await b.run('sync')
@@ -254,21 +255,193 @@ test('a file that cannot be read now is not deleted: what the cloud has of it st
   await w.close()
 })
 
-// ---- notes and PCs of void.11 ----
+test('a file another program keeps for itself: what was changed in it is not taken for saved', async () => {
+  const w = world()
+  const a = await w.pc('A'), b = await w.pc('B')
+  a.say(ID, 'los', { project: null })
+  for (const name of ['a.txt', 'z.txt']) write(a, name, 'v1')
+  await settleAll(a, b)
+  const { open } = fs.promises
+  const hold = () => { fs.promises.open = (file, ...rest) => file === at(b, 'z.txt') ? Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })) : open.call(fs.promises, file, ...rest) }
+  const letGo = () => { fs.promises.open = open }
+  try {
+    write(b, 'z.txt', 'von B')
+    b.say(ID, 'weiter auf B')
+    hold()
+    const waits = await b.run('sync')
+    assert.deepEqual([what(waits), reasons(waits), waits.items[0].names], [['skipped'], ['in_use'], ['z.txt']])
+    assert.match(describe(waits, 'de').headline, /noch nicht gesichert.*ganz für sich hält: z\.txt/)
+    assert.match(describe(waits, 'en').headline, /not saved yet.*all to itself: z\.txt/)
+    letGo()
+    assert.deepEqual(what(await b.run('sync')), ['saved'])
+    await a.run('sync')
+    assert.equal(read(a, 'z.txt'), 'von B')
+    // One that is as the cloud has it keeps nothing back, and nobody hears that it stays here.
+    hold()
+    write(b, 'a.txt', 'v2')
+    b.say(ID, 'noch weiter')
+    const saved = await b.run('sync')
+    assert.deepEqual([what(saved), saved.items[0].left], [['saved'], []])
+    letGo()
+    await a.run('sync')
+    assert.deepEqual([read(a, 'a.txt'), read(a, 'z.txt'), list(a)], ['v2', 'von B', ['a.txt', 'z.txt']])
+  } finally {
+    letGo()
+  }
+  await w.close()
+})
 
-test('notes of void.11 that only say that something is missing are read, and the thread may have gone on', async () => {
-  for (const goesOn of [false, true]) {
+// ---- where a file comes from ----
+
+test('only a file made from exactly what is here takes its place', () => {
+  const hash = name => Buffer.from(name.padEnd(32, '.')).toString('hex')
+  const note = (name, from) => ({ hash: hash(name), ...outgoing(hash(name), from ?? null) })
+  const one = note('eins'), two = note('zwei', one), back = note('eins', two), three = note('drei', two)
+  const verdict = (file, here, now = here) => judge(file, here, now.hash)
+  assert.deepEqual([verdict(two, one), verdict(three, one), verdict(back, two)], ['replace', 'replace', 'replace'])
+  // The old one of somebody who missed the new one, and one that was meant to go back, are the same bytes.
+  assert.deepEqual([one.hash === back.hash, verdict(one, two), verdict(one, back, two)], [true, 'ahead', 'ahead'])
+  // Changed on both sides, or here only.
+  assert.deepEqual([verdict(note('andere', one), two), verdict(two, one, note('hier')), verdict(one, one, note('hier'))], ['keep', 'keep', 'ahead'])
+  // Without notes only the very first state is known again.
+  assert.deepEqual([judge(two, null, one.hash), judge(three, null, two.hash)], ['replace', 'keep'])
+  // Without a line nobody knows, whatever it is. From the one old PC whose own file this was, a new one was made from it.
+  const old = (name, more) => ({ hash: hash(name), ...more })
+  assert.deepEqual([verdict(old('eins'), two), verdict(old('drei'), two), verdict(old('drei', { via: 'b' }), two)], ['keep', 'keep', 'keep'])
+  const fromB = arrived(old('zwei', { via: 'b' }), one)
+  assert.deepEqual(['b', 'c'].map(via => judge(old('drei', { via }), fromB, fromB.hash)), ['replace', 'keep'])
+  assert.deepEqual([judge(old('eins', { via: 'b' }), fromB, fromB.hash), judge(old('drei', { via: 'b' }), fromB, hash('hier'))], ['keep', 'keep'])
+  // What void.12 has written counts, and a line that no longer belongs to it does not.
+  assert.deepEqual(notesOf({ files: { 'A.txt': two.hash }, lines: { 'a.txt': one } })('a.TXT'), { hash: two.hash, line: [two.hash.slice(0, 16)] })
+  // A file that changes with every message has a line that ends somewhere, and many files have short ones.
+  let long = one
+  for (let i = 0; i < 100; i++) long = { ...note(`n${i}`, long) }
+  assert.deepEqual([cut(long.line).length, cut(long.line, 1000).length, cut(long.line, 5000).length], [60, 20, 4])
+})
+
+test('a file that goes back and forth, or is new each time, leaves no copies on the PC that only looks on', async () => {
+  const w = world()
+  const a = await w.pc('A'), b = await w.pc('B')
+  a.say(ID, 'los', { project: null })
+  write(a, 'status.txt', 'fertig')
+  write(a, 'protokoll.txt', '0')
+  await settleAll(a, b)
+  for (let i = 1; i <= 6; i++) {
+    write(a, 'status.txt', i % 2 ? 'läuft' : 'fertig')
+    write(a, 'protokoll.txt', String(i))
+    a.say(ID, `Schritt ${i}`)
+    // B sees only some of them.
+    await a.run('sync')
+    if (i !== 3) assert.deepEqual(filesOf(await b.run('sync')), [])
+  }
+  assert.deepEqual([read(b, 'status.txt'), read(b, 'protokoll.txt'), list(b)], ['fertig', '6', ['protokoll.txt', 'status.txt']])
+  // Now both write into it in turn, each after it has seen the other.
+  for (const [i, pc] of [b, a, b, a].entries()) {
+    write(pc, 'protokoll.txt', `im Wechsel ${i}`)
+    pc.say(ID, `Wechsel ${i}`)
+    for (const other of [pc, a, b]) assert.deepEqual(filesOf(await other.run('sync')), [])
+  }
+  assert.deepEqual([list(a), list(b)], [['protokoll.txt', 'status.txt'], ['protokoll.txt', 'status.txt']])
+  await w.close()
+})
+
+test('both went on: what the copy of the thread has does not lie beside the files once more', async () => {
+  const w = world()
+  const a = await w.pc('A'), b = await w.pc('B')
+  a.say(ID, 'los', { project: null })
+  write(a, 'z.txt', 'v1')
+  await settleAll(a, b)
+  for (const pc of [a, b]) {
+    write(pc, 'z.txt', `von ${pc.name}`)
+    pc.say(ID, `nur auf ${pc.name}`)
+  }
+  await settleAll(a, b)
+  await assertSame(a, b)
+  for (const pc of [a, b]) {
+    const all = pc.live().flatMap(({ worktree }) => fs.readdirSync(worktree).map(name => `${name}: ${fs.readFileSync(path.join(worktree, name), 'utf8')}`))
+    assert.deepEqual(all.sort(), ['z.txt: von A', 'z.txt: von B'], pc.name)
+  }
+  await w.close()
+})
+
+for (const how of ['gone', 'broken']) {
+  for (const changes of [false, true]) {
+    test(`the notes of a PC are ${how} while it has an old file${changes ? ', and it changes that' : ''}`, async () => {
+      const { w, a, b, open } = await halfway()
+      open()
+      await b.engine.close()
+      const file = path.join(b.dir, 'state.sqlite')
+      if (how === 'gone') for (const end of ['', '-wal', '-shm']) fs.rmSync(file + end, { force: true })
+      else fs.writeFileSync(file, 'A'.repeat(8192))
+      b.on()
+      if (changes) {
+        // Before it goes on there, a sync takes the thread for the same one on both.
+        write(b, 'out/r.txt', 'von B, aus v1')
+        await b.run('sync')
+      }
+      b.say(ID, 'weiter auf B')
+      await settleAll(b, a)
+      // The newer file is there on both. What B wrote is beside it, or in the copy when the other version counts.
+      for (const pc of [a, b]) assert.equal(read(pc, 'out/r.txt'), 'v2', pc.name)
+      const all = b.live().flatMap(({ worktree }) => ['', '.void-backup'].map(end => path.join(worktree, `out/r.txt${end}`))).filter(file => fs.existsSync(file)).map(file => fs.readFileSync(file, 'utf8'))
+      assert.equal(all.includes('von B, aus v1'), changes)
+      await w.close()
+    })
+  }
+}
+
+// ---- notes and PCs up to void.12 ----
+
+/** Changes the notes of a PC while it is off. */
+async function rewrite(pc, change) {
+  await pc.engine.close()
+  const state = openState(pc.dir)
+  change(state)
+  state.close()
+  pc.on()
+}
+/** Saves as void.11 and void.12 do it: no line in the manifest, nor in the notes. */
+async function saveAsOld(pc) {
+  await pc.run('save')
+  await rewrite(pc, state => {
+    const { entry } = state.thread(ID)
+    state.putThread(ID, { entry: { ...entry, parts: entry.parts.map(({ line, via, ...part }) => part) } })
+  })
+  await pc.run('save')
+}
+const asOldNotes = pc => rewrite(pc, state => {
+  const { lines, owed, unmet, ...header } = state.thread(ID).header
+  state.putThread(ID, { header })
+})
+
+test('right after the update nothing is said of threads that have everything, also while one is at work', async () => {
+  const w = world()
+  const a = await w.pc('A'), b = await w.pc('B')
+  a.say(ID, 'los', { project: null })
+  for (const name of ['a.txt', 'z.txt']) write(a, name, 'v1')
+  await settleAll(a, b)
+  await saveAsOld(a)
+  for (const pc of [a, b]) await asOldNotes(pc)
+  // Changed since, without a word in the thread.
+  write(b, 'z.txt', 'v2')
+  b.threads.get(ID).busy = 'run'
+  for (const pc of [a, b]) assert.deepEqual((await pc.run('fetch')).items, [], pc.name)
+  b.threads.get(ID).busy = null
+  for (const pc of [a, b, a]) assert.deepEqual((await pc.run('sync')).items, [], pc.name)
+  assert.deepEqual([list(a), read(b, 'z.txt'), list(b)], [['a.txt', 'z.txt'], 'v2', ['a.txt', 'z.txt']])
+  await w.close()
+})
+
+test('notes of void.11 and void.12 do not say what is missing: it is compared once, also when the thread went on', async () => {
+  for (const [goesOn, says] of [[false, true], [true, true], [true, false]]) {
     const { w, a, b, open } = await halfway()
-    await b.engine.close()
-    const state = openState(b.dir)
-    const { header, fingerprint } = state.thread(ID)
-    const { owed, older, ...before } = header
-    assert.equal(owed.length, 1)
-    assert.ok(older)
-    state.putThread(ID, { header: before })
-    state.begin(`rest:${ID}`, { fingerprint })
-    state.close()
-    b.on()
+    await rewrite(b, state => {
+      const { header, fingerprint } = state.thread(ID)
+      assert.deepEqual([header.owed.length, typeof header.lines], [1, 'object'])
+      // Whoever fetched once more under void.12 has lost this one too.
+      if (says) state.begin(`rest:${ID}`, { fingerprint })
+    })
+    await asOldNotes(b)
     if (goesOn) b.say(ID, 'weiter auf B')
     assert.deepEqual(filesOf(await b.run('sync')), [{ aside: [], blocked: ['r.txt'] }])
     await a.run('sync')
@@ -280,32 +453,57 @@ test('notes of void.11 that only say that something is missing are read, and the
   }
 })
 
-test('an old file that another PC with void.11 sends does not take the newer one away', async () => {
+// The old one again, or something made from it. A is new for long, or has the notes of void.12 itself.
+for (const sent of ['v1', 'von B, aus v1']) {
+  for (const isNew of [true, false]) {
+    test(`a PC with void.12 missed the newer file and sends "${sent}", and ${isNew ? 'this one is new for long' : 'this one was updated just now'}`, async () => {
+      const w = world()
+      const a = await w.pc('A'), b = await w.pc('B')
+      a.say(ID, 'los', { project: null })
+      write(a, 'z.txt', 'v1')
+      await settleAll(a, b)
+      write(a, 'z.txt', 'v2')
+      a.say(ID, 'weiter auf A')
+      await settleAll(a, b)
+      if (!isNew) await asOldNotes(a)
+      // As void.12 leaves it: the old file, and no word about it.
+      write(b, 'z.txt', sent)
+      b.say(ID, 'weiter auf B')
+      await saveAsOld(b)
+      const got = await a.run('sync')
+      assert.deepEqual(filesOf(got), [{ aside: ['z.txt.void-backup'], blocked: [] }])
+      assert.match(describe(got, 'de').lines.map(({ text }) => text).join('\n'), /kamen von „B“ mit einer älteren Version.*daneben als z\.txt\.void-backup\. Aktualisiere/)
+      assert.match(describe(got, 'en').lines.map(({ text }) => text).join('\n'), /came from “B” with an older version.*next to it as z\.txt\.void-backup\. Update/)
+      assert.deepEqual([read(a, 'z.txt'), read(a, 'z.txt.void-backup')], [sent, 'v2'])
+      await w.close()
+    })
+  }
+}
+
+test('a PC with void.12 that changes a file each time does not fill this one with copies', async () => {
   const w = world()
   const a = await w.pc('A'), b = await w.pc('B')
   a.say(ID, 'los', { project: null })
-  write(a, 'z.txt', 'v1')
+  write(a, 'z.txt', '0')
   await settleAll(a, b)
-  write(a, 'z.txt', 'v2')
-  a.say(ID, 'weiter auf A')
-  await settleAll(a, b)
-  // As void.11 leaves it: the old file, and no word about it.
-  write(b, 'z.txt', 'v1')
-  b.say(ID, 'weiter auf B')
-  await b.run('sync')
-  const got = await a.run('sync')
-  assert.deepEqual(filesOf(got), [{ aside: ['z.txt.void-backup'], blocked: [] }])
-  assert.deepEqual([read(a, 'z.txt'), read(a, 'z.txt.void-backup')], ['v1', 'v2'])
+  for (let i = 1; i <= 5; i++) {
+    write(b, 'z.txt', String(i))
+    b.say(ID, `Schritt ${i}`)
+    await saveAsOld(b)
+    // Once nobody can say what the first was made from.
+    assert.deepEqual(filesOf(await a.run('sync')), i === 1 ? [{ aside: ['z.txt.void-backup'], blocked: [] }] : [])
+  }
+  assert.deepEqual([read(a, 'z.txt'), list(a)], ['5', ['z.txt', 'z.txt.void-backup']])
   await w.close()
 })
 
-test('the manifest is one void.11 can read: a file that is carried on looks like any other', async () => {
+test('the manifest is one void.11 and void.12 can read: a file has one thing more, which they pass over', async () => {
   const { w, b } = await halfway()
   b.say(ID, 'weiter auf B')
   await b.run('sync')
   await b.engine.close()
   const state = openState(b.dir)
-  for (const part of state.thread(ID).entry.parts) assert.deepEqual(Object.keys(part).filter(key => !['role', 'name', 'size', 'blobs'].includes(key)), [])
+  for (const part of state.thread(ID).entry.parts) assert.deepEqual(Object.keys(part).filter(key => !['role', 'name', 'size', 'blobs'].includes(key)), part.role === 'file' ? ['line'] : [])
   assert.deepEqual(state.thread(ID).entry.parts.filter(({ role }) => role === 'file').map(({ name }) => name).sort(), ['a.txt', 'out/r.txt', 'z.txt'])
   state.close()
   b.on()
