@@ -135,7 +135,7 @@ try {
     check('and the only one in its folder', fs.readdirSync(path.dirname(exe)).length === 1, fs.readdirSync(path.dirname(exe)).join(', '))
   } else {
     const dpkg = spawnSync('dpkg-query', ['-W', '-f', '${Status} ${Version}', 'void-code'], { encoding: 'utf8' }).stdout
-    check('the package manager knows it', dpkg.startsWith('install ok installed') && dpkg.includes(version.split('-')[0]), dpkg)
+    check('the package manager knows it', dpkg.startsWith('install ok installed') && dpkg.endsWith(` ${version.replace('-', '~')}`), dpkg)
   }
 
   step('looking at everything')

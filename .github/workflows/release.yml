@@ -875,8 +875,6 @@ jobs:
           node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 --build-version "$VERSION" --skip-build --verbose
           mkdir -p "$RUNNER_TEMP/installer-linux"
           mv release/Void-Code-x86_64.AppImage "release/Void-Code-$VERSION-amd64.deb" release/latest-linux.yml "$RUNNER_TEMP/installer-linux/"
-      - name: What the packages say
-        run: bash overlay/tools/check-linux-packages.sh "$RUNNER_TEMP/installer-linux" "$VERSION" "$(jq -r .updateRepository overlay/void/brand.json)"
       - uses: actions/upload-artifact@v7
         with:
           name: installer-linux
@@ -884,6 +882,8 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+      - name: What the packages say
+        run: bash overlay/tools/check-linux-packages.sh "$RUNNER_TEMP/installer-linux" "$VERSION" "$(jq -r .updateRepository overlay/void/brand.json)"
       - uses: actions/upload-artifact@v7
         with:
           name: walk-linux

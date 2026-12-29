@@ -12,7 +12,8 @@ look="$(mktemp -d)"
 trap 'rm -rf "$look"' EXIT
 cd "$look"
 dpkg-deb -I "$deb" | tee deb.txt
-for line in 'Package: void-code' "Version: $version" 'License: Void Code License' 'Architecture: amd64'; do grep -qxF " $line" deb.txt || fail "the .deb does not say \"$line\""; done
+# The package manager's way to write a version with a hyphen; it still sorts void.9 before void.10.
+for line in 'Package: void-code' "Version: ${version/-/'~'}" 'License: Void Code License' 'Architecture: amd64'; do grep -qxF " $line" deb.txt || fail "the .deb does not say \"$line\""; done
 grep -qF 'libc6 (>= 2.34)' deb.txt || fail 'the .deb asks for another glibc than 2.34'
 dpkg-deb -x "$deb" deb
 dpkg-deb -e "$deb" scripts
@@ -27,15 +28,20 @@ for entry in "${entries[@]}"; do
   grep -qx 'MimeType=x-scheme-handler/voidcode;' "$entry" || fail "$entry: other links than voidcode://"
 done
 
-# Names of T3 Code where the system or the user's folders get to see them. Inside the app its parts keep theirs.
+# Names of T3 Code where the system or the user's folders get to see them. Inside the app its parts keep theirs, and the
+# description says, as the licence wants it, what Void Code is built on.
+said() { grep -HE "$@" | grep -v 'It is built on the T3 Code source code' | cut -c1-200; }
+apps=('deb/opt/Void Code/resources' squashfs-root/resources)
 found="$( { find deb squashfs-root \( -name '*t3code*' -o -name 'com.t3tools*' \) -not -path '*/resources/*'
-  grep -rlE 't3code|t3tools|T3 Code' scripts deb/usr/share/applications deb/usr/share/icons squashfs-root/*.desktop squashfs-root/AppRun
-  grep -rlE 'snap-shot@t3|T3SnapShot|com\.t3tools|T3 Code|pingdotgg' 'deb/opt/Void Code/resources/gnome-extension' squashfs-root/resources/gnome-extension
-  grep -lE 'com\.t3tools\.T3Code|T3 Code' 'deb/opt/Void Code/resources/'{kde,hyprland}-capture/*; } || true)"
-[[ -z "$found" ]] || fail "a name of T3 Code in: ${found//$'\n'/, }"
+  said 't3code|t3tools|T3 Code' -r scripts/postinst scripts/postrm deb/usr/share squashfs-root/*.desktop squashfs-root/AppRun
+  for app in "${apps[@]}"; do
+    said 'snap-shot@t3|T3SnapShot|com\.t3tools|T3 Code|pingdotgg' -r "$app/gnome-extension"
+    said 'com\.t3tools\.T3Code|T3 Code' "$app"/{kde,hyprland}-capture/t3-*
+  done; } || true)"
+[[ -z "$found" ]] || { echo "$found"; fail 'a name of T3 Code, see above'; }
 
 # Where updates come from, and that the updater finds and accepts these very files.
-for source in 'deb/opt/Void Code/resources/app-update.yml' squashfs-root/resources/app-update.yml; do
+for source in "${apps[@]/%//app-update.yml}"; do
   for line in "owner: ${repo%/*}" "repo: ${repo#*/}" 'provider: github' 'updaterCacheDirName: void-code-updater'; do grep -qxF "$line" "$source" || fail "$source does not say \"$line\""; done
 done
 [[ "$(cat 'deb/opt/Void Code/resources/package-type')" == deb ]] || fail 'the .deb does not know that it is one'
