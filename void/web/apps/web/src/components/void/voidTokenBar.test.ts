@@ -226,6 +226,17 @@ describe("values and warnings", () => {
     });
   });
 
+  it("offers no clean-up after a rough compaction", () => {
+    const quality = { score: 55, grade: "C", reason: { kind: "rough" } } as const;
+    expect(warningOf(view({ quality }), NOW)).toMatchObject({ kind: "quality", action: null });
+  });
+
+  it("raises no alarm over a score of the older rules", () => {
+    const v = view({ quality: { score: 59, grade: "C", old: true } });
+    expect(warningOf(v, NOW)).toBeNull();
+    expect(chipsOf(v, NOW)[0]).toMatchObject({ id: "quality", tone: "none", pct: 59, grade: "C" });
+  });
+
   it("keeps a hidden bubble hidden for the same warning only", () => {
     const c = warningOf(view({ quality: { score: 62, grade: "C" } }), NOW)!;
     const d = warningOf(view({ quality: { score: 55, grade: "D" } }), NOW)!;

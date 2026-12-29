@@ -1341,6 +1341,8 @@ def compute_quality_score(quality_data, session_id=None):
     )
     # Scale to 0-100 score (76 at worst = 0, 98 at best = 100)
     fill_score = max(0, min(100, (fill_quality - 76) / (98 - 76) * 100))
+    if curve_name == "anthropic-default" and _measure_facade._claude_1m_session(model_name, model_context_window):
+        fill_score = _measure_facade._claude_1m_fill_score(model_fill)
 
     # 1. Stale reads: rolling window to prevent denominator-expansion bias.
     # Only the last N reads are scored, so early stale reads don't get
@@ -1641,7 +1643,8 @@ def compute_quality_score(quality_data, session_id=None):
     resource_health *= multiplier
     compaction_drag = base_score * (1 - multiplier)
     if compaction_drag >= 3 and (not top_drag or compaction_drag > top_drag["points"] * multiplier):
-        top_drag = {"key": "compactions", "label": "compaction continuity prior", "points": round(compaction_drag, 1)}
+        observed = any(e.get("window_data") for e in recovery["evidence"])
+        top_drag = {"key": "compactions", "label": "rough start after a compaction" if observed else "compaction continuity prior", "points": round(compaction_drag, 1)}
     if quality_data.get("unmeasured"):
         try:
             previous = float(quality_data.get("last_measured_score", 100))

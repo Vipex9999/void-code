@@ -1355,6 +1355,18 @@ _MRCR_CURVE = [
     (1.00, 76),  # 1M filled: published 1M MRCR
 ]
 
+# Added by Void Code (5.13.7802): points for the fill signal of Claude models on a 1M window. The shared conversion
+# maps the curve's 98..76 onto 100..0, so the 76 % recall Anthropic published at 1M counted as nothing and a third of
+# the window already cost 32 points.
+#   up to 0.40  the published recall as it is (Opus 4.6 system card, MRCR v2 8 needles: 93 % at 256K, 76-78 % at 1M),
+#               relative to an empty window. Claude Code compacts by itself here (auto: 400K window, runs at ~367K).
+#   above 0.40  Void Code's own judgement, no published figure: a steady drop that turns a clean session yellow at
+#               about 60 % and red at about 75 %, the marks of the fill warnings and of the context figure.
+_CLAUDE_1M_FILL_POINTS = [
+    (0.0, 100), (0.10, 98), (0.25, 95), (0.40, 91), (0.50, 84),
+    (0.60, 74), (0.70, 63), (0.80, 48), (0.90, 25), (1.00, 0),
+]
+
 _OPENAI_GPT55_MRCR_TOKENS = [
     # OpenAI published MRCR v2 8-needle bins for GPT-5.5. Values are smoothed
     # into a monotonic risk curve so "more full" never improves the fill signal
@@ -1400,6 +1412,12 @@ _interpolate_curve = _measure_compat.bind(_measure_providers['audit']._interpola
 
 
 _quality_curve_for_model = _measure_compat.bind(_measure_providers['audit']._quality_curve_for_model, __name__)
+
+
+_claude_1m_session = _measure_compat.bind(_measure_providers['audit']._claude_1m_session, __name__)
+
+
+_claude_1m_fill_score = _measure_compat.bind(_measure_providers['audit']._claude_1m_fill_score, __name__)
 
 
 _estimate_quality_from_fill = _measure_compat.bind(_measure_providers['audit']._estimate_quality_from_fill, __name__, defaults=(None, None,))
@@ -5005,7 +5023,7 @@ CHECKPOINT_EVENT_LOG = _STATE_BASE / "token-optimizer" / "checkpoint-events.json
 
 # ResourceHealth combines fill and waste with a bounded continuity prior.
 # SessionEfficiency remains a separate diagnostic; versions are not compared.
-_QUALITY_SCORE_VERSION = 3
+_QUALITY_SCORE_VERSION = 4  # 4: Void Code 5.13.7802 (continuity by evidence, fill points for 1M Claude)
 
 _RESOURCE_HEALTH_WEIGHTS = {
     "context_fill_degradation": 5 / 7,
