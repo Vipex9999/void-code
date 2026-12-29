@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn, isWindowsPlatform } from "~/lib/utils";
 import { useNowSecond } from "../../../hooks/useNowSecond";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../../localApi";
@@ -174,7 +174,8 @@ function BotStep({
   const gt = useGT();
   const state = telegram.state;
   const configured = Boolean(state?.configured && !state.secretsError);
-  const [replacing, setReplacing] = useState(kind === "token" || !configured);
+  // Without a bot the field stands there anyway; a keyring that opens meanwhile shows the bot it kept.
+  const [replacing, setReplacing] = useState(kind === "token");
   const [input, setInput] = useState("");
   const [check, setCheck] = useState<TokenCheck>({ kind: "idle" });
   const [showImport, setShowImport] = useState(kind === "import");
@@ -236,6 +237,20 @@ function BotStep({
 
   const ok = check.kind === "ok";
   const ready = configured && !replacing && check.kind !== "checking";
+  const waits = state?.connection?.state;
+  if (waits === "no_keyring" || waits === "keyring_locked")
+    return (
+      <>
+        <WizardPanel>
+          <KeyringNote telegram={telegram} locked={waits === "keyring_locked"} />
+        </WizardPanel>
+        <WizardFooter>
+          <Button variant="ghost" onClick={onLater}>
+            {gt`Later`}
+          </Button>
+        </WizardFooter>
+      </>
+    );
   const bot = ok
     ? check.bot
     : state?.bot
@@ -382,6 +397,43 @@ function BotStep({
   );
 }
 
+/** On Linux the token lies in the keyring: as long as that is missing or locked, no token can be read or stored. */
+function KeyringNote({ telegram, locked }: { telegram: TelegramHandle; locked: boolean }) {
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/40 px-3 py-2 text-sm">
+      <div role="status" className="flex min-w-0 items-start gap-2">
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+        <div className="min-w-0 space-y-0.5">
+          <p className="font-medium">
+            {locked ? gt`Your keyring is locked` : gt`No keyring can be reached`}
+          </p>
+          <p className="text-muted-foreground text-xs">
+            {locked
+              ? gt`Unlock it and Telegram Remote goes on. Your token is still there.`
+              : gt`Telegram Remote keeps your token only there. Install gnome-keyring, or turn on “Secret Service” in the keyring you have. Then sign in to your computer again.`}
+          </p>
+        </div>
+      </div>
+      <Button
+        size="sm"
+        variant="outline"
+        className="shrink-0"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await telegram.post("retry");
+          setBusy(false);
+        }}
+      >
+        {busy ? <Spinner size="xs" /> : null}
+        {locked ? gt`Unlock` : gt`Check again`}
+      </Button>
+    </div>
+  );
+}
+
 /** What POST /token or /import-file returned, as the step shows it. */
 function acceptedCheck(body: Readonly<Record<string, unknown>>, viaPath: boolean): TokenCheck {
   const bot = (body.bot ?? {}) as { username?: unknown; name?: unknown };
@@ -469,11 +521,15 @@ function ProblemText({ problem }: { problem: TokenProblem }) {
       case "file_empty":
         return gt`The file is empty.`;
       case "path":
-        return gt`Enter the full path of the file, for example ${{ example: "C:\\Users\\you\\telegram.local.json" }}.`;
+        return gt`Enter the full path of the file, for example ${{ example: isWindowsPlatform(navigator.platform) ? "C:\\Users\\you\\telegram.local.json" : "/home/you/telegram.local.json" }}.`;
       case "secret_store":
-        return gt`The token couldn't be stored safely on this Windows account.`;
+        return gt`The token couldn't be stored safely with this user account.`;
+      case "no_keyring":
+        return gt`No keyring can be reached. Install gnome-keyring, or turn on “Secret Service” in the keyring you have. Then sign in to your computer again.`;
+      case "keyring_locked":
+        return gt`Your keyring is locked. Unlock it and try again.`;
       case "unsupported":
-        return gt`Telegram Remote works on Windows for now.`;
+        return gt`Telegram Remote runs in the Void Code app on Windows and Linux.`;
       case "busy":
         return gt`Telegram Remote is still starting. Try again in a moment.`;
       case "service":

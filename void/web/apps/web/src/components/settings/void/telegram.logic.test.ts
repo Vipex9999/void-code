@@ -100,7 +100,7 @@ describe("telegramStatus", () => {
     expect(telegramStatus(state({ connection: { state: "offline", since: 42 } }), on)).toEqual({
       kind: "offline",
       shape: "triangle",
-      action: null,
+      action: "retry",
       since: 42,
     });
     expect(
@@ -117,6 +117,20 @@ describe("telegramStatus", () => {
     expect(telegramStatus(state({ connection: { state: "bot_mismatch" } }), on).action).toBe(
       "replace_token",
     );
+  });
+
+  it("says before anything else that a Linux computer has no keyring, or a locked one", () => {
+    for (const kind of ["no_keyring", "keyring_locked"] as const) {
+      const waits = state({ configured: false, owner: null, connection: { state: kind } });
+      for (const switchOn of [true, false])
+        expect(telegramStatus(waits, { switchOn, unreachable: false })).toEqual({
+          kind,
+          shape: "triangle",
+          action: "retry",
+          since: null,
+        });
+      expect(tokenProblem(kind)).toBe(kind);
+    }
   });
 
   it("names this PC's situations before anything else: standby, test copy, unreadable token", () => {

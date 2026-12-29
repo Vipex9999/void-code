@@ -1,0 +1,48 @@
+diff --git a/apps/desktop/src/app/DesktopPreReadyPlatform.ts b/apps/desktop/src/app/DesktopPreReadyPlatform.ts
+index a32c35c11538002f9f58e268a863d6b8145ca371..f153cecf0b825eb1164e0baf4a506601ca5cfc22 100644
+--- a/apps/desktop/src/app/DesktopPreReadyPlatform.ts
++++ b/apps/desktop/src/app/DesktopPreReadyPlatform.ts
+@@ -117,9 +117,6 @@ export const make = Effect.gen(function* () {
+       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
+ 
+     if (linux !== null) {
+-      if (readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland") {
+-        watchForWaylandWithoutOutputs(linux.isDevelopment);
+-      }
+       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
+         env: process.env,
+         homeDirectory,
+@@ -253,3 +250,17 @@ export const layer = Layer.mergeAll(
+   ElectronProtocol.layerSchemePrivileges,
+   Layer.effect(DesktopPreReadyElectronOptions, make),
+ );
++
++// Build only once the single-instance lock is held: a launch that lost it exits at once, and exiting
++// while the worker is still loading crashes inside Node. Must not yield, or Chromium blocks first.
++export const layerWaylandOutputWatch = Layer.effectDiscard(
++  Effect.gen(function* () {
++    const { linux } = yield* DesktopPreReadyElectronOptions;
++    if (
++      linux !== null &&
++      readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland"
++    ) {
++      watchForWaylandWithoutOutputs(linux.isDevelopment);
++    }
++  }),
++);
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 51efae1af4a6378b15799c3d563692a6a6303d8e..0750e784fe2ead6408a285a7443fdf23ee8efeed 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -262,7 +262,10 @@ const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
+ // Pre-ready setup and Clerk must not yield before Clerk registers its scheme.
+ const layerDesktopRuntime = layerDesktopClerk.pipe(
+   Layer.flatMap((clerkContext) =>
+-    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(clerkContext))),
++    layerDesktopApplicationRuntime.pipe(
++      Layer.provideMerge(Layer.succeedContext(clerkContext)),
++      Layer.provide(DesktopPreReadyPlatform.layerWaylandOutputWatch),
++    ),
+   ),
+   Layer.provideMerge(DesktopPreReadyPlatform.layer),
+ );

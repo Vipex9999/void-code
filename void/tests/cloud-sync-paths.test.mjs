@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { below, createFolderMap, isSafeName, isSafePath, PATH_TABLES, workFolders } from '../features/cloud-sync/lib/paths.mjs'
 import { claimFolder, collectFolder, hashFile, LIMITS, placeFolder, putFile, readEntry, stageFiles } from '../features/cloud-sync/lib/scratch.mjs'
+import { notesOf, outgoing, withNotes } from '../features/cloud-sync/lib/lines.mjs'
 import { claudeName, collectSessions, placeSessions, projectFolder, stageSessions } from '../features/cloud-sync/lib/native-claude.mjs'
 import { cleanGitUrl, describeProject, gitKey, readGit, suggestFolders } from '../features/cloud-sync/lib/projects.mjs'
 
@@ -290,16 +291,20 @@ test('a file that changes while it is read is noticed, and one that did not arri
   for (const size of [4, 6]) await assert.rejects(stageFiles(path.join(place(), 'neu'), [{ name: 'a', size, content: '12345' }], load), code('altered'))
 })
 
+/** As a PC sends them that has these notes: each says what it was made from. */
+const goingOn = (files, header) => files.map(file => ({ ...file, ...outgoing(file.hash, notesOf(header)(file.name)) }))
+
 test('files go into the folder, and what was changed here by hand stays beside them', async () => {
   const folder = place()
   const first = await placeFolder(folder, await stage({ 'a.txt': 'eins', 'b/ü.txt': 'zwei', 'c.txt': 'drei', 'weg.txt': 'x' }))
   assert.deepEqual(tree(folder), { 'a.txt': 'eins', 'b/ü.txt': 'zwei', 'c.txt': 'drei', 'weg.txt': 'x' })
   assert.deepEqual([first.placed.length, first.backups, first.blocked, first.leftover], [4, [], [], []])
-  assert.equal(first.known['a.txt'], await hashFile(path.join(folder, 'a.txt')))
+  assert.equal(first.notes['a.txt'].hash, await hashFile(path.join(folder, 'a.txt')))
+  const known = withNotes({}, first.notes)
   // The other PC changed a and c, removed one file and added one. c was changed here too.
   fs.writeFileSync(path.join(folder, 'c.txt'), 'von Hand')
   const next = { 'a.txt': 'eins neu', 'b/ü.txt': 'zwei', 'c.txt': 'drei neu', 'd.txt': 'vier' }
-  const second = await placeFolder(folder, await stage(next), first.known)
+  const second = await placeFolder(folder, goingOn(await stage(next), known), known)
   assert.deepEqual(tree(folder), { ...next, 'c.txt.void-backup': 'von Hand', 'weg.txt': 'x' })
   assert.deepEqual(second.placed, ['a.txt', 'c.txt', 'd.txt'])
   assert.deepEqual(second.backups, [path.join(folder, 'c.txt.void-backup')])
@@ -307,7 +312,12 @@ test('files go into the folder, and what was changed here by hand stays beside t
   // Once more, without knowing the last state: a second copy, never one over the other.
   fs.writeFileSync(path.join(folder, 'c.txt'), 'wieder')
   await placeFolder(folder, await stage(next))
-  assert.deepEqual([text(folder, 'c.txt'), text(folder, 'c.txt.void-backup'), text(folder, 'c.txt.void-backup-2')], ['drei neu', 'von Hand', 'wieder'])
+  const copies = () => fs.readdirSync(folder).filter(name => name.startsWith('c.txt.')).map(name => text(folder, name))
+  assert.deepEqual([text(folder, 'c.txt'), copies()], ['drei neu', ['von Hand', 'wieder']])
+  // The same content is not kept twice, and it is said where it lies.
+  fs.writeFileSync(path.join(folder, 'c.txt'), 'von Hand')
+  assert.deepEqual((await placeFolder(folder, await stage(next))).backups, [path.join(folder, 'c.txt.void-backup')])
+  assert.deepEqual([text(folder, 'c.txt'), copies()], ['drei neu', ['von Hand', 'wieder']])
   // The copies stay on this PC.
   assert.deepEqual((await collectFolder(folder)).files.map(file => file.name), ['a.txt', 'b/ü.txt', 'c.txt', 'd.txt', 'weg.txt'])
 })
@@ -316,9 +326,9 @@ test('nothing is written through a link, nor over a folder', async () => {
   const folder = place(), outside = put(place('Außen'), { 'a.txt': 'unberührt' })
   link(outside, path.join(folder, 'verweis'))
   put(folder, { 'ordner/x': 'x', datei: 'y' })
-  const { blocked, placed, known } = await placeFolder(folder, await stage({ 'verweis/a.txt': 'neu', ordner: 'neu', 'datei/b': 'neu', 'gut.txt': 'neu' }))
+  const { blocked, placed, notes } = await placeFolder(folder, await stage({ 'verweis/a.txt': 'neu', ordner: 'neu', 'datei/b': 'neu', 'gut.txt': 'neu' }))
   assert.deepEqual(blocked.sort(), ['datei/b', 'ordner', 'verweis/a.txt'])
-  assert.deepEqual([placed, Object.keys(known)], [['gut.txt'], ['gut.txt']])
+  assert.deepEqual([placed, Object.keys(notes)], [['gut.txt'], ['gut.txt']])
   assert.deepEqual(tree(outside), { 'a.txt': 'unberührt' })
   assert.equal(text(folder, 'ordner/x'), 'x')
 })
@@ -344,14 +354,14 @@ const names = dir => fs.readdirSync(dir).sort()
 test('what an agent adds while its session is replaced is not lost', async t => {
   const folder = place(), target = path.join(folder, 'a.jsonl')
   const arrive = async rule => putFile(folder, (await stage({ 'a.jsonl': '1\n2\n' }))[0], rule)
-  for (const [rule, suffix] of [[{ grows: true }, ''], [{ known: true }, '-2']]) {
+  for (const [rule, suffix] of [[{ grows: true }, ''], [{ judge: () => 'replace' }, '-2']]) {
     fs.writeFileSync(target, '1\n')
     // Right after the last look at the file, before it is replaced.
     instead(t, 'rename', async (...args) => {
       fs.appendFileSync(target, 'mine\n')
       return real.rename(...args)
     })
-    const { result, backup } = await arrive(rule.known ? { known: await hashFile(target) } : rule)
+    const { result, backup } = await arrive(rule)
     assert.deepEqual([result, backup], ['placed', `${target}.void-backup${suffix}`])
     assert.deepEqual([text(target), text(backup)], ['1\n2\n', '1\nmine\n'])
   }
@@ -410,6 +420,38 @@ test('from another drive, and on one without second names, the same rules hold',
     assert.deepEqual(tree(folder), { a: before, 'a.void-backup': '12', 'a.void-backup-2': '3' })
     fs.unlinkSync(path.join(folder, 'a'))
   }
+})
+
+test('a write-protected file is replaced from another drive too and stays so; Windows keeps the old one', async t => {
+  const folder = put(place(), { 'a.txt': 'alt', 'b.txt': 'alt' }), files = await stage({ 'a.txt': 'neu', 'b.txt': 'neu' })
+  fs.chmodSync(path.join(folder, 'a.txt'), 0o444)
+  t.after(() => { for (const name of fs.readdirSync(folder)) fs.chmodSync(path.join(folder, name), 0o666) })
+  instead(t, 'rename', async (from, to) => {
+    if (path.dirname(from) !== path.dirname(to)) await refuse('EXDEV')()
+    return real.rename(from, to)
+  })
+  // Neither can the copy of the old one be a second name of it.
+  instead(t, 'link', refuse('EPERM'))
+  const { placed, blocked } = await placeFolder(folder, files)
+  assert.deepEqual([placed, blocked], WINDOWS ? [['b.txt'], ['a.txt']] : [['a.txt', 'b.txt'], []])
+  assert.deepEqual(tree(folder), { 'a.txt': WINDOWS ? 'alt' : 'neu', 'b.txt': 'neu', ...(WINDOWS ? {} : { 'a.txt.void-backup': 'alt' }), 'b.txt.void-backup': 'alt' })
+  if (!WINDOWS) assert.deepEqual(['a.txt', 'a.txt.void-backup'].map(name => fs.statSync(path.join(folder, name)).mode & 0o777), [0o444, 0o444])
+})
+
+test('a file that finds no place keeps none of the others from theirs, and what was here is as it was', async t => {
+  const old = { 'a.txt': 'alt', 'b.txt': 'alt', 'c.txt': 'alt' }
+  const folder = put(place(), old)
+  // Notes of void.12: only what each file was.
+  const known = { files: Object.fromEntries(await Promise.all(Object.keys(old).map(async name => [name, await hashFile(path.join(folder, name))]))) }
+  const files = goingOn(await stage({ 'a.txt': 'neu', 'b.txt': 'neu', 'c.txt': 'neu', 'neu/d.txt': 'neu' }), known)
+  instead(t, 'rename', async (from, to) => /[ab]\.txt$/.test(to) ? refuse(to.endsWith('a.txt') ? 'EBUSY' : 'ENOSPC')() : real.rename(from, to))
+  const got = await placeFolder(folder, files, known)
+  assert.deepEqual([got.placed, got.blocked, got.backups, got.error.code], [['c.txt', 'neu/d.txt'], ['a.txt', 'b.txt'], [], 'EBUSY'])
+  assert.deepEqual(Object.keys(got.notes), ['c.txt', 'neu/d.txt'])
+  assert.deepEqual(tree(folder), { 'a.txt': 'alt', 'b.txt': 'alt', 'c.txt': 'neu', 'neu/d.txt': 'neu' })
+  // A mistake of our own is none of the file.
+  instead(t, 'rename', async () => { throw new TypeError('x') })
+  await assert.rejects(placeFolder(folder, await stage({ 'a.txt': 'neu' })), TypeError)
 })
 
 test('only this account can read what was put in place', { skip: WINDOWS && 'Windows takes the rights from the folder' }, async () => {

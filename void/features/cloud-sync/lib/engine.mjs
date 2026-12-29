@@ -22,10 +22,12 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { setImmediate } from 'node:timers/promises'
+import { heldChanges, loadOwed, noteUnmet, owes, readFormerNotes, reportFiles, withOwed } from './owed.mjs'
 import { backUp, tidyBackups } from './backups.mjs'
 import { blobPath } from './blobs.mjs'
-import { decide, deleteAgain, finishRest, reasonOf, settle, settleRest, settleWithSources } from './bring.mjs'
+import { decide, deleteAgain, finishRest, NotNow, reasonOf, settle, settleRest, settleWithSources } from './bring.mjs'
 import { CloudSyncError, deriveKeys, fail } from './crypto.mjs'
+import { lineIn, notesOf, withNotes } from './lines.mjs'
 import { advance, forgetCloud, isHere, isKnown, lookAtAll, markSeen, note } from './look.mjs'
 import { newestManifest, nextNumber, openManifest, outdatedManifests, manifestPath, parseManifestPath, sealManifest } from './manifest.mjs'
 import { cloudProject, collect, sizeOf, takeOut, upload } from './pack.mjs'
@@ -341,7 +343,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     run.report.warn('device_reused')
   }
 
-  /** The newest manifest of every PC. `others`: also read those of the others. */
+  /**
+   * The newest manifest of every PC. `others`: also read those of the others.
+   * @returns {Promise<Map<string, number[]>>}  the numbers of the manifests there are, for readOthers()
+   */
   async function readCloud(run, { others = true } = {}) {
     const numbers = new Map()
     for (const { path: place } of await run.remote.list('devices')) {
@@ -352,8 +357,12 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     if (others) state.set('looked', Object.fromEntries([...numbers].map(([id, list]) => [id, Math.max(...list)])))
     await identify(run, numbers.get(run.device.id) ?? [])
     run.at('identified')
-    if (!others) return
-    const names = state.get('devices', {})
+    if (others) await readOthers(run, numbers)
+    return numbers
+  }
+
+  async function readOthers(run, numbers) {
+    const names = state.get('devices', {}), older = new Map()
     let done = 0
     for (const [id, list] of numbers) {
       run.progress('read', done++, numbers.size)
@@ -368,6 +377,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         for (const project of manifest.projects) run.cloudProjects.set(project.id, project)
         for (const entry of manifest.packages) {
           const { clock, fingerprint, info } = entry
+          const unmarked = entry.parts.filter(part => part.role === 'file' && !part.via && !lineIn(part))
+          if (unmarked.length > 0) older.set(id, [...older.get(id) ?? [], ...info.by?.id === id ? unmarked : []])
           run.cloud.set(entry.id, [...run.cloud.get(entry.id) ?? [], { clock, fingerprint, info: { ...info, by: info.by ?? { id, name: manifest.device.name } }, entry, writtenAt: manifest.writtenAt }])
         }
       } catch (error) {
@@ -379,6 +390,9 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
         run.report.warn(`device_${error.code === 'too_new' || error.code === 'rolled_back' ? error.code : 'damaged'}`, { device: names[id] ?? null })
       }
     }
+    // An older Void Code does not say where a file comes from. When only one PC still has it, what it sends as its own
+    // surely lay there, and what it sends next was made from that (lines.mjs). Between two of them nobody can tell.
+    if (older.size === 1) for (const [id, parts] of older) for (const part of parts) part.via = id
     state.set('devices', names)
     state.set('projects', Object.fromEntries(run.cloudProjects))
   }
@@ -420,6 +434,7 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   // ---- look ----
 
   async function look(run) {
+    readFormerNotes(state)
     await lookAtAll(run)
     for (const { name } of state.allBegun()) {
       const [what, id] = [name.slice(0, name.indexOf(':')), name.slice(name.indexOf(':') + 1)]
@@ -467,12 +482,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     await look(run)
     addOwn(run)
     await tidyBackups(dir, now())
-    for (const { name } of state.allBegun()) {
-      if (!name.startsWith('rest:')) continue
+    const late = new Map()
+    for (const id of new Set([...state.allBegun().filter(({ name }) => name.startsWith('rest:')).map(({ name }) => name.slice(5)), ...state.threads().filter(owes).map(({ id }) => id)])) {
+      await run.pace()
       try {
-        await finishRest(run, name.slice(5))
+        await finishRest(run, id)
       } catch (error) {
-        if (run.over() || !skipReason(error)) throw error
+        const why = skipReason(error)
+        if (run.over() || !why) throw error
+        late.set(id, why)
       }
     }
     const explicit = run.options.threads ? new Set(run.options.threads) : null
@@ -507,6 +525,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       left = again.map(({ id }) => id)
       done -= left.length
     }
+    // Not when a newer version has come in meanwhile and all of its files with it.
+    for (const [id, why] of late) if (isHere(run, id) && owes(state.thread(id))) skip(run, id, state.thread(id).info, why)
     await markSeen(run)
     run.progress('fetch', ids.length, ids.length)
   }
@@ -522,10 +542,10 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }
   }
 
-  const skip = (run, id, info, { reason, detail, other = null }) => {
+  const skip = (run, id, info, { reason, detail, other = null, names }) => {
     run.report.add('skipped', {
       // Some details are what went wrong in the words of JSON.parse, which quote what they stumbled over.
-      thread: id, title: info.title ?? '', reason, detail: /^[\w:.%-]{1,200}$/.test(detail ?? ' ') ? detail : null, other, from: info.by?.name ?? null,
+      thread: id, title: info.title ?? '', reason, detail: /^[\w:.%-]{1,200}$/.test(detail ?? ' ') ? detail : null, other, from: info.by?.name ?? null, ...(names ? { names } : {}),
       project: ['project_unmapped', 'folder_missing'].includes(reason) ? { id: info.project, title: run.cloudProjects.get(info.project)?.title ?? null } : null,
     })
   }
@@ -606,19 +626,25 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
       try {
         let st = note(run, out)
         if (st.fingerprint !== out.header.fingerprint) st = advance(run, st)
-        const collected = await collect(run, out)
-        const { parts, hashes } = await upload(run, out, collected)
+        if (state.thread(id).header.owed?.some(({ unseen }) => unseen)) await loadOwed(run, id, state.thread(id).header.owed)
+        const found = await collect(run, out)
+        const held = heldChanges(run, id, found)
+        if (held.length > 0) throw new NotNow('in_use', null, null, held.map(name => path.posix.basename(name)))
+        const { collected, owed } = await withOwed(run, id, found)
+        const { parts, notes } = await upload(run, out, collected, notesOf(state.thread(id).header))
         run.at('uploaded')
         // Rows and files were read one after the other. When something happened in between they do not belong together.
         if (await bridge.revision(id) !== out.header.revision) fail('changed', 'the thread went on while it was saved')
         // What stays here on purpose is said once, and again when it is something else.
         const onPurpose = collected.left.filter(({ what }) => what === 'picked' || what === 'parts'), stays = onPurpose.length ? JSON.stringify(onPurpose) : null
-        const left = stays === st.header.stays ? collected.left.filter(part => !onPurpose.includes(part)) : collected.left
+        const { header } = state.thread(id)
+        const left = stays === header.stays ? collected.left.filter(part => !onPurpose.includes(part)) : collected.left
         state.atomically(() => {
-          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...st.header, stays, files: { ...st.header.files, ...hashes } } })
+          state.putThread(id, { entry: entryOf(out, st, parts), sent: 1, header: { ...header, stays, ...withNotes(header, notes) } })
           run.report.add('saved', {
             thread: id, title: st.info.title ?? '', isNew: before.entry === null, bytes: sizeOf({ parts }), left, worktree: out.header.worktrees.length > 0,
           })
+          if (owed.length > 0) reportFiles(run, id, { blocked: owed.map(({ name }) => name) })
         })
         return
       } catch (error) {
@@ -684,8 +710,12 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
 
   const save = (options = {}) => perform('save', options, async run => {
     await removeOld(run)
-    await readCloud(run, { others: false })
+    const numbers = await readCloud(run, { others: false })
     await look(run)
+    // Threads from another cloud: somebody may have been here first with files this PC does not have.
+    const unmet = state.threads().filter(st => st.header.unmet && st.entry === null && isHere(run, st.id))
+    if (unmet.length > 0) await readOthers(run, numbers)
+    for (const { id } of unmet) await noteUnmet(run, id, run.cloud.get(id) ?? [])
     await saveAll(run)
   })
   const fetch = (options = {}) => perform('fetch', options, fetchAll)
@@ -736,9 +766,16 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
   }
 
   return {
+    /** Whether the access can be stored on this PC: "ready", "locked", "no_keyring" or "unsupported_platform". */
+    async storage() {
+      await secrets.tidy?.()
+      return await secrets.state?.() ?? 'ready'
+    },
     /** For the page. Nothing in it is a secret, and nothing of it asks the cloud. */
     status: () => ({
       connected: stored !== null || secrets.exists(),
+      // This PC was disconnected, and its keyring may still have the access: storage() deletes it once it can.
+      leftover: secrets.leftover?.() ?? false,
       device: state.get('device'), cloud: state.get('cloud'), selection: state.get('selection', { all: true }),
       running: active && { kind: active.kind, paused: active.paused !== null, ...active.progress },
       unfinished: active ? null : state.begun('run'), backup: state.get('backup'), report: state.get('report'),
@@ -783,6 +820,8 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
      * @returns {Promise<{ created: boolean }>}
      */
     connect: ({ access, password, deviceName, replaceVault = false, unseen = false }) => alone('connect', async signal => {
+      // Where the access cannot be kept nothing begins: not a new vault in the cloud either.
+      await secrets.ready?.()
       const remote = openRemote(access, signal)
       const wait = { signal, ...patience }
       try {
@@ -890,19 +929,20 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }),
     /**
      * Forgets key and access. What this PC and the cloud agreed on stays, for the case that they come together again.
-     * @returns {Promise<{ passwordRemoved: boolean|null }>}  whether the Nextcloud has forgotten this PC too; null: there
-     *   was no login there
+     * @returns {Promise<{ passwordRemoved: boolean|null, accessRemoved: boolean }>}  passwordRemoved: whether the Nextcloud
+     *   has forgotten this PC too; null: there was no login there. accessRemoved: false while a keyring that does not
+     *   answer may still have the access
      */
     async disconnect() {
       await this.cancel()
       return alone('disconnect', async () => {
         // One that cannot be opened any more cannot be taken back either.
         const access = (stored ?? await secrets.load().catch(() => null))?.access, had = secrets.exists() && state.get('cloud')?.kind === 'nextcloud'
-        await secrets.remove()
+        const accessRemoved = await secrets.remove() !== false
         stored = null
         state.finish('run')
         state.finishAll('done:')
-        return { passwordRemoved: access || !had ? await forgetLogin(access) : false }
+        return { passwordRemoved: access || !had ? await forgetLogin(access) : false, accessRemoved }
       })
     },
 

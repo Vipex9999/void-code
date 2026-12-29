@@ -5,11 +5,16 @@
 // tells the Telegram service (127.0.0.1:24863) the idle time and the lock state; events (lock, unlock, sleep,
 // wake, quit, Windows shutdown) go out at once.
 //
+// On Linux it depends on the desktop. The lock comes from its screen saver service, asked with every report (no event).
+// The idle time comes from X11 and from some Wayland desktops; where nobody gives it, Electron always says 0. So as long as
+// this session has never seen another number, what counts is how long no window of Void Code was in front: the report
+// says so ("byWindow"), and the settings page tells the user. A shutdown closes the app like a quit.
+//
 // Quit and Windows shutdown matter most: Void Code's server is killed with the app, so the service can only send
 // "💤 Void Code beendet" while it still runs. The event is posted the moment Electron says it is quitting, and the
 // service has about 2 s to get the line out. Nothing here delays the quit (T3 owns before-quit).
 //
-// The answer to each report says whether to keep Windows awake (powerSaveBlocker 'prevent-app-suspension': the
+// The answer to each report says whether to keep the PC awake (powerSaveBlocker 'prevent-app-suspension': the
 // screen may turn off, the PC does not sleep) – only while a thread runs, the user is away and the option is on.
 'use strict'
 const fs = require('node:fs')
@@ -41,6 +46,8 @@ const IDLE_THRESHOLD_S = 180
 /**
  * @param {object} deps
  * @param {any} deps.electron                 { app, powerMonitor, powerSaveBlocker }
+ * @param {string} [deps.platform]
+ * @param {() => number} [deps.now]
  * @param {number|null} [deps.port]
  * @param {string} [deps.tokenFile]           written by the service each start (only the instance that polls)
  * @param {number} [deps.intervalMs]
@@ -50,6 +57,8 @@ const IDLE_THRESHOLD_S = 180
  */
 function createPresence({
   electron,
+  platform = process.platform,
+  now = Date.now,
   port = PORT,
   tokenFile = TOKEN_FILE,
   intervalMs = 5000,
@@ -64,6 +73,16 @@ function createPresence({
   let blockerId = null
   let lastError = null
   const cleanups = []
+  let idleKnown = platform !== 'linux'
+  let inFrontAt = now()
+
+  function windowInFront() {
+    try {
+      return Boolean(electron.BrowserWindow?.getFocusedWindow?.())
+    } catch {
+      return false
+    }
+  }
 
   function readToken() {
     try {
@@ -129,7 +148,10 @@ function createPresence({
     try {
       state = String(powerMonitor.getSystemIdleState(IDLE_THRESHOLD_S))
     } catch {}
-    return { idleSec, state, locked: state === 'locked' }
+    if (idleSec > 0) idleKnown = true
+    if (idleKnown) return { idleSec, state, locked: state === 'locked' }
+    if (windowInFront()) inFrontAt = now()
+    return { idleSec: Math.max(0, Math.round((now() - inFrontAt) / 1000)), state, locked: state === 'locked', byWindow: true }
   }
 
   function setKeepAwake(on) {
@@ -215,7 +237,7 @@ function createPresence({
 module.exports = { createPresence, PORT, TOKEN_FILE }
 
 // Only inside Electron: tests require this file in plain Node to drive createPresence with a fake.
-if (process.platform === 'win32' && PORT && process.versions.electron) {
+if ((process.platform === 'win32' || process.platform === 'linux') && PORT && process.versions.electron) {
   const electron = require('electron')
   // After the app's own start-up (the service needs a moment to write its token).
   electron.app.whenReady().then(() => setTimeout(() => createPresence({ electron }).start(), 1500))

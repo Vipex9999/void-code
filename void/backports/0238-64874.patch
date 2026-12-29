@@ -1,0 +1,185 @@
+diff --git a/apps/desktop/src/app/DesktopPreReadyPlatform.ts b/apps/desktop/src/app/DesktopPreReadyPlatform.ts
+index bd9390962fef948e46f65698e38595e2bc5f02b0..a32c35c11538002f9f58e268a863d6b8145ca371 100644
+--- a/apps/desktop/src/app/DesktopPreReadyPlatform.ts
++++ b/apps/desktop/src/app/DesktopPreReadyPlatform.ts
+@@ -2,6 +2,7 @@
+ import * as NodeChildProcess from "node:child_process";
+ import * as NodeFS from "node:fs";
+ import * as NodePath from "node:path";
++import * as NodeWorkerThreads from "node:worker_threads";
+ import * as Config from "effect/Config";
+ import * as Context from "effect/Context";
+ import * as Effect from "effect/Effect";
+@@ -12,6 +13,7 @@ import * as Electron from "electron";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ 
+ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
++import type { DesktopWaylandOutputWorkerData } from "./DesktopWaylandOutputWorker.ts";
+ import { trimmedString } from "./DesktopConfig.ts";
+ import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
+ import {
+@@ -51,6 +53,28 @@ function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron
+   });
+ }
+ 
++// Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
++// ready, and its platform is already fixed. Only another thread can notice and replace the process.
++function watchForWaylandWithoutOutputs(isDevelopment: boolean): void {
++  // Chromium uses an inherited WAYLAND_SOCKET instead of the named one, and it can't be shared.
++  if (process.env.WAYLAND_SOCKET) return;
++  try {
++    const worker = new NodeWorkerThreads.Worker(
++      NodePath.join(__dirname, "app", "DesktopWaylandOutputWorker.cjs"),
++      {
++        workerData: {
++          args: process.argv.slice(1),
++          // The dev runner owns restarts of the dev app.
++          canRestart: Boolean(process.env.DISPLAY) && !isDevelopment,
++        } satisfies DesktopWaylandOutputWorkerData,
++      },
++    );
++    worker.unref();
++    worker.on("error", () => undefined);
++    Electron.app.once("ready", () => void worker.terminate());
++  } catch {}
++}
++
+ export const resolveEarlyLinuxElectronOptionsFromProcess = (
+   homeDirectory: string,
+ ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
+@@ -93,6 +117,9 @@ export const make = Effect.gen(function* () {
+       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
+ 
+     if (linux !== null) {
++      if (readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland") {
++        watchForWaylandWithoutOutputs(linux.isDevelopment);
++      }
+       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
+         env: process.env,
+         homeDirectory,
+diff --git a/apps/desktop/src/app/DesktopWaylandOutputWorker.ts b/apps/desktop/src/app/DesktopWaylandOutputWorker.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd7efe8801131df65ff987a8b54fd3fd9065bec7
+--- /dev/null
++++ b/apps/desktop/src/app/DesktopWaylandOutputWorker.ts
+@@ -0,0 +1,73 @@
++// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Runs on its own thread while Chromium blocks the main one, so no Effect runtime can exist.
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFS from "node:fs";
++import * as NodeNet from "node:net";
++import * as NodePath from "node:path";
++import * as NodeWorkerThreads from "node:worker_threads";
++
++import { CLOSE_INHERITED_FDS_THEN_EXEC } from "../electron/appImageRelaunch.ts";
++
++export interface DesktopWaylandOutputWorkerData {
++  readonly args: ReadonlyArray<string>;
++  readonly canRestart: boolean;
++}
++
++// An output that shows up within this time lets Chromium continue on Wayland.
++const OUTPUT_GRACE_MS = 3_000;
++
++const words = (...values: ReadonlyArray<number>) => Buffer.from(Uint32Array.from(values).buffer);
++// wl_display (object 1): get_registry into object 2, then sync into callback 3.
++const LIST_GLOBALS = words(1, (12 << 16) | 1, 2, 1, 12 << 16, 3);
++const LIST_DONE = words(3, 12 << 16);
++const OUTPUT_GLOBAL = Buffer.concat([words(10), Buffer.from("wl_output\0")]);
++
++const { args, canRestart } = NodeWorkerThreads.workerData as DesktopWaylandOutputWorkerData;
++
++function report(message: string): void {
++  try {
++    NodeFS.writeSync(2, `T3 Code cannot start on Wayland: no display is connected. ${message}\n`);
++  } catch {
++    // A closed stderr must not prevent the restart.
++  }
++}
++
++function leaveWayland(): void {
++  if (canRestart) {
++    report("Restarting on X11.");
++    // The new instance needs this one's profile lock, so bash waits for the pipe to close.
++    NodeChildProcess.spawn(
++      "bash",
++      [
++        "-p",
++        "-c",
++        `read -r; exec </dev/null; ${CLOSE_INHERITED_FDS_THEN_EXEC}`,
++        "t3code",
++        process.env.APPIMAGE || process.execPath,
++        "--ozone-platform=x11",
++        ...args.filter((arg) => !/^--?ozone-platform=/.test(arg)),
++      ],
++      { detached: true, stdio: ["pipe", "inherit", "inherit"] },
++    );
++  } else {
++    report("Connect one, or start with --ozone-platform=x11 if an X server is available.");
++  }
++  // The blocked main thread never handles a softer signal.
++  process.kill(process.pid, "SIGKILL");
++}
++
++const socket = NodeNet.connect(
++  NodePath.resolve(process.env.XDG_RUNTIME_DIR ?? "", process.env.WAYLAND_DISPLAY || "wayland-0"),
++);
++let received = Buffer.alloc(0);
++let grace: NodeJS.Timeout | undefined;
++socket.on("error", () => clearTimeout(grace));
++socket.on("connect", () => socket.write(LIST_GLOBALS));
++socket.on("data", (chunk) => {
++  received = Buffer.concat([received, chunk]);
++  if (received.includes(OUTPUT_GLOBAL)) {
++    clearTimeout(grace);
++    socket.destroy();
++  } else if (received.includes(LIST_DONE)) {
++    grace ??= setTimeout(leaveWayland, OUTPUT_GRACE_MS);
++  }
++});
+diff --git a/apps/desktop/src/electron/ElectronUpdater.ts b/apps/desktop/src/electron/ElectronUpdater.ts
+index 4846b17c76a564a052b73b2a242fc6fd743fff2b..9ff814ea09e8197f56d61de06f5c08400c9d8c2b 100644
+--- a/apps/desktop/src/electron/ElectronUpdater.ts
++++ b/apps/desktop/src/electron/ElectronUpdater.ts
+@@ -9,16 +9,11 @@ import * as Scope from "effect/Scope";
+ 
+ import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+ 
++import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
++
+ type AutoUpdater = typeof autoUpdater;
+ type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
+ 
+-// Electron holds the AppImage runtime's keepalive pipe and some files without O_CLOEXEC; a
+-// relaunched AppImage inherits them, so old runtimes and FUSE mounts never exit. bash (AppRun
+-// already needs it; dash cannot close multi-digit fds) closes them before exec'ing the AppImage.
+-// -p skips BASH_ENV and exported functions in the helper only; the AppImage still receives both.
+-const CLOSE_INHERITED_FDS_THEN_EXEC =
+-  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
+-
+ const relaunchWithoutInheritedDescriptors = (updater: AppImageUpdater) => {
+   const spawnLog = (AppImageUpdater.prototype as unknown as { spawnLog: SpawnLog }).spawnLog;
+   (updater as unknown as { spawnLog: SpawnLog }).spawnLog = function (cmd, args = [], ...rest) {
+diff --git a/apps/desktop/src/electron/appImageRelaunch.ts b/apps/desktop/src/electron/appImageRelaunch.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..57fce4628228bca3c3067f1f4453afade0697625
+--- /dev/null
++++ b/apps/desktop/src/electron/appImageRelaunch.ts
+@@ -0,0 +1,6 @@
++// Electron holds the AppImage runtime's keepalive pipe and some files without O_CLOEXEC; a
++// relaunched AppImage inherits them, so old runtimes and FUSE mounts never exit. bash (AppRun
++// already needs it; dash cannot close multi-digit fds) closes them before exec'ing the AppImage.
++// -p skips BASH_ENV and exported functions in the helper only; the AppImage still receives both.
++export const CLOSE_INHERITED_FDS_THEN_EXEC =
++  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
+diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
+index 30b77b4087ed88bd550a94e479c2f7d32073d662..d41b4c3316538cb279cb8909c9b12b6247e0b88b 100644
+--- a/apps/desktop/vite.config.ts
++++ b/apps/desktop/vite.config.ts
+@@ -127,6 +127,7 @@ export default defineConfig({
+       outExtensions: () => ({ js: ".cjs" }),
+       define: publicConfigDefine,
+       entry: [
++        "src/app/DesktopWaylandOutputWorker.ts",
+         "src/backend/DesktopBackendRecoveryWorker.ts",
+         "src/electron/WindowsForegroundFocusWorker.ts",
+         "src/snapShot/GlobalShiftShortcutWorker.ts",

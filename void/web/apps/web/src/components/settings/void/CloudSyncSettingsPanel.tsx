@@ -140,6 +140,10 @@ function ShapeIcon({ shape }: { readonly shape: CloudShape }) {
   }
 }
 
+/** A keyring that was away when this PC was disconnected still has the sign-in. */
+const leftoverText = (gt: ReturnType<typeof useGT>): string =>
+  gt`Your keyring did not answer when this PC was disconnected. Void Code deletes the old sign-in from it as soon as it can.`;
+
 function useStatusText(status: CloudStatus): string {
   const gt = useGT();
   switch (status.kind) {
@@ -151,6 +155,8 @@ function useStatusText(status: CloudStatus): string {
       return cloudErrorText(status.error, gt);
     case "not_connected":
       return gt`Not connected with a cloud yet`;
+    case "no_keyring":
+      return gt`No keyring can be reached`;
     case "running":
       return runningText(status.run, gt);
     case "paused":
@@ -232,6 +238,7 @@ function StatusRow({
     </>
   );
 
+  const left = cloud.state?.leftover ? leftoverText(gt) : undefined;
   let buttons: ReactNode = null;
   let about: string | undefined;
   switch (status.kind) {
@@ -242,12 +249,18 @@ function StatusRow({
       buttons = small(gt`Try again`, () => void order("retry"));
       break;
     case "not_connected":
-      about = gt`Choose your cloud and a password, that is all.`;
+      about = left ?? gt`Choose your cloud and a password, that is all.`;
       buttons = (
         <Button size="sm" data-void-open-setup-details="cloud-sync" onClick={onOpenSetup}>
           {gt`Set up`}
         </Button>
       );
+      break;
+    case "no_keyring":
+      about =
+        left ??
+        gt`Cloud Sync keeps the sign-in to your cloud only there. Install gnome-keyring, or turn on “Secret Service” in the keyring you have. Then sign in to your computer again.`;
+      buttons = small(gt`Check again`, () => void cloud.refresh());
       break;
     case "running":
       buttons = <RunButtons run={status.run} busy={busy} onOrder={order} />;
@@ -739,16 +752,20 @@ function CloudSection({
     if (!agreed) return;
     setBusy(true);
     const answer = await cloud
-      .post<{ readonly passwordRemoved: boolean | null }>("disconnect")
+      .post<{ readonly passwordRemoved: boolean | null; readonly accessRemoved?: boolean }>(
+        "disconnect",
+      )
       .finally(() => setBusy(false));
     if (!answer.ok) return showCloudError(answer.error, gt`Couldn't disconnect`, gt);
-    toastManager.add(
+    const open = [
       answer.body.passwordRemoved === false
-        ? {
-            type: "warning",
-            title: gt`Disconnected`,
-            description: gt`Your Nextcloud did not answer. Remove the access “Void Code” there yourself, in its settings under “Security”.`,
-          }
+        ? gt`Your Nextcloud did not answer. Remove the access “Void Code” there yourself, in its settings under “Security”.`
+        : null,
+      answer.body.accessRemoved === false ? leftoverText(gt) : null,
+    ].filter((text) => text !== null);
+    toastManager.add(
+      open.length > 0
+        ? { type: "warning", title: gt`Disconnected`, description: open.join(" ") }
         : { type: "success", title: gt`Disconnected` },
     );
   };

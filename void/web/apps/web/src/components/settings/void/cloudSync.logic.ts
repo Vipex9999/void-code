@@ -55,6 +55,10 @@ export interface CloudSyncState {
   readonly state: "waiting" | "ready" | "error";
   readonly error: CloudError | null;
   readonly connected: boolean;
+  /** Whether this PC can keep the way into the cloud; only a Linux computer may have no keyring for it. */
+  readonly storage?: "ready" | "locked" | "no_keyring";
+  /** This PC was disconnected while its keyring did not answer, and that may still have the sign-in. */
+  readonly leftover?: boolean;
   readonly cloud: { readonly kind: "folder" | "webdav" | "nextcloud" } | null;
   readonly device: { readonly name: string };
   readonly selection: CloudSelection;
@@ -168,6 +172,8 @@ export type CloudStatus =
   | { readonly kind: "starting"; readonly shape: "spinner" }
   | { readonly kind: "broken"; readonly shape: "triangle"; readonly error: CloudError }
   | { readonly kind: "not_connected"; readonly shape: "ring" }
+  /** Linux without a keyring: no cloud can be connected. */
+  | { readonly kind: "no_keyring"; readonly shape: "triangle" }
   | { readonly kind: "running"; readonly shape: "spinner" | "pause"; readonly run: CloudRunning }
   /** The user paused it, and Void Code was restarted since. */
   | { readonly kind: "paused"; readonly shape: "pause" }
@@ -202,7 +208,10 @@ export function cloudStatus(state: CloudSyncState | null, unreachable: boolean):
   // Its first look into a cloud belongs to the setup, which shows it itself.
   if (running && (state.connected || running.kind === "connect"))
     return { kind: "running", shape: running.paused ? "pause" : "spinner", run: running };
-  if (!state.connected) return { kind: "not_connected", shape: "ring" };
+  if (!state.connected)
+    return state.storage === "no_keyring"
+      ? { kind: "no_keyring", shape: "triangle" }
+      : { kind: "not_connected", shape: "ring" };
   if (unfinished?.paused) return { kind: "paused", shape: "pause" };
   if (report?.end === "failed" && report.error)
     return {

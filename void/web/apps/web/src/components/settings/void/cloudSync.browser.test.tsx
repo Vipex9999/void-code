@@ -82,6 +82,18 @@ describe("the page", () => {
     expect(buttons(status())).toEqual(["Set up"]);
   });
 
+  it("says on Linux that a keyring is missing, and goes on once there is one", async () => {
+    using service = fakeCloud({ storage: "no_keyring" });
+    await using _screen = await open();
+    await expect.poll(statusKind).toBe("no_keyring");
+    expect(words(status())).toContain("No keyring can be reached");
+    expect(words(status())).toContain("turn on “Secret Service”");
+    expect(buttons(status())).toEqual(["Check again"]);
+    service.set({ storage: "ready" });
+    await button("Check again").click();
+    await expect.poll(statusKind).toBe("not_connected");
+  });
+
   it("has everything in its order once it is connected", async () => {
     using service = fakeCloud(connected({ report: reportOf({ waits: true }) }));
     service.now.report = reportOf();
@@ -279,6 +291,26 @@ describe("the page", () => {
     await button("Disconnect").click();
     await expect.poll(statusKind).toBe("not_connected");
     expect(service.order("disconnect")).toEqual({});
+  });
+
+  it("says that the keyring may still have the sign-in, until that is gone", async () => {
+    using service = fakeCloud(connected());
+    service.now.keyringAway = true;
+    using _own = system();
+    using said = vi.spyOn(toastManager, "add");
+    await using _screen = await open();
+    await button("Disconnect").click();
+    await expect.poll(statusKind).toBe("not_connected");
+    expect(said).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        description: expect.stringContaining("Your keyring did not answer"),
+      }),
+    );
+    expect(words(status())).toContain("deletes the old sign-in from it as soon as it can");
+    service.set({ leftover: false });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => words(status())).toContain("Choose your cloud and a password");
   });
 });
 

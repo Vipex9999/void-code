@@ -9,6 +9,9 @@ export type TelegramConnectionState =
   | "off"
   | "test_copy"
   | "secret_error"
+  /** Linux: nothing there to keep the token in, or it is closed. */
+  | "no_keyring"
+  | "keyring_locked"
   | "not_set_up"
   | "pairing"
   | "not_paired"
@@ -150,6 +153,8 @@ export interface TelegramState {
   readonly t3: { readonly state: string };
   readonly openRequests: number;
   readonly locked: boolean;
+  /** Linux: the desktop gives no idle time, so the window in front counts instead. */
+  readonly presenceByWindow?: boolean;
   readonly settings: TelegramSettings;
   /** The tab view: whether Telegram has tabs on for the bot (null: not known yet) and whether they work now. */
   readonly topics?: { readonly enabled: boolean | null; readonly active: boolean };
@@ -176,7 +181,9 @@ export type TelegramStatusKind =
   | "blocked"
   | "standby"
   | "test_copy"
-  | "secret_error";
+  | "secret_error"
+  | "no_keyring"
+  | "keyring_locked";
 
 /** ring: grey circle · spinner: turning (an hourglass with reduced motion) · dot: green · triangle · cross */
 export type TelegramStatusShape = "ring" | "spinner" | "dot" | "triangle" | "cross";
@@ -188,6 +195,7 @@ export type TelegramStatusAction =
   | "checklist"
   | "replace_token"
   | "blocked_help"
+  | "retry"
   | null;
 
 export interface TelegramStatus {
@@ -220,6 +228,8 @@ export function telegramStatus(
   if (c === "unsupported") return status("unsupported", "ring");
   if (c === "standby") return status("standby", "ring");
   if (c === "test_copy") return status("test_copy", "ring");
+  // Nothing is known about the bot then, not even whether there is one.
+  if (c === "no_keyring" || c === "keyring_locked") return status(c, "triangle", "retry");
   if (c === "secret_error" || state.secretsError)
     return status("secret_error", "cross", "replace_token");
   if (!state.configured || c === "not_set_up") return status("not_set_up", "ring", "setup");
@@ -229,7 +239,7 @@ export function telegramStatus(
     case "connected":
       return status("connected", "dot", "test");
     case "offline":
-      return status("offline", "triangle", null, state.connection.since ?? null);
+      return status("offline", "triangle", "retry", state.connection.since ?? null);
     case "conflict":
       return status("conflict", "cross", "checklist", state.connection.since ?? null);
     case "unauthorized":
@@ -310,6 +320,8 @@ export type TokenProblem =
   | "file_empty"
   | "path"
   | "secret_store"
+  | "no_keyring"
+  | "keyring_locked"
   | "unsupported"
   | "busy"
   | "service";
@@ -336,6 +348,10 @@ export function tokenProblem(error: string | undefined | null): TokenProblem {
       return "path";
     case "secret_store":
       return "secret_store";
+    case "no_keyring":
+      return "no_keyring";
+    case "keyring_locked":
+      return "keyring_locked";
     case "unsupported_platform":
       return "unsupported";
     case "standby":

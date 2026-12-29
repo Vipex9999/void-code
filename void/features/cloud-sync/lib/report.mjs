@@ -9,9 +9,12 @@
 //     copied    original, from: both went on with a thread, and this is the other version of it
 //     renamed   before
 //     needed    came along for a fork
-//     files     aside: files that were changed here too, the names of their copies; blocked: files that found no place
-//     skipped   reason, detail, from, project
+//     files     aside: files that were different here, the names of their copies; blocked: files that are not here yet
+//               unsure: those of aside whose new one was sent by an older Void Code, from: by which PC
+//     skipped   reason, detail, from, project, names: of the files in the way
 //   warnings: { code, device }
+
+import { KEYRING_TEXTS } from '../../../extensions/secrets/keyring.mjs'
 
 /** What a run has done, as opposed to what it could not do: nobody finds that out by looking again. */
 const DONE = new Set(['saved', 'fetched', 'updated', 'copied', 'renamed', 'needed', 'files'])
@@ -32,6 +35,11 @@ export function createReport(kind, startedAt, { before = [], onDone = () => {} }
       // New on this PC before the run was cut off, and newer still now: that is one thread, and it is new here.
       if (what === 'updated' && of('fetched') >= 0) return
       const item = { what, ...details }, at = of(what)
+      // Looked at more than once: what lies beside a new file stays there, and what is missing may have come since.
+      if (what === 'files' && at >= 0) {
+        item.aside = [...new Set([...items[at].aside, ...item.aside])]
+        if (items[at].unsure) Object.assign(item, { from: items[at].from }, item, { unsure: [...new Set([...items[at].unsure, ...item.unsure ?? []])] })
+      }
       if (at < 0) items.push(item)
       else items[at] = Object.assign(item, items[at].isNew ? { isNew: true } : {})
       if (DONE.has(what)) onDone(items[at < 0 ? items.length - 1 : at])
@@ -63,12 +71,13 @@ const WORDS = {
       sessions: title => `Das Gedächtnis des Agents von ${title} ist zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: title => `Die Dateien von ${title} sind zu groß und bleiben nur auf diesem PC.`,
       picked: title => `${title} arbeitet in einem Ordner, den du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
-      parts: (title, names) => `Aus dem Ordner von ${title} bleibt auf diesem PC: ${names}. Schlüssel, Git-Daten und fertige Builds nimmt Cloud Sync nie mit.`,
+      parts: (title, names) => `Aus dem Ordner von ${title} bleibt auf diesem PC: ${names}. Cloud Sync nimmt keine Schlüssel, Git-Daten, fertigen Builds und Verknüpfungen mit. Auch was es nicht lesen kann, bleibt hier, und Namen, die nicht unter Windows und Linux gehen oder sich nur in Groß- und Kleinschreibung unterscheiden.`,
     },
     more: (names, n) => `${names} und ${n} mehr`,
     files: {
-      aside: (title, names) => `Dateien von ${title} waren auf beiden PCs geändert. Die neuere Fassung ist da, deine liegt daneben als ${names}.`,
-      blocked: (title, names) => `Nicht alle Dateien von ${title} haben Platz gefunden: ${names}. Hier liegt unter dem Namen schon ein Ordner oder eine Verknüpfung.`,
+      aside: (title, names) => `Dateien von ${title} waren auf beiden PCs verschieden. Die zuletzt gesicherte Fassung ist da, deine liegt daneben als ${names}.`,
+      unsure: (title, names, from) => `Dateien von ${title} kamen von ${from} mit einer älteren Version von Void Code. Die sagt nicht, welche Datei die neuere ist. Darum liegt die bisherige daneben als ${names}. Aktualisiere Void Code auf allen PCs.`,
+      blocked: (title, names) => `Von ${title} fehlt hier noch die neuere Fassung von: ${names}. Sie bleibt in der Cloud. Schließe Programme, die solche Dateien offen haben, und prüfe, ob sie oder der Ordner schreibgeschützt sind und ob dort schon ein Ordner oder eine Verknüpfung so heißt. Der nächste Abgleich versucht es noch einmal.`,
     },
     worktree: title => `${title} hat einen eigenen Arbeitsordner. Die Dateien darin bleiben auf diesem PC.`,
     skipped: {
@@ -85,6 +94,7 @@ const WORDS = {
       deleted: title => `${title} hast du auf diesem PC gelöscht.`,
       damaged: (title, { from }) => `${title} ist in der Cloud beschädigt und bleibt draußen. Sichere den Thread auf ${from} noch einmal.`,
       changed: title => `${title} hat sich gerade verändert und folgt beim nächsten Mal.`,
+      in_use: (title, { names }) => `${title} wurde noch nicht gesichert, weil ein anderes Programm diese Dateien ganz für sich hält: ${names}. Schließe sie dort, dann folgt der Thread beim nächsten Mal.`,
       set_back: title => `${title} ist auf diesem PC auf einem älteren Stand. Hole zuerst die Threads aus der Cloud.`,
       too_large: title => `${title} ist zu groß für die Cloud und bleibt auf diesem PC.`,
       other: title => `Mit ${title} hat es diesmal nicht geklappt. Hier ist nichts verloren, beim nächsten Mal wird es noch einmal versucht.`,
@@ -96,6 +106,7 @@ const WORDS = {
       waiting: n => `${n} sind in der Cloud noch nicht ganz angekommen und folgen beim nächsten Mal.`,
       project_unmapped: (n, { project }) => `${n} brauchen noch einen Ordner. Wähle ihn für das Projekt ${project} aus.`,
       folder_missing: (n, { project }) => `Der Ordner für das Projekt ${project} ist nicht da. Darum bleiben ${n} noch in der Cloud.`,
+      in_use: n => `${n} wurden noch nicht gesichert, weil andere Programme ihre Dateien ganz für sich halten. Schließe die Dateien dort, dann folgen die Threads beim nächsten Mal.`,
       set_back: n => `${n} sind auf diesem PC auf einem älteren Stand. Hole zuerst die Threads aus der Cloud.`,
       source_missing: n => `${n} sind Abzweigungen und warten auf die Threads, aus denen sie kommen.`,
       too_old: (n, { from }) => `${n} kommen von einer älteren Version. Aktualisiere Void Code auf ${from} und sichere dort noch einmal.`,
@@ -107,9 +118,10 @@ const WORDS = {
       sessions: n => `Bei ${n} ist das Gedächtnis des Agents zu groß. Auf dem anderen PC kennt er nur den neueren Teil der Unterhaltung.`,
       folder: n => `Bei ${n} sind die Dateien zu groß und bleiben nur auf diesem PC.`,
       picked: n => `${n} arbeiten in Ordnern, die du ausgesucht hast. Die Dateien darin bleiben auf diesem PC.`,
-      aside: n => `Bei ${n} waren Dateien auf beiden PCs geändert. Die neuere Fassung ist da, deine liegt daneben und endet auf .void-backup.`,
-      blocked: n => `Bei ${n} haben nicht alle Dateien Platz gefunden. Hier liegt unter ihrem Namen schon ein Ordner oder eine Verknüpfung.`,
-      parts: n => `Aus den Ordnern von ${n} bleibt etwas auf diesem PC: Schlüssel, Git-Daten und fertige Builds nimmt Cloud Sync nie mit.`,
+      aside: n => `Bei ${n} waren Dateien auf beiden PCs verschieden. Die zuletzt gesicherte Fassung ist da, deine liegt daneben und endet auf .void-backup.`,
+      unsure: n => `Bei ${n} kamen Dateien von einem PC mit einer älteren Version von Void Code. Die sagt nicht, welche Datei die neuere ist. Darum liegt die bisherige daneben und endet auf .void-backup. Aktualisiere Void Code auf allen PCs.`,
+      blocked: n => `Bei ${n} fehlt hier noch die neuere Fassung mancher Dateien. Sie bleibt in der Cloud. Schließe Programme, die solche Dateien offen haben, und prüfe, ob sie oder ihre Ordner schreibgeschützt sind. Der nächste Abgleich versucht es noch einmal.`,
+      parts: n => `Aus den Ordnern von ${n} bleibt etwas auf diesem PC. Cloud Sync nimmt keine Schlüssel, Git-Daten, fertigen Builds und Verknüpfungen mit. Auch was es nicht lesen kann, bleibt hier, und Namen, die nicht unter Windows und Linux gehen oder sich nur in Groß- und Kleinschreibung unterscheiden.`,
     },
     warnings: {
       device_waiting: pc => `Der neueste Stand von ${pc} ist noch nicht ganz in der Cloud angekommen.`,
@@ -149,7 +161,9 @@ const WORDS = {
       decrypt_failed: 'Die gespeicherte Anmeldung lässt sich auf diesem PC nicht öffnen. Verbinde die Cloud noch einmal.',
       bad_file: 'Die gespeicherte Anmeldung ist beschädigt. Verbinde die Cloud noch einmal.',
       blocked: 'Windows erlaubt hier den Schutz der Anmeldung nicht. Das legt meist die Firma fest.',
-      unsupported_platform: 'Cloud Sync gibt es auf diesem System noch nicht.',
+      unsupported_platform: 'Cloud Sync läuft in der App von Void Code unter Windows und Linux.',
+      no_keyring: KEYRING_TEXTS.no_keyring.de,
+      locked: KEYRING_TEXTS.locked.de,
       not_ours: 'In diesem Ordner liegt schon etwas anderes unter dem Namen von Cloud Sync. Wähle einen anderen Ordner.',
       too_large: 'Die Cloud nimmt so große Dateien nicht an.',
       expired: 'Die Anmeldung hat zu lange gedauert. Versuche es noch einmal.',
@@ -177,12 +191,13 @@ const WORDS = {
       sessions: title => `The agent's memory of ${title} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: title => `The files of ${title} are too large and stay on this PC only.`,
       picked: title => `${title} works in a folder you chose. The files in it stay on this PC.`,
-      parts: (title, names) => `From the folder of ${title} this stays on this PC: ${names}. Cloud Sync never takes keys, Git data and finished builds along.`,
+      parts: (title, names) => `From the folder of ${title} this stays on this PC: ${names}. Cloud Sync takes no keys, Git data, finished builds and links along. What it cannot read stays here too, and so do names that do not work on both Windows and Linux or that differ only in upper and lower case.`,
     },
     more: (names, n) => `${names} and ${n} more`,
     files: {
-      aside: (title, names) => `Files of ${title} were changed on both PCs. The newer version is here, yours is next to it as ${names}.`,
-      blocked: (title, names) => `Not all files of ${title} found their place: ${names}. A folder or a link already has that name here.`,
+      aside: (title, names) => `Files of ${title} were different on the two PCs. The version saved last is here, yours is next to it as ${names}.`,
+      unsure: (title, names, from) => `Files of ${title} came from ${from} with an older version of Void Code, which does not say which file is the newer one. So the previous one is next to it as ${names}. Update Void Code on all PCs.`,
+      blocked: (title, names) => `${title} still lacks the newer version of these files here: ${names}. It stays in the cloud. Close programs that have such files open, and check that neither they nor the folder are write-protected and that no folder or link has one of these names there. The next sync tries again.`,
     },
     worktree: title => `${title} has a working folder of its own. The files in it stay on this PC.`,
     skipped: {
@@ -199,6 +214,7 @@ const WORDS = {
       deleted: title => `You deleted ${title} on this PC.`,
       damaged: (title, { from }) => `${title} is damaged in the cloud and stays out. Save the thread on ${from} once more.`,
       changed: title => `${title} has just changed and follows next time.`,
+      in_use: (title, { names }) => `${title} is not saved yet, because another program keeps these files all to itself: ${names}. Close them there, then the thread follows next time.`,
       set_back: title => `${title} is at an older state on this PC. Fetch the threads from the cloud first.`,
       too_large: title => `${title} is too large for the cloud and stays on this PC.`,
       other: title => `${title} did not work out this time. Nothing is lost here, and it is tried again next time.`,
@@ -210,6 +226,7 @@ const WORDS = {
       waiting: n => `${n} have not fully arrived in the cloud yet and follow next time.`,
       project_unmapped: (n, { project }) => `${n} still need a folder. Choose one for the project ${project}.`,
       folder_missing: (n, { project }) => `The folder of the project ${project} is not there, so ${n} stay in the cloud for now.`,
+      in_use: n => `${n} are not saved yet, because other programs keep their files all to themselves. Close the files there, then the threads follow next time.`,
       set_back: n => `${n} are at an older state on this PC. Fetch the threads from the cloud first.`,
       source_missing: n => `${n} are forks and wait for the threads they come from.`,
       too_old: (n, { from }) => `${n} come from an older version. Update Void Code on ${from} and save there once more.`,
@@ -221,9 +238,10 @@ const WORDS = {
       sessions: n => `The agent's memory of ${n} is too large. On the other PC it only knows the latest part of the conversation.`,
       folder: n => `The files of ${n} are too large and stay on this PC only.`,
       picked: n => `${n} work in folders you chose. The files in them stay on this PC.`,
-      aside: n => `Files of ${n} were changed on both PCs. The newer version is here, yours is next to it and ends with .void-backup.`,
-      blocked: n => `Not all files of ${n} found their place. A folder or a link already has their name here.`,
-      parts: n => `Something from the folders of ${n} stays on this PC: Cloud Sync never takes keys, Git data and finished builds along.`,
+      aside: n => `Files of ${n} were different on the two PCs. The version saved last is here, yours is next to it and ends with .void-backup.`,
+      unsure: n => `Files of ${n} came from a PC with an older version of Void Code, which does not say which file is the newer one. So the previous one is next to it and ends with .void-backup. Update Void Code on all PCs.`,
+      blocked: n => `${n} still lack the newer version of some files here. It stays in the cloud. Close programs that have such files open, and check that neither they nor their folders are write-protected. The next sync tries again.`,
+      parts: n => `Something from the folders of ${n} stays on this PC. Cloud Sync takes no keys, Git data, finished builds and links along. What it cannot read stays here too, and so do names that do not work on both Windows and Linux or that differ only in upper and lower case.`,
     },
     warnings: {
       device_waiting: pc => `The newest state of ${pc} has not fully arrived in the cloud yet.`,
@@ -263,7 +281,9 @@ const WORDS = {
       decrypt_failed: 'The stored sign-in cannot be opened on this PC. Connect the cloud once more.',
       bad_file: 'The stored sign-in is damaged. Connect the cloud once more.',
       blocked: 'Windows does not allow the sign-in to be protected here. Usually the company decides that.',
-      unsupported_platform: 'Cloud Sync does not work on this system yet.',
+      unsupported_platform: 'Cloud Sync runs in the Void Code app on Windows and Linux.',
+      no_keyring: KEYRING_TEXTS.no_keyring.en,
+      locked: KEYRING_TEXTS.locked.en,
       not_ours: 'Something else already has the name of Cloud Sync in this folder. Choose another folder.',
       too_large: 'The cloud does not take files this large.',
       expired: 'The sign-in took too long. Try again.',
@@ -282,7 +302,7 @@ const WORDS = {
 export const describeError = (code, language = 'en') => (WORDS[language] ?? WORDS.en).errors[code] ?? (WORDS[language] ?? WORDS.en).errors.other
 
 /** Whether something still has to follow. What the user deleted here stays away on purpose. */
-export const somethingWaits = ({ items, warnings }) => items.some(({ what, reason }) => what === 'skipped' && reason !== 'deleted')
+export const somethingWaits = ({ items, warnings }) => items.some(({ what, reason, blocked = [] }) => (what === 'skipped' && reason !== 'deleted') || blocked.length > 0)
   || warnings.some(({ code }) => ['device_waiting', 'device_too_new', 'device_rolled_back', 'device_damaged'].includes(code))
 
 /** The sentences for what a run or a look noticed about the cloud itself, such as another PC that has not fully arrived. */
@@ -332,14 +352,14 @@ export function describe(report, language = 'en') {
   const parted = of('saved').filter(({ left }) => left.some(({ what }) => what === 'parts'))
   if (parted.length >= MANY) say('info', words.many.parts(threads(parted.length)))
   else for (const item of parted) say('info', words.left.parts(quote(item.title), listed(item.left.find(({ what }) => what === 'parts').names)), item.thread)
-  for (const what of ['aside', 'blocked']) {
-    const items = of('files').filter(item => item[what].length > 0)
+  for (const what of ['aside', 'unsure', 'blocked']) {
+    const items = of('files').map(item => ({ ...item, names: what === 'aside' ? item.aside.filter(name => !item.unsure?.includes(name)) : item[what] ?? [] })).filter(({ names }) => names.length > 0)
     if (items.length >= MANY) say('warning', words.many[what](threads(items.length)))
-    else for (const item of items) say('warning', words.files[what](quote(item.title), listed(item[what])), item.thread)
+    else for (const item of items) say('warning', words.files[what](quote(item.title), listed(item.names), pc(item.from)), item.thread)
   }
   // Once is enough, not each time somebody goes on.
   sayAll('info', of('saved').filter(({ worktree, isNew }) => worktree && isNew), words.worktree, words.many.worktree)
-  const more = item => ({ from: pc(item.from), project: quote(item.project?.title), other: ['viewed', 'busy'].includes(item.reason) && item.other ? quote(item.other) : null })
+  const more = item => ({ from: pc(item.from), project: quote(item.project?.title), names: listed(item.names ?? []), other: ['viewed', 'busy'].includes(item.reason) && item.other ? quote(item.other) : null })
   for (const same of Map.groupBy(of('skipped'), item => JSON.stringify([WORDED(item), item.project?.id ?? null, ['too_old', 'damaged'].includes(item.reason) ? item.from : null])).values()) {
     const reason = WORDED(same[0])
     const many = words.many[reason] ?? (words.skipped[reason] ? null : words.many.other)

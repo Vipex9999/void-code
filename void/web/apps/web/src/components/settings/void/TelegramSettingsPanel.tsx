@@ -193,7 +193,7 @@ function useStatusText(status: TelegramStatus, telegram: TelegramHandle): string
     case "unreachable":
       return gt`Telegram Remote doesn't answer. Restart Void Code, then try again.`;
     case "unsupported":
-      return gt`Telegram Remote works on Windows for now.`;
+      return gt`Telegram Remote runs in the Void Code app on Windows and Linux.`;
     case "off":
       return gt`Off`;
     case "not_set_up":
@@ -223,7 +223,11 @@ function useStatusText(status: TelegramStatus, telegram: TelegramHandle): string
     case "test_copy":
       return gt`Off in this test run`;
     case "secret_error":
-      return gt`The stored token can't be read on this Windows account`;
+      return gt`The stored token can't be read with this user account`;
+    case "no_keyring":
+      return gt`No keyring can be reached`;
+    case "keyring_locked":
+      return gt`Your keyring is locked`;
   }
 }
 
@@ -247,6 +251,11 @@ function StatusRow({
   const now = useNowSecond();
   const contact = ago(state?.connection?.lastContactAt ?? null, now);
   const facts = [
+    status.kind === "no_keyring"
+      ? gt`Telegram Remote keeps your token only there. Install gnome-keyring, or turn on “Secret Service” in the keyring you have. Then sign in to your computer again.`
+      : status.kind === "keyring_locked"
+        ? gt`Unlock it and Telegram Remote goes on. Your token is still there.`
+        : null,
     status.kind === "connected" && contact
       ? gt`Last contact ${{ when: relative(contact, locale) }}`
       : null,
@@ -328,10 +337,10 @@ function StatusRow({
               {gt`Replace token`}
             </Button>
           ) : null}
-          {status.kind === "offline" || status.kind === "conflict" ? (
+          {status.action === "retry" || status.kind === "conflict" ? (
             <Button size="sm" variant="outline" disabled={busy !== null} onClick={retry}>
               {busy === "retry" ? <Spinner size="xs" /> : null}
-              {gt`Check again`}
+              {status.kind === "keyring_locked" ? gt`Unlock` : gt`Check again`}
             </Button>
           ) : null}
           {status.kind === "unreachable" ? (
@@ -441,7 +450,9 @@ function PairedSettings({
           description={
             shown.mode === "always"
               ? gt`Every answer, question and finished run of every thread goes to Telegram. At the PC it waits 45 seconds first; a question you answer there in that time is not sent.`
-              : gt`Not at the PC means locked, asleep or idle for 3 minutes.`
+              : telegram.state?.presenceByWindow
+                ? gt`This desktop doesn't tell Void Code when you last used keyboard or mouse. So not at the PC means locked, asleep or another window in front for 3 minutes.`
+                : gt`Not at the PC means locked, asleep or idle for 3 minutes.`
           }
           value={shown.mode}
           onChange={(mode) => void save({ mode: mode as TelegramMode })}
@@ -532,7 +543,7 @@ function PairedSettings({
       <VoidSection title={gt`Keep the PC awake`}>
         <ToggleRow
           title={gt`Keep the PC awake while threads run and I'm away`}
-          description={gt`Windows doesn't go to sleep then, so your answers from Telegram still reach the thread. A closed laptop lid can still put it to sleep.`}
+          description={gt`The PC doesn't go to sleep then, so your answers from Telegram still reach the thread. A closed laptop lid can still put it to sleep.`}
           checked={keepAwake}
           onChange={(checked) => void setHostOption("keepAwake", checked)}
         />
@@ -579,7 +590,8 @@ function PairedSettings({
 
 /**
  * Voice messages both ways (plan 7.1, 7.2). Voice notes become text with Void Code's own speech recognition (Settings
- * → Voice); answers can come back as a voice message, spoken by Windows or by a voice model Void Code installed.
+ * → Voice); answers can come back as a voice message, spoken by Windows or by a voice model Void Code installed;
+ * on Linux only the voice models speak.
  * What this PC offers comes from the service (voice/status), once per visit.
  */
 function VoiceSection({
@@ -611,6 +623,7 @@ function VoiceSection({
     };
   }, [post]);
 
+  const windowsVoices = telegram.state?.platform === "win32";
   const listenOn = shown.voiceIn !== false;
   const replies = shown.voiceReplies ?? "voice";
   const engine = shown.voiceEngine ?? "system";
@@ -689,21 +702,23 @@ function VoiceSection({
       />
       {replies !== "off" ? (
         <>
-          <ChoiceRow
-            title={gt`Who speaks`}
-            value={engine}
-            onChange={(value) =>
-              void save({
-                voiceEngine: value === "t3" ? "t3" : "system",
-                voiceName: "",
-                voiceModel: "",
-              })
-            }
-            options={[
-              { value: "system", label: gt`A Windows voice` },
-              { value: "t3", label: gt`A voice model of Void Code` },
-            ]}
-          />
+          {windowsVoices ? (
+            <ChoiceRow
+              title={gt`Who speaks`}
+              value={engine}
+              onChange={(value) =>
+                void save({
+                  voiceEngine: value === "t3" ? "t3" : "system",
+                  voiceName: "",
+                  voiceModel: "",
+                })
+              }
+              options={[
+                { value: "system", label: gt`A Windows voice` },
+                { value: "t3", label: gt`A voice model of Void Code` },
+              ]}
+            />
+          ) : null}
           <ChoiceRow
             // Not just "Voice": T3 Code calls its page of that name by another German word.
             title={gt`Speaking voice`}
@@ -711,7 +726,9 @@ function VoiceSection({
               checked && options.length === 0
                 ? engine === "system"
                   ? gt`Windows has no voice for the bot's language here. Add one under Windows Settings → Time & language → Speech → Add voices; until then a voice model of Void Code speaks, if one is installed.`
-                  : gt`No voice model for the bot's language is installed. Until there is one, a Windows voice speaks.`
+                  : windowsVoices
+                    ? gt`No voice model for the bot's language is installed. Until there is one, a Windows voice speaks.`
+                    : gt`No voice model for the bot's language is installed. Until there is one, answers come as text only.`
                 : undefined
             }
             action={

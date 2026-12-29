@@ -295,6 +295,74 @@ describe("Telegram Remote", () => {
       .toEqual(sent);
   });
 
+  it.each([
+    ["no_keyring", "No keyring can be reached", "turn on “Secret Service”", "Check again"],
+    ["keyring_locked", "Your keyring is locked", "Your token is still there.", "Unlock"],
+  ] as const)("says on Linux what helps: %s", async (kind, title, help, button) => {
+    using services = fakeServices(FEATURES, {
+      ...TELEGRAM,
+      platform: "linux",
+      configured: false,
+      owner: null,
+      connection: { state: kind },
+    });
+    await using _screen = await open("telegram");
+    await expect.poll(() => words(row(title) ?? null)).toContain(help);
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect.poll(() => services.sent.map(({ path }) => path)).toContain("telegram/retry");
+  });
+
+  it.each([
+    ["no_keyring", "No keyring can be reached", "Check again"],
+    ["keyring_locked", "Your keyring is locked", "Unlock"],
+  ] as const)("says it in the setup too, where no token helps: %s", async (kind, title, button) => {
+    using services = fakeServices(
+      withChange("telegram", {
+        enabled: false,
+        ready: false,
+        checks: [
+          {
+            id: "token",
+            title: { en: "Your bot" },
+            detail: { en: title },
+            required: true,
+            state: "error",
+          },
+        ],
+      }),
+      {
+        ...TELEGRAM,
+        platform: "linux",
+        configured: false,
+        owner: null,
+        connection: { state: kind },
+      },
+    );
+    await using _screen = await open("telegram");
+    await expect.poll(() => document.querySelector("[data-void-open-setup]")).not.toBeNull();
+    document.querySelector<HTMLElement>("[data-void-open-setup]")!.click();
+    await expect.element(page.getByRole("dialog").getByText(title)).toBeVisible();
+    expect(page.getByPlaceholder("123456789:AAH…").query()).toBeNull();
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect.poll(() => services.sent.map(({ path }) => path)).toContain("telegram/retry");
+  });
+
+  it("offers no Windows voice on Linux, and says when the window decides who is at the PC", async () => {
+    using _services = fakeServices(FEATURES, {
+      ...TELEGRAM,
+      platform: "linux",
+      presenceByWindow: true,
+      settings: { ...TELEGRAM.settings, voiceEngine: "t3" },
+    });
+    await using _screen = await openTelegram();
+    await expect.poll(outline).toEqual(TELEGRAM_PAGE.filter((title) => title !== "Who speaks"));
+    expect(words(row("When to report")!)).toContain("another window in front for 3 minutes");
+    await expect
+      .poll(() => words(row("Speaking voice")!))
+      .toContain("Until there is one, answers come as text only.");
+    expect(words(document.body)).not.toContain("Windows");
+  });
+
   it("sends to the extension host what belongs to it", async () => {
     using services = fakeServices();
     await using _screen = await openTelegram();

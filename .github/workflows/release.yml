@@ -1,12 +1,13 @@
-name: T3 Code sync and release
+name: Release and T3 Code evaluation
 run-name: ${{ (github.event_name == 'schedule' || github.actor == 'github-actions[bot]') && 'Daily T3 Code evaluation' || 'Manual run' }}
 
 # Void Code stays on one T3 Code version, the base in void/backports/backports.json. Single fixes and features from newer
 # ones are patches in void/backports, applied to T3 Code before anything of Void Code (void/apply-backports.mjs).
 # Once a day (started by clock.yml; the schedule is only the reserve): is there a stable T3 Code release newer than the
-# base? Then the daily run builds nothing: it opens one issue per version with the commits sorted ahead
-# (tools/t3-evaluate.mjs, label t3-auswertung), and a Void Code task on the owner's PC writes the assessment. Manual runs
-# build, test and publish. Anything red stops before publishing; in an automatic run an issue tells the owner.
+# last one evaluated? The daily run builds nothing: it opens one issue per version with the commits that fit on the base
+# (tools/t3-evaluate.mjs, label t3-auswertung), and a Void Code task on the owner's PC reads them. It also watches the
+# places where the base can grow old, and opens an issue for each that needs a look. Manual runs build, test and
+# publish. Anything red stops before publishing; in an automatic run an issue tells the owner.
 on:
   schedule:
     - cron: "23 4 * * *"
@@ -21,9 +22,21 @@ on:
         type: boolean
         default: true
       evaluate:
-        description: "Only evaluate T3 Code, build nothing"
+        description: "Only evaluate the newest T3 Code, build nothing"
         type: boolean
         default: false
+      from:
+        description: "With evaluate: the T3 Code version to start after, like v0.1.16 (empty: the last one evaluated)"
+        type: string
+        default: ""
+      dry:
+        description: "With evaluate: open no issue, only keep the files with the run"
+        type: boolean
+        default: false
+      linux:
+        description: "Build the Linux packages too (off only in an emergency: Linux users then stay on the last version)"
+        type: boolean
+        default: true
       cloud_sync_large:
         description: "Also measure Cloud Sync with 300 threads and 30,000 messages"
         type: boolean
@@ -51,19 +64,21 @@ jobs:
     outputs:
       build: ${{ steps.v.outputs.build }}
       evaluate: ${{ steps.v.outputs.evaluate }}
-      base: ${{ steps.v.outputs.base }}
+      from: ${{ steps.v.outputs.from }}
       latest: ${{ steps.v.outputs.latest }}
       tag: ${{ steps.v.outputs.tag }}
       sha: ${{ steps.v.outputs.sha }}
       previous: ${{ steps.v.outputs.previous }}
       installed: ${{ steps.v.outputs.installed }}
       version: ${{ steps.v.outputs.version }}
+      linux: ${{ github.event_name != 'workflow_dispatch' || inputs.linux }}
     steps:
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force || false }}
           EVALUATE: ${{ inputs.evaluate || false }}
+          FROM: ${{ inputs.from }}
           AUTOMATIC: ${{ github.event_name == 'schedule' || github.actor == 'github-actions[bot]' }}
         run: |
           set -euo pipefail
@@ -88,25 +103,28 @@ jobs:
           installed="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""')"
           build=true
           if [[ -n "$last" && "$FORCE" != "true" ]]; then build=false; fi
-          # A new T3 Code version is never built on its own: automatic runs and "evaluate" only evaluate it.
+          # A new T3 Code version is never built: automatic runs and "evaluate" only evaluate what came after the last
+          # one evaluated. That one stands in the titles of the issues, also of closed ones.
           evaluate=false
+          from="$base"
           if [[ "$AUTOMATIC" == "true" || "$EVALUATE" == "true" ]]; then
             build=false
-            newest="$(printf '%s\n' "$base" "$latest" | sort -V | tail -1)"
-            if [[ "$latest" == "$base" || "$newest" != "$latest" ]]; then
-              echo "Nothing new: T3 Code $latest, base $base." | tee -a "$GITHUB_STEP_SUMMARY"
+            if [[ -n "$FROM" ]]; then
+              [[ "$FROM" =~ $stable && "$(printf '%s\n' "$base" "$FROM" | sort -V | tail -1)" == "$FROM" ]] || { echo "Not a stable version of T3 Code from $base on." >&2; exit 1; }
+              from="$FROM"
             else
-              # One evaluation per version, also when the owner has closed it already.
-              titles="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&labels=t3-auswertung&per_page=100" --jq '.[].title' 2>/dev/null || true)"
-              if grep -qE "^T3 Code (v[0-9.]+ bis )?${latest//./\\.}: Auswertung$" <<<"$titles"; then
-                echo "T3 Code $latest has been evaluated already." | tee -a "$GITHUB_STEP_SUMMARY"
-              else
-                evaluate=true
-              fi
+              titles="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&labels=t3-auswertung&per_page=100" --jq '.[].title')"
+              from="$({ echo "$base"; sed -nE 's/^T3 Code (v[0-9]+\.[0-9]+\.[0-9]+ bis )?(v[0-9]+\.[0-9]+\.[0-9]+): Auswertung$/\2/p' <<<"$titles"; } | sort -V | tail -1)"
+            fi
+            newest="$(printf '%s\n' "$from" "$latest" | sort -V | tail -1)"
+            if [[ "$latest" == "$from" || "$newest" != "$latest" ]]; then
+              echo "Nothing new: T3 Code $latest, evaluated up to $from." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              evaluate=true
             fi
           fi
           version="${tag#v}-void.$(( ${last:-0} + 1 ))"
-          printf '%s\n' "build=$build" "evaluate=$evaluate" "base=$base" "latest=$latest" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "build=$build" "evaluate=$evaluate" "from=$from" "latest=$latest" "tag=$tag" "sha=$sha" "previous=$previous" "installed=$installed" "version=$version" | tee -a "$GITHUB_OUTPUT"
           echo "T3 Code $tag (base $base, newest $latest), previous $previous, Void Code $version, build: $build, evaluate: $evaluate" >> "$GITHUB_STEP_SUMMARY"
 
   evaluate:
@@ -114,13 +132,14 @@ jobs:
     needs: check
     if: needs.check.outputs.evaluate == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write
     env:
-      BASE: ${{ needs.check.outputs.base }}
+      FROM: ${{ needs.check.outputs.from }}
       LATEST: ${{ needs.check.outputs.latest }}
+      SHA: ${{ needs.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -131,24 +150,23 @@ jobs:
             void
       - uses: actions/setup-node@v6
         with: { node-version: 24 }
-      # The whole history without file contents; the probe then checks out the new version as lean as the build does.
+      # The whole history with file contents (about 1 GB): every commit is tried out, and without them git would fetch
+      # each file on its own.
       - name: T3 Code history
-        run: |
-          git clone -q --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" t3
-          git -C t3 fetch -q --tags
-          git -C t3 sparse-checkout set --no-cone '/*' '!/.repos/'
-          git -C t3 checkout -q "$LATEST"
-      - name: Anchor probe
-        run: node overlay/void/apply-source.mjs t3 --probe > probe.json
-      # Z3: how many texts the new version adds without German. Only a number in the evaluation; never stops it.
-      - name: New texts without German
-        continue-on-error: true
+        run: git clone -q --no-checkout "https://github.com/$UPSTREAM.git" t3
+      - name: Our version, with the patches
         run: |
           set -euo pipefail
-          cat="apps/web/src/i18n/translations"
-          mkdir -p "base/$cat"
-          for f in en de; do git -C t3 show "$BASE:$cat/$f.json" > "base/$cat/$f.json"; done
-          node overlay/void/untranslated.mjs t3 --base base --out untranslated.json
+          git -C t3 worktree add -q --no-checkout --detach ../ours "$SHA"
+          git -C ours sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C ours checkout -q --detach "$SHA"
+          node overlay/void/apply-backports.mjs ours
+          # The files Void Code changes itself; the list goes with every commit that touches one of them.
+          node overlay/void/apply-source.mjs ours --probe > probe.json
+      - name: Where the base can grow old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node overlay/tools/t3-evaluate.mjs watch --out watch.json
       - name: Write the evaluation
         env:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -156,24 +174,34 @@ jobs:
         run: |
           set -euo pipefail
           date="$(gh api "repos/$UPSTREAM/releases/tags/$LATEST" --jq .published_at)"
-          texts=()
-          if [[ -s untranslated.json ]]; then texts=(--untranslated "$(node -p 'require("./untranslated.json").length')"); fi
-          node overlay/tools/t3-evaluate.mjs report --repo t3 --base "$BASE" --target "$LATEST" --probe probe.json \
-            --date "$date" --run "$RUN" --out body.md --title-out title.txt --summary "$GITHUB_STEP_SUMMARY" "${texts[@]}"
+          mkdir -p t3-auswertung
+          node overlay/tools/t3-evaluate.mjs report --repo t3 --dir ours --from "$FROM" --target "$LATEST" \
+            --probe probe.json --watch watch.json --date "$date" --run "$RUN" --out t3-auswertung/issue.md \
+            --title-out title.txt --json t3-auswertung/commits.json --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: t3-auswertung
+          path: t3-auswertung
+          if-no-files-found: error
+          retention-days: 90
       - name: Open the issue
+        if: ${{ !inputs.dry }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: node overlay/tools/t3-evaluate.mjs open --title "$(cat title.txt)" --body body.md
+        run: node overlay/tools/t3-evaluate.mjs open --title "$(cat title.txt)" --body t3-auswertung/issue.md
 
   remind:
-    name: Remind of waiting evaluations
+    name: Remind of waiting evaluations, watch the base
     if: github.repository == 'Vipex9999/void-code' && (github.event_name == 'schedule' || github.actor == 'github-actions[bot]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -181,11 +209,12 @@ jobs:
           sparse-checkout: |
             tools
             void/extensions
+            void/backports
       # An evaluation open for more than 14 days gets one reminder.
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: node tools/t3-evaluate.mjs remind --days 14
+      - run: node tools/t3-evaluate.mjs remind --days 14
+      # Something at T3 Code or Electron that our version does not keep up with gets one issue, which calls the PC.
+      - if: ${{ !cancelled() }}
+        run: node tools/t3-evaluate.mjs watch --issues
 
   clock:
     name: Keep the daily clock running
@@ -389,7 +418,7 @@ jobs:
           # T3 Code's test files that Void Code's identity touches (void/identity-source.mjs, void/names-source.mjs), and
           # our own beside them. Left out are the ones for the names of T3 Code's Beta, and "t3 theme" (one case needs a
           # folder its user cannot write to).
-          (cd apps/desktop && vp test run src/app src/backend src/settings src/snapShot src/wsl -t '^(?!.*uses a valid native User-Agent product name)')
+          (cd apps/desktop && vp test run src/app src/backend src/settings src/snapShot gnome-extension src/wsl -t '^(?!.*uses a valid native User-Agent product name)')
           (cd packages/shared && vp test run src/voidLinks.test.ts src/voidMcpToolNames.test.ts)
           vp test run packages/provider-acp packages/provider-core packages/provider-cursor packages/provider-muse packages/provider-opencode packages/provider-pi scripts/build-desktop-artifact.test.ts scripts/voidLinuxPackage.test.ts scripts/linux-glibc.test.ts scripts/linux-after-pack.test.ts scripts/dev-runner.test.ts
           (cd apps/server && vp test run src/cli/app.test.ts src/cli/browser.test.ts src/cli/install.test.ts src/cli/policy.test.ts src/cli/thread.test.ts src/cli/update.test.ts src/cli/config.test.ts src/cli/doctor.test.ts src/cli/invocation.test.ts src/cli/pair.test.ts src/cli/up.test.ts src/cloud/VoidReleases.test.ts src/cloud/CliTokenManager.test.ts src/cloud/HostEnrollment.test.ts src/cloud/bootService.test.ts src/cloud/selfUpdate.test.ts src/serviceLauncher.test.ts src/serverRuntimeState.test.ts src/feedback src/terminal/Manager.test.ts src/preview/ServerBrowserStream.test.ts src/preview/PreviewBrowser.test.ts src/provider/CodexManagedRuntime.test.ts src/orchestration-v2/voidToolNames.test.ts src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRecovery.integration.test.ts src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts)
@@ -833,11 +862,258 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The Linux packages (beta), from the same patched source, on a machine of their own: the build for Windows does not
+  # wait for them, and they are done long before it. Its tests, types and lint cover both systems.
+  linux-build:
+    name: Build AppImage and .deb
+    needs: check
+    if: needs.check.outputs.build == 'true' && needs.check.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+      - name: T3 Code source with the patches
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          git clone -q --depth 1 --branch "$TAG" --filter=blob:none --no-checkout "https://github.com/$UPSTREAM.git" src
+          git -C src sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -C src checkout -q "$TAG"
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+          node overlay/void/apply-backports.mjs src
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          working-directory: src
+          run-install: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libsecret-1-dev pkg-config patchelf libatomic1 build-essential python3 imagemagick desktop-file-utils
+      - run: vp install
+        working-directory: src
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Apply Void Code and build
+        working-directory: src
+        run: |
+          grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example > "$RUNNER_TEMP/public.env"
+          cat "$RUNNER_TEMP/public.env" >> "$GITHUB_ENV"
+          set -a; . "$RUNNER_TEMP/public.env"; set +a
+          node ../overlay/void/apply-source.mjs .
+          node ../overlay/void/rename-texts.mjs .
+          node ../overlay/void/add-texts.mjs .
+          mkdir -p "$RUNNER_TEMP/walk"
+          node ../overlay/void/untranslated.mjs . --out "$RUNNER_TEMP/walk/untranslated.json"
+          cp scripts/fixtures/desktop-launch/statev2.sqlite "$RUNNER_TEMP/walk/"
+          node scripts/update-release-package-versions.ts "$VERSION"
+          vp run build:desktop
+          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+          node ../overlay/tools/whats-new.mjs stamp ../overlay/void/whats-new.json "$VERSION" "$TAG"
+          node ../overlay/void/apply-dist.mjs .
+      # Outside the checkout: cargo cannot read a partial clone. The two for pictures of windows have texts of ours.
+      - name: Small programs in Rust
+        working-directory: src
+        run: |
+          for one in resource-monitor kde-snap-shot hyprland-snap-shot; do
+            cp -r "native/$one" "$RUNNER_TEMP/$one"
+            if [[ "$one" != resource-monitor ]]; then cargo test --locked --manifest-path "$RUNNER_TEMP/$one/Cargo.toml"; fi
+            cargo build --locked --release --manifest-path "$RUNNER_TEMP/$one/Cargo.toml" --target x86_64-unknown-linux-gnu
+            mkdir -p "native/$one/target/x86_64-unknown-linux-gnu/release"
+            find "$RUNNER_TEMP/$one/target/x86_64-unknown-linux-gnu/release" -maxdepth 1 -type f -perm -u+x -exec cp {} "native/$one/target/x86_64-unknown-linux-gnu/release/" \;
+          done
+      - name: Package
+        working-directory: src
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
+          T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: true
+        run: |
+          export T3CODE_DESKTOP_UPDATE_REPOSITORY="$(jq -r .updateRepository ../overlay/void/brand.json)"
+          node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 --build-version "$VERSION" --skip-build --verbose
+          mkdir -p "$RUNNER_TEMP/installer-linux"
+          mv release/Void-Code-x86_64.AppImage "release/Void-Code-$VERSION-amd64.deb" release/latest-linux.yml "$RUNNER_TEMP/installer-linux/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-linux
+          path: ${{ runner.temp }}/installer-linux
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: What the packages say
+        run: bash overlay/tools/check-linux-packages.sh "$RUNNER_TEMP/installer-linux" "$VERSION" "$(jq -r .updateRepository overlay/void/brand.json)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: walk-linux
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: error
+          retention-days: 7
+
+  # The packages as people get them: the walk through the app, updates, older systems, and the real keyring.
+  linux-tests:
+    name: "Linux: ${{ matrix.name }}"
+    needs: [check, linux-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: appimage-de, name: "the AppImage (de)", package: AppImage, run: walk, lang: de }
+          - { id: appimage-en, name: "the AppImage (en)", package: AppImage, run: walk, lang: en }
+          - { id: deb-de, name: "the .deb (de)", package: deb, run: walk, lang: de }
+          - { id: deb-en, name: "the .deb (en)", package: deb, run: walk, lang: en }
+          - { id: update-appimage, name: update of the AppImage, package: AppImage, run: update }
+          - { id: update-deb, name: update of the .deb, package: deb, run: update }
+          - { id: older, name: Ubuntu 22.04 and Debian 12, run: containers }
+          - { id: keyring, name: the real keyring and xdg-mime, package: deb, run: keyring }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PACKAGE: ${{ matrix.package }}
+      LANGUAGE_OF_WALK: ${{ matrix.lang }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: installer-linux, path: installer }
+      - uses: actions/download-artifact@v8
+        with: { name: walk-linux, path: walk }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: A screen, a session, and the package
+        if: matrix.package
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb dbus xdg-utils desktop-file-utils gnome-keyring libsecret-tools xdotool imagemagick
+          # As Ubuntu 24.04 comes: programs may not build a sandbox of their own unless a profile of AppArmor says so. The
+          # .deb brings one, the AppImage has to manage without.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          if [[ "$PACKAGE" == deb ]]; then
+            sudo apt-get install -y ./installer/*.deb
+            echo "APP=/opt/Void Code/void-code" >> "$GITHUB_ENV"
+          else
+            chmod +x installer/*.AppImage
+            echo "APP=$PWD/installer/Void-Code-x86_64.AppImage" >> "$GITHUB_ENV"
+          fi
+      - name: Walk through the app
+        if: matrix.run == 'walk'
+        timeout-minutes: 20
+        run: |
+          # An open keyring, as after a sign-in with a password: Telegram Remote and Cloud Sync keep what is secret there.
+          VOID_UNTRANSLATED="$PWD/walk/untranslated.json" xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec node tools/smoke-linux.mjs "$APP" walk/statev2.sqlite test-out "$LANGUAGE_OF_WALK"'
+      - name: Update to a next version
+        if: matrix.run == 'update'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          # Somebody has to type the password; this machine asks for none.
+          printf '#!/bin/sh\n[ "$1" = --disable-internal-agent ] && shift\nexec sudo "$@"\n' | sudo tee /usr/local/bin/pkexec > /dev/null
+          sudo chmod 755 /usr/local/bin/pkexec
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec node "$@"' _ tools/update-test-linux.mjs "$PACKAGE" "$APP" installer walk/statev2.sqlite test-out/next "$VERSION"
+      - name: Update from the last release
+        if: matrix.run == 'update'
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLED: ${{ needs.check.outputs.installed }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$INSTALLED" ]]; then exit 0; fi
+          mkdir -p earlier
+          if ! gh release download "$INSTALLED" -R "$GITHUB_REPOSITORY" -p "*.$PACKAGE" -D earlier; then
+            # Only the first release with Linux has none before it.
+            names="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INSTALLED" --jq '.assets[].name')"
+            if grep -qE '\.(AppImage|deb)$' <<<"$names"; then echo "::error::The packages of $INSTALLED could not be fetched."; exit 1; fi
+            echo "::notice::$INSTALLED has no Linux package, nothing to update from."
+            exit 0
+          fi
+          app="$APP"
+          if [[ "$PACKAGE" == deb ]]; then
+            sudo apt-get remove -y void-code && sudo apt-get install -y ./earlier/*.deb
+          else
+            app="$(ls "$PWD"/earlier/*.AppImage)"
+          fi
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec node "$@"' _ tools/update-test-linux.mjs "$PACKAGE" "$app" installer walk/statev2.sqlite test-out/last "$VERSION"
+      - name: Nothing of the app is left running
+        if: always() && matrix.package
+        run: |
+          if ps -eo pid,ppid,etimes,args | grep -iE '/opt/void code|\.appimage|\.mount_' | grep -v grep; then exit 1; fi
+      - name: In fresh systems
+        if: matrix.run == 'containers'
+        timeout-minutes: 25
+        run: |
+          for system in ubuntu:22.04 debian:12; do
+            echo "::group::$system"
+            bash tools/deb-in-container.sh "$system" "test-out/${system/:/-}" || failed="${failed:-} $system"
+            echo '::endgroup::'
+          done
+          if [[ -n "${failed:-}" ]]; then echo "::error::The .deb fails on$failed"; exit 1; fi
+      - name: Telegram Remote and Cloud Sync with the real keyring
+        if: matrix.run == 'keyring'
+        timeout-minutes: 10
+        run: xvfb-run -a -s '-screen 0 1400x1000x24' dbus-run-session -- node tools/keyring-linux.mjs "$APP" test-out/with with
+      - name: The real keyring and the real xdg-mime
+        if: matrix.run == 'keyring'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gnome-keyring libsecret-tools xdg-utils desktop-file-utils dbus
+          mkdir -p "$RUNNER_TEMP/library"
+          (cd "$RUNNER_TEMP/library" && npm init -y > /dev/null && npm install --no-audit --no-fund --ignore-scripts @napi-rs/keyring@1.3.0)
+          export VOID_TEST_KEYRING_LIBRARY="$RUNNER_TEMP/library/node_modules/@napi-rs/keyring"
+          dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets; node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/linux-keyring.test.mjs'
+          # And without one: nobody may start it on demand either.
+          sudo rm -f /usr/share/dbus-1/services/org.freedesktop.secrets.service /usr/share/dbus-1/services/org.gnome.keyring.service
+          pkill gnome-keyring-d || true
+          VOID_TEST_KEYRING=none dbus-run-session -- node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/linux-keyring.test.mjs
+          node --test --import ./void/tests/lib/ends.mjs --test-reporter=spec void/tests/links-linux.test.mjs void/tests/links.test.mjs
+      - name: And without a keyring
+        if: matrix.run == 'keyring'
+        timeout-minutes: 10
+        run: xvfb-run -a -s '-screen 0 1400x1000x24' dbus-run-session -- node tools/keyring-linux.mjs "$APP" test-out/without without
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-${{ matrix.id }}
+          path: test-out
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Puts the files of the release together and lists them, in trial runs too. It cannot publish: it may only read.
+  release-files:
+    name: What the release holds
+    needs: [check, build, linux-build]
+    if: "!cancelled() && !failure() && needs.build.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - uses: actions/download-artifact@v8
+        with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        if: needs.check.outputs.linux == 'true'
+        with: { name: installer-linux, path: installer }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          LINUX: ${{ needs.check.outputs.linux }}
+          INSTALLED: ${{ needs.check.outputs.installed }}
+        run: bash tools/release-files.sh installer "$VERSION" "$LINUX" "$INSTALLED"
+
   publish:
     name: Publish
-    needs: [check, build, windows-tests, windows-fixes, smoke, first-run, update, cloud-sync]
+    needs: [check, build, windows-tests, windows-fixes, smoke, first-run, update, cloud-sync, linux-build, linux-tests, release-files]
     # Only from the main branch: a trial run of another branch never publishes, also when "publish" was left on.
-    if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)
+    # Every job before it has to be green by name; only without Linux ("linux" switched off) its two may be left out.
+    if: "!cancelled() && !failure() && needs.check.outputs.build == 'true' && needs.build.result == 'success' && needs.windows-tests.result == 'success' && needs.windows-fixes.result == 'success' && needs.smoke.result == 'success' && needs.first-run.result == 'success' && needs.update.result == 'success' && needs.cloud-sync.result == 'success' && needs.release-files.result == 'success' && (needs.check.outputs.linux == 'false' || (needs.linux-build.result == 'success' && needs.linux-tests.result == 'success')) && github.ref == 'refs/heads/void' && (github.event_name == 'schedule' || inputs.publish)"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -847,20 +1123,27 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
         with: { name: installer, path: installer }
+      - uses: actions/download-artifact@v8
+        if: needs.check.outputs.linux == 'true'
+        with: { name: installer-linux, path: installer }
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
           TAG: ${{ needs.check.outputs.tag }}
+          LINUX: ${{ needs.check.outputs.linux }}
+          INSTALLED: ${{ needs.check.outputs.installed }}
         run: |
           set -euo pipefail
-          (cd installer && sha256sum * > SHA256SUMS)
+          bash tools/release-files.sh installer "$VERSION" "$LINUX" "$INSTALLED"
           # What is new: Void Code's own points from void/whats-new.json, and when this release moves to another
           # T3 Code version, T3 Code's notes word for word. release.json still names the T3 Code of the last release.
           previous="$(jq -r '.upstream // ""' release.json)"
           gh api "repos/$UPSTREAM/releases/tags/$TAG" --jq .body > t3-notes.md || : > t3-notes.md
           node tools/whats-new.mjs stamp void/whats-new.json "$VERSION" "$TAG"
-          node tools/whats-new.mjs notes void/whats-new.json "$VERSION" "$TAG" "$previous" t3-notes.md > notes.md
+          # The fixes taken over from T3 Code, now and in the last release (0 when it did not count them).
+          node tools/whats-new.mjs notes void/whats-new.json "$VERSION" "$TAG" "$previous" t3-notes.md \
+            "$(jq '[.patches[] | select(.kind != "own")] | length' void/backports/backports.json)" "$(jq '.backports // 0' release.json)" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
           # A re-run after a later step failed finds the release already out (or a draft left halfway) and carries on.
           state="$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)"
@@ -876,8 +1159,8 @@ jobs:
           fi
           # An earlier failure report for this version is settled now.
           gh issue list -R "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title | startswith("Void Code could not be built")) | .number' | xargs -r -n1 gh issue close -R "$GITHUB_REPOSITORY" --comment "Released as $VERSION."
-          # So are the evaluations up to this T3 Code version: the owner said yes to it.
-          GH_REPO="$GITHUB_REPOSITORY" node tools/t3-evaluate.mjs settle --tag "$TAG" --version "$VERSION"
+          # So are the evaluations the owner has decided on ("decidedUpTo" in void/backports/backports.json).
+          GH_REPO="$GITHUB_REPOSITORY" node tools/t3-evaluate.mjs settle --version "$VERSION"
       - name: Remember it (also keeps the daily schedule alive)
         env:
           VERSION: ${{ needs.check.outputs.version }}
@@ -889,8 +1172,10 @@ jobs:
           stamped="$RUNNER_TEMP/whats-new.stamped.json"
           cp void/whats-new.json "$stamped"
           cp tools/whats-new.mjs "$RUNNER_TEMP/whats-new.mjs"
+          # Of this release, before a newer void comes in below.
+          backports="$(jq '[.patches[] | select(.kind != "own")] | length' void/backports/backports.json)"
           remember() {
-            printf '{ "version": "%s", "upstream": "%s", "released": "%s" }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" > release.json
+            printf '{ "version": "%s", "upstream": "%s", "released": "%s", "backports": %s }\n' "$VERSION" "$TAG" "$(date -u +%FT%TZ)" "$backports" > release.json
             node tools/badges.mjs
             git add release.json void/whats-new.json assets/badges
             git diff --cached --quiet || git commit -qm "Release $VERSION"
@@ -947,7 +1232,7 @@ jobs:
 
   report:
     name: Report a failure
-    needs: [check, monitor, build, smoke, first-run, update, cloud-sync, publish, evaluate, remind]
+    needs: [check, monitor, build, smoke, first-run, update, cloud-sync, linux-build, linux-tests, release-files, publish, evaluate, remind]
     # Only the automatic runs (schedule, or clock.yml through the bot) open an issue. A manual run or re-run
     # is watched by whoever started it. Automatic runs build nothing any more, so what fails there is the evaluation;
     # its title must never start with "Void Code could not be built" (that sets off the "issue → fix" thread) and it

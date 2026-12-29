@@ -15,6 +15,7 @@ import crypto from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { joinPieces, pieces, prepareBlob } from './blobs.mjs'
 import { fail } from './crypto.mjs'
+import { cut, outgoing } from './lines.mjs'
 import { collectSessions, projectFolder, stageSessions } from './native-claude.mjs'
 import { createFolderMap, isSafeName, samePath } from './paths.mjs'
 import { isWhole, twice } from './remote.mjs'
@@ -193,11 +194,13 @@ const attachmentFiles = async (run, ids) => {
 
 /**
  * The files that go with a thread that was taken out.
- * @returns {Promise<{ files: object[], left: { what: 'attachment'|'sessions'|'folder'|'picked'|'parts', name?: string, names?: string[] }[] }>}
- *   left: stays here. The first three are too large; picked: the folder is none of ours; parts: these names in it never leave
+ * @returns {Promise<{ files: object[], left: { what: 'attachment'|'sessions'|'folder'|'picked'|'parts', name?: string, names?: string[] }[], folder: { skipped: object[] }|null }>}
+ *   left: stays here. The first three are too large; picked: the folder is none of ours; parts: these names in it stay
+ *   folder: the files of its own folder are among them, and what of it was left out
  */
 export async function collect(run, { header, place, project }) {
   const found = [], left = []
+  let own = null
   for (const name of new Set(await attachmentFiles(run, header.attachments))) {
     const file = path.join(run.host.attachments, name)
     const { size, mtimeMs } = await fs.promises.lstat(file)
@@ -215,23 +218,34 @@ export async function collect(run, { header, place, project }) {
   if (project === null && place.own && !await hasOwnFiles(run, place)) left.push({ what: 'picked' })
   else if (project === null && place.own) {
     const folder = await collectFolder(place.folder).catch(error => error.code === 'ENOENT' ? { files: [], skipped: [] } : Promise.reject(error))
-    const names = missedOf(folder.skipped)
+    // One that another program only keeps for now does not stay here for good (heldChanges of owed.mjs).
+    const names = missedOf(folder.skipped.filter(({ held }) => !held))
     if (folder.over) left.push({ what: 'folder' })
-    else if (names.length > 0) left.push({ what: 'parts', names })
-    found.push(...folder.files.map(file => ({ role: 'file', ...file })))
+    else {
+      own = { skipped: folder.skipped }
+      if (names.length > 0) left.push({ what: 'parts', names })
+      found.push(...folder.files.map(file => ({ role: 'file', ...file })))
+    }
   }
-  return { files: found, left }
+  return { files: found, left, folder: own }
 }
 
 // ---- into the cloud ----
+
+/** Whether a content is in the cloud, and whole. */
+export async function isUp(run, place) {
+  const there = run.have.get(place)
+  if (there === undefined || !(run.sure.has(place) || await isWhole(run.remote, { path: place, size: there }))) return false
+  run.sure.add(place)
+  return true
+}
 
 /** Uploads what the cloud does not have, some at a time. A piece counts only once it is there. */
 function uploads(run) {
   const waiting = new Set()
   let failed
   const put = async blob => {
-    const there = run.have.get(blob.path)
-    if (there !== undefined && (run.sure.has(blob.path) || await isWhole(run.remote, { path: blob.path, size: there }))) return void run.sure.add(blob.path)
+    if (await isUp(run, blob.path)) return
     const file = await blob.file()
     await run.remote.write(blob.path, file)
     run.have.set(blob.path, file.length)
@@ -256,11 +270,12 @@ function uploads(run) {
 
 /**
  * Puts a package into the cloud, all but its place in a manifest.
- * @returns {Promise<{ parts: object[], hashes: Record<string, string> }>}  hashes: of the files in the thread's own folder
+ * @param {(name: string) => object|null} [noteOf]  what is noted of a file in the thread's own folder (lines.mjs)
+ * @returns {Promise<{ parts: object[], notes: Record<string, object> }>}  notes: of those files as they are in the cloud now
  */
-export async function upload(run, out, collected) {
-  const queue = uploads(run)
-  const parts = [], hashes = {}
+export async function upload(run, out, collected, noteOf = () => null) {
+  const queue = uploads(run), count = collected.files.length
+  const parts = [], notes = {}
   const add = async (part, source) => {
     const blobs = []
     let size = 0
@@ -270,24 +285,33 @@ export async function upload(run, out, collected) {
       blobs.push(await queue.add(piece))
     }
     parts.push({ ...part, size, blobs })
+    return parts.at(-1)
   }
   try {
     await add({ role: 'header' }, [Buffer.from(JSON.stringify({ header: out.header }), 'utf8')])
     for (const { name, file } of out.rows) await add({ role: 'rows', name }, fs.createReadStream(file))
     for (const entry of collected.files) {
+      // It is in the cloud already and not here (owed.mjs).
+      if (entry.blobs) {
+        parts.push(entry)
+        continue
+      }
       const hash = crypto.createHash('sha256')
-      await add({ role: entry.role, name: entry.name }, (async function* () {
+      const part = await add({ role: entry.role, name: entry.name }, (async function* () {
         for await (const chunk of readEntry(entry)) {
           if (entry.role === 'file') hash.update(chunk)
           yield chunk
         }
       })())
-      if (entry.role === 'file') hashes[entry.name] = hash.digest('hex')
+      if (entry.role !== 'file') continue
+      const found = hash.digest('hex'), from = outgoing(found, noteOf(entry.name))
+      Object.assign(part, from, { line: cut(from.line, count) })
+      notes[entry.name] = { hash: found, ...from, line: part.line, stat: [entry.size, entry.mtimeMs] }
     }
   } finally {
     await queue.end()
   }
-  return { parts, hashes }
+  return { parts, notes }
 }
 
 // ---- out of the cloud ----
@@ -309,9 +333,12 @@ async function whole(run, part) {
 
 const isHere = async (run, { name, size }) => isSafeName(name) && (await fs.promises.lstat(path.join(run.host.attachments, name)).catch(() => null))?.size === size
 
-/** The files of a thread that is here, as if they had come from the cloud: its copy gets its own. */
-export async function stageHere(run, out) {
-  const { files: found } = await collect(run, out)
+/**
+ * The files of a thread that is here, as if they had come from the cloud: its copy gets its own.
+ * @param {(collected: object) => object} [change]  what else goes with them, or does not
+ */
+export async function stageHere(run, out, change = collected => collected) {
+  const { files: found } = change(await collect(run, out))
   const staged = { attachment: [], session: [], file: [] }
   for (const role of ['attachment', 'file']) {
     const list = found.filter(file => file.role === role)
@@ -361,6 +388,9 @@ export async function takeIn(run, entry, { copy = false, roles = ['rows', 'attac
   }
   return { ...pack, folder, texts: textsOf(pack.rows.map(({ file }) => file)) }
 }
+
+/** Some files of the folder of a thread, checked as in takeIn(). @param {{ name: string, size: number, blobs: string[] }[]} parts */
+export const takeFiles = (run, parts) => twice(() => stageFiles(path.join(run.staging, `files-${++run.count}`), parts, part => joinPieces(part, loader(run), run.keys)), run.patience)
 
 export const sizeOf = entry => entry.parts.reduce((sum, { size }) => sum + size, 0)
 

@@ -5,7 +5,8 @@
 // Everything below /v1/cloud-sync/. Answers are JSON, { ok: true, … } or { ok: false, error: code, text }, where text is
 // the sentence for it. Bodies are JSON as well (sent as text/plain, so the page needs no preflight). ?language=de|en
 // says which language the window has; without it, the last one counts.
-//   GET  state            how everything stands (view()); the page asks again every second while something runs
+//   GET  state            how everything stands (view()); the page asks again every second while something runs. storage:
+//                         "no_keyring" where a Linux computer has nothing to keep the access in: no cloud can be set up
 //   GET  report           the last run in sentences, and as data
 //   GET  preview          what the last preview found; notes: sentences about what it noticed; waits: more
 //                         may come, as another PC could not be read
@@ -20,7 +21,7 @@
 //                         { kind: 'folder', folder }, { kind: 'webdav', address, name, password, localHttp? } or
 //                         { kind: 'nextcloud' } after the login. reset: this PC has the key and sets this password first
 //   POST password         { password }: another one for the cloud this PC is connected with
-//   POST disconnect       → { passwordRemoved }
+//   POST disconnect       → { passwordRemoved, accessRemoved }
 //   POST selection        { all: true } or { projects: [id, null for the threads without a project] }
 //   POST project          { id, folder: string|null, projectId? }
 //   POST preview          { kind: 'save'|'fetch' }, begins one
@@ -54,12 +55,16 @@ const PREFIX = '/v1/cloud-sync/'
 const WINDOW = 't3code://app'
 const MAX_BODY = 1024 * 1024
 const LOOK_MS = 1000
+/** So often a computer without a keyring is asked again while somebody looks at the page. */
+const STORAGE_MS = 5000
+/** How often a keyring is asked that may still have the access of a cloud this PC left. */
+const LEFTOVER_MS = 60_000
 /** So long an app password that nobody used is kept for the next try. */
 const LOGIN_KEPT_MS = 20 * 60_000
 const TAKE_BACK_MS = 15_000
 const RUNS = new Set(['save', 'fetch', 'sync'])
 /** A run that ended with one of these goes on by itself after a restart; the rest needs the user. */
-const PASSES = new Set(['offline', 'busy', 'truncated'])
+const PASSES = new Set(['offline', 'busy', 'truncated', 'locked'])
 /** The run is in the process of the server. One that ends it each time must not do so at every start. */
 const TRIES = 3
 /** Errors with a sentence of their own. What else may happen is told as `other`. */
@@ -107,6 +112,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
   let server = null, holdsPort = false
   let engine = null, bridge = null, engineError = null, timer = null
   let login = null, preview = null
+  let storage = null, storageAt = 0, leftoverTimer = null
   let language = null
   /** Counts what is switched, so that whatever still waits sees that it is late. */
   let round = 0
@@ -181,6 +187,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       return sayError('could not start', error)
     }
     say('ready')
+    lookAtStorage()
     const open = engine.unfinished()
     if (!open || open.paused || open.failed && !PASSES.has(open.failed) || !engine.status().connected) return
     const tries = (open.tries ?? 0) + 1
@@ -188,9 +195,28 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     begin({ ...open, tries })
   }
 
+  /**
+   * Whether the access can be kept here. Once it can, nobody has to ask again: what goes wrong then says so itself. While
+   * a keyring may still have the access of a cloud this PC left, it is asked now and then, also without a window.
+   */
+  function lookAtStorage() {
+    clearTimeout(leftoverTimer)
+    if (engine?.status().leftover) {
+      leftoverTimer = setTimeout(lookAtStorage, deps.leftoverMs ?? LEFTOVER_MS)
+      leftoverTimer.unref()
+    } else if (storage === 'ready') return
+    if (!engine || Date.now() - storageAt < (deps.storageMs ?? STORAGE_MS)) return
+    storageAt = Date.now()
+    const mine = engine
+    mine.storage().then(found => { if (engine === mine) storage = found }, () => {})
+  }
+
   async function stopEngine() {
     const old = engine
     engine = null
+    clearTimeout(leftoverTimer)
+    storage = null
+    storageAt = 0
     preview = null
     await old?.close().catch(error => sayError('did not end well', error))
   }
@@ -307,6 +333,8 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       state: engine ? 'ready' : engineError ? 'error' : 'waiting',
       error: engineError && failure(engineError),
       connected: status?.connected ?? false,
+      storage: storage ?? 'ready',
+      leftover: status?.leftover ?? false,
       cloud: status?.cloud ?? null,
       device: status?.device ? { name: status.device.name } : { name: os.hostname() },
       selection: status?.selection ?? { all: true },
@@ -321,7 +349,10 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
   }
 
   const routes = {
-    'GET state': () => view(),
+    'GET state': () => {
+      lookAtStorage()
+      return view()
+    },
     'GET report': () => {
       const { report } = ready().status()
       return { report: report && { ...report, ...summary(report), lines: describe(report, currentLanguage()).lines } }
@@ -352,9 +383,10 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     'POST disconnect': async () => {
       dropLogin()
       preview = null
-      const { passwordRemoved } = await ready().disconnect()
-      say('disconnected')
-      return { passwordRemoved }
+      const { passwordRemoved, accessRemoved } = await ready().disconnect()
+      say(accessRemoved ? 'disconnected' : 'disconnected, and the keyring did not answer')
+      lookAtStorage()
+      return { passwordRemoved, accessRemoved }
     },
     'POST selection': body => {
       ready().setSelection(body)

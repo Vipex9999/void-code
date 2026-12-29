@@ -16,8 +16,7 @@ export class PowerGone extends Error {}
 
 let worlds = 0
 /** A cloud and the PCs around it. `access` for each of them is the same way into it. */
-export function world({ access } = {}) {
-  const base = path.join(root, `world-${++worlds}`)
+export function world({ access, base = path.join(root, `world-${++worlds}`) } = {}) {
   const cloud = path.join(base, 'cloud')
   fs.mkdirSync(cloud, { recursive: true })
   let time = 1_800_000_000_000
@@ -25,13 +24,14 @@ export function world({ access } = {}) {
   const pcs = []
   return {
     base, cloud, way, pcs, tick: ms => { time += ms },
-    async pc(name, { project = 'project-1', connect = true, ...more } = {}) {
+    /** `secrets`: how this PC keeps its access, options of createSecrets(). */
+    async pc(name, { project = 'project-1', connect = true, secrets = { platform: 'test', store }, ...more } = {}) {
       const server = createServer({ root: base, name, ...more })
       server.addScratch()
       if (project) server.addProject(project, 'App')
       const dir = path.join(base, name, 'data')
       const open = () => createEngine({
-        dir, bridge: server.bridge, host: () => server.host, secrets: createSecrets({ dir, platform: 'test', store }), language: 'de', now: () => (time += 1000), patience: { pause: 1 },
+        dir, bridge: server.bridge, host: () => server.host, secrets: createSecrets({ dir, ...secrets }), language: 'de', now: () => (time += 1000), patience: { pause: 1 },
         at: step => { me.steps.push(step); if (me.stopAt?.(step)) { me.stopAt = null; throw new PowerGone(step) } }, onEvent: event => me.onEvent?.(event),
         openRemote: (access, signal) => {
           const remote = openAccess(access, signal)

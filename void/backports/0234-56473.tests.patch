@@ -1,0 +1,61 @@
+diff --git a/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts b/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts
+index 4e20f3928403616e943681b100b4239124725f9e..45e851eea97d9a4537bc182105cbae3fec38cd93 100644
+--- a/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts
++++ b/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts
+@@ -29,6 +29,7 @@ const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
+   appImagePath: "/home/alice/Applications/T3-Code.AppImage",
+   executablePath: process.execPath,
+   pid: process.pid,
++  t3Home: Option.none(),
+ });
+ 
+ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
+@@ -41,6 +42,7 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
+     linuxApplicationsDir: "/home/alice/.local/share/applications",
+     desktopLauncherPath: Option.none(),
+     appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
++    configuredT3Home: Option.none(),
+     path,
+     ...overrides,
+   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
+@@ -256,8 +258,20 @@ describe("DesktopLinuxUrlHandler", () => {
+       yield* runRegister(recorded, { existingHandler: "" });
+ 
+       assert.equal(recorded.files[0]?.content, CURRENT_HANDLER);
++      assert.notInclude(CURRENT_HANDLER, "T3CODE_HOME");
+       assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
+       assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
++
++      const refreshed = emptyRecording();
++      yield* runRegister(refreshed, {
++        existingHandler: CURRENT_HANDLER,
++        environment: { configuredT3Home: Option.some("/home/alice/T3's $HOME") },
++      });
++      assert.include(
++        refreshed.files[0]?.content,
++        `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/home/alice/T3'"'"'s $HOME'`,
++      );
++      assert.deepEqual(refreshed.renames, [{ from: refreshed.files[0]?.path, to: HANDLER_PATH }]);
+     });
+   });
+ 
+diff --git a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
+index 27b4e862b21a8e88f2251f25fb1eaf049ca547b7..60ad7e51c46ee9292d7bd4e783611cb1050517da 100644
+--- a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
++++ b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
+@@ -120,6 +120,7 @@ describe("DesktopPreReadyPlatform", () => {
+               DesktopConfig.layerTest({
+                 XDG_DATA_HOME: "/xdg",
+                 APPIMAGE: "/Applications/current.AppImage",
++                T3CODE_HOME: " /home/alice/.t3-desktop ",
+               }),
+             ),
+           ),
+@@ -128,6 +129,7 @@ describe("DesktopPreReadyPlatform", () => {
+         assert.equal(identity.desktopName, "com.t3tools.T3Code.desktop");
+         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.t3tools.T3Code/open-url %U");
+         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
++        assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
+         assert.include(identity.desktopEntry ?? "", "Name=T3 Code (Beta)");
+         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
+         assert.include(
