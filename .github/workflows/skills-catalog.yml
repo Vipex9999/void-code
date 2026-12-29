@@ -1,0 +1,106 @@
+name: Skills to discover
+run-name: Looks for newer skills and harmful ones
+
+# Once a day: reads the makers' repositories (tools/skills-catalog.mjs) and puts the lists on the branch "skills-catalog",
+# where Void Code looks once a day (void/extensions/skills/daily.mjs). Nothing goes to the branch void, and no release is
+# made: the app would take one for an update.
+# A new state of a skill gets in after seven days. What has new scripts, findings or rights waits for a person: report.md
+# on that branch names it, and "Run workflow" with those names lets it in.
+# GitHub may start this many hours late or not at all. That is fine: the app keeps the list from before and shows its date.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      take:
+        description: "What was looked at and may get in, as report.md names it, with spaces in between"
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: skills-catalog-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Anywhere but on void this is a trial, with a branch of its own.
+  BRANCH: ${{ github.ref == 'refs/heads/void' && 'skills-catalog' || 'probe/skills-catalog' }}
+
+jobs:
+  # Reads what others wrote, so it has no key that could write anything.
+  build:
+    name: Read the makers' skills
+    if: github.repository == 'Vipex9999/void-code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - name: The lists of the last run
+        run: |
+          mkdir -p "$RUNNER_TEMP/old"
+          from="https://github.com/$GITHUB_REPOSITORY"
+          # 2: there is no such branch yet. Anything else that goes wrong must not look like that.
+          found=0
+          git ls-remote --exit-code --heads "$from" "refs/heads/$BRANCH" > /dev/null || found=$?
+          if (( found == 2 )); then echo "The first run: starts with the lists of the app."; exit 0; fi
+          (( found == 0 )) || exit "$found"
+          git init -q "$RUNNER_TEMP/last"
+          git -C "$RUNNER_TEMP/last" fetch -q --depth 1 "$from" "refs/heads/$BRANCH"
+          for file in skills.json revoked.json seen.json; do
+            git -C "$RUNNER_TEMP/last" show "FETCH_HEAD:$file" > "$RUNNER_TEMP/old/$file"
+          done
+      - name: Build the lists
+        env:
+          TAKE: ${{ inputs.take }}
+        run: |
+          node tools/skills-catalog.mjs --old "$RUNNER_TEMP/old" --out "$RUNNER_TEMP/new" --take "$TAKE"
+          cat "$RUNNER_TEMP/new/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: skills-catalog
+          path: ${{ runner.temp }}/new
+          if-no-files-found: error
+          retention-days: 7
+
+  # Has the key, and runs nothing but Git.
+  publish:
+    name: Put them on their branch
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: skills-catalog
+          path: ${{ runner.temp }}/new
+      - name: Commit and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          git init -q -b lists lists
+          cd lists
+          gh auth setup-git
+          git config user.name VpexZ
+          git config user.email 72997808+Vipex9999@users.noreply.github.com
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          found=0
+          git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" > /dev/null || found=$?
+          if (( found == 0 )); then
+            git fetch -q --depth 1 origin "refs/heads/$BRANCH"
+            git reset -q --hard FETCH_HEAD
+          elif (( found != 2 )); then
+            exit "$found"
+          fi
+          for file in skills.json revoked.json seen.json report.md; do cp "../new/$file" "$file"; done
+          git add skills.json revoked.json seen.json report.md
+          git commit -q -m "Skills to discover, $(date -u +%F)"
+          git push -q origin "HEAD:refs/heads/$BRANCH"

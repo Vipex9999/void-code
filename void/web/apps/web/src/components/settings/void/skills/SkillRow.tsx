@@ -1,7 +1,7 @@
 // Void Code: one skill in the list: its name, where it comes from, one line on what it is for, how often Claude used
 // it, a menu and the switch.
-import { useGT, useLocale } from "gt-react";
-import { EllipsisIcon, FileTextIcon, FolderOpenIcon, Undo2Icon } from "lucide-react";
+import { useGT, useLocale, useMessages } from "gt-react";
+import { EllipsisIcon, FileTextIcon, FolderOpenIcon, RefreshCwIcon, Undo2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../../../lib/utils";
@@ -16,13 +16,14 @@ import {
 } from "../../../ui/menu";
 import { Switch } from "../../../ui/switch";
 import { canHide } from "./HideInVoid";
-import { isKeptOutOfClaude, usageOf, type Skill } from "./skills.logic";
+import { isKeptOutOfClaude, makerOf, usageOf, type Skill } from "./skills.logic";
 import { sourceName, splitSkillId, usageLines } from "./skillTexts";
 
 /** The parts a skill and a plugin share: text at the left, two short lines, then the controls. */
 export function ListRow({
   name,
   facts,
+  news,
   description,
   lines,
   off,
@@ -32,6 +33,8 @@ export function ListRow({
 }: {
   readonly name: ReactNode;
   readonly facts: readonly string[];
+  /** Something new about it, after the facts. */
+  readonly news?: ReactNode;
   readonly description: string;
   readonly lines: readonly [string, string];
   readonly off: boolean;
@@ -57,6 +60,7 @@ export function ListRow({
             <span className="min-w-0 truncate text-muted-foreground text-xs">
               {facts.join(" · ")}
             </span>
+            {news ? <span className="text-xs">{news}</span> : null}
           </div>
           <p className="line-clamp-2 text-muted-foreground text-xs leading-normal @lg:line-clamp-1">
             {description}
@@ -83,11 +87,13 @@ export function SkillRow({
   counting,
   now,
   hidden,
+  below,
   onSwitch,
   onShare,
   onHide,
   onOpenFolder,
   onDetails,
+  onReview,
 }: {
   readonly skill: Skill;
   /** What the switch is being turned to right now. */
@@ -104,18 +110,23 @@ export function SkillRow({
   readonly onHide: ((hide: boolean) => void) | undefined;
   readonly onOpenFolder: () => void;
   readonly onDetails: () => void;
+  /** Looks for a newer version of a skill that came from the net. */
+  readonly onReview: () => void;
+  readonly below?: ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const on = pending ?? skill.on;
   const busy = locked || pending !== undefined;
   const facts = [
-    sourceName(skill.source),
+    sourceName(skill.source, m),
+    skill.origin ? gt`by ${{ name: makerOf(skill.origin) }}` : null,
     skill.source === "library" && !skill.shared ? gt`not in Claude` : null,
     isKeptOutOfClaude(skill) ? gt`off in Claude's settings` : null,
     hidden ? gt`hidden in Void Code` : null,
     skill.duplicateOf
-      ? gt`also in ${{ source: sourceName(splitSkillId(skill.duplicateOf).source) }}`
+      ? gt`also in ${{ source: sourceName(splitSkillId(skill.duplicateOf).source, m) }}`
       : null,
   ].filter((fact): fact is string => fact !== null);
 
@@ -132,8 +143,20 @@ export function SkillRow({
         </button>
       }
       facts={facts}
+      below={below}
+      news={
+        skill.origin?.update?.skipped === false ? (
+          <button
+            type="button"
+            onClick={onReview}
+            className="cursor-pointer rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            {gt`new version`}
+          </button>
+        ) : null
+      }
       description={skill.description}
-      lines={usageLines(usageOf(skill, counting), skill.tokens, now, locale)}
+      lines={usageLines(usageOf(skill, counting), skill.tokens, now, locale, m)}
       off={!on}
     >
       <Menu>
@@ -157,6 +180,12 @@ export function SkillRow({
             <FolderOpenIcon />
             {gt`Open folder`}
           </MenuItem>
+          {skill.origin && skill.editable ? (
+            <MenuItem disabled={busy} onClick={onReview}>
+              <RefreshCwIcon />
+              {skill.origin.update ? gt`See the new version` : gt`Look for a new version`}
+            </MenuItem>
+          ) : null}
           {isKeptOutOfClaude(skill) ? (
             <MenuItem disabled={busy} onClick={() => onSwitch(true)}>
               <Undo2Icon />

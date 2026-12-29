@@ -332,10 +332,15 @@ export async function smoke({ exe, seed, outDir, LANG }, system) {
         await new Promise(r => setTimeout(r, 900))
         // It stays on for the pictures below, so they show it at work.
       }
-      // Skills & Plugins, under Agents: the host reads this copy's folders, which hold no skill, and the page shows both lists.
+      // Skills & Plugins, under Agents: the host reads this copy's folders, which hold no skill, and the page shows its three lists.
       await openTab(js, '/settings/skills')
       const skills = await until('opening Skills & Plugins', () => js(`(() => { const p = document.querySelector('[data-void-skills]'); const tabs = p?.querySelectorAll('[role=tab]').length; return tabs ? { tabs, state: p.querySelector('[data-void-skills-state]')?.dataset.voidSkillsState ?? null } : null })()`), 20_000).catch(() => null)
-      check('Agents → Skills & Plugins lists the skills of this computer, here none', skills?.tabs === 2 && skills.state === 'empty', JSON.stringify(skills ?? await js(`document.querySelector('[data-void-skills]')?.innerText.slice(0, 200) ?? null`)))
+      check('Agents → Skills & Plugins lists the skills of this computer, here none', skills?.tabs === 3 && skills.state === 'empty', JSON.stringify(skills ?? await js(`document.querySelector('[data-void-skills]')?.innerText.slice(0, 200) ?? null`)))
+      // The list to discover is part of the app: it is there without the net as well.
+      await js(`document.querySelectorAll('[data-void-skills] [role=tab]')[1]?.click()`)
+      const found = await until('the skills to discover', () => js(`document.querySelectorAll('[data-void-discover]').length`), 20_000).catch(() => 0)
+      check('Skills & Plugins has skills to discover', found > 0, found ? `${found} shown` : await js(`document.querySelector('[data-void-skills]')?.innerText.slice(0, 200) ?? null`))
+      await shot('skills-discover.png')
       // Z6, Z5: About Void Code names this version; Void Code sends no usage data, so there is no switch for it.
       await openTab(js, '/settings/void-about')
       const about = await until('opening About Void Code', () => js(`(() => { const v = document.querySelector('[data-void-about-version]'); return v && v.dataset.voidAboutVersion ? { version: v.dataset.voidAboutVersion, usage: document.querySelector('[data-void-usage-data]')?.dataset.voidUsageData } : null })()`), 20_000).catch(() => null)

@@ -41,6 +41,13 @@ test('every change in the history of a skill has a text', () => {
   assert.deepEqual([...known].filter(kind => !found.has(kind)), [])
 })
 
+test('everything the check of a skill from the net can find has a text', () => {
+  const found = codes(/found\.(?:stop|note)\('([a-z-]+)'/g, /weigh\('([a-z-]+)'/g, /(?:weigh|stop|note), '([a-z-]+)'\)/g, /noteOf\('([a-z-]+)'\)/g)
+  const known = table('CHECK_TEXTS')
+  assert.deepEqual([...found].filter(code => !known.has(code)), [])
+  assert.deepEqual([...known].filter(code => !found.has(code)), [])
+})
+
 test('every reason to leave a skill as it is has a text', () => {
   const found = codes(/\['keep', '([a-z-]+)'\]/g, /\['hide', '([a-z-]+)'\]/g)
   assert.ok(found.size >= 7, `only ${found.size} reasons found`)

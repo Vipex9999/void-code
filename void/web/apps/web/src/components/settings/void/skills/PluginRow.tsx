@@ -1,7 +1,7 @@
 // Void Code: one Claude plugin in the list: what it brings, how often Claude used it, and the switch. Void Code's own
 // ones have pages of their own, so they get the way there instead.
 import { Link } from "@tanstack/react-router";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -37,6 +37,7 @@ export function PluginRow({
   readonly onSwitch: (on: boolean) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const contentId = useId();
   const [open, setOpen] = useState(false);
@@ -89,7 +90,7 @@ export function PluginRow({
       }
       facts={facts}
       description={plugin.description}
-      lines={usageLines(usageOf(plugin, counting), plugin.tokens, now, locale)}
+      lines={usageLines(usageOf(plugin, counting), plugin.tokens, now, locale, m)}
       off={!on}
       below={
         open ? (

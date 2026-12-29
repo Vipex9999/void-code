@@ -15,20 +15,38 @@
 // POST /v1/skills/setup         { choices: [{ id, action, keep? }] }: adopt, keep, off or hide; followed through "operation"
 // POST /v1/skills/setup/later | undo
 //
+// GET  /v1/skills/discover          ?q=…&category=…&lang=de: the skills one can install (catalog.mjs): what fits the words,
+//                                   what is in a category, or a few to start with
+// POST /v1/skills/discover/preview  { id }, or { link, path? }: loads and looks through a skill from the net (install.mjs);
+//                                   { choices } when a link names several. { update: id }: the newer version of one that
+//                                   is here, with what is different, or { upToDate }
+// GET  /v1/skills/discover/file     ?token=…&path=…&old=1: the text of one of its files; `old`: as it is here now
+// POST /v1/skills/discover/update   { token, mine? }: `mine`: also when the user changed the skill themselves
+// POST /v1/skills/discover/skip     { token }: stays with the version that is here
+// POST /v1/skills/discover/install  { token, replace? }: exactly what was looked at
+// POST /v1/skills/discover/forget   { token }
+//
 // Ids are only looked up among what was found, so no path ever comes in. An unknown one is a 404, anything that cannot
 // be done now a 409 with a code; the window has the words.
 import { spawn as nodeSpawn } from 'node:child_process'
 import path from 'node:path'
 import { createAntigravity } from './antigravity.mjs'
+import { CATEGORIES, createCatalog } from './catalog.mjs'
 import { createChanges } from './change.mjs'
 import { createClaude } from './claude.mjs'
+import { createDaily } from './daily.mjs'
 import { createEditor } from './edit.mjs'
+import { createFetcher } from './fetch.mjs'
+import { createInstaller } from './install.mjs'
 import { defaultPlaces, readItem, readLibrary } from './library.mjs'
+import { revokedBy, shippedRevoked } from './revoked.mjs'
 import { SkillsError, codeOf, createStore } from './state.mjs'
 import { createUsage } from './usage.mjs'
 
 // The page asks every few seconds, and far more often while skills are being taken over.
 const FRESH_MS = 10_000
+/** The first look for newer lists after a start, when the app has other things to do, and how often it is thought of. */
+const DAILY = { first: 2 * 60_000, again: 60 * 60_000 }
 const STATUS = { 'unknown-id': 404, 'bad-request': 400, failed: 500 }
 
 /** Opens a folder in the file manager. */
@@ -47,15 +65,34 @@ export function openFolder(folder, { platform = process.platform, spawn = nodeSp
   })
 }
 
-export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS } = {}) {
+export function createSkills({ places = defaultPlaces(), env = process.env, usage, store, claude, antigravity, open = openFolder, freshMs = FRESH_MS, fetcher = createFetcher(), revoked = shippedRevoked(), catalog = createCatalog(), branch, daily = DAILY } = {}) {
   usage ??= createUsage({ projects: path.join(places.claude, 'projects'), file: path.join(places.data, 'usage.json') })
   store ??= createStore({ dir: places.data })
   claude ??= createClaude({ store, places })
   antigravity ??= createAntigravity({ store, places })
 
   const scan = async () => readLibrary({ places, env, usage: await usage.counts() })
-  const changes = createChanges({ store, places, claude, antigravity, scan })
+  let onLists = revokedBy(revoked)
+  const isRevoked = skill => onLists(skill)
+  const lists = createDaily({
+    store,
+    fetcher,
+    ...(branch ? { branch } : {}),
+    onList: list => catalog.take(list),
+    onRevoked(list) {
+      onLists = revokedBy(revoked, list)
+    },
+  })
+  /** Newer lists; what turns out to be harmful is switched off at once, whether anybody looks or not. */
+  let started = false
+  async function refresh() {
+    if (!started || !(await lists.refresh())) return
+    forget()
+    await library()
+  }
+  const changes = createChanges({ store, places, claude, antigravity, scan, isRevoked })
   const editor = createEditor({ store, changes })
+  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find: catalog.find })
 
   // Looking at everything takes a moment, so the answer is kept for a few seconds: until something changes here, and
   // no longer when the uses were counted anew. Changes made elsewhere show after those seconds.
@@ -81,6 +118,10 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
           await changes.tidy()
           result = await scan()
         }
+        if (!changes.running() && changes.harmful(result.found).some(entry => entry.on)) {
+          await changes.revoke()
+          result = await scan()
+        }
         if (mine === generation) kept = { at: Date.now(), countedAt: result.view.usageAt, result }
         return result
       })
@@ -96,13 +137,22 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
   async function view() {
     // Nobody waits for the counting; the numbers come with a later answer.
     void usage.refresh()
-    const { view } = await library()
+    const { view, found } = await library()
     const problems = [...view.problems]
+    for (const { source, name, on, uses, from } of changes.harmful(found)) {
+      // Only what had scripts, or was read by an agent, can have done something.
+      if (on) problems.push({ source, name, code: 'revoked-still-on' })
+      else if (from.scripts !== false || uses > 0) problems.push({ source, name, code: 'revoked-used' })
+      else problems.push({ source, name, code: 'revoked' })
+    }
     // Without this the page would say "being counted" for ever.
     if (usage.failed) problems.push({ source: 'usage', name: 'usage.json', code: 'usage-failed' })
     if (changes.connectProblem) problems.push({ source: 'antigravity', name: 'skills.json', code: 'not-connected' })
-    return { ...view, operation: changes.operation, problems }
+    return { ...view, skills: view.skills.map(skill => withMaker(skill, found)), operation: changes.operation, problems }
   }
+
+  /** Who made it, for one that came from the net (null for makers our list does not know), and whether there is a newer version. */
+  const withMaker = (skill, found) => (skill.origin ? { ...skill, origin: { ...skill.origin, by: catalog.by(skill.origin.repo), update: catalog.update(found.get(skill.id).from, isRevoked) } } : skill)
 
   async function item(id) {
     const { found } = await library()
@@ -113,7 +163,8 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       const skill = view.skills.find(entry => entry.id === id)
       if (!skill) throw new SkillsError('unknown-id')
       const read = await readItem(found.get(id))
-      return { ok: true, skill, ...read, history: await editor.history(id, skill.editable ? read.hash : null) }
+      const tree = skill.editable && skill.origin ? await store.treeHash(found.get(id).real) : null
+      return { ok: true, skill: withMaker(skill, found), ...read, history: await editor.history(id, skill.editable ? read.hash : null, tree) }
     })
   }
 
@@ -172,9 +223,49 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
       need(Array.isArray(choices), choices?.length <= 5000)
       return changing(async () => following(await changes.setup(choices)))
     },
+    'GET discover': async (_, query) => {
+      // Nobody waits for it: the list that is there does until then.
+      void refresh().catch(error => store.log(`lists: ${error.message}`))
+      const category = query.get('category') || null
+      need(category === null || CATEGORIES.includes(category))
+      return { ok: true, ...catalog.discover({ query: query.get('q') ?? '', category, language: query.get('lang') === 'de' ? 'de' : 'en', isRevoked }) }
+    },
+    'POST discover/preview': async ({ id, link, path: chosen, update }) => {
+      need([id, link, update].filter(isText).length === 1, chosen === undefined || isText(chosen))
+      return { ok: true, ...(await installer.look({ id, link, path: chosen, update })) }
+    },
+    'GET discover/file': async (_, query) => ({ ok: true, ...(await installer.read(query.get('token'), query.get('path'), { old: query.get('old') === '1' })) }),
+    'POST discover/update': ({ token, mine = false }) => {
+      need(isText(token), typeof mine === 'boolean')
+      return changing(async () => ({ ok: true, ...(await installer.update(token, mine)) }))
+    },
+    'POST discover/skip': ({ token }) => {
+      need(isText(token))
+      return changing(async () => (await installer.skip(token), { ok: true }))
+    },
+    'POST discover/install': ({ token, replace = [] }) => {
+      need(isText(token), Array.isArray(replace), replace?.every?.(isText))
+      return changing(async () => ({ ok: true, ...(await installer.install(token, replace)) }))
+    },
+    'POST discover/forget': async ({ token }) => {
+      need(isText(token))
+      await installer.forget(/^[0-9a-f]{32}$/.test(token) ? token : 'none')
+      return { ok: true }
+    },
     'POST setup/later': () => changing(async () => (await changes.later(), { ok: true })),
     'POST setup/undo': () => changing(async () => following(await changes.undoSetup())),
   }
+
+  /** Without a skill from the net there is nothing to be warned about, and nobody is asked. */
+  async function thinkOfLists() {
+    try {
+      const { found } = await library()
+      if ([...found.values()].some(entry => entry.from)) await refresh()
+    } catch (error) {
+      store.log(`lists: ${error.message}`)
+    }
+  }
+  const timers = []
 
   return {
     /** [status, payload] for a request the extension host passes on, or null when it is not ours. */
@@ -195,11 +286,19 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
     async start() {
       try {
         await changes.start()
+        await installer.start()
+        await lists.start()
+        started = true
+        timers.push(setTimeout(thinkOfLists, daily.first).unref(), setInterval(thinkOfLists, daily.again).unref())
       } catch (error) {
         console.error('[void] skills:', error)
       }
       forget()
     },
-    stop: () => usage.stop(),
+    stop() {
+      started = false
+      for (const timer of timers.splice(0)) clearTimeout(timer)
+      usage.stop()
+    },
   }
 }
