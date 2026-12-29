@@ -228,7 +228,7 @@ try {
     check('nor into a file', inFiles.length === 0, inFiles.join(', '))
     for (const [tab, name] of [['/settings/telegram', 'telegram-no-keyring.png'], ['/settings/cloud-sync', 'cloud-sync-no-keyring.png']]) {
       const page = await app.page(tab, name)
-      check(`${tab} says what to do`, page.includes('Kein Schlüsselbund gefunden') && page.includes('gnome-keyring oder KWallet'))
+      check(`${tab} says what to do`, page.includes('Kein Schlüsselbund erreichbar') && page.includes('gnome-keyring') && page.includes('„Secret Service“'))
     }
   }
   const page = await app.page('/settings/computer-use', 'computer-use.png')

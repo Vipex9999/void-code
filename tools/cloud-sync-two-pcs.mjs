@@ -5,7 +5,8 @@
 //   node tools/cloud-sync-two-pcs.mjs <exe> <seed statev2.sqlite> <out dir> [large]
 // What it goes through: setting up and saving, with a look for readable text in the cloud and for the password in every
 // file and log; the other PC with a wrong and the right password, folders for the projects, fetching, going on with the
-// agent; there and back; both going on with the same thread; both syncing at the same moment, with a cloud that is late;
+// agent; there and back; a file that a program holds open on one PC while it is new on the other; both going on with the
+// same thread; both syncing at the same moment, with a cloud that is late;
 // the power going while it saves and while it fetches; a cloud that is away, a thread at work, one that is open, one
 // that is deleted; disconnecting; another password, and what the other PC says to it; a forgotten one, set anew on a PC that
 // has the key, and a new start that first fetches what only the cloud has, with another power cut; a second folder with
@@ -13,6 +14,7 @@
 // "large" instead measures 300 threads with 30,000 messages.
 // Only on a throwaway machine of GitHub Actions. The agent is a stand-in (lib/fake-agent.mjs), and the cloud is a folder
 // of this run: Cloud Sync itself refuses a test copy everything else (lib/bring.mjs has the rules for what must come out).
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -109,6 +111,18 @@ const midway = (pc, some) => until(`${pc.name} to be in the middle of it`, async
   const { running } = await pc.cloud()
   return running && ['save', 'fetch'].includes(running.phase) && running.done >= some && running.done < running.total && running
 }, 120_000, 40)
+
+/** Holds a file open as a program does that shows it: others may read it, but not replace it. Returns how to let go. */
+async function holdOpen(file) {
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$f = [IO.File]::Open($env:VOID_HELD, 'Open', 'Read', 'Read'); 'held'; [void][Console]::In.ReadLine(); $f.Close()"], { env: { ...process.env, VOID_HELD: file }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  let said = ''
+  holder.stdout.on('data', chunk => { said += chunk })
+  await until(`${path.basename(file)} to be held open`, () => said.includes('held'), 60_000, 100)
+  return () => new Promise(resolve => {
+    holder.once('close', resolve)
+    holder.stdin.end('\n')
+  })
+}
 
 const compare = (name, ids) => good(name, threadProblems(one.threads(), two.threads(), ids))
 const noDoubles = pc => good(`nothing is there twice on ${pc.name}`, doubles(pc.threads()))
@@ -331,6 +345,44 @@ async function usual() {
     for (const pc of both) noDoubles(pc)
     const idle = await one.run()
     check('without news there is nothing to do', idle.headline === 'Alles ist schon auf dem neuesten Stand.', idle.headline)
+  })
+
+  await part('a file that is in use on PC 2 never sends its old version back', async () => {
+    const file = (pc, name) => path.join(pc.threads()[ids[FREE]].worktree, ...name.split('/')), names = ['out/r.txt', 'z.txt']
+    const write = text => {
+      for (const name of names) {
+        fs.mkdirSync(path.dirname(file(one, name)), { recursive: true })
+        fs.writeFileSync(file(one, name), `${name} ${text}\n`)
+      }
+    }
+    const has = pc => names.map(name => { try { return fs.readFileSync(file(pc, name), 'utf8').trim() } catch (error) { return `${name} ${error.code}` } }).join(', ')
+    const first = 'out/r.txt alt, z.txt alt', second = 'out/r.txt neu, z.txt neu'
+    write('alt')
+    await one.say(FREE, 'Zwei Dateien liegen bereit')
+    await one.sync()
+    await two.sync()
+    check('PC 2 has the files of the thread without a project', has(two) === first, has(two))
+    write('neu')
+    await one.say(FREE, 'Beide Dateien sind neu')
+    await one.sync()
+    const letGo = await holdOpen(file(two, names[0]))
+    try {
+      const said = await two.sync()
+      check('PC 2 names the file it could not replace, and what to do', words(said).some(text => text.includes(FREE) && text.includes('r.txt') && text.includes('Close programs')), list(words(said)))
+      check('the other one came all the same', has(two) === 'out/r.txt alt, z.txt neu', has(two))
+      await two.shot('2-file-in-use.png')
+      await two.say(FREE, 'Hier geht es trotzdem weiter')
+      await two.sync()
+      await one.sync()
+      check('PC 1 gets the messages and keeps its new files', has(one) === second && one.threads()[ids[FREE]].said.some(({ text }) => text === 'Hier geht es trotzdem weiter'), has(one))
+      const copies = filesIn(one.threads()[ids[FREE]].worktree).filter(name => name.includes('.void-backup'))
+      check('and no copy lies beside them', copies.length === 0, copies.join(', '))
+    } finally {
+      await letGo()
+    }
+    const then = await two.sync()
+    check('with the program closed the file comes with the next sync', has(two) === second && !words(then).some(text => text.includes('r.txt')), `${has(two)}; ${list(words(then))}`)
+    compare('and the thread is the same', [ids[FREE]])
   })
 
   await part('a thread that is open waits until it is closed', async () => {
