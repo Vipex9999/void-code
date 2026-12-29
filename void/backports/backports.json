@@ -3955,6 +3955,27 @@
         "apps/web/src/components/ChatView.logic.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0273",
+      "pr": 67720,
+      "commit": "c9a7cf079f447b73dc6ede56211ab3427c14316b",
+      "kind": "fix",
+      "title": "fix(server): Revert files too keeps local files when a turn changes .gitignore",
+      "why": "A rewind with files keeps ignored local files when the turn changed .gitignore.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269",
+        "0270",
+        "0271",
+        "0272"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
