@@ -3471,6 +3471,20 @@
         "apps/server/src/orchestration-v2/PendingSettleScripts.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0242",
+      "pr": 60544,
+      "commit": "5d3c9a939fc61c9cc3838993d485a3d0c2e57c10",
+      "kind": "fix",
+      "title": "fix(server): keep PR refresh from moving worktrees with hidden changes",
+      "why": "Refreshing a pull request no longer moves a worktree that has changes Git's settings hide.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriverCore.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
