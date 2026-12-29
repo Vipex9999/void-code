@@ -471,6 +471,7 @@ describe("About Void Code", () => {
       "# About Void Code",
       "New in Void Code",
       "First steps",
+      "Welcome animation",
       "Source code",
       "# Licenses",
       "Void Code",
