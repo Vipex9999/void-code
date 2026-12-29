@@ -11,8 +11,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { advance, isHere, isKnown, lookAt, note, versionOf } from './look.mjs'
+import { notesOf, outgoing, withNotes } from './lines.mjs'
 import { placeSessions } from './native-claude.mjs'
-import { fileParts, loadOwed, noteUnmet, owes, placeOwed, reportFiles, stillOwed, without } from './owed.mjs'
+import { fileParts, loadOwed, noteUnmet, placeOwed, reportFiles, stillOwed, without } from './owed.mjs'
 import { attachmentName, atRest, CLAUDE, foldersOf, fromPackage, hasOwnFiles, matchAccounts, placing, refusalOf, stageHere, takeFiles, takeIn, takeOut } from './pack.mjs'
 import { samePath } from './paths.mjs'
 import { claimFolder, openPlaces, placeFolder, putFile } from './scratch.mjs'
@@ -21,14 +22,14 @@ import { merge } from './vector.mjs'
 
 /** Why a thread cannot come in now, in the same shape as a refusal of the server. */
 export class NotNow extends Error {
-  /** @param {string|null} [other]  title of the fork that is in the way */
-  constructor(reason, detail = null, other = null) {
+  /** @param {string|null} [other]  title of the fork that is in the way @param {string[]} [names]  files that are */
+  constructor(reason, detail = null, other = null, names = undefined) {
     super(`Cloud Sync cannot do that now: ${reason}`)
     this.name = 'NotNow'
-    Object.assign(this, { reason, detail, other })
+    Object.assign(this, { reason, detail, other, names })
   }
 }
-export const reasonOf = error => error instanceof NotNow ? { reason: error.reason, detail: error.detail, other: error.other } : refusalOf(error)
+export const reasonOf = error => error instanceof NotNow ? { reason: error.reason, detail: error.detail, other: error.other, names: error.names } : refusalOf(error)
 const isRefused = (error, reason, detail) => {
   const refused = refusalOf(error)
   return refused?.reason === reason && (detail === undefined || refused.detail === detail)
@@ -150,7 +151,7 @@ export async function finishRest(run, id) {
   // At work now: whether somebody goes on with it shows the next look.
   const refused = run.refused.get(id)
   if (refused) {
-    if (owes(state.thread(id))) throw new NotNow(refused.reason, refused.detail)
+    if ((await stillOwed(run, id)).length > 0) throw new NotNow(refused.reason, refused.detail)
     return
   }
   const st = state.thread(id)
@@ -184,7 +185,7 @@ export async function finishRest(run, id) {
     if (owed.length > 0) {
       const { staged, error } = await loadOwed(run, id, owed)
       const placed = await placeOwed(run, id, staged)
-      if (placed.backups.length > 0 || placed.blocked.length > 0 || closed.length > 0) reportFiles(run, id, { backups: placed.backups, blocked: [...closed, ...placed.blocked] })
+      if (placed.backups.length > 0 || placed.blocked.length > 0 || closed.length > 0) reportFiles(run, id, { ...placed, blocked: [...closed, ...placed.blocked] })
       first ??= ['ENOSPC', 'EDQUOT'].includes(placed.error?.code) ? placed.error : error
     }
   }
@@ -227,8 +228,8 @@ async function stageOwn(run, own) {
   } catch (error) {
     if (run.over() || !INCOMPLETE.has(error?.code)) throw error
   }
-  const staged = await stageHere(run, own, collected => without(collected, newer))
-  staged.file.push(...newer)
+  const staged = await stageHere(run, own, collected => without(collected, newer)), noteOf = notesOf(run.state.thread(own.id).header)
+  staged.file = [...staged.file.map(file => ({ ...file, ...outgoing(file.hash, noteOf(file.name)) })), ...newer]
   return { staged, parts: newer.length ? owed : [] }
 }
 
@@ -255,13 +256,13 @@ async function bringCopy(run, version, { own = null } = {}) {
   const title = copyTitle(version.info, run.language)
   const clock = copyClock(version.fingerprint)
   const info = { ...version.info, title, titleRenamed: true, by: version.info.by, stamps: {}, past: [], copied: [], copyOf: version.fingerprint, deleted: undefined }
-  let copyId, files = {}
+  let copyId, files = { lines: {} }
   /** Puts them into its folder. One that finds no place there has to be in the cloud, or there is no copy yet. */
   const fillFolder = async () => {
-    const { known, blocked, error } = await placeFolder(place.folder, pack.staged.file)
+    const { notes, blocked, error } = await placeFolder(place.folder, pack.staged.file)
     const inCloud = new Map(parts.map(part => [part.name, part]))
     if (blocked.some(name => !inCloud.has(name))) throw error ?? new NotNow('changed')
-    files = { files: Object.fromEntries(Object.entries(known).filter(([name]) => inCloud.has(name))), owed: blocked.map(name => inCloud.get(name)) }
+    files = { ...withNotes({}, notes), owed: blocked.map(name => inCloud.get(name)) }
   }
   const record = result => state.atomically(() => {
     state.finish(`import:${result.threadId}`)
@@ -317,7 +318,10 @@ async function mustRest(run, id, fork = null) {
   })
 }
 
-/** The version here goes on as a copy, with the forks that show its turns, and `pack` can take its place. */
+/**
+ * The version here goes on as a copy, with the forks that show its turns, and `pack` can take its place.
+ * @returns {Promise<string|null>}  the folder of the copy when it has files of its own
+ */
 async function makeRoom(run, id, pack) {
   const { state, bridge } = run
   const st = state.thread(id)
@@ -333,7 +337,8 @@ async function makeRoom(run, id, pack) {
   const fromCloud = st.local !== st.fingerprint && st.header.kept.length === 0 && st.sent === 1
   const mine = fromCloud ? null : await takeOut(run, id)
   if (mine && mine.header.revision !== st.revision) throw new NotNow('changed')
-  const source = await bringCopy(run, mine ? { fingerprint: mine.header.fingerprint, info: st.info } : versionOf(st), { own: mine })
+  const version = mine ? { fingerprint: mine.header.fingerprint, info: st.info } : versionOf(st)
+  const source = await bringCopy(run, version, { own: mine })
   run.at('room:copied')
 
   for (const { id: forkId } of forks) {
@@ -364,6 +369,8 @@ async function makeRoom(run, id, pack) {
   const { refused } = await lookAt(run, id)
   if (refused) throw new NotNow(refused.reason, refused.detail)
   if (state.thread(id).fingerprint !== st.fingerprint) throw new NotNow('changed')
+  const place = state.thread(state.copy(version.fingerprint).thread)?.header.place
+  return place && await hasOwnFiles(run, place) ? place.folder : null
 }
 
 // ---- one version for another ----
@@ -384,7 +391,7 @@ function originalOf(run, id, { copyOf }) {
 const versionFields = heads => Object.fromEntries(Object.entries(heads).filter(([name]) => name !== 'stamps'))
 
 /** Puts a version into the place of the thread that is here, or where there is none yet. */
-async function replace(run, id, version, pack, { clock, heads, past, copied }) {
+async function replace(run, id, version, pack, { clock, heads, past, copied, copy = null }) {
   const { state } = run
   const before = state.thread(id)
   const here = isHere(run, id) ? before : null
@@ -397,7 +404,7 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
   const next = { clock, fingerprint: version.fingerprint, info, entry: pack.entry, sent: 1, lost: 0, deleted: pack.header.deleted ? 'shell' : null }
   // All of them are missing until each has found its place (owed.mjs).
   const owed = await hasOwnFiles(run, place) ? fileParts(pack.entry) : []
-  const header = { accounts: named, files: known?.header.files ?? {}, older: known?.header.older ?? {}, owed, kept: [], place }
+  const header = { accounts: named, files: known?.header.files ?? {}, lines: known?.header.lines ?? {}, owed, kept: [], place }
   state.begin(`import:${id}`, { ...next, header, runs: pack.runs, local: pack.header.fingerprint })
   let written = null
   try {
@@ -412,9 +419,9 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
         const orLater = error => { if (run.over()) throw error }
         await placeMemory(run, id, pack, place).catch(orLater)
         if (owed.length === 0) return
-        const { backups, blocked } = await placeOwed(run, id, pack.staged.file).catch(orLater) ?? { blocked: owed.map(({ name }) => name) }
+        const placed = await placeOwed(run, id, pack.staged.file, { copy }).catch(orLater) ?? { blocked: owed.map(({ name }) => name) }
         // Nothing of the files here is lost, but whoever changed them has to know where they are now.
-        if (backups?.length > 0 || blocked.length > 0) reportFiles(run, id, { backups, blocked })
+        if (placed.backups?.length > 0 || placed.blocked.length > 0) reportFiles(run, id, placed)
       },
       onStep: (step, result) => {
         if (step === 'written') {
@@ -553,14 +560,10 @@ export async function settle(run, id, options = {}) {
       }
       const pack = await takeVersion(run, winner)
       for (const loser of losers) if (!loser.own) await bringCopy(run, loser)
-      const roomFor = async () => {
-        await makeRoom(run, id, pack)
-        return remember(plan.copied, st.fingerprint)
-      }
-      let copied = plan.copied
-      if (plan.own && (losers.some(({ own }) => own) || isCopied(plan.own, winner))) copied = await roomFor()
+      const roomFor = async () => ({ copy: await makeRoom(run, id, pack), copied: remember(plan.copied, st.fingerprint) })
+      const room = plan.own && (losers.some(({ own }) => own) || isCopied(plan.own, winner)) ? await roomFor() : { copied: plan.copied }
       try {
-        await replace(run, id, winner, pack, { clock, heads, past: plan.past, copied })
+        await replace(run, id, winner, pack, { clock, heads, past: plan.past, ...room })
       } catch (error) {
         if (!isRefused(error, 'changed', 'fork')) throw error
         // It was deleted here, and a fork still shows other turns of it.
@@ -569,8 +572,7 @@ export async function settle(run, id, options = {}) {
           await bringCopy(run, winner)
           return plan
         }
-        copied = await roomFor()
-        await replace(run, id, winner, pack, { clock, heads, past: plan.past, copied })
+        await replace(run, id, winner, pack, { clock, heads, past: plan.past, ...await roomFor() })
       }
       return plan
     } catch (error) {

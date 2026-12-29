@@ -5,7 +5,6 @@
 import fs from 'node:fs'
 import { fileParts } from './owed.mjs'
 import { refusalOf, takeOut } from './pack.mjs'
-import { allBefore } from './scratch.mjs'
 import { copyClock, remember, stampHeads } from './versions.mjs'
 
 /** What the server says of a thread besides its content, as it goes into a manifest. The project here is only ours. */
@@ -34,7 +33,7 @@ const goesOn = (before, { header, runs, live }) => {
 const headerOf = ({ header, live, runs, place }, before) => ({
   threadIds: header.threadIds, live, needs: header.needs, awaits: header.awaits, shown: header.shown, sessions: header.sessions, runs, place,
   accounts: before?.accounts ?? {}, files: before?.files ?? {}, kept: before?.kept ?? [], stays: before?.stays ?? null,
-  ...Object.fromEntries(['older', 'owed', 'unmet'].filter(name => before?.[name] !== undefined).map(name => [name, before[name]])),
+  ...Object.fromEntries(['lines', 'owed', 'unmet'].filter(name => before?.[name] !== undefined).map(name => [name, before[name]])),
 })
 
 /** Whether a row of the state says something about the content. One of a thread that was only deleted here does not. */
@@ -88,7 +87,9 @@ function historyOf(run, out) {
   const before = state.begun(name)
   state.finish(name)
   const rests = before && (now === before.local || now === before.fingerprint || (before.local === null && before.revision === out.header.revision))
-  const header = before ? { older: allBefore(before.header), unmet: true } : {}
+  // Without notes too: they may be lost, and what the cloud has may be newer than what is here.
+  const { files, lines } = before?.header ?? {}
+  const header = { ...(before ? { files: files ?? {}, lines: lines ?? {} } : { lines: {} }), ...(out.place.own ? { unmet: true } : {}) }
   // Set back meanwhile: it holds nothing of what it was.
   if (!before || (!rests && !goesOn(before.header, out))) return { header, stamps: {}, past: [], copied: [] }
   const { past, copied } = before.info

@@ -2,8 +2,8 @@
 // files (native-claude.mjs) come and go through the same functions.
 //
 // Two rules hold for every file: a name from the cloud is checked before anything is written (paths.mjs), and a file
-// that is already here is never lost. If it holds something the cloud does not, it stays beside the new one as
-// <name>.void-backup, then .void-backup-2 and so on. These copies are not uploaded.
+// that is already here is never lost. Unless whoever sent the new one had it too (lines.mjs), it stays beside the new one as
+// <name>.void-backup, then .void-backup-2 and so on, each content once. These copies are not uploaded.
 //
 // Errors besides those of crypto.mjs:
 //   unsafe_path  a name that could lead out of its folder, or one an honest package never has
@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fail } from './crypto.mjs'
+import { arrived, folded, judge, notesOf } from './lines.mjs'
 import { below, isSafeName } from './paths.mjs'
 
 const MB = 1024 * 1024
@@ -36,11 +37,9 @@ const isUnmissed = name => /^(?:node_modules|\.venv)$/i.test(name) || BACKUP.tes
 /** What of a folder stays on this PC, by its last name and each one once. @param {{ name: string }[]} skipped */
 export const missedOf = skipped => [...new Set(skipped.map(({ name }) => path.posix.basename(name)).filter(name => !isUnmissed(name)))].sort()
 
-/** Whether this account may read a file now. On Windows only opening it tells: another program may keep it for itself. */
-const isReadable = file => fs.promises.open(file, 'r').then(handle => handle.close()).then(() => true, () => false)
+/** Why this account may not read a file now, or null. On Windows only opening it tells: another program may keep it for itself. */
+const whyShut = file => fs.promises.open(file, 'r').then(handle => handle.close()).then(() => null, error => error.code ?? 'EIO')
 const lstat = file => fs.promises.lstat(file).catch(error => error.code === 'ENOENT' || error.code === 'ENOTDIR' ? null : Promise.reject(error))
-/** What Windows and macOS take for the same name; on Linux both can lie side by side. */
-export const folded = name => name.normalize('NFC').toLowerCase()
 
 // ---- reading ----
 
@@ -50,8 +49,9 @@ export const folded = name => name.normalize('NFC').toLowerCase()
  * @param {string} folder
  * @param {{ maxBytes?: number, maxFiles?: number, excluded?: (name: string) => boolean }} [opts]
  * @returns {Promise<{ files: { name: string, file: string, size: number, mtimeMs: number }[], bytes: number,
- *   skipped: { name: string, reason: 'excluded'|'link'|'name'|'unreadable' }[], over: null|'size'|'count' }>}
+ *   skipped: { name: string, reason: 'excluded'|'link'|'name'|'unreadable', held?: [number, number] }[], over: null|'size'|'count' }>}
  *   over: a limit was reached; then no file goes, a part of a folder would be worse than none
+ *   held: another program keeps the file for itself for now; its size and when it was last changed
  */
 export async function collectFolder(folder, { maxBytes = LIMITS.folder, maxFiles = LIMITS.folderFiles, excluded = isExcluded } = {}) {
   const files = [], skipped = []
@@ -81,8 +81,9 @@ export async function collectFolder(folder, { maxBytes = LIMITS.folder, maxFiles
         continue
       }
       const stat = await lstat(file).catch(() => null)
-      if (!stat?.isFile() || !await isReadable(file)) {
-        skipped.push({ name, reason: 'unreadable' })
+      const shut = stat?.isFile() ? await whyShut(file) : 'ENOENT'
+      if (shut) {
+        skipped.push({ name, reason: 'unreadable', ...(shut === 'EBUSY' ? { held: [stat.size, stat.mtimeMs] } : {}) })
         continue
       }
       files.push({ name, file, size: stat.size, mtimeMs: stat.mtimeMs })
@@ -157,7 +158,7 @@ export function checkNames(names, { excluded = isExcluded } = {}) {
  * @param {string} staging  a folder that does not exist yet; the caller removes it afterwards
  * @param {{ name: string, size: number }[]} files
  * @param {(file: object) => AsyncIterable<Buffer>} load  for example joinPieces() of blobs.mjs
- * @returns {Promise<{ name: string, size: number, staged: string, hash: string }[]>}
+ * @returns {Promise<{ name: string, size: number, staged: string, hash: string }[]>}  and where each comes from (lines.mjs)
  */
 export async function stageFiles(staging, files, load, opts) {
   checkNames(files.map(file => file.name), opts)
@@ -183,7 +184,8 @@ export async function stageFiles(staging, files, load, opts) {
       await handle.close()
     }
     if (total !== size) fail('altered', `a file has not the ${size} bytes it should have`)
-    result.push({ name, size, staged, hash: hash.digest('hex') })
+    const { line, via, unseen } = rest
+    result.push({ name, size, staged, hash: hash.digest('hex'), ...(line ? { line } : {}), ...(via ? { via } : {}), ...(unseen ? { unseen } : {}) })
   }
   return result
 }
@@ -245,6 +247,24 @@ async function keepBackup(file) {
 }
 
 /**
+ * The same content beside a file once is enough: one that goes back and forth would fill the folder with copies.
+ * @returns {Promise<string>}  the copy that stays
+ */
+async function oneOfEach(target, backup) {
+  const dir = path.dirname(target), start = `${path.basename(target)}.void-backup`
+  const { size } = await fs.promises.lstat(backup)
+  for (const name of (await fs.promises.readdir(dir)).sort()) {
+    const other = path.join(dir, name)
+    if (other === backup || !name.startsWith(start) || !/^(?:-\d+)?$/.test(name.slice(start.length))) continue
+    const stat = await lstat(other)
+    if (!stat?.isFile() || stat.size !== size || !await sameStart(other, backup, size)) continue
+    await patiently(() => fs.promises.rm(backup, { force: true }))
+    return other
+  }
+  return backup
+}
+
+/**
  * Replaces `target` in one step, also from another drive. check() runs right before it, each time it is tried.
  * @param {{ mode?: number, attempts?: number }} [how]  mode: what the new file may be used for. It gets that last: a file
  *   nobody may write could not even be copied
@@ -291,15 +311,14 @@ async function makeWay(root, name) {
  * here is either still in its place or beside the new one, with everything that was written to it.
  * @param {string} root
  * @param {{ name: string, staged: string }} file  the staged file is used up
- * @param {{ grows?: boolean, known?: string, keep?: boolean, attempts?: number }} rule
+ * @param {{ grows?: boolean, judge?: (hash: string) => 'replace'|'ahead'|'keep'|Promise<string>, attempts?: number }} rule
  *   grows: the file is only ever added to. One that is the beginning of the new one is replaced, and one that begins
  *          with the new one stays, because it is further on
- *   known: SHA-256 of the state the cloud has already seen; a file that still has it is replaced
- *   keep: what is here stays beside the new one all the same
+ *   judge: what becomes of the one here, by its SHA-256 (lines.mjs). Without it, it stays beside the new one
  *   attempts: how often it is tried while another program keeps the file
  * @returns {Promise<{ result: 'placed'|'same'|'ahead'|'blocked', backup?: string }>}
  */
-export async function putFile(root, { name, staged }, { grows = false, known, keep = false, attempts } = {}) {
+export async function putFile(root, { name, staged }, { grows = false, judge, attempts } = {}) {
   const target = below(root, name)
   if (!await makeWay(root, name)) return { result: 'blocked' }
   const there = await lstat(target)
@@ -315,7 +334,8 @@ export async function putFile(root, { name, staged }, { grows = false, known, ke
   const start = (there.size === size || grows) && await sameStart(target, staged, Math.min(there.size, size))
   if (start && there.size === size) return { result: 'same' }
   if (start && there.size > size) return { result: 'ahead' }
-  const spare = start || (!!known && !keep && await hashFile(target) === known)
+  const verdict = start ? 'replace' : judge ? await judge(await hashFile(target)) : 'keep'
+  if (verdict === 'ahead') return { result: 'ahead' }
   const { backup, linked } = await keepBackup(target)
   try {
     // On Linux a script stays one that can be started, and what others may read stays so.
@@ -324,13 +344,15 @@ export async function putFile(root, { name, staged }, { grows = false, known, ke
     if (await lstat(target).catch(() => null)) await fs.promises.rm(backup, { force: true }).catch(() => {})
     throw error
   }
-  if (spare && (!linked || untouched(await lstat(backup)))) {
-    try {
-      await patiently(() => fs.promises.rm(backup, { force: true }))
-      return { result: 'placed' }
-    } catch {}
+  // Whoever still has the old file open writes into its second name.
+  if (linked && !untouched(await lstat(backup))) return { result: 'placed', backup }
+  if (verdict !== 'replace') return { result: 'placed', backup: await oneOfEach(target, backup).catch(() => backup) }
+  try {
+    await patiently(() => fs.promises.rm(backup, { force: true }))
+    return { result: 'placed' }
+  } catch {
+    return { result: 'placed', backup }
   }
-  return { result: 'placed', backup }
 }
 
 /**
@@ -424,67 +446,51 @@ export async function openPlaces(folder, names) {
   return open
 }
 
-/** `known` of placeFolder() after an upload: one state for each file, however it was spelled before. */
-export function withHashes(known = {}, hashes = {}) {
-  const now = new Set(Object.keys(hashes).map(folded))
-  return { ...Object.fromEntries(Object.entries(known).filter(([name]) => !now.has(folded(name)))), ...hashes }
-}
-
-const OLDER = 5
-const pastOf = (older, name) => Object.hasOwn(older, folded(name)) ? older[folded(name)] : []
-/** Whether this was the state of a file before the one that is noted for it. */
-export const wasBefore = (older = {}, name, hash) => pastOf(older, name).includes(hash)
-/**
- * The same for the notes of a thread, which also keep the states before that one. A file that comes in with one of those
- * goes back: whoever sent it may never have had the newer one.
- * @param {{ files?: Record<string, string>, older?: Record<string, string[]> }} header  older: by the folded name
- */
-export function seenNow({ files = {}, older = {} }, hashes) {
-  const before = new Map(Object.entries(files).map(([name, hash]) => [folded(name), hash])), next = { ...older }
-  for (const [name, hash] of Object.entries(hashes)) {
-    const key = folded(name)
-    const past = [...new Set([before.get(key), ...pastOf(older, name)])].filter(other => other && other !== hash).slice(0, OLDER)
-    if (past.length > 0) next[key] = past
-    else delete next[key]
-  }
-  return { files: withHashes(files, hashes), older: next }
-}
-/** All of them as states before, for a thread that comes into another cloud: that one has seen none of them. */
-export const allBefore = header => seenNow(header, Object.fromEntries(Object.keys(header.files ?? {}).map(name => [name, null]))).older
-
 /**
  * Puts the staged files of a thread without a project into its folder, each by itself: one that finds no place (it is
  * write-protected, open in another program, a link or a folder has its name, or no space is left) keeps none of the
  * others from theirs. Nothing is ever deleted: a file that was removed on the other PC is only
  * named.
  * @param {string} folder
- * @param {{ name: string, staged: string, hash: string }[]} files  from stageFiles()
- * @param {Record<string, string>} [known]  the answer of the last time (or the hashes of the last upload)
- * @param {Record<string, string[]>} [older]  the states before those (seenNow)
- * @returns {Promise<{ placed: string[], backups: string[], blocked: string[], leftover: string[], known: Record<string, string>, error?: Error }>}
+ * @param {{ name: string, staged: string, hash: string, line?: string[], via?: string, unseen?: boolean }[]} files  from stageFiles()
+ * @param {{ files?: Record<string, string>, lines?: Record<string, object> }} [header]  what is noted of the files here (lines.mjs)
+ * @param {{ copy?: string|null }} [more]  copy: a folder that got what was here just before. What it has needs no second copy
+ * @returns {Promise<{ placed: string[], backups: string[], unsure: string[], blocked: string[], leftover: string[], notes: Record<string, object>, error?: Error }>}
+ *   unsure: those of the backups that are there because an older Void Code sent the new file
  *   blocked: not here, and what was here is as it was; error: the first reason of the system for that
- *   leftover: gone on the other PC, still here; known: what is here now
+ *   leftover: gone on the other PC, still here; notes: of the files that count here now, for withNotes()
  */
-export async function placeFolder(folder, files, known = {}, older = {}) {
+export async function placeFolder(folder, files, header = {}, { copy = null } = {}) {
   checkNames(files.map(file => file.name))
-  const placed = [], backups = [], blocked = [], leftover = [], next = {}
-  const seen = new Map(Object.entries(known).map(([name, hash]) => [folded(name), hash])), here = spelling(folder)
+  const placed = [], backups = [], unsure = [], blocked = [], leftover = [], notes = {}
+  const noteOf = notesOf(header), here = spelling(folder), inCopy = copy === null ? null : locator(copy)
   let first, failed = 0
   for (const file of files) {
+    const note = noteOf(file.name), name = await here(file.name)
+    const isCopied = async hash => {
+      const other = await inCopy?.(file.name)
+      return Boolean(other) && await hashFile(other) === hash
+    }
     // A whole folder may be closed to us. Waiting for each of its files would take minutes.
-    const rule = { known: seen.get(folded(file.name)), keep: wasBefore(older, file.name, file.hash), attempts: failed === 0 ? 6 : failed < 5 ? 4 : 1 }
-    const { result, backup } = await putFile(folder, { ...file, name: await here(file.name) }, rule).catch(error => {
+    const rule = { judge: async hash => await isCopied(hash) ? 'replace' : judge(file, note, hash), attempts: failed === 0 ? 6 : failed < 5 ? 4 : 1 }
+    const { result, backup } = await putFile(folder, { ...file, name }, rule).catch(error => {
       if (typeof error?.code !== 'string') throw error
       first ??= error
       failed++
       return { result: 'blocked' }
     })
     if (result === 'blocked') blocked.push(file.name)
-    else next[file.name] = file.hash
+    else {
+      const stat = result === 'ahead' ? null : await lstat(below(folder, name)).catch(() => null)
+      // What is here stays noted as what it was made from.
+      if (result !== 'ahead') notes[file.name] = { ...arrived(file, result === 'same' ? note : null), ...(stat ? { stat: [stat.size, stat.mtimeMs] } : {}) }
+      else if (file.hash === note.hash) notes[file.name] = { ...note, ...arrived(file, note) }
+    }
     if (result === 'placed') placed.push(file.name)
     if (backup) backups.push(backup)
+    if (backup && !file.line) unsure.push(backup)
   }
   const names = new Set(files.map(file => folded(file.name)))
-  for (const name of Object.keys(known)) if (!names.has(folded(name)) && await lstat(below(folder, name)).catch(() => null)) leftover.push(name)
-  return { placed, backups, blocked, leftover, known: next, ...(first ? { error: first } : {}) }
+  for (const name of Object.keys(header.files ?? {})) if (!names.has(folded(name)) && await lstat(below(folder, name)).catch(() => null)) leftover.push(name)
+  return { placed, backups, unsure, blocked, leftover, notes, ...(first ? { error: first } : {}) }
 }
