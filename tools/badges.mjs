@@ -79,7 +79,7 @@ export function badges({ version, upstream }) {
     'build.svg': badge({ label: 'built', value: 'in public', icon: 'hammer', colour: 'green' }),
     'windows.svg': badge({ label: 'Windows', value: 'x64', icon: 'app-window', colour: 'blue' }),
     'linux.svg': badge({ label: 'Linux', value: 'beta', icon: 'terminal', colour: 'teal' }),
-    'license.svg': badge({ label: 'license', value: 'free to use', icon: 'scale', colour: 'coral' }),
+    'license.svg': badge({ label: 'license', value: 'free to use · all rights reserved', icon: 'scale', colour: 'coral' }),
   }
 }
 
