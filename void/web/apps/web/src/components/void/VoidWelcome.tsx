@@ -7,7 +7,10 @@ import { isElectron } from "~/env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { UPSTREAM_NAME } from "./voidUpstream";
 
-/** The greeting for this computer. The second sentence says what to do first, or that it is done. */
+/**
+ * The greeting for this computer. The second sentence says what to do first, or that it is done. On a first start it
+ * stands alone: the welcome page before has greeted already (VoidWelcomeIntro.tsx).
+ */
 export function VoidWelcomeHeadline({
   readyCount,
   action,
@@ -17,12 +20,14 @@ export function VoidWelcomeHeadline({
   readonly action: ReactNode;
 }) {
   const gt = useGT();
+  const firstStart = useClientSettings((settings) => settings.onboardingCompletedAt) === null;
+  const greeted = isElectron && firstStart;
   return (
     <div data-void-welcome={readyCount > 0 ? "ready" : "connect"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-          {gt`Welcome to Void Code.`}{" "}
-          <span className="text-muted-foreground">
+          {greeted ? null : <>{gt`Welcome to Void Code.`} </>}
+          <span className={greeted ? undefined : "text-muted-foreground"}>
             {readyCount > 0
               ? readyCount === 1
                 ? gt`${{ count: readyCount }} agent ready.`

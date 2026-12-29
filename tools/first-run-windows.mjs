@@ -1,5 +1,5 @@
 // The first start of a packaged Void Code on Windows, the way someone new sees it: no settings, no threads, no agents.
-// The greeting comes first (no "New in Void Code", no sign-in), then the list "First steps" with its tour, its examples
+// The welcome page with its moving picture comes first, then the setup (no "New in Void Code", no sign-in), then the list "First steps" with its tour, its examples
 // and its features, all of it with real clicks up to the switch that hides it, over a restart, and back from Settings.
 // After that the app starts twice for people who have worked with it before: once with T3 Code's mark for a finished
 // first start, once without, as after a version that did not know the mark. Neither may see the greeting or the list. Pictures in three widths and results.json go to <out dir>.
@@ -146,6 +146,8 @@ async function start(name, { env, ports, userdata }) {
 const button = text => `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)} && b.getBoundingClientRect().width > 0)`
 const labelled = text => `document.querySelector('button[aria-label=${JSON.stringify(text)}]')`
 const step = name => `document.querySelector('[data-void-first-step="${name}"]')`
+const INTRO = `document.querySelector('[data-void-welcome-intro]')?.dataset.voidWelcomeIntro ?? null`
+const LEAVE_INTRO = `document.querySelector('[data-void-welcome-go]')`
 const NEWS = `[...document.querySelectorAll('[role=dialog]')].some(d => d.innerText.includes(${JSON.stringify(T.news)}))`
 const COUNT = `document.querySelector('[data-void-first-steps]')?.dataset.voidFirstSteps ?? null`
 const STORED = `localStorage.getItem('void:first-steps:v1')`
@@ -169,11 +171,21 @@ async function someoneNew() {
   let news = false
   try {
     // From the first moment on: a window that comes for a second counts too.
-    await app.until('waiting for the greeting', async () => {
+    await app.until('waiting for the welcome page', async () => {
       news ||= await app.js(NEWS)
-      return app.js(`!!document.querySelector('[data-void-welcome]')`)
+      return (await app.js(INTRO)) === 'start'
     }, 120_000)
     check('someone new is greeted first', !news && (await app.js('location.hash')).startsWith('#/welcome'))
+    await app.shot('0-welcome-moving')
+    // The words are there at the latest a second after the pictures should have been, and the picture stands after 3.2.
+    const still = await app.until('waiting for the picture to stand', () => app.js(`document.querySelector('[data-void-welcome-intro]').getAnimations({ subtree: true }).length === 0`), 15_000).catch(() => false)
+    check('the welcome page comes to rest', still)
+    check('its pictures are there', await app.js(`[...document.querySelectorAll('[data-void-welcome-intro] img')].every(e => e.naturalWidth > 0)`))
+    await read(app, 'welcome page', '[data-void-welcome-intro]')
+    check('the welcome page fits in three widths', await app.shots('0-welcome', '[data-vwi="words"] > *'))
+    await app.click('the button of the welcome page', LEAVE_INTRO)
+    await app.until('waiting for the setup', async () => (await app.js(INTRO)) === null && app.js(`!!document.querySelector('[data-void-welcome]')`), 15_000)
+    check('its button leads to the setup of the agents', (await app.js('location.hash')).startsWith('#/welcome'))
     await sleep(6000)
     check('without "New in Void Code" and without a sign-in', !(await app.js(NEWS)) && !(await app.js(`!!(${button(T.skipSignIn)})`)))
     const { body } = await ask(`http://127.0.0.1:${home.ports.extensions}/v1/whats-new`)
@@ -248,6 +260,11 @@ async function someoneNew() {
     await app.js(`location.hash = '#/settings/void-about'`)
     await app.until('opening About Void Code', () => app.js(`!!document.querySelector('[data-void-open-first-steps]')`))
     await app.shot('7-open-again')
+    await app.click('the welcome page on About Void Code', `document.querySelector('[data-void-open-welcome]')`)
+    const again = await app.until('waiting for the welcome page', () => app.js(INTRO), 15_000).catch(() => null)
+    await app.click('the button of the welcome page', LEAVE_INTRO)
+    const gone = await app.until('waiting for the settings', async () => (await app.js(INTRO)) === null, 15_000).catch(() => false)
+    check('About Void Code shows the welcome page again, and it closes', again === 'again' && gone, `${again} ${gone}`)
     await app.click('the button on About Void Code', `document.querySelector('[data-void-open-first-steps]')`)
     const back = await app.until('waiting for the list to come back', () => app.js(COUNT), 15_000).catch(() => null)
     check('Settings bring it back with its ticks', back === '3/5', String(back))
@@ -266,6 +283,7 @@ async function someoneBefore(name, what, settings) {
   const app = await start(name, home)
   const seen = new Set()
   const look = async () => {
+    if ((await app.js(INTRO)) !== null) seen.add('welcome page')
     if (await app.js(`!!document.querySelector('[data-void-welcome]')`)) seen.add('greeting')
     if ((await app.js(COUNT)) !== null) seen.add('list')
     if (await app.js(`!!document.querySelector('[data-void-examples]')`)) seen.add('examples')

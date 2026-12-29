@@ -1,0 +1,148 @@
+/* Void Code: the welcome page (VoidWelcomeIntro.tsx). The measures of the words are the phone app's; the colours are
+   in void-theme.css. A low window gets smaller words, so that the button never falls out of it. */
+[data-void-welcome-intro] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+  overscroll-behavior: none;
+  background: var(--void-welcome-ground);
+  color: var(--void-welcome-ink);
+  outline: none;
+  transition: opacity 200ms ease-out;
+  /* What lies behind may be a part of the title bar; here only the strip at the top moves the window. */
+  -webkit-app-region: no-drag;
+}
+
+[data-void-welcome-intro][data-ending-style] {
+  opacity: 0;
+}
+
+[data-void-welcome-intro] [data-vwi="titlebar"] {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--workspace-topbar-height);
+  -webkit-app-region: drag;
+}
+
+[data-void-welcome-intro] [data-vwi="page"] {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  margin: auto;
+  padding-block: var(--workspace-topbar-height) 2.75rem;
+}
+
+/* As wide as the pictures stay sharp: the widest are 1920 pixels across. There is always room for the words below. The
+   sides fade, for in a wide window the picture ends before the window does. */
+[data-void-welcome-intro] [data-vwi="stage"] {
+  container-type: inline-size;
+  position: relative;
+  flex-shrink: 0;
+  overflow: hidden;
+  width: min(100%, 1280px, max(236px, (100dvh - 18.5rem) * 640 / 380));
+  aspect-ratio: 640 / 380;
+  mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (min-resolution: 1.51dppx) {
+  [data-void-welcome-intro] [data-vwi="stage"] {
+    max-width: 960px;
+  }
+}
+
+[data-void-welcome-intro] [data-vwi="stage"] > img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+}
+
+[data-void-welcome-intro] [data-vwi="words"] {
+  position: relative;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 1rem;
+  padding-inline: 1.5rem;
+  text-align: center;
+  text-wrap: balance;
+}
+
+[data-void-welcome-intro] [data-vwi="words"] > h1 {
+  font-size: 2.75rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+}
+
+[data-void-welcome-intro] [data-vwi="words"] > p {
+  margin-top: 0.75rem;
+  color: var(--void-welcome-quiet);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+}
+
+[data-void-welcome-intro] [data-vwi="words"] > button {
+  min-width: 14rem;
+  height: 3.25rem;
+  margin-top: 2.25rem;
+  border-color: var(--void-welcome-ink);
+  border-radius: 1.125rem;
+  background: var(--void-welcome-ink);
+  box-shadow: none;
+  color: var(--void-welcome-ground);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+[data-void-welcome-intro] [data-vwi="words"] > button:hover {
+  background: color-mix(in srgb, var(--void-welcome-ink) 85%, transparent);
+}
+
+[data-void-welcome-intro] [data-vwi="words"] > button:focus-visible {
+  outline: 2px solid var(--void-welcome-ink);
+  outline-offset: 3px;
+}
+
+@media (max-width: 40rem) {
+  [data-void-welcome-intro] [data-vwi="words"] > h1 {
+    font-size: 2rem;
+  }
+}
+
+@media (max-height: 30rem) {
+  [data-void-welcome-intro] [data-vwi="page"] {
+    padding-bottom: 1rem;
+  }
+
+  [data-void-welcome-intro] [data-vwi="words"] {
+    margin-top: 0.25rem;
+  }
+
+  [data-void-welcome-intro] [data-vwi="words"] > h1 {
+    font-size: 1.625rem;
+  }
+
+  [data-void-welcome-intro] [data-vwi="words"] > p {
+    margin-top: 0.375rem;
+    font-size: 0.875rem;
+  }
+
+  [data-void-welcome-intro] [data-vwi="words"] > button {
+    height: 2.5rem;
+    margin-top: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-void-welcome-intro] {
+    transition: none;
+  }
+}

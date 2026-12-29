@@ -90,3 +90,10 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --color-void-gold-surface: var(--void-gold-surface);
   --color-void-accent-line: var(--void-accent-line);
 }
+
+/* The welcome page (components/void/VoidWelcomeIntro.tsx): black in every design, like the picture it carries. */
+[data-void-welcome-intro] {
+  --void-welcome-ground: #000;
+  --void-welcome-ink: #fff;
+  --void-welcome-quiet: #aaa9b2;
+}
