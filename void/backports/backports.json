@@ -3772,6 +3772,37 @@
         "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
       ],
       "tests": "own"
+    },
+    {
+      "id": "0262",
+      "pr": 56626,
+      "commit": "7d74ec0d40332a0a636aa363e7d8d1bfbba33e0a",
+      "kind": "fix",
+      "title": "fix(antigravity): delegated child completes when a detached command waits on stdin forever",
+      "why": "A delegated Antigravity task finishes also when a command it started waits for input for ever.",
+      "needs": [],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0263",
+      "pr": 58146,
+      "commit": "ff56ad18d30f080f5aa60f9b8ec9ccd41145c82f",
+      "kind": "fix",
+      "title": "fix(server): finish antigravity turns that agy leaves open after a steer's reply",
+      "why": "An Antigravity turn ends after the answer to a message in between, instead of staying open.",
+      "needs": [
+        "0262"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts",
+        "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }

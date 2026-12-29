@@ -1,0 +1,155 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts
+index a61f2f31d7ae27fbfc68147265b661ba93b88996..ed21d6955306f596e24d453f49daf796279a34c2 100644
+--- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts
+@@ -5218,7 +5218,11 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
+   const writePlannerStep = (
+     databasePath: string,
+     index: number,
+-    options?: { readonly status?: number; readonly withToolCall?: boolean },
++    options?: {
++      readonly status?: number;
++      readonly withToolCall?: boolean;
++      readonly stepType?: number;
++    },
+   ) => {
+     const varint = (value: number) => {
+       const bytes: number[] = [];
+@@ -5247,7 +5251,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
+       );
+       database
+         .prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)")
+-        .run(index, 15, options?.status ?? 3, 0, protoField(20, body));
++        .run(index, options?.stepType ?? 15, options?.status ?? 3, 0, protoField(20, body));
+     } finally {
+       database.close();
+     }
+@@ -5700,6 +5704,81 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
+     }).pipe(Effect.provide(layerSession)),
+   );
+ 
++  // regression: #51206 agy left the steer's session/prompt open after its final reply
++  it.effect("completes a steered turn whose steer prompt stays open", () =>
++    Effect.gen(function* () {
++      const fileSystem = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-open-steer-" });
++      const conversations = path.join(profile, "antigravity-acp", "conversations");
++      yield* fileSystem.makeDirectory(conversations, { recursive: true });
++      const databasePath = path.join(conversations, "mock-session-1.db");
++      // Step type 14 is the user's own message in agy's log.
++      writePlannerStep(databasePath, 0, { stepType: 14 });
++
++      const { session, providerThread, threadId, command, send, usage, startTurn, until } =
++        yield* openSessionWithRunningCommand(
++          { WaitMsBeforeAsync: 500 },
++          undefined,
++          { agentVersion: "1.5.11", holdsFirstPrompt: true },
++          {
++            profileDirectory: profile,
++            skipInitialReply: true,
++            skipInitialUsage: true,
++            hasPendingReply: () => Effect.succeed(false),
++          },
++        );
++      yield* startTurn(1, false);
++      const beforeSteer = yield* until(
++        (event) =>
++          event.type === "turn_item.updated" &&
++          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
++      );
++      const providerTurnId = beforeSteer.flatMap((event) =>
++        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
++      )[0]!;
++      const steerId = MessageId.make("message-antigravity-open-steer");
++      yield* session.steerTurn({
++        threadId,
++        runId: RunId.make("run-antigravity-wake-1"),
++        providerThread,
++        providerTurnId,
++        message: {
++          messageId: steerId,
++          text: "Keep it brief",
++          attachments: [],
++          createdBy: "user",
++          creationSource: "web",
++        },
++      });
++      writePlannerStep(databasePath, 1, { stepType: 14 });
++      writePlannerStep(databasePath, 2, { status: 3 });
++      yield* send({
++        sessionUpdate: "agent_message_chunk",
++        content: { type: "text", text: "Brief answer." },
++      });
++      yield* send(usage);
++      const terminal = yield* until((event) => event.type === "turn.terminal").pipe(
++        Effect.forkScoped,
++      );
++      yield* TestClock.adjust("10 seconds");
++      const afterSteer = yield* Fiber.join(terminal);
++      const last = afterSteer.at(-1);
++      assert.equal(last?.type === "turn.terminal" && last.status, "completed");
++      assert.deepEqual(
++        afterSteer.flatMap((event) =>
++          event.type === "steer.updated"
++            ? [[event.messageId, event.status, event.atPromptStart ?? false]]
++            : [],
++        ),
++        [
++          [steerId, "pending", false],
++          [steerId, "completed", false],
++        ],
++      );
++    }).pipe(Effect.provide(layerSession)),
++  );
++
+   // Guard: do not detach a running command when the native log still records pending tool calls.
+   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
+     Effect.gen(function* () {
+diff --git a/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts b/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
+index bd06deeb8f5bf291e1ac7b00ee2e8cd673c28d8d..97f5bb2d483df78ab1569da0702760eaaf9217d9 100644
+--- a/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
++++ b/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
+@@ -625,9 +625,19 @@ describe("watchAntigravityPromptOutcome", () => {
+           ]),
+         );
+         let nextIndex = 0;
+-        const runRetired = (steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>) =>
++        const runRetired = (
++          steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
++          steered = false,
++        ) =>
+           Effect.gen(function* () {
+-            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
++            const turnStart = steered
++              ? yield* watchAntigravityPromptOutcome(profileDirectory, sessionId)
++              : undefined;
++            const check = yield* watchAntigravityPromptOutcome(
++              profileDirectory,
++              sessionId,
++              turnStart,
++            );
+             const database = new NodeSqlite.DatabaseSync(
+               path.join(conversations, `${sessionId}.db`),
+             );
+@@ -665,6 +675,20 @@ describe("watchAntigravityPromptOutcome", () => {
+             [PLANNER_RESPONSE, 2, 0, finalPlannerPayload],
+           ]),
+         );
++        assert.isUndefined(
++          yield* runRetired([[PLANNER_RESPONSE, 3, 0, finalPlannerPayload]], true),
++          "a steered prompt's final reply counts only after agy reads the steer",
++        );
++        assert.equal(
++          yield* runRetired(
++            [
++              [USER_INPUT, 3, 0, Buffer.from("Keep it brief")],
++              [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
++            ],
++            true,
++          ),
++          "completed",
++        );
+       }).pipe(Effect.provide(NodeServices.layer)),
+   );
+ });
