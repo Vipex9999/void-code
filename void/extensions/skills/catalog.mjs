@@ -40,6 +40,11 @@ const SHOWN = 60
 const DAY = 24 * 60 * 60_000
 
 const isText = (value, most) => typeof value === 'string' && value.length <= most
+/**
+ * Whether the list is one from before a skill was taken from it, for example after an older Void Code was installed
+ * again. Not to be told from the skills' own dates: those are the makers' to write, and a version taken back is older.
+ */
+export const isOlderList = (at, origin) => Number.isSafeInteger(origin.listed) && at < origin.listed
 export const idOf = ({ repo, path: folder }) => `${repo}/${folder}`
 
 /** An entry as it may be, or null. */
@@ -121,7 +126,7 @@ export function createCatalog({ shipped = shippedCatalog(), texts = shippedTexts
     /** The newer version of a skill that came from the list, { date, skipped }, or null. `from`: its origin. */
     update(from, isRevoked = () => false) {
       const entry = from.source === 'list' ? list.skills.get(`${from.repo}/${from.path}`) : undefined
-      if (!entry || typeof from.hash !== 'string' || hashOf(entry) === from.hash || entry.date < from.date || isRevoked(entry)) return null
+      if (!entry || typeof from.hash !== 'string' || hashOf(entry) === from.hash || isOlderList(list.at, from) || isRevoked(entry)) return null
       return { date: entry.date, skipped: from.skipped === hashOf(entry) }
     },
     /** Takes a newer list; whether it did. */

@@ -139,13 +139,13 @@ export function contents(places) {
 }
 
 /** The modules on these places. `more.fs`: another disk; `more.claudeJson`: what stands in for the Claude CLI; `more.fetcher`, `find`: the net and the list of skills in it. */
-export function open(places, { fs: disk = fsp, retry = [], claudeJson = fakeClaude(places), findClaude = () => 'claude', usage = null, now, log = () => {}, antigravity, isRevoked, fetcher, find } = {}) {
+export function open(places, { fs: disk = fsp, retry = [], claudeJson = fakeClaude(places), findClaude = () => 'claude', usage = null, now, log = () => {}, antigravity, isRevoked, fetcher, find, listAt } = {}) {
   const store = createStore({ dir: places.data, fs: disk, retry, log, ...(now ? { now } : {}) })
   const claude = createClaude({ store, places, findClaude, claudeJson })
   const scan = () => readLibrary({ places, env: {}, usage })
   const changes = createChanges({ store, places, claude, antigravity: antigravity ?? createAntigravity({ store, places }), scan, isRevoked })
   const editor = createEditor({ store, changes })
-  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked: isRevoked ?? (() => false), find, ...(now ? { now } : {}) })
+  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked: isRevoked ?? (() => false), find, ...(listAt ? { listAt } : {}), ...(now ? { now } : {}) })
   return { store, claude, changes, editor, installer, scan, view: async () => (await scan()).view }
 }
 

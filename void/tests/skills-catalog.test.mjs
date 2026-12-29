@@ -50,9 +50,9 @@ test('a repository is read without a file of it ever lying on the disk', async (
 })
 
 /** A skill as skillsOf() gives it. */
-function made(name, text = 'one', { scripts = [], notes = {}, tools = [], stops = [] } = {}) {
+function made(name, text = 'one', { scripts = [], says = '', notes = {}, tools = [], stops = [] } = {}) {
   const sum = value => Buffer.from(value.padEnd(32, '.')).toString('hex').slice(0, 64)
-  const files = [['SKILL.md', 1, sum(text)], ...scripts.map(file => [file, 1, sum(file)])]
+  const files = [['SKILL.md', 1, sum(text)], ...scripts.map(file => [file, 1, sum(says + file)])]
   return { stops, scripts, weight: { tools, notes }, entry: { repo: REPO, path: `skills/${name}`, commit: 'a'.repeat(40), date: 1, name, description: text, license: 'MIT', notes: [...Object.keys(notes), ...(scripts.length ? ['scripts'] : [])].sort(), files } }
 }
 const label = skill => `${REPO}/${skill.entry.path}@${hashOf(skill.entry).slice(0, 12)}`
@@ -82,6 +82,8 @@ test('what a person has to look at never gets in by itself, however long it wait
   const old = made('a', 'one', { scripts: ['x.py'], notes: { 'needs-key': 1 }, tools: ['Read'] })
   const cases = {
     scripts: made('a', 'two', { scripts: ['x.py', 'y.py'], notes: { 'needs-key': 1 }, tools: ['Read'] }),
+    // The same script by name, with something else in it.
+    'scripts ': made('a', 'two', { scripts: ['x.py'], says: 'new', notes: { 'needs-key': 1 }, tools: ['Read'] }),
     'fetch-and-run': made('a', 'two', { scripts: ['x.py'], notes: { 'needs-key': 1, 'fetch-and-run': 1 }, tools: ['Read'] }),
     'needs-key': made('a', 'two', { scripts: ['x.py'], notes: { 'needs-key': 2 }, tools: ['Read'] }),
     'allowed-tools': made('a', 'two', { scripts: ['x.py'], notes: { 'needs-key': 1 }, tools: ['Read', 'Bash'] }),
@@ -89,7 +91,7 @@ test('what a person has to look at never gets in by itself, however long it wait
   for (const [reason, fresh] of Object.entries(cases)) {
     const run = runs()
     run(NOW, [old], { first: true })
-    for (const day of [1, 9, 400]) assert.deepEqual(run(NOW + day * DAY, [fresh]), [['one'], { look: [reason] }], reason)
+    for (const day of [1, 9, 400]) assert.deepEqual(run(NOW + day * DAY, [fresh]), [['one'], { look: [reason.trim()] }], reason)
     // Somebody looked at exactly this state; another one still has to wait for them.
     assert.deepEqual(run(NOW + 401 * DAY, [fresh], { take: new Set([`${label(fresh).slice(0, -1)}x`]) })[0], ['one'])
     assert.deepEqual(run(NOW + 402 * DAY, [fresh], { take: new Set([label(fresh)]) })[0], ['two'])

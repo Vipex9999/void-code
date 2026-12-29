@@ -92,7 +92,7 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
   }
   const changes = createChanges({ store, places, claude, antigravity, scan, isRevoked })
   const editor = createEditor({ store, changes })
-  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find: catalog.find })
+  const installer = createInstaller({ store, places, changes, editor, claude, fetcher, scan, isRevoked, find: catalog.find, listAt: () => catalog.at })
 
   // Looking at everything takes a moment, so the answer is kept for a few seconds: until something changes here, and
   // no longer when the uses were counted anew. Changes made elsewhere show after those seconds.
@@ -151,8 +151,8 @@ export function createSkills({ places = defaultPlaces(), env = process.env, usag
     return { ...view, skills: view.skills.map(skill => withMaker(skill, found)), operation: changes.operation, problems }
   }
 
-  /** Who made it, for one that came from the net (null for makers our list does not know), and whether there is a newer version. */
-  const withMaker = (skill, found) => (skill.origin ? { ...skill, origin: { ...skill.origin, by: catalog.by(skill.origin.repo), update: catalog.update(found.get(skill.id).from, isRevoked) } } : skill)
+  /** Who made it, for one that came from the net (null for one that came by a link, whatever its address says), and whether there is a newer version. */
+  const withMaker = (skill, found) => (skill.origin ? { ...skill, origin: { ...skill.origin, by: skill.origin.source === 'list' ? catalog.by(skill.origin.repo) : null, update: catalog.update(found.get(skill.id).from, isRevoked) } } : skill)
 
   async function item(id) {
     const { found } = await library()

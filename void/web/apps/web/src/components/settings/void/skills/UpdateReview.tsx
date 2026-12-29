@@ -16,8 +16,9 @@ import { diffLines, orderedChanges, versionDates, type DiffLine } from "./update
 import { useLook } from "./useLook";
 import { getSkills, type SkillsHandle } from "./useSkills";
 
-/** As many files are open from the start. */
+/** As many files are open from the start, and as many lines of one are there before somebody asks for all of them. */
 const OPEN = 3;
+const LINES = 300;
 
 export function UpdateReview({
   id,
@@ -186,18 +187,21 @@ function Difference({
         <Quiet>
           {[
             count === 1 ? gt`1 file changed` : gt`${{ count }} files changed`,
-            update.scripts.length === 0 ? gt`no new scripts` : null,
-            stops.length > 0
-              ? null
-              : notes.length === 0
-                ? gt`check found nothing`
-                : gt`check passed`,
+            update.scripts.length + update.changedScripts.length === 0
+              ? gt`no new or changed scripts`
+              : null,
+            stops.length + notes.length === 0 ? gt`no known warning signs` : null,
           ]
             .filter((fact) => fact !== null)
             .join(" · ")}
         </Quiet>
       </p>
-      {stops.length + update.scripts.length + news.length + update.tools.length === 0 ? null : (
+      {stops.length +
+        update.scripts.length +
+        update.changedScripts.length +
+        news.length +
+        update.tools.length ===
+      0 ? null : (
         <div className="-mx-3 sm:-mx-4">
           {stops.length === 0 ? null : (
             <Found
@@ -220,6 +224,19 @@ function Difference({
               action={null}
             >
               <p className="[overflow-wrap:anywhere]">{update.scripts.join(", ")}</p>
+            </Found>
+          )}
+          {update.changedScripts.length === 0 ? null : (
+            <Found
+              icon={FileCodeIcon}
+              title={
+                update.changedScripts.length === 1
+                  ? gt`1 changed script`
+                  : gt`${{ count: update.changedScripts.length }} changed scripts`
+              }
+              action={null}
+            >
+              <p className="[overflow-wrap:anywhere]">{update.changedScripts.join(", ")}</p>
             </Found>
           )}
           {news.length + update.tools.length === 0 ? null : (
@@ -255,7 +272,8 @@ type Compared =
   | { readonly state: "failed"; readonly error: string }
   /** A picture or the like, or two texts with nothing in common. */
   | { readonly state: "none" }
-  | { readonly state: "ready"; readonly lines: readonly DiffLine[]; readonly more: number };
+  /** `cut`: one of the two is too long to be read to its end here. */
+  | { readonly state: "ready"; readonly lines: readonly DiffLine[]; readonly cut: boolean };
 
 const NOTHING = { ok: true, text: "", cut: false } as const;
 
@@ -272,8 +290,10 @@ async function compare(token: string, { path, was, kind }: FileChange): Promise<
   if (!before.ok) return { state: "failed", error: before.error };
   if (!after.ok) return { state: "failed", error: after.error };
   if (before.text === null || after.text === null) return { state: "none" };
-  const difference = diffLines(before.text, after.text);
-  return difference === null ? { state: "none" } : { state: "ready", ...difference };
+  const lines = diffLines(before.text, after.text);
+  return lines === null
+    ? { state: "none" }
+    : { state: "ready", lines, cut: before.cut || after.cut };
 }
 
 function ChangedFile({
@@ -316,8 +336,8 @@ function ChangedFile({
           <div className="px-3 py-2">
             <Spinner size="xs" tone="muted" />
           </div>
-        ) : compared.state === "ready" && compared.lines.length > 0 ? (
-          <Lines path={path} lines={compared.lines} more={compared.more} />
+        ) : compared.state === "ready" && (compared.lines.length > 0 || compared.cut) ? (
+          <Lines path={path} lines={compared.lines} cut={compared.cut} />
         ) : (
           <p className="border-border/60 border-t px-3 py-2 text-muted-foreground">
             {compared.state === "failed"
@@ -343,13 +363,15 @@ const SIGNS: Readonly<Record<DiffLine["kind"], string>> = {
 function Lines({
   path,
   lines,
-  more,
+  cut,
 }: {
   readonly path: string;
   readonly lines: readonly DiffLine[];
-  readonly more: number;
+  readonly cut: boolean;
 }) {
   const gt = useGT();
+  const [all, setAll] = useState(false);
+  const more = all ? 0 : Math.max(0, lines.length - LINES);
   return (
     <div
       role="region"
@@ -357,7 +379,7 @@ function Lines({
       aria-label={path}
       className="max-h-80 overflow-auto border-border/60 border-t bg-background py-1 font-mono text-2xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
-      {lines.map(({ kind, text }, at) => (
+      {(more === 0 ? lines : lines.slice(0, LINES)).map(({ kind, text }, at) => (
         <div
           // Lines have nothing else to be told apart by, and never move.
           // eslint-disable-next-line react/no-array-index-key
@@ -379,10 +401,17 @@ function Lines({
         </div>
       ))}
       {more === 0 ? null : (
-        <p className="px-3 pt-1 font-sans text-muted-foreground text-xs">
-          {more === 1 ? gt`1 more line` : gt`${{ count: more }} more lines`}
-        </p>
+        <div className="px-3 py-1 font-sans">
+          <Button size="xs" variant="outline" onClick={() => setAll(true)}>
+            {more === 1 ? gt`Show 1 more line` : gt`Show ${{ count: more }} more lines`}
+          </Button>
+        </div>
       )}
+      {cut && more === 0 ? (
+        <p className="px-3 pt-1 font-sans text-muted-foreground text-xs">
+          {gt`The rest is too long to show here.`}
+        </p>
+      ) : null}
     </div>
   );
 }

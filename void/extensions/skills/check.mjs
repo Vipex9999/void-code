@@ -13,7 +13,9 @@ import { TextDecoder } from 'node:util'
 import { frontmatterFields } from './library.mjs'
 
 export const LIMITS = { files: 400, total: 10 * 1024 * 1024, text: 2 * 1024 * 1024, path: 200, depth: 12 }
+/** Of one finding: so many places are named, and in one file so many counted. */
 const PLACES = 5
+const COUNTED = 500
 /** A name every agent takes, and that is exactly one folder. */
 export const isSkillName = name => typeof name === 'string' && name.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && !['synced', 'con', 'prn', 'aux', 'nul'].includes(name) && !/^(?:com|lpt)\d$/.test(name)
 
@@ -88,7 +90,7 @@ function isProgram(content) {
 const PROGRAM_NAME = /\.(?:exe|dll|com|scr|pif|cpl|msi|msix|appx|msc|sys|drv|ocx|hta|jar|class|war|so(?:\.\d+)*|dylib|node|wasm|pyc|pyo|pyd|whl|egg|app|dmg|pkg|deb|rpm|apk|appimage|lnk|url|webloc|desktop|scpt|scf|inf|reg|gadget|application|appref-ms|library-ms|search-ms|settingcontent-ms|vb|vbe|jse|wsf|wsh|xll|xlam|docm|dotm|xlsm|xltm|pptm|potm|ppam|iso|img|vhdx?)$/i
 const ARCHIVE_NAME = /\.(?:zip|7z|rar|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|cab|lz4?|ace|arj)$/i
 const isArchive = content => starts(content, 0x50, 0x4b) || starts(content, 0x1f, 0x8b) || starts(content, 0x42, 0x5a, 0x68) || starts(content, 0xfd, 0x37, 0x7a) || starts(content, 0x37, 0x7a, 0xbc, 0xaf) || starts(content, 0x52, 0x61, 0x72, 0x21) || starts(content, 0x28, 0xb5, 0x2f, 0xfd)
-/** Documents that are ZIP files themselves; macros inside them make them programs. */
+/** Documents that are ZIP files themselves; macros inside them make them programs, and so does what Python starts in any ZIP. */
 const OFFICE = /\.(?:docx|dotx|xlsx|xltx|pptx|potx|odt|ods|odp|epub)$/i
 /** Pictures, sound, film, fonts and PDF: data, by name and by first bytes. A PNG that is a WebP inside is still a picture. */
 const MEDIA_NAME = /\.(?:png|jpe?g|gif|webp|ico|bmp|tiff?|avif|heic|pdf|ttf|otf|woff2?|glb|mp3|wav|ogg|flac|webm|mp4|m4a|mov)$/i
@@ -96,7 +98,8 @@ const MEDIA_BYTES = [
   [0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff], [0x47, 0x49, 0x46, 0x38], [0x52, 0x49, 0x46, 0x46], [0x00, 0x00, 0x01, 0x00], [0x42, 0x4d], [0x49, 0x49, 0x2a, 0x00], [0x25, 0x50, 0x44, 0x46], [0x00, 0x01, 0x00, 0x00], [0x74, 0x72, 0x75, 0x65],
   [0x4f, 0x54, 0x54, 0x4f], [0x77, 0x4f, 0x46, 0x46], [0x77, 0x4f, 0x46, 0x32], [0x67, 0x6c, 0x54, 0x46], [0x49, 0x44, 0x33], [0xff, 0xfb], [0x4f, 0x67, 0x67, 0x53], [0x66, 0x4c, 0x61, 0x43], [0x1a, 0x45, 0xdf, 0xa3],
 ]
-const isMedia = (file, content) => MEDIA_NAME.test(file) && (MEDIA_BYTES.some(bytes => starts(content, ...bytes)) || content.toString('latin1', 4, 8) === 'ftyp')
+// Plain text is never one, whatever it calls itself: it could be a script, and is looked through like any other.
+const isMedia = (file, content) => textOf(content) === null && MEDIA_NAME.test(file) && (MEDIA_BYTES.some(bytes => starts(content, ...bytes)) || content.toString('latin1', 4, 8) === 'ftyp')
 
 const LANGUAGES = { py: 'Python', pyw: 'Python', js: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', jsx: 'JavaScript', ts: 'TypeScript', mts: 'TypeScript', cts: 'TypeScript', tsx: 'TypeScript', sh: 'Shell', bash: 'Shell', zsh: 'Shell', fish: 'Shell', ps1: 'PowerShell', psm1: 'PowerShell', bat: 'Batch', cmd: 'Batch', vbs: 'VBScript', rb: 'Ruby', pl: 'Perl', php: 'PHP', lua: 'Lua', applescript: 'AppleScript', go: 'Go', rs: 'Rust', java: 'Java', kts: 'Kotlin', kt: 'Kotlin', cs: 'C#', csx: 'C#', swift: 'Swift', r: 'R' }
 const INTERPRETERS = { python: 'Python', node: 'JavaScript', bun: 'JavaScript', deno: 'TypeScript', bash: 'Shell', sh: 'Shell', zsh: 'Shell', fish: 'Shell', ruby: 'Ruby', perl: 'Perl', php: 'PHP', pwsh: 'PowerShell', lua: 'Lua', uv: 'Python', tsx: 'TypeScript' }
@@ -120,11 +123,14 @@ export function textOf(content) {
 
 // ---- what a text says ----
 
+/** What a program that is not particular would find to read in a file that is no text: its longer readable pieces. */
+const readable = content => (content.toString('latin1').match(/[\t\n\r\x20-\x7E]{24,}/g) ?? []).join('\n').slice(0, LIMITS.text)
+
 /** Characters nobody sees, which can carry a second text: Unicode's tags, variation selectors in numbers, direction marks. */
 function hiddenAt(text) {
   // Emoji are made with a few of them: the joiner, the picture selector, and the tags after the black flag.
   const plain = text.replace(/\u{1F3F4}[\u{E0061}-\u{E007A}]{2,6}\u{E007F}/gu, flag => ' '.repeat(flag.length))
-  const hit = /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}\u202A-\u202E\u2066-\u2069\u2061-\u2064\u206A-\u206F\u115F\u1160\u3164\uFFA0\u180E]|[\u200B\u200C\u200D\u2060\uFEFF\uFE00-\uFE0E]{3,}|[\uFE00-\uFE0F]{2,}|(?<=[\x20-\x7E])[\u200B\u200C\u200D\u2060](?=[\x20-\x7E])/u.exec(plain)
+  const hit = /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}\u202A-\u202E\u2066-\u2069\u2061-\u2064\u206A-\u206F\u115F\u1160\u3164\uFFA0\u180E\u034F]|[\u200B\u200C\u200D\u2060\uFEFF\uFE00-\uFE0E]{3,}|[\uFE00-\uFE0F]{2,}|(?<=[\x20-\x7E])[\u200B\u200C\u200D\u2060](?=[\x20-\x7E])|(?<=[\x20-\x7E])[\uFE00-\uFE0D]|(?:\u00AD[^\u00AD]{0,3}){8}/u.exec(plain)
   return hit ? hit.index : -1
 }
 
@@ -217,12 +223,13 @@ function packedAt(text) {
 
 /**
  * The text as the patterns look at it: a line that is carried on is one line, wide letters and spaces are plain ones,
- * and no number of spaces keeps two words apart. A line's end that is taken away stays as "\v", so that places count.
+ * no number of spaces keeps two words apart and no hidden hyphen parts one. A line's end that is taken away stays as "\v", so that places count.
  */
 const straight = text =>
   text
     .replace(/[\\\x60^]\r?\n/g, ' \v')
     .replace(/[\uFF01-\uFF5E]/g, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replace(/[\u00AD\u034F]/g, '')
     .replace(/[\t\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
     .replace(/ {2,}/g, ' ')
 const lineOf = (text, at) => text.slice(0, at).split(/[\n\v]/).length
@@ -333,14 +340,19 @@ export async function checkSkill({ files, folder = null, source }) {
       continue
     }
     if (OFFICE.test(file) && starts(content, 0x50, 0x4b)) {
-      if (content.includes('vbaProject') || content.includes('oleObject') || content.includes('activeX')) found.stop('program', shown)
+      if (content.includes('vbaProject') || content.includes('oleObject') || content.includes('activeX') || content.includes('__main__.py')) found.stop('program', shown)
       continue
     }
     if (ARCHIVE_NAME.test(file) || isArchive(content)) {
       weigh('archive', shown)
       continue
     }
-    if (isMedia(file, content)) continue
+    if (isMedia(file, content)) {
+      // A shell reads on after a first line it does not know, so a picture can be a script as well.
+      const plain = straight(readable(content))
+      for (const [pattern, code] of [[HIDDEN_CODE, 'hidden-code'], [FETCH_AND_RUN, 'fetch-and-run'], [STAYS, 'stays']]) if (plain.search(pattern) >= 0) weigh(code, shown)
+      continue
+    }
     const text = textOf(content)
     if (text === null) {
       weigh('unknown-file', shown)
@@ -359,7 +371,7 @@ export async function checkSkill({ files, folder = null, source }) {
       let count = 0
       for (const match of plain.matchAll(pattern)) {
         report(code, shown, lineOf(plain, match.index))
-        if (++count === PLACES) break
+        if (++count === COUNTED) break
       }
       return count
     }

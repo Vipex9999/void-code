@@ -88,6 +88,7 @@ const ERROR_TEXTS: Readonly<Record<string, Text>> = {
   "github-failed": msg`GitHub reported an error. Try again later.`,
   "not-on-github": msg`It is not on GitHub, or not public.`,
   moved: msg`It has moved to another address on GitHub. Open the link in your browser and copy the new one.`,
+  "foreign-commit": msg`This version is not part of the repository the link names. It may come from somebody else's copy of it. Open the repository in your browser and copy the link there.`,
   "no-link": msg`This is not a link to GitHub.`,
   "no-skill-there": msg`There is no skill behind this link: no folder with a SKILL.md.`,
   "repo-too-big": msg`This repository is too large to look through. Paste the link to the folder of the skill.`,

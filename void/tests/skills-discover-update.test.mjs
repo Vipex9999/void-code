@@ -17,7 +17,7 @@ const NOVEMBER = Date.parse('2026-11-06')
 const DECEMBER = Date.parse('2026-12-14')
 const OLD = { 'SKILL.md': skillMd('pdf', '', 'Read forms.md.\n'), 'forms.md': 'Fill them in.\n', 'reference.md': 'one\ntwo\n', 'gone.md': 'old news\n', 'scripts/a.py': 'print(1)\n' }
 const NEW = { 'SKILL.md': skillMd('pdf', 'allowed-tools: Bash(git:*)\n', 'Read FORMS.md.\n'), 'FORMS.md': 'Fill them in.\n', 'reference.md': 'one\n2\n', 'scripts/a.py': 'print(1)\n', 'scripts/b.sh': 'echo hi\n' }
-const inside = files => Object.fromEntries(Object.entries(files).map(([file, content]) => [`skills/pdf/${file}`, content]))
+const inside = files => Object.fromEntries(Object.entries(files).filter(([, content]) => content !== undefined).map(([file, content]) => [`skills/pdf/${file}`, content]))
 const fails = (work, code) => assert.rejects(work, { code })
 const filesOf = folder => Object.fromEntries(fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => path.join(entry.parentPath, entry.name)).map(file => [path.relative(folder, file).replaceAll('\\', '/'), fs.readFileSync(file, 'utf8')]).sort())
 const sorted = files => Object.fromEntries(Object.entries(files).sort())
@@ -27,13 +27,14 @@ async function having({ link = false, more = {}, parts = ['bread'] } = {}) {
   const github = await smallGithub({ [REPO]: { files: { LICENSE: MIT, ...inside(OLD) }, date: '2026-11-06' } })
   const places = world(...parts)
   const entry = () => ({ ...github.entry(REPO, 'skills/pdf', { date: Date.parse(github.repos[REPO].date) }), name: 'pdf', description: 'x', notes: [] })
-  const it = open(places, { fetcher: github.fetcher(), find: async id => (id === `${REPO}/skills/pdf` ? entry() : null), ...more })
+  const list = { at: 5 }
+  const it = open(places, { fetcher: github.fetcher(), find: async id => (id === `${REPO}/skills/pdf` ? entry() : null), listAt: () => list.at, ...more })
   const { token } = await it.installer.look(link ? { link: `https://github.com/${REPO}/tree/main/skills/pdf` } : { id: `${REPO}/skills/pdf` })
   await it.installer.install(token)
   const publish = (files, date = '2026-12-14') => void (github.repos[REPO] = { files: { LICENSE: MIT, ...inside(files) }, date, commit: 'c'.repeat(40) })
-  const catalog = () => createCatalog({ shipped: { at: 1, skills: new Map([[entry().id, entry()]]) }, texts: {} })
+  const catalog = () => createCatalog({ shipped: { at: list.at, skills: new Map([[entry().id, entry()]]) }, texts: {} })
   const from = async () => (await it.scan()).found.get(ID).from
-  return { ...it, github, places, publish, catalog, from, folder: path.join(places.library, 'pdf'), origin: async () => (await it.store.load()).skills[ID].origin }
+  return { ...it, github, places, publish, list, catalog, from, folder: path.join(places.library, 'pdf'), origin: async () => (await it.store.load()).skills[ID].origin }
 }
 
 test('a newer version in the list is offered, an equal, older or harmful one is not', async () => {
@@ -43,8 +44,11 @@ test('a newer version in the list is offered, an equal, older or harmful one is 
   it.publish(NEW)
   assert.deepEqual(it.catalog().update(await it.from()), { date: DECEMBER, skipped: false })
   assert.equal(it.catalog().update(await it.from(), () => true), null)
-  // A list from before, for example after an older Void Code was installed again.
+  // Taken back by its maker: older by its own date, and still what the list says now.
   it.publish(NEW, '2026-10-01')
+  assert.equal(it.catalog().update(await it.from()).date, Date.parse('2026-10-01'))
+  // A list from before, for example after an older Void Code was installed again.
+  it.list.at = 4
   assert.equal(it.catalog().update(await it.from()), null)
   assert.deepEqual(await it.installer.look({ update: ID }), { upToDate: true })
 })
@@ -66,6 +70,7 @@ test('what is different is said before anything changes, new scripts and rights 
       { path: 'scripts/b.sh', was: null, kind: 'added' },
     ],
     scripts: ['scripts/b.sh'],
+    changedScripts: [],
     tools: ['Bash(git:*)'],
     notes: ['allowed-tools'],
   })
@@ -78,6 +83,16 @@ test('what is different is said before anything changes, new scripts and rights 
   // Not a way around: installing over it is no update.
   await fails(it.installer.install(token, [ID]), 'name-taken')
   assert.deepEqual(picture(it.places), before)
+})
+
+test('a script that says something else now is named, also under another name', async () => {
+  const it = await having()
+  it.publish({ ...OLD, 'scripts/a.py': 'print(2)\n' })
+  const { update } = await it.installer.look({ update: ID })
+  assert.deepEqual([update.scripts, update.changedScripts], [[], ['scripts/a.py']])
+  it.publish({ ...OLD, 'scripts/a.py': undefined, 'scripts/A.py': 'print(2)\n' })
+  const { update: renamed } = await it.installer.look({ update: ID })
+  assert.deepEqual([renamed.scripts, renamed.changedScripts], [[], ['scripts/A.py']])
 })
 
 test('the whole folder takes the place of the old one, and the old one comes back whole', async () => {

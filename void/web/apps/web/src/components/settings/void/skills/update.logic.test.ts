@@ -6,41 +6,40 @@ describe("what a newer version changes", () => {
   it("shows the lines that differ, and none of what is the same further away", () => {
     const before = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
     const after = before.with(1, "TWO").with(7, "EIGHT");
-    expect(diffLines(before.join("\n"), after.join("\n"))).toEqual({
-      lines: [
-        { kind: "same", text: "one" },
-        { kind: "removed", text: "two" },
-        { kind: "added", text: "TWO" },
-        { kind: "same", text: "three" },
-        { kind: "gap", text: "" },
-        { kind: "same", text: "seven" },
-        { kind: "removed", text: "eight" },
-        { kind: "added", text: "EIGHT" },
-      ],
-      more: 0,
-    });
+    expect(diffLines(before.join("\n"), after.join("\n"))).toEqual([
+      { kind: "same", text: "one" },
+      { kind: "removed", text: "two" },
+      { kind: "added", text: "TWO" },
+      { kind: "same", text: "three" },
+      { kind: "gap", text: "" },
+      { kind: "same", text: "seven" },
+      { kind: "removed", text: "eight" },
+      { kind: "added", text: "EIGHT" },
+    ]);
   });
 
   it("does not take another kind of line end for a change", () => {
-    expect(diffLines("one\r\ntwo\r\n", "one\ntwo\n")?.lines).toEqual([]);
+    expect(diffLines("one\r\ntwo\r\n", "one\ntwo\n")).toEqual([]);
   });
 
-  it("shows the beginning of a long one and says how much is left", () => {
+  it("leaves nothing out of a long one", () => {
     const long = Array.from({ length: 1000 }, (_, at) => `line ${at}`).join("\n");
-    const { lines, more } = diffLines("", long)!;
-    expect([lines.length, more]).toEqual([300, 700]);
+    expect(diffLines("", long)).toHaveLength(1000);
   });
 
-  it("puts new scripts first", () => {
+  it("puts new and changed scripts first", () => {
     const files = [
       { path: "a.md", was: "a.md", kind: "removed" },
       { path: "B.md", was: "b.md", kind: "renamed" },
       { path: "SKILL.md", was: "SKILL.md", kind: "changed" },
       { path: "c.md", was: null, kind: "added" },
       { path: "z.py", was: null, kind: "added" },
+      { path: "y.py", was: "y.py", kind: "changed" },
     ] as const;
-    expect(orderedChanges({ files, scripts: ["z.py"] }).map(({ path }) => path)).toEqual([
+    const order = orderedChanges({ files, scripts: ["z.py"], changedScripts: ["y.py"] });
+    expect(order.map(({ path }) => path)).toEqual([
       "z.py",
+      "y.py",
       "SKILL.md",
       "c.md",
       "B.md",

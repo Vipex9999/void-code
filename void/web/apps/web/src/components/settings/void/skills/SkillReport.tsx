@@ -7,7 +7,7 @@ import {
   ExternalLinkIcon,
   FileCodeIcon,
   InfoIcon,
-  ShieldCheckIcon,
+  ScanSearchIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -19,6 +19,7 @@ import { Spinner } from "../../../ui/spinner";
 import { SettingsGroup } from "../../SettingsGroup";
 import {
   githubUrl,
+  runsUnasked,
   scriptLanguage,
   worthKnowing,
   type FileAnswer,
@@ -143,7 +144,9 @@ export function Look({ report, by }: { readonly report: Report; readonly by: str
             }
             action={lookAt(scripts[0]?.path)}
           >
-            {gt`Installing starts nothing. Your agent can run them later. Whether it asks first is up to you, under Model & permissions.`}
+            {runsUnasked(report.tools)
+              ? gt`Installing starts nothing. Your agent can run them later, and this skill lets it do so without asking you.`
+              : gt`Installing starts nothing. Your agent can run them later. Whether it asks first is up to you, under Model & permissions.`}
           </Found>
         ) : null}
         {notes.length > 0 ? (
@@ -162,11 +165,11 @@ export function Look({ report, by }: { readonly report: Report; readonly by: str
         ) : null}
         {stops.length === 0 ? (
           <Found
-            icon={ShieldCheckIcon}
-            title={notes.length === 0 ? gt`Check found nothing` : gt`Check passed`}
+            icon={ScanSearchIcon}
+            title={notes.length === 0 ? gt`No known warning signs` : gt`What the check can't tell`}
             action={null}
           >
-            {gt`No hidden characters, no programs, no disguised code. That is no guarantee.`}
+            {gt`Void Code looks for hidden characters, programs and disguised code. It can't judge whether the instructions are harmless.`}
           </Found>
         ) : null}
         {report.cloud === true ? (

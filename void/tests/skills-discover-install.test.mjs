@@ -207,6 +207,15 @@ test('the copy from claude.ai is switched off for it, its uses go on counting; o
   assert.deepEqual([codex.inTheWay.map(entry => entry.id), codex.others], [['claude-own:birds'], ['codex:birds']])
 })
 
+test('what cannot be written down leaves nothing behind', async () => {
+  const it = app(world('bread'))
+  const write = it.store.fs.writeFile
+  it.store.fs.writeFile = async file => { throw Object.assign(new Error(file), { code: 'ENOSPC' }) }
+  await assert.rejects(it.installer.look({ id: id('pdf') }))
+  it.store.fs.writeFile = write
+  assert.deepEqual(await it.store.fs.readdir(path.join(it.store.dir, 'looked-at')), [])
+})
+
 test('known to be harmful: not to be looked at, not to be installed, whatever else speaks for it', async () => {
   const places = world('bread')
   const before = picture(places)

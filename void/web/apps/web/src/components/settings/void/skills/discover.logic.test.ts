@@ -6,6 +6,7 @@ import {
   looksLikeLink,
   markWords,
   missingCount,
+  runsUnasked,
   scriptLanguage,
   wayOf,
 } from "./discover.logic";
@@ -49,6 +50,8 @@ describe("whether a skill of the list is there already", () => {
   it("tells one of the same name from somewhere else apart", () => {
     const other = skill("library:pdf", { repo: "others/skills" });
     expect(hereAs(pdf, [other])).toEqual({ kind: "same-name", id: "library:pdf" });
+    // Behind a link the address is no proof of whose it is.
+    expect(hereAs(pdf, [skill("library:pdf", { source: "link" })])?.kind).toBe("same-name");
     expect(hereAs(pdf, [skill("claude-own:PDF")])).toEqual({
       kind: "same-name",
       id: "claude-own:PDF",
@@ -76,6 +79,12 @@ describe("what stands in the way", () => {
     expect(wayOf({ inTheWay: [{ ...mine, same: true }, mine] })).toBe("replace");
     expect(wayOf({ inTheWay: [mine, { ...mine, link: true }] })).toBe("foreign");
   });
+});
+
+it("knows which tools let a skill start commands unasked", () => {
+  for (const tool of ["Bash", "Bash(git:*)", "PowerShell", "*"])
+    expect(runsUnasked(["Read", tool])).toBe(true);
+  expect(runsUnasked(["Read", "Write"])).toBe(false);
 });
 
 describe("the words that were typed", () => {

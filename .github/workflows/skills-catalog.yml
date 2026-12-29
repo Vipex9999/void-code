@@ -4,7 +4,7 @@ run-name: Looks for newer skills and harmful ones
 # Once a day: reads the makers' repositories (tools/skills-catalog.mjs) and puts the lists on the branch "skills-catalog",
 # where Void Code looks once a day (void/extensions/skills/daily.mjs). Nothing goes to the branch void, and no release is
 # made: the app would take one for an update.
-# A new state of a skill gets in after seven days. What has new scripts, findings or rights waits for a person: report.md
+# A new state of a skill gets in after seven days. What has new or changed scripts, findings or rights waits for a person: report.md
 # on that branch names it, and "Run workflow" with those names lets it in.
 # GitHub may start this many hours late or not at all. That is fine: the app keeps the list from before and shows its date.
 on:
@@ -61,6 +61,9 @@ jobs:
         run: |
           node tools/skills-catalog.mjs --old "$RUNNER_TEMP/old" --out "$RUNNER_TEMP/new" --take "$TAKE"
           cat "$RUNNER_TEMP/new/report.md" >> "$GITHUB_STEP_SUMMARY"
+          # Whose names and descriptions these are, and the licence of the foreign list of harmful ones.
+          cp NOTICE "$RUNNER_TEMP/new/NOTICE"
+          cp void/extensions/skills/revoked/LICENSE "$RUNNER_TEMP/new/LICENSE-hermes-agent"
       - uses: actions/upload-artifact@v7
         with:
           name: skills-catalog
@@ -100,7 +103,8 @@ jobs:
           elif (( found != 2 )); then
             exit "$found"
           fi
-          for file in skills.json revoked.json seen.json report.md; do cp "../new/$file" "$file"; done
-          git add skills.json revoked.json seen.json report.md
+          files=(skills.json revoked.json seen.json report.md NOTICE LICENSE-hermes-agent)
+          for file in "${files[@]}"; do cp "../new/$file" "$file"; done
+          git add "${files[@]}"
           git commit -q -m "Skills to discover, $(date -u +%F)"
           git push -q origin "HEAD:refs/heads/$BRANCH"

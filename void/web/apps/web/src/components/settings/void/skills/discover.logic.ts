@@ -99,6 +99,8 @@ export interface SkillUpdate {
   readonly files: readonly FileChange[];
   /** What is new and has to be seen first: scripts, tools without asking, codes of the check. */
   readonly scripts: readonly string[];
+  /** Scripts that were here before and say something else now. */
+  readonly changedScripts: readonly string[];
   readonly tools: readonly string[];
   readonly notes: readonly string[];
 }
@@ -122,7 +124,9 @@ export function hereAs(
   skills: readonly Skill[],
 ): Here | null {
   const own = skills.find(
-    ({ origin }) => origin !== null && origin.repo === entry.repo && origin.path === entry.path,
+    // Only what came from the list is the one of the list: a link says of itself where it leads.
+    ({ origin }) =>
+      origin?.source === "list" && origin.repo === entry.repo && origin.path === entry.path,
   );
   if (own) return { kind: "installed", id: own.id };
   const named = skills.filter(({ name }) => key(name) === key(entry.name));
@@ -153,6 +157,10 @@ export function scriptLanguage(scripts: Report["scripts"]): string | null {
   const languages = new Set(scripts.map(({ language }) => language));
   return languages.size === 1 ? scripts[0]!.language : null;
 }
+
+/** Whether a skill with these tools may start commands, and so its scripts, without anybody being asked. */
+export const runsUnasked = (tools: readonly string[]) =>
+  tools.some((tool) => /^(?:Bash|PowerShell|Shell|\*)/i.test(tool));
 
 /** Scripts have a line of their own; the rest is what somebody should know. */
 export const worthKnowing = (notes: readonly Finding[]) =>

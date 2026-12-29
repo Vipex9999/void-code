@@ -8,21 +8,15 @@ export interface DiffLine {
   readonly text: string;
 }
 
-/** The most lines shown of one file. */
-const SHOWN = 300;
-
 /** What differs between two texts, with a line around it; null when they have too little in common to compare. */
-export function diffLines(
-  before: string,
-  after: string,
-): { readonly lines: readonly DiffLine[]; readonly more: number } | null {
+export function diffLines(before: string, after: string): readonly DiffLine[] | null {
   const plain = (text: string) => text.replaceAll("\r\n", "\n");
   const patch = structuredPatch("", "", plain(before), plain(after), undefined, undefined, {
     context: 1,
     timeout: 400,
   });
   if (!patch) return null;
-  const lines = patch.hunks.flatMap(({ lines: hunk }, at): DiffLine[] => [
+  return patch.hunks.flatMap(({ lines: hunk }, at): DiffLine[] => [
     ...(at === 0 ? [] : [{ kind: "gap" as const, text: "" }]),
     // "\ No newline at end of file" is a remark of diff's own.
     ...hunk
@@ -32,16 +26,16 @@ export function diffLines(
         text: line.slice(1),
       })),
   ]);
-  return { lines: lines.slice(0, SHOWN), more: Math.max(0, lines.length - SHOWN) };
 }
 
-/** New scripts first, then the instructions, then the rest; what is only gone or renamed comes last. */
+/** New and changed scripts first, then the instructions, then the rest; what is only gone or renamed comes last. */
 export function orderedChanges({
   files,
   scripts,
-}: Pick<SkillUpdate, "files" | "scripts">): readonly FileChange[] {
+  changedScripts,
+}: Pick<SkillUpdate, "files" | "scripts" | "changedScripts">): readonly FileChange[] {
   const rank = ({ path, kind }: FileChange) =>
-    scripts.includes(path)
+    scripts.includes(path) || changedScripts.includes(path)
       ? 0
       : path === "SKILL.md"
         ? 1
