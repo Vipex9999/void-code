@@ -10,6 +10,7 @@
 //     texts added under "next" meanwhile stay there.
 //
 //   node tools/whats-new.mjs notes <whats-new.json> <version> <upstream tag> <previous upstream tag> <t3 notes.md>
+//                                  [<fixes taken over> <fixes in the last release>]
 //     prints the release notes, in T3 Code's own shape so its update window reads them too: a stats line, bullets,
 //     "### Plus N more …", then the full changelog under <details>. Void Code's points come first. When this
 //     release moves to another T3 Code version, T3 Code's notes follow word for word; otherwise the first
@@ -75,7 +76,7 @@ const itemLine = item => {
   return text ? `- **${title}.** ${text}` : `- **${title}.**`
 }
 
-export function notes({ data, version, upstream, previousUpstream, t3Body }) {
+export function notes({ data, version, upstream, previousUpstream, t3Body, backports = 0, previousBackports = 0 }) {
   const entry = (data.released ?? []).find(e => e?.version === version)
   const ours = (entry?.items ?? []).filter(item => item?.title?.en)
   const moved = Boolean(previousUpstream) && previousUpstream !== upstream
@@ -86,6 +87,8 @@ export function notes({ data, version, upstream, previousUpstream, t3Body }) {
   const stats = ours.length ? [count(ours.length)] : []
   if (moved) stats.push(t3?.stats ? `T3 Code ${upstream}: ${t3.stats}` : `now on T3 Code ${upstream}`)
   else stats.push(`based on T3 Code ${upstream}`)
+  // All of them, not the new ones: a release that did not count yet would make the difference wrong.
+  if (backports > previousBackports) stats.push(`${backports} ${backports === 1 ? 'fix' : 'fixes'} taken over from newer T3 Code so far`)
   const render = (bullets, changelog) => {
     const out = [`**v${version}** · ${stats.join(' · ')}`, '']
     if (ours.length) out.push('### Void Code', '', ...ours.map(itemLine), '')
@@ -129,7 +132,7 @@ export function notes({ data, version, upstream, previousUpstream, t3Body }) {
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [command, file, version, upstream, previousUpstream, t3File] = process.argv.slice(2)
+  const [command, file, version, upstream, previousUpstream, t3File, ...counts] = process.argv.slice(2)
   if (command === 'stamp' && file && version && upstream) {
     fs.writeFileSync(file, `${JSON.stringify(stamp(read(file), version, upstream), null, 2)}\n`)
   } else if (command === 'settle' && file && version && upstream) {
@@ -137,9 +140,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     fs.writeFileSync(file, `${JSON.stringify(settle(read(file), read(upstream), version), null, 2)}\n`)
   } else if (command === 'notes' && file && version && upstream) {
     const t3Body = t3File && fs.existsSync(t3File) ? fs.readFileSync(t3File, 'utf8') : ''
-    process.stdout.write(notes({ data: read(file), version, upstream, previousUpstream, t3Body }))
+    process.stdout.write(notes({ data: read(file), version, upstream, previousUpstream, t3Body, backports: Number(counts[0]) || 0, previousBackports: Number(counts[1]) || 0 }))
   } else {
-    console.error('usage: whats-new.mjs stamp <file> <version> <tag> | settle <file> <version> <stamped file> | notes <file> <version> <tag> <previous tag> <t3 notes>')
+    console.error('usage: whats-new.mjs stamp <file> <version> <tag> | settle <file> <version> <stamped file> | notes <file> <version> <tag> <previous tag> <t3 notes> [<fixes> <fixes before>]')
     process.exit(2)
   }
 }
