@@ -299,8 +299,8 @@ test('only a file made from exactly what is here takes its place', () => {
   const one = note('eins'), two = note('zwei', one), back = note('eins', two), three = note('drei', two)
   const verdict = (file, here, now = here) => judge(file, here, now.hash)
   assert.deepEqual([verdict(two, one), verdict(three, one), verdict(back, two)], ['replace', 'replace', 'replace'])
-  // The old one of somebody who missed the new one, and one that was meant to go back, are the same bytes.
-  assert.deepEqual([one.hash === back.hash, verdict(one, two), verdict(one, back, two)], [true, 'ahead', 'ahead'])
+  // The old one of somebody who missed the new one, and one that a PC with void.12 went back to, are the same bytes.
+  assert.deepEqual([one.hash === back.hash, verdict(one, two), verdict(one, back, two)], [true, 'keep', 'ahead'])
   // Changed on both sides, or here only.
   assert.deepEqual([verdict(note('andere', one), two), verdict(two, one, note('hier')), verdict(one, one, note('hier'))], ['keep', 'keep', 'ahead'])
   // Without notes only the very first state is known again.
@@ -478,6 +478,44 @@ for (const sent of ['v1', 'von B, aus v1']) {
       await w.close()
     })
   }
+}
+
+for (const isShutFirst of [false, true]) {
+  test(`a file that a PC with void.12 went back to is not taken for the old one after its update${isShutFirst ? ', also when it finds no place at first' : ''}`, async () => {
+    const w = world()
+    const a = await w.pc('A'), b = await w.pc('B')
+    b.say(ID, 'los', { project: null })
+    write(b, 'z.txt', 'aus')
+    await settleAll(b, a)
+    a.say(ID, 'weiter auf A')
+    write(a, 'z.txt', 'an')
+    await settleAll(a, b)
+    write(b, 'z.txt', 'aus')
+    b.say(ID, 'zurück auf B')
+    await saveAsOld(b)
+    // B is updated and goes on, before A has seen any of it.
+    await asOldNotes(b)
+    b.say(ID, 'weiter auf B')
+    await b.run('sync')
+    const open = isShutFirst ? close(a, 'z.txt') : null
+    const got = await a.run('sync')
+    if (open) {
+      // Nothing A sends meanwhile takes back what B did.
+      assert.deepEqual([filesOf(got), read(a, 'z.txt')], [[{ aside: [], blocked: ['z.txt'] }], 'an'])
+      a.say(ID, 'weiter auf A, noch ohne die Datei')
+      await a.run('sync')
+      await b.run('sync')
+      assert.equal(read(b, 'z.txt'), 'aus')
+      open()
+    }
+    const last = open ? await a.run('sync') : got
+    assert.deepEqual(filesOf(last), [{ aside: ['z.txt.void-backup'], blocked: [] }])
+    assert.deepEqual([read(a, 'z.txt'), read(a, 'z.txt.void-backup')], ['aus', 'an'])
+    a.say(ID, 'weiter auf A')
+    await settleAll(a, b)
+    assert.deepEqual([read(a, 'z.txt'), read(b, 'z.txt'), list(b)], ['aus', 'aus', ['z.txt']])
+    await w.close()
+  })
 }
 
 test('a PC with void.12 that changes a file each time does not fill this one with copies', async () => {

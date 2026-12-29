@@ -16,7 +16,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { blobName, blobPath, pieces } from './blobs.mjs'
-import { arrived, folded, isBehind, lineIn, notesOf, withNotes } from './lines.mjs'
+import { arrived, folded, isBehind, isNoted, lineIn, notesOf, withNotes } from './lines.mjs'
 import { hasOwnFiles, isUp, takeFiles } from './pack.mjs'
 import { locator, placeFolder } from './scratch.mjs'
 import { leading, relate } from './versions.mjs'
@@ -71,7 +71,7 @@ export async function stillOwed(run, id) {
     const file = await locate(part.name), note = noteOf(part.name)
     const hash = file && await sameAs(run, part, file)
     if (hash) here[part.name] = arrived({ ...part, hash }, note)
-    else if (!file || !part.line || !note?.line.includes(part.line[0])) left.push(part)
+    else if (!file || !isNoted(part, note)) left.push(part)
   }
   if (left.length < st.header.owed.length) noteFiles(run, id, header => ({ ...withNotes(header, here), owed: left }))
   return left

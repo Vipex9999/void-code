@@ -57,8 +57,14 @@ export const lineHere = (hash, note) => !note ? [rootOf(hash)] : note.hash === h
 /** What goes into the cloud with a file, and what is noted of it. */
 export const outgoing = (hash, note) => ({ line: lineHere(hash, note), ...(note?.via && note.hash === hash ? { via: note.via } : {}) })
 
-/** Whether what lies here was made from a file that comes in. `unseen`: from a version this PC never compared. */
-export const isBehind = (file, note) => note !== null && (file.hash === note.hash || (file.line ? note.line.includes(file.line[0]) : file.unseen === true && note.line.includes(rootOf(file.hash))))
+/**
+ * Whether what lies here was made from a file that comes in. `unseen`: from a version this PC never compared.
+ * A line that begins with the mere content of its file is no proof: a PC with void.12 may have gone back to that content
+ * after it had the one here, and nobody wrote it down. Then both stay.
+ */
+export const isBehind = (file, note) => note !== null && (file.hash === note.hash || (file.line ? file.line[0] !== rootOf(file.hash) && note.line.includes(file.line[0]) : file.unseen === true && note.line.includes(rootOf(file.hash))))
+/** The same without its content, so only when it is the very state that is noted here. loadOwed() of owed.mjs asks again. */
+export const isNoted = ({ line }, note) => line !== undefined && line[0] === note?.line[0]
 
 /**
  * What becomes of a file here when another content comes in for it.
