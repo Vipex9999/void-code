@@ -1,0 +1,115 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+index d68b6ba912aec4c994e91e94f788009b3df4c232..7373a9a00166f8679a03801034143527cfc3216e 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
+@@ -12928,6 +12928,110 @@ describe("ClaudeAdapterV2 background wake turns", () => {
+     }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 
++  const thinkingFrame = (fields: Record<string, unknown> = {}) =>
++    claudeSdkFrame({
++      ...assistantFrame({ type: "thinking", thinking: "Next step.", signature: "signature" }),
++      ...fields,
++    });
++  const makeRollbackTurnHarness = makeClaudeHarness({
++    close: (sdkMessages) => Queue.shutdown(sdkMessages),
++    freshQueueOnReopen: true,
++  });
++
++  // Claude Code drops a reply holding only thinking when it loads the session, so it cannot resume there.
++  it.effect("a turn stopped after post-tool thinking rolls back to its tool result", () =>
++    Effect.gen(function* () {
++      const h = yield* makeRollbackTurnHarness;
++      const toolResultUuid = "00000000-0000-4000-8000-000000034753";
++      const turn = yield* h.startTurn("Run the command, then think.");
++      yield* h.emitAll([
++        F.assistantToolUse({ id: "toolu_34753", name: "Bash", input: { command: "echo hi" } }),
++        claudeSdkFrame({
++          ...F.toolResult({ toolUseId: "toolu_34753", content: "hi" }),
++          uuid: toolResultUuid,
++        }),
++        thinkingFrame(),
++      ]);
++      yield* h.runtime.interruptTurn({
++        providerThread: h.providerThread,
++        providerTurnId: turn.providerTurnId,
++      });
++      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
++      const stopped = lastProviderTurn(h.events);
++      const rolledBack = yield* h.runtime.rollbackThread({
++        providerThread: h.eventsOf("provider_thread.updated").at(-1)!.providerThread,
++        target: {
++          type: "provider_turn",
++          checkpointId: CheckpointId.make("cp-thinking-only"),
++          appRunOrdinal: 1,
++          providerTurn: stopped,
++        },
++        providerThreadTurns: [stopped, { ...stopped, id: ProviderTurnId.make("next"), ordinal: 2 }],
++      });
++      assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, toolResultUuid);
++    }).pipe(Effect.provide(layerAdapterTest)),
++  );
++
++  // A steer read mid-tool sits between the tool result and the thinking, so only the thinking keeps it.
++  it.effect.each([
++    { version: "2.1.324", head: "tool result" },
++    { version: "2.1.326", head: "thinking" },
++  ] as const)("Claude Code $version resumes a steered, stopped turn at its $head", (row) =>
++    Effect.gen(function* () {
++      const h = yield* makeRollbackTurnHarness;
++      const uuids = {
++        "tool result": "00000000-0000-4000-8000-000000034754",
++        thinking: "00000000-0000-4000-8000-000000034755",
++      };
++      const turn = yield* h.startTurn("Run the command.");
++      yield* h.offerAndWait(claudeSdkFrame({ ...F.init(), claude_code_version: row.version }));
++      yield* h.offerAndWait(
++        F.assistantToolUse({ id: "toolu_steered", name: "Bash", input: { command: "echo hi" } }),
++      );
++      yield* h.steerTurn(turn, "Remember ORCHID731.", { messageId: MessageId.make("orchid") });
++      const steer = h.promptUuid(1);
++      yield* h.emitAll([
++        claudeSdkFrame({
++          ...F.toolResult({ toolUseId: "toolu_steered", content: "hi" }),
++          uuid: uuids["tool result"],
++        }),
++        F.commandLifecycle(steer, "started"),
++        thinkingFrame({ uuid: uuids.thinking, user_message_uuids: [steer] }),
++      ]);
++      yield* h.runtime.interruptTurn({
++        providerThread: h.providerThread,
++        providerTurnId: turn.providerTurnId,
++      });
++      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
++      assert.equal(lastProviderTurn(h.events).nativeTurnRef?.nativeId, uuids[row.head]);
++    }).pipe(Effect.provide(layerAdapterTest)),
++  );
++
++  it.effect(
++    "a turn stopped while thinking about steers sent together resumes at the last steer",
++    () =>
++      Effect.gen(function* () {
++        const h = yield* makeRollbackTurnHarness;
++        const turn = yield* h.startTurn("Tell a story.");
++        const prompt = h.promptUuid(0);
++        yield* h.offerAndWait(thinkingFrame({ user_message_uuids: [prompt] }));
++        yield* h.steerTurn(turn, "Make it short.", { messageId: MessageId.make("short") });
++        yield* h.steerTurn(turn, "Mention a lamp.", { messageId: MessageId.make("lamp") });
++        const steers = [h.promptUuid(1), h.promptUuid(2)];
++        yield* h.emitAll([
++          F.assistantText("Once."),
++          F.result({ result: "Once.", userMessageUuid: prompt }),
++          thinkingFrame({ user_message_uuids: steers }),
++        ]);
++        yield* h.runtime.interruptTurn({
++          providerThread: h.providerThread,
++          providerTurnId: turn.providerTurnId,
++        });
++        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
++        assert.equal(lastProviderTurn(h.events).nativeTurnRef?.nativeId, steers[1]);
++      }).pipe(Effect.provide(layerAdapterTest)),
++  );
++
+   const publishedRoster = (harness: Effect.Success<typeof makeWakeHarness>) =>
+     providerThreadRosterEvents(harness.events).at(-1)?.providerThread.pendingBackgroundTasks ?? [];
+ 

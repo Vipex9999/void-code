@@ -3675,6 +3675,43 @@
         "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0256",
+      "pr": 64825,
+      "commit": "5ea928fe36ef4368978921e83c04fc3c43df6f72",
+      "kind": "fix",
+      "title": "fix(claude): undoing a message after stopping Claude mid-thinking no longer breaks the thread",
+      "why": "Undoing a message after stopping Claude while it was thinking no longer breaks the thread.",
+      "needs": [
+        "0024",
+        "0167",
+        "0173"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
+    },
+    {
+      "id": "0257",
+      "pr": 66843,
+      "commit": "83a32f08580803a6627efa1a10b3ffdc40e53f66",
+      "kind": "fix",
+      "title": "fix(claude): reverting to a finished /compact keeps the compaction",
+      "why": "Undoing back to a finished /compact keeps the compacted conversation.",
+      "needs": [
+        "0024",
+        "0167",
+        "0173",
+        "0256"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
