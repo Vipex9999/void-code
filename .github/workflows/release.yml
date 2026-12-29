@@ -650,12 +650,17 @@ jobs:
   # programs behave differently there. Only in temporary folders and without the real mouse; the installed app has its
   # own tests below.
   windows-tests:
-    name: Tests on Windows
+    name: Tests on Windows (${{ matrix.part }})
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: windows-2025
     # The skills' take-over cut off at every single step takes minutes on its own.
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The move is cut off at every step too. Beside all the others it came close to the time a file has (ends.mjs).
+        part: [the move, all others]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -664,7 +669,15 @@ jobs:
         with: { node-version: 24 }
       - name: Void Code's own tests
         shell: bash
-        run: node --test --import ./void/tests/lib/ends.mjs void/tests/*.test.mjs
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          files=(void/tests/move.test.mjs)
+          if [ "$PART" != 'the move' ]; then
+            files=()
+            for file in void/tests/*.test.mjs; do [ "$file" = void/tests/move.test.mjs ] || files+=("$file"); done
+          fi
+          node --test --import ./void/tests/lib/ends.mjs "${files[@]}"
 
   # The installed app on a machine of its own: updates from earlier versions (up to 0.1.16-void.8 Void Code had T3
   # Code's identity, so that is also the move to its own), a fresh install next to T3 Code, what goes wrong on the way,
