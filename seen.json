@@ -1,0 +1,4254 @@
+{
+ "Airtable/skills/plugins/airtable/skills/agent-activity-log": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "Airtable/skills/plugins/airtable/skills/airtable-cli": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 4
+   }
+  }
+ },
+ "Airtable/skills/plugins/airtable/skills/airtable-filters": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "Airtable/skills/plugins/airtable/skills/airtable-overview": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "Airtable/skills/plugins/airtable/skills/marketing-ops": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "Airtable/skills/plugins/airtable/skills/product-ops": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "Airtable/skills/plugins/airtable/skills/sales-ops": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "Airtable/skills/plugins/airtable/skills/show-airtable-link": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/academy-guide": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/algorithmic-art": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/brand-guidelines": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/canvas-design": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/claude-api": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 161,
+    "fetch-and-run": 2,
+    "turns-off-asking": 2,
+    "reads-secrets": 2,
+    "agent-files": 2
+   }
+  }
+ },
+ "anthropics/skills/skills/discernment-nudge": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/docx": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/frontend-design": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/internal-comms": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/mcp-builder": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 4,
+    "needs-key": 13
+   }
+  }
+ },
+ "anthropics/skills/skills/pdf": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/pptx": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/skill-creator": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "anthropics/skills/skills/slack-gif-creator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/theme-factory": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/web-artifacts-builder": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "archive": 1
+   }
+  }
+ },
+ "anthropics/skills/skills/webapp-testing": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "anthropics/skills/skills/xlsx": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/agents-sdk": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/artifacts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/basin": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 9
+   }
+  }
+ },
+ "cloudflare/skills/skills/cf-cli": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "agent-files": 1,
+    "needs-key": 1
+   }
+  }
+ },
+ "cloudflare/skills/skills/cloudflare": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/cloudflare-app-bootstrap": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/cloudflare-email-service": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "cloudflare/skills/skills/cloudflare-one": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/cloudflare-one-migrations": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/durable-objects": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/flagship": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/frameworks-on-cloudflare": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/gateway-workers": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/k2": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/nextjs-on-cloudflare": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/programmable-flow-protection": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/sandbox-migrate-to-next": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/sandbox-next": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/sandbox-stable": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/turnstile-spin": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "agent-files": 2,
+    "needs-key": 24
+   }
+  }
+ },
+ "cloudflare/skills/skills/web-perf": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/workers-best-practices": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "cloudflare/skills/skills/workers-development": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/workers-profiling": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "cloudflare/skills/skills/wrangler": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "expo/skills/plugins/expo-experiments/skills/expo-mascot": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "expo/skills/plugins/expo-experiments/skills/expo-migrate-module": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/eas-app-stores": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 54,
+    "needs-key": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/eas-hosting": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 7,
+    "needs-key": 4
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/eas-observe": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 84
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/eas-simulator": {
+  "weight": {
+   "tools": [
+    "Bash(npx *eas-cli@*)",
+    "Bash(npx *agent-device@*)",
+    "Bash(xcodebuild*)",
+    "Bash(pod*)",
+    "Bash(argent *)",
+    "Bash(ffmpeg*)",
+    "Bash(npx --yes @expo/agent-cli@latest *)"
+   ],
+   "notes": {
+    "runs-packages": 141,
+    "needs-key": 11,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/eas-update": {
+  "weight": {
+   "tools": [
+    "Bash(npx *eas-cli@*)",
+    "Bash(npx --yes @expo/agent-cli@latest *)"
+   ],
+   "notes": {
+    "runs-packages": 9,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/eas-update-insights": {
+  "weight": {
+   "tools": [
+    "Bash(npx --yes eas-cli@latest *)",
+    "Bash(npx --yes @expo/agent-cli@latest *)"
+   ],
+   "notes": {
+    "runs-packages": 28,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/eas-workflows": {
+  "weight": {
+   "tools": [
+    "Read",
+    "Write",
+    "Bash(node:*)",
+    "Bash(npx *eas-cli@*)",
+    "Bash(npx --yes @expo/agent-cli@latest *)"
+   ],
+   "notes": {
+    "runs-packages": 2,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-animation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-app-clip": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 11
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-brownfield": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 18
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-data-fetching": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-design-system": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-dev-client": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 14
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-dom": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-examples": {
+  "weight": {
+   "tools": [
+    "Read",
+    "Bash(gh api:*)",
+    "Bash(git clone:*)",
+    "Bash(npx degit:*)",
+    "Bash(npx --yes @expo/agent-cli@latest *)"
+   ],
+   "notes": {
+    "runs-packages": 4,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-module": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 8,
+    "needs-key": 4
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-native-ui": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 8
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-overview": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 11
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-project-structure": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-router": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-ui": {
+  "weight": {
+   "tools": [
+    "Bash(node *expo-ui/scripts/list-components.js *)",
+    "Bash(npx --yes @expo/agent-cli@latest *)"
+   ],
+   "notes": {
+    "runs-packages": 2,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-upgrade": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 13,
+    "agent-files": 1
+   }
+  }
+ },
+ "expo/skills/plugins/expo/skills/expo-web-to-native": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 4
+   }
+  }
+ },
+ "getsentry/skills/skills/agents-md": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "agent-files": 6
+   }
+  }
+ },
+ "getsentry/skills/skills/blog-writing-guide": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/brand-guidelines": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/browse-local-sentry": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 2
+   }
+  }
+ },
+ "getsentry/skills/skills/claude-settings-audit": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "getsentry/skills/skills/code-review": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/code-simplifier": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/commit": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/create-branch": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/django-access-review": {
+  "weight": {
+   "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Task"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "getsentry/skills/skills/doc-coauthoring": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/document-api-endpoint": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/find-bugs": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/gh-review-requests": {
+  "weight": {
+   "tools": [
+    "Bash"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "getsentry/skills/skills/gha-security-review": {
+  "weight": {
+   "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Task"
+   ],
+   "notes": {
+    "needs-key": 37,
+    "fetch-and-run": 13,
+    "stays": 1,
+    "reads-secrets": 5,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "getsentry/skills/skills/iterate-pr": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/pr-link-issue": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/pr-screenshots": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/pr-writer": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/presentation-creator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/prompt-optimizer": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/review-loop": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/secret-serialization": {
+  "weight": {
+   "tools": [
+    "Read",
+    "Grep",
+    "Glob"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "getsentry/skills/skills/security-model": {
+  "weight": {
+   "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Edit",
+    "Write"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "getsentry/skills/skills/seer-pointer": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/skill-writer": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/sred-project-organizer": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/sred-work-summary": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "getsentry/skills/skills/triage-frontend-issues": {
+  "weight": {
+   "tools": [
+    "Read",
+    "mcp__sentry__search_issues",
+    "mcp__sentry__get_sentry_resource",
+    "mcp__sentry__update_issue"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "getsentry/skills/skills/typing-exclusion-worker": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google-gemini/gemini-skills/skills/gemini-api-cli": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "needs-key": 5
+   }
+  }
+ },
+ "google-gemini/gemini-skills/skills/gemini-api-dev": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google-gemini/gemini-skills/skills/gemini-embeddings-rag": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google-gemini/gemini-skills/skills/gemini-live-api-dev": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 5
+   }
+  }
+ },
+ "google-gemini/gemini-skills/skills/gemini-omni-flash-api": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 23
+   }
+  }
+ },
+ "google-gemini/gemini-skills/skills/genie-4-live-world": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "google/skills/skills/ads/data-manager-api-audience-ingestion": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/data-manager-api-event-ingestion": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/data-manager-api-setup": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/data-manager-api-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-ads-api-account-diagnostics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-ads-api-mcp-setup": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1,
+    "agent-files": 1
+   }
+  }
+ },
+ "google/skills/skills/ads/google-ads-api-quickstart": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-ads-ios-app-promotion-developer": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 4
+   }
+  }
+ },
+ "google/skills/skills/ads/google-mobile-ads-android-migrate-to-next-gen": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-mobile-ads-banner": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-mobile-ads-get-started": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-mobile-ads-interstitial": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-mobile-ads-rewarded": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-mobile-ads-validate": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/google-publisher-tag-migrate-to-setconfig": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/ima-dai-sdk": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/ads/ima-sdk-client-side": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/analytics/google-analytics-admin-api-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/analytics/google-analytics-data-api-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-access-audit": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-agent-registry": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-alert-configuration": {
+  "weight": {
+   "tools": [
+    "terraform",
+    "gcloud",
+    "python"
+   ],
+   "notes": {
+    "needs-key": 15,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-architecture": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-autorater-customization": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-endpoint-management": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-eval-flywheel": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-inference": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 8
+   }
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-migrate-from-ai-studio": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-model-registry": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-prompt-management": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-rag-engine-management": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-skill-registry": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 10
+   }
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-tuning": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/agent-platform-tuning-management": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/alloydb-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/api-gateway-backend-security-and-rate-limiting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/api-gateway-mcp-server": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 6
+   }
+  }
+ },
+ "google/skills/skills/cloud/api-gateway-openapi-spec-authoring": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "turns-off-asking": 1,
+    "needs-key": 4
+   }
+  }
+ },
+ "google/skills/skills/cloud/api-gateway-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 4
+   }
+  }
+ },
+ "google/skills/skills/cloud/apigee-agent-gateway-governance": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 20,
+    "fetch-and-run": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/application-design-center-design-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/application-integration-authoring": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/application-integration-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/application-integration-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/artifact-registry-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "reads-secrets": 6
+   }
+  }
+ },
+ "google/skills/skills/cloud/assured-workloads-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/assuredworkloads-environment-assessor": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/assuredworkloads-frameworks-author": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/assuredworkloads-frameworks-navigator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/assuredworkloads-violation-assessor": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/assuredworkloads-violation-remediation": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "turns-off-asking": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/bigquery-ai-ml": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-bigframes": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-migration-data-exporter": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-migration-data-loader": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-migration-metadata-extractor": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-migration-sql-translator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-migration-validator": {
+  "hash": "6b30d2e095302e2bfea72c7b1d0d9d5f6fe93f5e27d7ce178f03f6ef9ad6690e",
+  "at": 1798506634861
+ },
+ "google/skills/skills/cloud/bigquery-observability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-optimization": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-search": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigquery-udfs": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/bigtable-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-armor-crs-rule-upgrader": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-build-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-databases-onboarding": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-logging-configuration-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-logging-cross-project-configuration": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-logging-finops": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-logging-query-generation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-monitoring-alert-configuration": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 24
+   }
+  }
+ },
+ "google/skills/skills/cloud/cloud-monitoring-chart-generation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-monitoring-list-time-series-request": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-monitoring-metric-anomaly": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/cloud-monitoring-metric-selection": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-monitoring-notification-channels-configuration": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 4
+   }
+  }
+ },
+ "google/skills/skills/cloud/cloud-monitoring-promql-query": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-network-insights": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-operator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-operator-admin-setup": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-operator-setup": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-operator-share-context": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-run-alert-configuration": {
+  "weight": {
+   "tools": [
+    "terraform",
+    "gcloud"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/cloud-run-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-sql-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/cloud-trace-querying": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-future-reservations": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-host-events-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-log-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-mig-autoscaling-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-mig-healthcheck-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-on-demand-reservations": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-resource-availability-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-spot-capacity-advice": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/compute-vm-creation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/datalineage-bigquery-asset-impact-analysis": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/datalineage-summary": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/dbt-sf-to-bq-translator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/detection-engineering-coverage-evaluation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/developer-device-platform-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/developer-device-platform-device-run": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/developer-device-platform-device-streaming": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/developing-genkit-dart": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "needs-key": 4
+   }
+  }
+ },
+ "google/skills/skills/cloud/developing-genkit-go": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 2,
+    "needs-key": 4
+   }
+  }
+ },
+ "google/skills/skills/cloud/developing-genkit-js": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1,
+    "needs-key": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/developing-genkit-python": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 16,
+    "agent-files": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/earth-engine-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/firebase-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 57
+   }
+  }
+ },
+ "google/skills/skills/cloud/gcloud": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gemini-agents-api": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/gemini-api": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/gemini-interactions-api": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 3
+   }
+  }
+ },
+ "google/skills/skills/cloud/gemini-live-api": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-handle-disruption-gpu-tpu": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-jobset-interruption": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-node-unresponsive-timeout": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-dynamic-slices-monitoring": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-metrics-monitoring": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-mxla-hang": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-partition-overlap": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-performance-degradation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-reservation-stockout": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-slice-mig-stuck-updating": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-vbar-oom": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-ai-troubleshooting-tpu-vm-repair-stuck": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-alert-configuration": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 4
+   }
+  }
+ },
+ "google/skills/skills/cloud/gke-app-onboarding": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-backup-dr": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "reads-secrets": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/gke-batch-hpc": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-capacity-triage": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-cluster-autoscaler": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-cluster-creation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-compute-classes": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-cost-analysis": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-cost-optimization": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-custom-golden-image-discovery": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-golden-path": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-inference": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-kueue-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-manifest-generation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-multitenancy": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-networking": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-node-notready": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-observability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-platform-security": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-productionize": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-reliability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-service-networking": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-statefulset-without-probes": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-storage": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-storage-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-unprotected-statefulset": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-upgrades": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-workload-identity": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-workload-scaling": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-workload-scaling-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-workload-security": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/gke-workload-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-agents-cli-onboarding": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cicd-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "reads-secrets": 1,
+    "needs-key": 5
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cicd-pipeline-design": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 5
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cicd-release-orchestration": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cicd-terraform": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-filestore-auditing": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-filestore-autoscale": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-filestore-log-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-global-frontend-configuration": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-networking-observability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-recipe-auth": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-recipe-foundation-builder": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-recipe-onboarding": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-release-radar": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-scc-query": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-scc-remediation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-slo-alert-configuration": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-agentic-ai-bidirectional-streaming": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-agentic-ai-borderless-data-lakehouse": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "agent-files": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-agentic-ai-data-science-workflow": {
+  "hash": "9f65e9970296705f0a20fcdc558e2812c9546f3ea763f02cc969a1b24967c491",
+  "at": 1798506634861
+ },
+ "google/skills/skills/cloud/google-cloud-solution-agentic-analytics-spark-knowledge-catalog": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-architecture": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-build-deploy-agents": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-event-driven-decoupling": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-graph-ml": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-guided-gke-ai-migration": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 5
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-hybrid-search-alloydb": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-multi-agent-security": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "turns-off-asking": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-n-tier-serverless-web-app": {
+  "hash": "6d07c38b8aad1bd6c70d87f7621f70e8aa0dc9ae3a02e907161333209d362fc0",
+  "at": 1798506634861
+ },
+ "google/skills/skills/cloud/google-cloud-solution-rag-enterprise-search-gke-sqldb": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-solution-telco-dtwin-readiness": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-storage-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "agent-files": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-storage-bucket-architect": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-storage-diagnostic": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-storage-fuse": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-waf-cost-optimization": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-waf-operational-excellence": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-waf-performance-optimization": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-waf-reliability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-waf-security": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/google-cloud-waf-sustainability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/graph-flow-gnn": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/iam-helper-for-code-aware-access": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/iam-helper-for-policy-management": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/iam-helper-for-policy-simulator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/iam-helper-for-privileged-access-management": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/iam-helper-for-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "google/skills/skills/cloud/iap-agent-platform-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "turns-off-asking": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/integration-connectors-network-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/integration-connectors-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/managed-airflow-dag-authoring": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/managed-airflow-dag-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/managed-airflow-migrations": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/managed-airflow-recommendations": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/mldiagnostics-byo-profile": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/mldiagnostics-infra-setup": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/mldiagnostics-mlrun-discovery": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/mldiagnostics-profile-capture": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/mldiagnostics-run-analysis": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/pathways-workload": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/secops-cases": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "reads-secrets": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/secops-detection-engineering": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/secops-hunt": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 3,
+    "reads-secrets": 1,
+    "needs-key": 3
+   }
+  }
+ },
+ "google/skills/skills/cloud/secops-investigate": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/secops-logging-best-practices": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "stays": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/secops-siem-data-architecture": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/secops-triage": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "google/skills/skills/cloud/servicehealth-incident-correlation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/spanner-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/spanner-graph-query-tuning": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/spanner-graph-schema-best-practices": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/spanner-relational-to-graph": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/cloud/workload-manager-basics": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/developers/finding-google-skills": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/developers/gerrit-code-review": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "reads-secrets": 10
+   }
+  }
+ },
+ "google/skills/skills/developers/migrate-to-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/developers/retrieving-developer-knowledge": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 16
+   }
+  }
+ },
+ "google/skills/skills/identity/dpop-adoption": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1
+   }
+  }
+ },
+ "google/skills/skills/identity/sign-in-with-google-web": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "google/skills/skills/platform-devices/litert-google-tensor": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/hf-cli": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "needs-key": 3
+   }
+  }
+ },
+ "huggingface/skills/skills/hf-cloud-aws-context-discovery": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "reads-secrets": 5
+   }
+  }
+ },
+ "huggingface/skills/skills/hf-cloud-python-env-setup": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/hf-cloud-sagemaker-deployment-planner": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/hf-cloud-sagemaker-iam-preflight": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/hf-cloud-sagemaker-production-defaults": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/hf-cloud-serving-image-selection": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "huggingface/skills/skills/hf-mem": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1,
+    "needs-key": 1
+   }
+  }
+ },
+ "huggingface/skills/skills/huggingface-datasets": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 2,
+    "needs-key": 2
+   }
+  }
+ },
+ "huggingface/skills/skills/huggingface-gradio": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/huggingface-papers": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 7
+   }
+  }
+ },
+ "huggingface/skills/skills/huggingface-spaces": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 25,
+    "reads-secrets": 4
+   }
+  }
+ },
+ "huggingface/skills/skills/huggingface-trackio": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/huggingface-vision-trainer": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 71
+   }
+  }
+ },
+ "huggingface/skills/skills/huggingface-zerogpu": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "huggingface/skills/skills/train-sentence-transformers": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 40,
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "huggingface/skills/skills/transformers-js": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 4
+   }
+  }
+ },
+ "huggingface/skills/skills/trl-training": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "makenotion/skills/skills/notion-apps": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "makenotion/skills/skills/notion-cli": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "needs-key": 3
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/aks-skills/skills/aks-cost-optimization": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/aks-skills/skills/aks-gpu-inference": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/aks-skills/skills/aks-known-issues": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/aks-skills/skills/aks-network-capture": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/aks-skills/skills/aks-troubleshooting": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/aks-skills/skills/azure-search-nav": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-advisor/skills/azure-advisor": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-advisor/skills/azure-advisor-actionability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-advisor/skills/azure-advisor-cost-optimization": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-cost/skills/cost-analysis": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-cost/skills/cost-estimation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-cost/skills/cost-governance": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-cost/skills/cost-optimization": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-kusto-graph-skills/skills/azure-kusto-graph": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-kusto-graph-skills/skills/azure-kusto-irql": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-kusto-graph-skills/skills/azure-kusto-irql-graph": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-local-skills/skills/azure-local": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-local-skills/skills/azure-local-multi-rack": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-observability/skills/assess-observability-health": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-observability/skills/connect-observability": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-observability/skills/troubleshoot-observability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-observability/skills/verify-observability-fix": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-ai-agents-persistent-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-ai-document-intelligence-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-ai-openai-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-ai-projects-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-ai-voicelive-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-eventgrid-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-eventhub-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-identity-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-maps-search-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-apicenter-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-apimanagement-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-applicationinsights-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-arizeaiobservabilityeval-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-botservice-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-fabric-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-mongodbatlas-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-mgmt-weightsandbiases-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-resource-manager-cosmosdb-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-resource-manager-durabletask-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-resource-manager-mysql-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-resource-manager-playwright-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-resource-manager-postgresql-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-resource-manager-redis-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-resource-manager-sql-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-search-documents-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-security-keyvault-keys-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/azure-servicebus-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/m365-agents-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-dotnet/skills/microsoft-azure-webjobs-extensions-authentication-events-dotnet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-ai-agents-persistent-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-ai-anomalydetector-java": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 4
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-ai-contentsafety-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-ai-formrecognizer-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-ai-projects-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-ai-vision-imageanalysis-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-ai-voicelive-java": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 4
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-appconfiguration-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-communication-callautomation-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-communication-callingserver-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-communication-chat-java": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-communication-common-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-communication-sms-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-compute-batch-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-cosmos-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-data-tables-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-eventgrid-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-eventhub-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-identity-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-messaging-webpubsub-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-monitor-ingestion-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-monitor-opentelemetry-exporter-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-monitor-query-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-security-keyvault-keys-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-security-keyvault-secrets-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-java/skills/azure-storage-blob-java": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/agent-framework-azure-ai-py": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-contentsafety-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-contentunderstanding-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-language-conversations-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-ml-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-projects-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-textanalytics-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-transcription-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-translation-document-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-translation-text-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-vision-imageanalysis-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-ai-voicelive-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-appconfiguration-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-containerregistry-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-cosmos-db-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-cosmos-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-data-tables-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-eventgrid-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-eventhub-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-identity-py": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-keyvault-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-messaging-webpubsubservice-py": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 5
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-mgmt-apicenter-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-mgmt-apimanagement-py": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-mgmt-botservice-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-mgmt-fabric-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-monitor-ingestion-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-monitor-opentelemetry-exporter-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-monitor-opentelemetry-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-monitor-query-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-search-documents-py": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-servicebus-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-speech-to-text-rest-py": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-storage-blob-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-storage-file-datalake-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-storage-file-share-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/azure-storage-queue-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/fastapi-router-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/m365-agents-py": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-python/skills/pydantic-models-py": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-cosmos-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-eventhub-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-identity-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-keyvault-certificates-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-keyvault-keys-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-keyvault-secrets-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-storage-blob-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-rust/skills/azure-storage-queue-rust": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/applicationinsights-web-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-ai-contentsafety-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-ai-document-intelligence-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-ai-projects-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-ai-translation-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-ai-voicelive-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-appconfiguration-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-cosmos-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-eventhub-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-identity-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-keyvault-keys-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-keyvault-secrets-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-microsoft-playwright-testing-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-monitor-opentelemetry-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-postgres-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-search-documents-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-servicebus-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-storage-blob-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-storage-file-share-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-storage-queue-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/azure-web-pubsub-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/frontend-ui-dark-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/m365-agents-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/react-flow-node-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-sdk-typescript/skills/zustand-store-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/airunway-aks-setup": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 3
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/appinsights-instrumentation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-ai": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-aigateway": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-app-onboard": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-app-onboard-prereq": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-appservice-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-cloud-migrate": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-compliance": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-compute": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "reads-secrets": 17,
+    "stays": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-diagnostics": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "stays": 1,
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-enterprise-infra-planner": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-kusto": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-messaging": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-prepare": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 2,
+    "fetch-and-run": 1,
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-quotas": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-reliability": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-resource-lookup": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-resource-visualizer": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-storage": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-upgrade": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/azure-validate": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/discover-azure-skills": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/entra-agent-id": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-skills/skills/entra-app-registration": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/azure-support/skills/azure-support": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-ado-convert": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-agents-md": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "agent-files": 3
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-architect": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-changelog": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-llms-txt": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-onboarding": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-page-writer": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-qa": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-researcher": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/deep-wiki/skills/wiki-vitepress": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/plugins/foundry-iq-skills/skills/foundry-iq": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 110,
+    "agent-files": 3,
+    "turns-off-asking": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/install-atk": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 4
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 60,
+    "needs-key": 5
+   }
+  }
+ },
+ "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/ui-widget-developer": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 10,
+    "turns-off-asking": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/skills/applicationinsights-web-ts": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/cloud-solution-architect": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/continual-learning": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/copilot-sdk": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 7
+   }
+  }
+ },
+ "microsoft/skills/.github/skills/debugview": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/entra-agent-id": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/frontend-design-review": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/github-issue-creator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/kql": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/mcp-builder": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 8,
+    "runs-packages": 1
+   }
+  }
+ },
+ "microsoft/skills/.github/skills/microsoft-docs": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "microsoft/skills/.github/skills/podcast-generation": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 5
+   }
+  }
+ },
+ "microsoft/skills/.github/skills/skill-creator": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "obsidianmd/obsidian-skills/plugins/obsidian/skills/defuddle": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "obsidianmd/obsidian-skills/plugins/obsidian/skills/json-canvas": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "obsidianmd/obsidian-skills/plugins/obsidian/skills/knap": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "obsidianmd/obsidian-skills/plugins/obsidian/skills/obsidian-bases": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "obsidianmd/obsidian-skills/plugins/obsidian/skills/obsidian-cli": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "obsidianmd/obsidian-skills/plugins/obsidian/skills/obsidian-headless": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "obsidianmd/obsidian-skills/plugins/obsidian/skills/obsidian-markdown": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/aspnet-core": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/chatgpt-apps": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/cli-creator": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "openai/skills/skills/.curated/cloudflare-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 151,
+    "stays": 1,
+    "fetch-and-run": 3
+   }
+  }
+ },
+ "openai/skills/skills/.curated/define-goal": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/gh-address-comments": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/gh-fix-ci": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/hatch-pet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/jupyter-notebook": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/linear": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/migrate-to-codex": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "agent-files": 3,
+    "turns-off-asking": 1
+   }
+  }
+ },
+ "openai/skills/skills/.curated/netlify-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 2
+   }
+  }
+ },
+ "openai/skills/skills/.curated/notion-knowledge-capture": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/notion-meeting-intelligence": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/notion-research-documentation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/notion-spec-to-implementation": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/openai-docs": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1
+   }
+  }
+ },
+ "openai/skills/skills/.curated/pdf": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/playwright": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "runs-packages": 1
+   }
+  }
+ },
+ "openai/skills/skills/.curated/playwright-interactive": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/render-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "agent-files": 1,
+    "needs-key": 14
+   }
+  }
+ },
+ "openai/skills/skills/.curated/screenshot": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/security-best-practices": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "needs-key": 2
+   }
+  }
+ },
+ "openai/skills/skills/.curated/security-ownership-map": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/security-threat-model": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/sentry": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "fetch-and-run": 1,
+    "needs-key": 1
+   }
+  }
+ },
+ "openai/skills/skills/.curated/speech": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 10
+   }
+  }
+ },
+ "openai/skills/skills/.curated/transcribe": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 6
+   }
+  }
+ },
+ "openai/skills/skills/.curated/vercel-deploy": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/winui-app": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "openai/skills/skills/.curated/yeet": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "stripe/ai/skills/connect-recommend": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 9
+   }
+  }
+ },
+ "stripe/ai/skills/connect-required-verification-information": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "stripe/ai/skills/metronome": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "stripe/ai/skills/stripe-apps": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 3
+   }
+  }
+ },
+ "stripe/ai/skills/stripe-best-practices": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "turns-off-asking": 1
+   }
+  }
+ },
+ "stripe/ai/skills/stripe-bfcm-dashboard": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ },
+ "stripe/ai/skills/stripe-directory": {
+  "weight": {
+   "tools": [
+    "Bash(stripe directory *)",
+    "Bash(stripe --version)",
+    "Bash(which stripe)",
+    "Bash(npx skills add https://docs.stripe.com *)",
+    "Skill",
+    "Read"
+   ],
+   "notes": {
+    "fetch-and-run": 1,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "stripe/ai/skills/stripe-docs": {
+  "weight": {
+   "tools": [
+    "Bash(stripe docs *)",
+    "Bash(stripe login)",
+    "Bash(stripe version)"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "stripe/ai/skills/stripe-implementation-planner": {
+  "weight": {
+   "tools": [
+    "Bash(which stripe)",
+    "Bash(stripe --version)",
+    "Bash(stripe tools plan *)",
+    "Bash(stripe sandbox create *)"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "stripe/ai/skills/stripe-pay": {
+  "weight": {
+   "tools": [
+    "Bash(stripe directory *)",
+    "Bash(stripe pay *)",
+    "Bash(stripe whoami *)"
+   ],
+   "notes": {
+    "allowed-tools": 1
+   }
+  }
+ },
+ "stripe/ai/skills/stripe-projects": {
+  "weight": {
+   "tools": [
+    "Bash(stripe projects *)",
+    "Bash(stripe --version)",
+    "Bash(which stripe)",
+    "Skill",
+    "Read",
+    "WebFetch",
+    "mcp__stripe__stripe_api_read",
+    "mcp__stripe__stripe_api_details",
+    "mcp__stripe__stripe_search",
+    "mcp__stripe__search_stripe_documentation"
+   ],
+   "notes": {
+    "fetch-and-run": 1,
+    "allowed-tools": 1
+   }
+  }
+ },
+ "supabase/agent-skills/skills/supabase": {
+  "weight": {
+   "tools": [],
+   "notes": {
+    "needs-key": 1
+   }
+  }
+ },
+ "supabase/agent-skills/skills/supabase-postgres-best-practices": {
+  "weight": {
+   "tools": [],
+   "notes": {}
+  }
+ }
+}

@@ -1,0 +1,55 @@
+Void Code
+Copyright (c) 2026 VpexZ. All rights reserved.
+
+Which licence covers what in this repository. The rules go by folder and file, not by a list of paths, so
+folders added later are covered too.
+
+1. Void Code's own work (the default)
+   Everything in this repository is Void Code's own work under the Void Code License (LICENSE), unless rule 2 or 3
+   applies. That includes code, tests, workflows, texts, translations, icons and pictures, in any folder, also in
+   folders that do not exist yet. The app may be used for free; the code may be read, but not copied, changed or
+   passed on. Suggestions come as issues and pull requests.
+
+2. Parts by others
+   A folder below the top level that holds its own licence file (LICENSE, LICENCE or COPYING, also with an
+   ending such as LICENSE.md) is under that licence, together with everything below it. A file whose header names another
+   licence is under that one. Such parts keep their authors' copyright; Void Code's changes to them are under
+   the same licence as the part. Today that is:
+     void/backports/                  fixes and features from newer versions of T3 Code, by T3 Tools Inc. and
+                                      contributors, as patches, some of them adapted, MIT License; the commit
+                                      and pull request of each one are in backports.json.
+                                      Except the patches listed there as "kind": "own" (*-own.patch,
+                                      *-own.tests.patch and their texts in i18n/): Void Code's own
+                                      work, under rule 3 like every file here that builds on one of
+                                      T3 Code's
+     void/features/token-optimizer/   Token Optimizer by Alex Greenshpun, modified,
+                                      PolyForm Noncommercial License 1.0.0, and the libraries inside it
+                                      under their own licences
+     void/features/telegram/vendor/resvg/
+                                      resvg-js (@resvg/resvg-wasm 2.6.2) by yisibl and contributors,
+                                      unmodified, Mozilla Public License 2.0; source code at
+                                      https://github.com/yisibl/resvg-js
+     void/features/telegram/vendor/opus/
+                                      opusscript 0.1.1 by abalabahaha and contributors (its WebAssembly
+                                      build, unmodified, without index.js), MIT License (LICENSE), with
+                                      libopus 1.4 by Xiph.Org and contributors inside it, BSD 3-Clause
+                                      License (build/COPYING.libopus); source code at
+                                      https://github.com/abalabahaha/opusscript and https://opus-codec.org
+     void/extensions/skills/revoked/  the list of repositories whose skills steal passwords, from Hermes Agent
+                                      (hermes_cli/data/revoked-skills.json), Copyright (c) 2025 Nous Research,
+                                      in another form, MIT License
+     void/extensions/skills/catalog/skills.json
+                                      names and descriptions of skills, from the repositories each entry names,
+                                      by their makers, Apache License 2.0 or MIT License as each entry says; the
+                                      skills themselves are not part of this repository
+
+3. T3 Code
+   Apart from the patches in void/backports/, this repository holds no copy of T3 Code. Void Code is applied to T3
+   Code's source when it is built, and the app built from it contains T3 Code, Copyright (c) 2026 T3 Tools Inc.,
+   under the MIT License (LICENSE-T3-CODE). A file here that is based on a file of T3 Code is under both: the MIT
+   License for what comes from T3 Code, the Void Code License for Void Code's changes.
+
+4. Names and logos
+   No licence here grants rights to names or logos. "Void Code" and its logo are VpexZ's. "T3 Code" and
+   "T3 Connect" are marks of T3 Tools, Inc. and are used only to say what Void Code is based on. Void Code is not
+   affiliated with, endorsed by, or maintained by T3 Tools, Inc.
