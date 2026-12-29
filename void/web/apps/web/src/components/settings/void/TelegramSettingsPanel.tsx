@@ -225,7 +225,7 @@ function useStatusText(status: TelegramStatus, telegram: TelegramHandle): string
     case "secret_error":
       return gt`The stored token can't be read with this user account`;
     case "no_keyring":
-      return gt`No keyring found`;
+      return gt`No keyring can be reached`;
     case "keyring_locked":
       return gt`Your keyring is locked`;
   }
@@ -252,7 +252,7 @@ function StatusRow({
   const contact = ago(state?.connection?.lastContactAt ?? null, now);
   const facts = [
     status.kind === "no_keyring"
-      ? gt`Telegram Remote keeps your token only there. Install gnome-keyring or KWallet and sign in to your computer again.`
+      ? gt`Telegram Remote keeps your token only there. Install gnome-keyring, or turn on “Secret Service” in the keyring you have. Then sign in to your computer again.`
       : status.kind === "keyring_locked"
         ? gt`Unlock it and Telegram Remote goes on. Your token is still there.`
         : null,

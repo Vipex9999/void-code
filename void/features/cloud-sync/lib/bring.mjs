@@ -12,9 +12,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { advance, isHere, isKnown, lookAt, note, versionOf } from './look.mjs'
 import { placeSessions } from './native-claude.mjs'
-import { attachmentName, atRest, CLAUDE, foldersOf, fromPackage, hasOwnFiles, matchAccounts, placing, refusalOf, stageHere, takeIn, takeOut } from './pack.mjs'
+import { fileParts, loadOwed, noteUnmet, owes, placeOwed, reportFiles, stillOwed, without } from './owed.mjs'
+import { attachmentName, atRest, CLAUDE, foldersOf, fromPackage, hasOwnFiles, matchAccounts, placing, refusalOf, stageHere, takeFiles, takeIn, takeOut } from './pack.mjs'
 import { samePath } from './paths.mjs'
-import { claimFolder, placeFolder, putFile } from './scratch.mjs'
+import { claimFolder, openPlaces, placeFolder, putFile } from './scratch.mjs'
 import { copyClock, isCopied, leading, mergeHeads, relate, remember, short } from './versions.mjs'
 import { merge } from './vector.mjs'
 
@@ -128,35 +129,66 @@ async function placeAttachments(run, pack, ids) {
   pack[PLACED] = true
 }
 
-/** The files a thread goes on with: Claude's sessions, and its folder when it has no project. */
-async function placeRest(run, id, pack, place) {
+/** The memory a thread goes on with: Claude's sessions. */
+async function placeMemory(run, id, pack, place) {
   const { state } = run
   const st = state.thread(id)
   const { configDir } = foldersOf(run, place, st.header.accounts[st.info.providerInstanceId] ?? st.info.providerInstanceId)
   const sessions = pack.header.sessions.filter(({ driver }) => driver === CLAUDE).map(({ nativeId }) => ({ id: nativeId, cwd: place.folder }))
   if (pack.staged.session.length && configDir) await placeSessions({ configDir, sessions, files: pack.staged.session })
-  if (pack.staged.file.length && await hasOwnFiles(run, place)) {
-    const { known, backups, blocked } = await placeFolder(place.folder, pack.staged.file, st.header.files)
-    state.putThread(id, { header: { ...st.header, files: known } })
-    // Nothing of them is lost, but whoever changed them has to know where they are now.
-    const aside = backups.map(file => path.basename(file))
-    if (aside.length > 0 || blocked.length > 0) run.report.add('files', { thread: id, title: st.info.title ?? '', aside, blocked: blocked.map(name => path.posix.basename(name)) })
-  }
   state.finish(`rest:${id}`)
 }
 
-/** What of a thread was cut off after its rows were written. Only while nobody has gone on with it. */
+/**
+ * What of a thread has not come yet although its rows are here. Its memory only while nobody has gone on with it. Its
+ * files also afterwards: they are what the version it goes on from had (owed.mjs). Throws why they have to wait.
+ */
 export async function finishRest(run, id) {
   const { state, bridge } = run
+  const begun = state.begun(`rest:${id}`)
+  if (!isHere(run, id) || !isKnown(state.thread(id))) return state.finish(`rest:${id}`)
   // At work now: whether somebody goes on with it shows the next look.
-  if (run.refused.has(id)) return
-  const begun = state.begun(`rest:${id}`), st = state.thread(id)
-  if (!isHere(run, id) || st?.fingerprint !== begun.fingerprint || !st.entry || (st.local !== null && st.revision !== await bridge.revision(id))) return state.finish(`rest:${id}`)
-  if (await bridge.quietState(id) || await bridge.isViewed(id)) return
-  const pack = await takeIn(run, st.entry, { roles: ['session', 'file'] })
-  // Its next message has to start from the file.
-  await bridge.detach(id)
-  await placeRest(run, id, pack, st.header.place)
+  const refused = run.refused.get(id)
+  if (refused) {
+    if (owes(state.thread(id))) throw new NotNow(refused.reason, refused.detail)
+    return
+  }
+  const st = state.thread(id)
+  const memory = begun !== null && st.fingerprint === begun.fingerprint && st.entry !== null && (st.local === null || st.revision === await bridge.revision(id))
+  if (!memory) state.finish(`rest:${id}`)
+  let owed = await stillOwed(run, id)
+  if (!memory && owed.length === 0) return
+  const quiet = await bridge.quietState(id), isViewed = await bridge.isViewed(id)
+  if (quiet || isViewed) {
+    if (owed.length === 0) return
+    throw isViewed ? new NotNow('viewed') : new NotNow(quiet.reason, quiet.detail)
+  }
+  let first = null
+  if (memory) {
+    try {
+      const pack = await takeIn(run, st.entry, { roles: ['session'] })
+      // Its next message has to start from the file.
+      await bridge.detach(id)
+      await placeMemory(run, id, pack, st.header.place)
+    } catch (error) {
+      // Its files can still come.
+      if (run.over() || owed.length === 0) throw error
+      first = error
+    }
+  }
+  if (owed.length > 0) {
+    const open = await openPlaces(st.header.place.folder, owed.map(({ name }) => name))
+    const closed = owed.filter(({ name }) => !open.has(name)).map(({ name }) => name)
+    owed = owed.filter(({ name }) => open.has(name))
+    if (closed.length > 0) reportFiles(run, id, { blocked: closed })
+    if (owed.length > 0) {
+      const { staged, error } = await loadOwed(run, id, owed)
+      const placed = await placeOwed(run, id, staged)
+      if (placed.backups.length > 0 || placed.blocked.length > 0 || closed.length > 0) reportFiles(run, id, { backups: placed.backups, blocked: [...closed, ...placed.blocked] })
+      first ??= ['ENOSPC', 'EDQUOT'].includes(placed.error?.code) ? placed.error : error
+    }
+  }
+  if (first) throw first
 }
 
 const accountsFor = (run, info, before) => {
@@ -183,13 +215,35 @@ export function copyTitle({ title, by, updatedAt }, language) {
   return `${title ?? ''} (${language === 'de' ? 'vom' : 'from'} ${pc}${when})`.trim()
 }
 
+/**
+ * The files for the copy of the thread that is here. In the place of those that have not arrived yet come the ones of
+ * the cloud; when they are not whole there either, the older ones will do.
+ */
+async function stageOwn(run, own) {
+  const owed = await stillOwed(run, own.id)
+  let newer = []
+  try {
+    if (owed.length > 0) newer = await takeFiles(run, owed)
+  } catch (error) {
+    if (run.over() || !INCOMPLETE.has(error?.code)) throw error
+  }
+  const staged = await stageHere(run, own, collected => without(collected, newer))
+  staged.file.push(...newer)
+  return { staged, parts: newer.length ? owed : [] }
+}
+
 /** Makes the copy of a version, once. `own`: it is the one that is here. */
 async function bringCopy(run, version, { own = null } = {}) {
   const { state } = run
   const known = state.copy(version.fingerprint)
   if (known) return known.version
   const pack = own ?? await takeVersion(run, version, { copy: true })
-  if (own) pack.staged = await stageHere(run, own)
+  let parts = pack.entry ? fileParts(pack.entry) : []
+  if (own) {
+    const mine = await stageOwn(run, own)
+    pack.staged = mine.staged
+    parts = mine.parts
+  }
   const st = own && state.thread(own.id)
   const { names, missing, named } = accountsFor(run, version.info, st?.header.accounts)
   // In a folder the user chose it goes on beside the first one, as in a project.
@@ -201,7 +255,14 @@ async function bringCopy(run, version, { own = null } = {}) {
   const title = copyTitle(version.info, run.language)
   const clock = copyClock(version.fingerprint)
   const info = { ...version.info, title, titleRenamed: true, by: version.info.by, stamps: {}, past: [], copied: [], copyOf: version.fingerprint, deleted: undefined }
-  let copyId
+  let copyId, files = {}
+  /** Puts them into its folder. One that finds no place there has to be in the cloud, or there is no copy yet. */
+  const fillFolder = async () => {
+    const { known, blocked, error } = await placeFolder(place.folder, pack.staged.file)
+    const inCloud = new Map(parts.map(part => [part.name, part]))
+    if (blocked.some(name => !inCloud.has(name))) throw error ?? new NotNow('changed')
+    files = { files: Object.fromEntries(Object.entries(known).filter(([name]) => inCloud.has(name))), owed: blocked.map(name => inCloud.get(name)) }
+  }
   const record = result => state.atomically(() => {
     state.finish(`import:${result.threadId}`)
     state.finish(`folder:${version.fingerprint}`)
@@ -209,15 +270,20 @@ async function bringCopy(run, version, { own = null } = {}) {
     if (result.deletedHere.includes(result.threadId)) return
     if (result.rows === 0) return
     run.report.add(isShell ? 'needed' : 'copied', { thread: result.threadId, title, from: version.info.by?.name ?? null, original: version.info.title ?? null, missing })
-    state.putThread(result.threadId, { clock, fingerprint: version.fingerprint, local: null, revision: result.revision, info, header: { threadIds: [], runs: [], place, accounts: named, files: {}, kept: [] }, deleted: isShell ? 'shell' : null })
+    state.putThread(result.threadId, { clock, fingerprint: version.fingerprint, local: null, revision: result.revision, info, header: { threadIds: [], runs: [], place, accounts: named, files: {}, kept: [], ...files }, deleted: isShell ? 'shell' : null })
+    if (files.owed?.length > 0) reportFiles(run, result.threadId, { blocked: files.owed.map(({ name }) => name) })
   })
   const result = await apply(run, pack, {
     projectId: place.project, copy: { title }, base: null, place: placing(run, null), fromPackage: fromPackage({ map, names, id: header.threadId, free: place.own }),
     placeFiles: async placed => {
       copyId = placed.threadId
       if (isHere(run, copyId)) return
-      state.begin(`import:${copyId}`, { turns: pack.runs.length, original: version.info.title ?? null, clock, info, header: { accounts: named }, entry: null, sent: 0 })
-      if (!pack[PLACED] && place.own && pack.staged.file.length) await placeFolder(place.folder, pack.staged.file)
+      const note = () => state.begin(`import:${copyId}`, { turns: pack.runs.length, original: version.info.title ?? null, clock, info, header: { accounts: named, ...files }, entry: null, sent: 0 })
+      note()
+      if (!pack[PLACED] && place.own && pack.staged.file.length) {
+        await fillFolder()
+        note()
+      }
       await placeAttachments(run, pack, placed.attachments)
     },
     onStep: (step, done) => {
@@ -329,8 +395,9 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
   const { map } = foldersOf(run, place)
   const info = { ...version.info, ...heads, past, copied }
   const next = { clock, fingerprint: version.fingerprint, info, entry: pack.entry, sent: 1, lost: 0, deleted: pack.header.deleted ? 'shell' : null }
-  const hasRest = pack.staged.session.length > 0 || (place.own && pack.staged.file.length > 0)
-  const header = { accounts: named, files: known?.header.files ?? {}, kept: [], place }
+  // All of them are missing until each has found its place (owed.mjs).
+  const owed = await hasOwnFiles(run, place) ? fileParts(pack.entry) : []
+  const header = { accounts: named, files: known?.header.files ?? {}, older: known?.header.older ?? {}, owed, kept: [], place }
   state.begin(`import:${id}`, { ...next, header, runs: pack.runs, local: pack.header.fingerprint })
   let written = null
   try {
@@ -342,7 +409,12 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
       placeSessions: async () => {
         run.at('import:placing')
         // Without them it goes on from its messages, and the next run tries again.
-        await placeRest(run, id, pack, place).catch(error => { if (run.over()) throw error })
+        const orLater = error => { if (run.over()) throw error }
+        await placeMemory(run, id, pack, place).catch(orLater)
+        if (owed.length === 0) return
+        const { backups, blocked } = await placeOwed(run, id, pack.staged.file).catch(orLater) ?? { blocked: owed.map(({ name }) => name) }
+        // Nothing of the files here is lost, but whoever changed them has to know where they are now.
+        if (backups?.length > 0 || blocked.length > 0) reportFiles(run, id, { backups, blocked })
       },
       onStep: (step, result) => {
         if (step === 'written') {
@@ -353,7 +425,7 @@ async function replace(run, id, version, pack, { clock, heads, past, copied }) {
                 sessions: pack.header.sessions, runs: pack.runs, kept: result.kept },
             })
             for (const name of [`import:${id}`, `room:${id}`, `folder:${id}`]) state.finish(name)
-            if (hasRest) state.begin(`rest:${id}`, { fingerprint: next.fingerprint })
+            if (pack.staged.session.length > 0) state.begin(`rest:${id}`, { fingerprint: next.fingerprint, sessions: true })
             if (result.onlyHere.length > 0) state.begin(`more:${id}`)
             const original = here ? null : originalOf(run, id, info)
             run.report.add(pack.header.deleted || state.begun(`again:${id}`) ? 'needed' : here ? 'updated' : original !== null ? 'copied' : 'fetched', { thread: id, title: info.title ?? '', from: version.info.by?.name ?? null, missing, ...(original !== null ? { original } : {}) })
@@ -475,6 +547,8 @@ export async function settle(run, id, options = {}) {
           state.putThread(id, { clock, info, lost: 0, ...(twin ? { entry: twin.entry, sent: 1 } : {}) })
         }
         if (plan.changedHeads) await applyHeads(run, id, heads).catch(error => { if (run.over() || !reasonOf(error)) throw error })
+        // Its files are another matter: nobody has compared them with those of the version in the cloud.
+        if (await noteUnmet(run, id, plan.cloud)) await finishRest(run, id)
         return plan
       }
       const pack = await takeVersion(run, winner)

@@ -57,6 +57,8 @@ export interface CloudSyncState {
   readonly connected: boolean;
   /** Whether this PC can keep the way into the cloud; only a Linux computer may have no keyring for it. */
   readonly storage?: "ready" | "locked" | "no_keyring";
+  /** This PC was disconnected while its keyring did not answer, and that may still have the sign-in. */
+  readonly leftover?: boolean;
   readonly cloud: { readonly kind: "folder" | "webdav" | "nextcloud" } | null;
   readonly device: { readonly name: string };
   readonly selection: CloudSelection;

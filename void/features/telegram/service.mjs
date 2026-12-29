@@ -509,6 +509,9 @@ export function createTelegramService(deps) {
   const SECRET_FINAL = new Set(['decrypt_failed', 'bad_file', 'bad_entry', 'unsupported_platform'])
   let secretsRetryAt = 0
 
+  /** Whether a bot was set up here: then its token has to be somewhere, also when a locked keyring does not say so. */
+  const hasBot = () => safe(() => role === 'active' && fs.existsSync(storeFile) && !!ensureStore().getBot()?.bot_id, false)
+
   /** `again`: the user asked for it just now, so a locked keyring may ask for its password once more. */
   function loadSecrets({ force = false, again = false } = {}) {
     if (force) {
@@ -520,12 +523,12 @@ export function createTelegramService(deps) {
       secretsRetryAt = Infinity // not a second time while this one still waits
       try {
         // A keyring only asks for its password when Telegram Remote is meant to run.
-        const value = await (inKeyring ? secrets.load({ ask: again ? 'again' : enabled() ? 'once' : 'never' }) : secrets.load())
+        const value = await (inKeyring ? secrets.load({ ask: again ? 'again' : enabled() ? 'once' : 'never', stored: hasBot() }) : secrets.load())
         if (value && typeof value === 'object' && typeof value.botToken === 'string') {
           secret = { botToken: value.botToken, installSecret: typeof value.installSecret === 'string' && value.installSecret ? value.installSecret : null }
           if (!secret.installSecret) {
             secret.installSecret = crypto.randomBytes(32).toString('hex')
-            await secrets.save(secret)
+            await secrets.save(secret, { stored: true })
           }
         }
         secretsError = null
@@ -1597,7 +1600,7 @@ export function createTelegramService(deps) {
     // poller sees a real conflict (409 again and again) and the panel shows it as connection state 'conflict'.
     const installSecret = secret?.installSecret ?? crypto.randomBytes(32).toString('hex')
     try {
-      await secrets.save({ botToken: token, installSecret })
+      await secrets.save({ botToken: token, installSecret }, { stored: hasBot() })
     } catch (error) {
       const code = String(error?.code ?? 'failed')
       if (inKeyring && (code === 'no_keyring' || code === 'locked')) return [409, { ok: false, error: code === 'locked' ? 'keyring_locked' : code }]

@@ -62,7 +62,65 @@ test('without a keyring, or with one that only looks like it, nothing is stored 
   }
   const pc = Object.assign(computer(), { writesElsewhere: true }), secrets = on(pc)
   await assert.rejects(secrets.save(VALUE), { code: 'no_keyring' })
-  assert.deepEqual([pc.kept.size, pc.kernel.size, secrets.exists()], [0, 0, false])
+  assert.deepEqual([pc.kept.size, pc.kernel.size, secrets.exists(), secrets.leftover()], [0, 0, false, false])
+})
+
+test('disconnected while the keyring is away: said, and the access is deleted later, also after a restart', async () => {
+  const pc = computer(), secrets = on(pc), dir = path.dirname(secrets.file)
+  await secrets.save(VALUE)
+  pc.service = null
+  assert.equal(await secrets.remove(), false)
+  assert.deepEqual([secrets.exists(), secrets.leftover(), pc.kept.size], [false, true, 1])
+  assert.ok(!written(dir).includes('geheim'))
+  const again = on(pc, dir)
+  await again.tidy()
+  assert.deepEqual([again.leftover(), pc.kept.size], [true, 1])
+  // It is back, first closed: nobody is asked for a password because of that.
+  Object.assign(pc, { service: 'running', locked: true })
+  await again.tidy()
+  assert.deepEqual([again.leftover(), pc.kept.size, pc.asked], [true, 1, 0])
+  pc.hides = true
+  await again.tidy()
+  assert.deepEqual([again.leftover(), pc.kept.size, pc.asked], [true, 1, 0], 'one that names nothing while it is locked is not empty')
+  pc.locked = false
+  await again.tidy()
+  assert.deepEqual([again.leftover(), pc.kept.size, fs.readdirSync(dir)], [false, 0, []])
+})
+
+test('connected again before the old access was deleted: the new one stays', async () => {
+  const pc = computer(), secrets = on(pc)
+  await secrets.save(VALUE)
+  pc.service = null
+  await secrets.remove()
+  pc.service = 'running'
+  await Promise.all([secrets.save({ ...VALUE, name: 'neu' }), secrets.tidy()])
+  await secrets.tidy()
+  assert.deepEqual([secrets.leftover(), (await secrets.load()).name], [false, 'neu'])
+})
+
+test('the app ended while it stored the access: the entry nobody knows of goes away', async () => {
+  const pc = computer(), first = on(pc), dir = path.dirname(first.file)
+  await first.save(VALUE)
+  // Between the entry and the file that speaks of it.
+  fs.unlinkSync(first.file)
+  fs.writeFileSync(path.join(dir, 'secrets-leftover.json'), '{"v":1,"left":"saving"}\n')
+  const next = on(pc, dir)
+  assert.equal(next.leftover(), false, 'nobody was told of a cloud, so there is nothing to say')
+  await next.tidy()
+  assert.deepEqual([pc.kept.size, fs.readdirSync(dir)], [0, []])
+})
+
+test('disconnecting asks a locked keyring that names nothing, and keeps both until it is open', async () => {
+  const pc = computer(), secrets = on(pc)
+  await secrets.save(VALUE)
+  Object.assign(pc, { locked: true, hides: true })
+  await assert.rejects(secrets.remove(), { code: 'locked' })
+  await assert.rejects(secrets.load(), { code: 'locked' })
+  assert.deepEqual([secrets.exists(), pc.kept.size, await secrets.state()], [true, 1, 'locked'])
+  pc.locked = false
+  assert.equal(await secrets.state(), 'ready')
+  assert.equal(await secrets.remove(), true)
+  assert.deepEqual([secrets.leftover(), pc.kept.size], [false, 0])
 })
 
 test('a locked keyring: what is stored stays, and it goes on once it is open', async () => {
@@ -130,7 +188,7 @@ test('without a keyring no cloud is set up: nothing is written there, and the pa
   server.addScratch()
   const dataDir = path.join(base, 'data')
   const service = createCloudSyncService({ dataDir, enabled: () => true, deps: {
-    port: 0, env: {}, storageMs: 0, lookMs: 5,
+    port: 0, env: {}, storageMs: 0, lookMs: 5, leftoverMs: 20,
     bridge: () => ({ ...server.bridge, host: async () => server.host, ready: Promise.resolve() }), engine: { secrets: on(pc, dataDir) },
   } })
   t.after(() => service.close())
@@ -145,7 +203,7 @@ test('without a keyring no cloud is set up: nothing is written there, and the pa
   const access = { kind: 'folder', folder: cloud }, password = 'eine lange Passphrase'
   const refused = await call('POST', 'connect', { access, password, deviceName: 'Laptop' })
   assert.deepEqual([refused.ok, refused.error, refused.text], [false, 'no_keyring', describeError('no_keyring', 'de')])
-  assert.match(refused.text, /gnome-keyring oder KWallet/)
+  assert.match(refused.text, /gnome-keyring.*„Secret Service“/)
   assert.deepEqual([fs.readdirSync(cloud), pc.kernel.size, fs.existsSync(path.join(dataDir, 'secrets.json'))], [[], 0, false])
   // The user installs one and signs in again.
   pc.service = 'running'
@@ -153,6 +211,14 @@ test('without a keyring no cloud is set up: nothing is written there, and the pa
   assert.equal((await call('POST', 'connect', { access, password, deviceName: 'Laptop' })).created, true)
   assert.equal((await call('GET', 'state')).connected, true)
   assert.ok(!written(dataDir).includes(JSON.parse(pc.kept.get(ENTRY)).vault.dataKey), 'the key is in no file')
+  // Disconnected while it is away: the page says so, and the entry goes as soon as it is back.
+  pc.service = null
+  assert.equal((await call('POST', 'disconnect', {})).accessRemoved, false)
+  const { connected, leftover } = await call('GET', 'state')
+  assert.deepEqual([connected, leftover, pc.kept.size], [false, true, 1])
+  pc.service = 'running'
+  await until(async () => (await call('GET', 'state')).leftover === false)
+  assert.equal(pc.kept.size, 0)
 })
 
 test('the errors of the keyring have sentences in both languages', () => {
@@ -218,6 +284,18 @@ test('a name of two letters for one is the file that is here, and its known stat
   const second = await placeFolder(folder, await stage({ [nfc]: 'noch neuer' }), first.known)
   assert.deepEqual([second.backups.map(file => path.basename(file)), fs.readFileSync(second.backups[0], 'utf8')], [[`${nfd}.void-backup`], 'von Hand'])
   assert.deepEqual(withHashes({ [nfc]: '1', a: '2' }, { [nfd]: '3' }), { a: '2', [nfd]: '3' })
+})
+
+test('a spelling here that is too long or not safe keeps only this one file out', { skip: process.platform === 'win32' && 'needs names only Linux has' }, async () => {
+  // In two letters for one, the first is longer than a name may be, and the second holds a "<".
+  for (const name of [`${'ü'.repeat(80)}.txt`, 'a\u226e.txt']) {
+    const folder = place(), here = name.normalize('NFD')
+    fs.writeFileSync(path.join(folder, here), 'alt')
+    fs.writeFileSync(path.join(folder, 'z.txt'), 'alt')
+    const got = await placeFolder(folder, await stage({ 'a.txt': 'neu', [name]: 'neu', 'z.txt': 'neu' }))
+    assert.deepEqual([got.blocked, got.placed], [[name], ['a.txt', 'z.txt']])
+    assert.deepEqual([here, 'z.txt'].map(file => fs.readFileSync(path.join(folder, file), 'utf8')), ['alt', 'neu'])
+  }
 })
 
 const twoCases = (() => {

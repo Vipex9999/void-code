@@ -3,7 +3,9 @@
 // Only a thread whose revision moved is read, and only another content makes another version: our own counter goes up by
 // one. What came in from the cloud is no change of ours, however often a run was cut off on its way (`begun` below).
 import fs from 'node:fs'
+import { fileParts } from './owed.mjs'
 import { refusalOf, takeOut } from './pack.mjs'
+import { allBefore } from './scratch.mjs'
 import { copyClock, remember, stampHeads } from './versions.mjs'
 
 /** What the server says of a thread besides its content, as it goes into a manifest. The project here is only ours. */
@@ -32,6 +34,7 @@ const goesOn = (before, { header, runs, live }) => {
 const headerOf = ({ header, live, runs, place }, before) => ({
   threadIds: header.threadIds, live, needs: header.needs, awaits: header.awaits, shown: header.shown, sessions: header.sessions, runs, place,
   accounts: before?.accounts ?? {}, files: before?.files ?? {}, kept: before?.kept ?? [], stays: before?.stays ?? null,
+  ...Object.fromEntries(['older', 'owed', 'unmet'].filter(name => before?.[name] !== undefined).map(name => [name, before[name]])),
 })
 
 /** Whether a row of the state says something about the content. One of a thread that was only deleted here does not. */
@@ -59,7 +62,9 @@ function finishImport(run, out, st) {
   }
   if (!holds(out.runs, runs) || (isKnown(st) && holds(st.header.runs, runs))) return st
   // Its session and its files come after the database, so they are not here yet (finishRest in bring.mjs).
-  if (arrived.entry.parts.some(({ role }) => role === 'session' || role === 'file')) state.begin(`rest:${id}`, { fingerprint: arrived.fingerprint })
+  if (arrived.entry.parts.some(({ role }) => role === 'session')) state.begin(`rest:${id}`, { fingerprint: arrived.fingerprint, sessions: true })
+  // void.11 did not note its files.
+  arrived.header.owed ??= arrived.header.place?.own ? fileParts(arrived.entry) : []
   run.report.add(arrived.deleted ? 'needed' : isKnown(st) ? 'updated' : 'fetched', { thread: id, title: arrived.info.title ?? '', from: arrived.info.by?.name ?? null, missing: [] })
   return state.putThread(id, { ...arrived, header: headerOf(out, arrived.header), sent: 1, deleted: null, lost: 0 })
 }
@@ -76,17 +81,18 @@ export function forgetCloud(state) {
   state.forget()
   for (const [name, value] of before) state.begin(name, value)
 }
-/** What of it still holds for the thread as it is now. */
+/** What of it still holds for the thread as it is now. `header`: of its files, which nobody has compared in this cloud. */
 function historyOf(run, out) {
   const { state } = run
   const name = `before:${out.header.threadId}`, now = out.header.fingerprint
   const before = state.begun(name)
   state.finish(name)
   const rests = before && (now === before.local || now === before.fingerprint || (before.local === null && before.revision === out.header.revision))
+  const header = before ? { older: allBefore(before.header), unmet: true } : {}
   // Set back meanwhile: it holds nothing of what it was.
-  if (!before || (!rests && !goesOn(before.header, out))) return { stamps: {}, past: [], copied: [] }
+  if (!before || (!rests && !goesOn(before.header, out))) return { header, stamps: {}, past: [], copied: [] }
   const { past, copied } = before.info
-  return { stamps: stampHeads(before.info, publicInfo(out.header.info), run.now()), copied: copied ?? [], past: rests ? past ?? [] : remember(past, ...[before.fingerprint, before.local].filter(old => old && old !== now)) }
+  return { header, stamps: stampHeads(before.info, publicInfo(out.header.info), run.now()), copied: copied ?? [], past: rests ? past ?? [] : remember(past, ...[before.fingerprint, before.local].filter(old => old && old !== now)) }
 }
 
 /** Writes down what a thread is now. `come`: it was just brought in, so nothing of it is a change made here. */
@@ -102,7 +108,8 @@ export function note(run, out, { come = false } = {}) {
     const common = { local: now, revision: header.revision, deleted: null, header: headerOf(out, isKnown(st) ? st.header : null) }
     const told = { ...fields, project: out.project, accounts: out.accounts, awaits: header.awaits }
     if (!isKnown(st)) {
-      return state.putThread(id, { ...common, clock: { [device.id]: 1 }, highest: 1, fingerprint: now, info: { ...told, by: me, ...historyOf(run, out) }, entry: null, sent: 0, lost: 0 })
+      const { header: files, ...history } = historyOf(run, out)
+      return state.putThread(id, { ...common, header: { ...common.header, ...files }, clock: { [device.id]: 1 }, highest: 1, fingerprint: now, info: { ...told, by: me, ...history }, entry: null, sent: 0, lost: 0 })
     }
     const info = { ...st.info, ...told, stamps: stampHeads(st.info, fields, run.now()) }
     const room = state.begun(`room:${id}`)

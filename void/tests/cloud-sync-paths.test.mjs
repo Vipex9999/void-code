@@ -412,6 +412,36 @@ test('from another drive, and on one without second names, the same rules hold',
   }
 })
 
+test('a write-protected file is replaced from another drive too and stays so; Windows keeps the old one', async t => {
+  const folder = put(place(), { 'a.txt': 'alt', 'b.txt': 'alt' }), files = await stage({ 'a.txt': 'neu', 'b.txt': 'neu' })
+  fs.chmodSync(path.join(folder, 'a.txt'), 0o444)
+  t.after(() => { for (const name of fs.readdirSync(folder)) fs.chmodSync(path.join(folder, name), 0o666) })
+  instead(t, 'rename', async (from, to) => {
+    if (path.dirname(from) !== path.dirname(to)) await refuse('EXDEV')()
+    return real.rename(from, to)
+  })
+  // Neither can the copy of the old one be a second name of it.
+  instead(t, 'link', refuse('EPERM'))
+  const { placed, blocked } = await placeFolder(folder, files)
+  assert.deepEqual([placed, blocked], WINDOWS ? [['b.txt'], ['a.txt']] : [['a.txt', 'b.txt'], []])
+  assert.deepEqual(tree(folder), { 'a.txt': WINDOWS ? 'alt' : 'neu', 'b.txt': 'neu', ...(WINDOWS ? {} : { 'a.txt.void-backup': 'alt' }), 'b.txt.void-backup': 'alt' })
+  if (!WINDOWS) assert.deepEqual(['a.txt', 'a.txt.void-backup'].map(name => fs.statSync(path.join(folder, name)).mode & 0o777), [0o444, 0o444])
+})
+
+test('a file that finds no place keeps none of the others from theirs, and what was here is as it was', async t => {
+  const old = { 'a.txt': 'alt', 'b.txt': 'alt', 'c.txt': 'alt' }
+  const folder = put(place(), old), files = await stage({ 'a.txt': 'neu', 'b.txt': 'neu', 'c.txt': 'neu', 'neu/d.txt': 'neu' })
+  const known = Object.fromEntries(await Promise.all(Object.keys(old).map(async name => [name, await hashFile(path.join(folder, name))])))
+  instead(t, 'rename', async (from, to) => /[ab]\.txt$/.test(to) ? refuse(to.endsWith('a.txt') ? 'EBUSY' : 'ENOSPC')() : real.rename(from, to))
+  const got = await placeFolder(folder, files, known)
+  assert.deepEqual([got.placed, got.blocked, got.backups, got.error.code], [['c.txt', 'neu/d.txt'], ['a.txt', 'b.txt'], [], 'EBUSY'])
+  assert.deepEqual(Object.keys(got.known), ['c.txt', 'neu/d.txt'])
+  assert.deepEqual(tree(folder), { 'a.txt': 'alt', 'b.txt': 'alt', 'c.txt': 'neu', 'neu/d.txt': 'neu' })
+  // A mistake of our own is none of the file.
+  instead(t, 'rename', async () => { throw new TypeError('x') })
+  await assert.rejects(placeFolder(folder, await stage({ 'a.txt': 'neu' })), TypeError)
+})
+
 test('only this account can read what was put in place', { skip: WINDOWS && 'Windows takes the rights from the folder' }, async () => {
   const folder = path.join(place(), 'neu')
   await placeFolder(folder, await stage({ 'b/a.txt': '1' }))

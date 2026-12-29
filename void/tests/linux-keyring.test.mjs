@@ -45,7 +45,7 @@ test('without a keyring nothing is stored and the library is not even asked', as
     assert.equal(pc.touched, 0)
     assert.equal(pc.kept.size + pc.kernel.size, 0)
   }
-  assert.equal(KEYRING_TEXTS.no_keyring.de, 'Kein Schlüsselbund gefunden. Installiere gnome-keyring oder KWallet und melde dich neu an.')
+  assert.equal(KEYRING_TEXTS.no_keyring.de, 'Kein Schlüsselbund erreichbar. Installiere gnome-keyring, oder schalte in deinem Schlüsselbund „Secret Service“ ein. Melde dich danach neu an.')
 })
 
 test('a keyring that D-Bus only starts when somebody asks is there', async () => {
@@ -62,6 +62,86 @@ test('what reads back but does not lie in the keyring counts as not stored, and 
   // An entry only the kernel has is none.
   pc.kernel.set(`${SERVICE}/demo`, JSON.stringify(TOKEN))
   assert.equal(await pc.keyring().load(), null)
+})
+
+test('the service ends between the check and the writing: nothing stays in the kernel, and the old value is no success', async () => {
+  for (const old of [null, { old: true }]) {
+    for (const comesBack of [false, true]) {
+      const pc = computer(), label = JSON.stringify([old, comesBack])
+      if (old) await pc.keyring().save(old)
+      let searches = 0
+      // Away right after the first question, and back before the next one.
+      const { run } = pc
+      pc.run = async (command, args) => {
+        if (comesBack && searches === 1) pc.service = 'running'
+        const answer = await run(command, args)
+        if (/SearchItems/.test(args.join(' ')) && searches++ === 0) pc.service = null
+        return answer
+      }
+      await assert.rejects(pc.keyring().save(TOKEN), code('no_keyring'), label)
+      assert.equal(pc.kernel.size, 0, label)
+      pc.service = 'running'
+      assert.deepEqual(await pc.keyring().load(), old, label)
+      await pc.keyring().save(TOKEN)
+      assert.deepEqual(await pc.keyring().load(), TOKEN, label)
+    }
+  }
+})
+
+test('a save that was given up and comes through after all is taken back, and the old value is there again', async () => {
+  for (const old of [null, { old: true }]) {
+    const pc = computer()
+    if (old) await pc.keyring().save(old)
+    pc.locked = true
+    let open
+    pc.answer = () => new Promise(resolve => { open = () => resolve('opened') })
+    const keyring = pc.keyring()
+    await assert.rejects(keyring.save(TOKEN), code('locked'))
+    open()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(pc.locked, false)
+    assert.deepEqual(await pc.keyring().load(), old)
+    assert.equal(pc.kernel.size, 0)
+    // Now that it is open the next try is a normal one.
+    await keyring.save(TOKEN)
+    assert.deepEqual(await keyring.load(), TOKEN)
+  }
+})
+
+test('a keyring that names nothing while it is locked counts as locked for who knows better', async () => {
+  for (const program of Object.keys(LISTS)) {
+    for (const locked of [true, 'gone']) {
+      const pc = computer({ programs: [program] })
+      await pc.keyring().save(TOKEN)
+      Object.assign(pc, { locked, hides: true })
+      const keyring = pc.keyring()
+      assert.deepEqual([await keyring.load(), await keyring.status(), await keyring.status({ stored: true })], [null, 'ready', 'locked'])
+      await assert.rejects(keyring.load({ stored: true }), code('locked'), program)
+      await assert.rejects(keyring.remove({ stored: true }), code('locked'), program)
+      assert.equal(pc.asked, 0)
+      // Given up, then opened: whether there was an old one nobody knew, so nothing is deleted.
+      let open
+      pc.answer = () => new Promise(resolve => { open = () => resolve('opened') })
+      await assert.rejects(keyring.save({ new: true }, { stored: true }), code('locked'))
+      open()
+      await new Promise(resolve => setTimeout(resolve, 20))
+      assert.deepEqual(await keyring.load({ stored: true }), { new: true })
+      // Open and nothing there: then it is really gone.
+      await keyring.remove({ stored: true })
+      assert.equal(await keyring.load({ stored: true }), null, program)
+    }
+  }
+})
+
+test('deleting without asking waits for an open keyring', async () => {
+  const pc = computer()
+  await pc.keyring().save(TOKEN)
+  pc.locked = true
+  await assert.rejects(pc.keyring().remove({ ask: false }), code('locked'))
+  assert.deepEqual([pc.asked, pc.kept.size], [0, 1])
+  pc.locked = false
+  await pc.keyring().remove({ ask: false })
+  assert.equal(pc.kept.size, 0)
 })
 
 test('a locked keyring: it asks the user once, says so meanwhile, deletes nothing and goes on once it is open', async () => {

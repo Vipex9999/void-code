@@ -127,6 +127,31 @@ test('a locked keyring: switched off nobody is asked, switched on once, nothing 
   assert.equal(pc.asked, 2)
 })
 
+test('a locked keyring that names nothing: the bot counts as stored, and it goes on by itself once it is open', async t => {
+  const pc = computer()
+  const first = await start(t, pc)
+  assert.equal((await first.call('POST', 'token', { token: bot.token })).status, 200)
+  await first.service.stop()
+
+  Object.assign(pc, { locked: true, hides: true })
+  const app = await start(t, pc, { dir: first.dir })
+  await app.turnOn()
+  await until(async () => (await app.state()).connection.state === 'keyring_locked', 'the lock')
+  assert.equal(pc.kept.size, 1)
+  const before = bot.callsOf('getUpdates').length
+  pc.locked = false
+  await until(() => bot.callsOf('getUpdates').length > before, 'the poller')
+  assert.equal(pc.asked, 0)
+})
+
+test('a locked keyring that names nothing, and no bot was ever set up: nothing is claimed', async t => {
+  const pc = Object.assign(computer(), { locked: true, hides: true })
+  const app = await start(t, pc)
+  await app.turnOn()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal((await app.state()).connection.state, 'not_set_up')
+})
+
 test('a server in the WSL or without the app starts nothing', async t => {
   const pc = computer()
   const wsl = { platform: 'linux', electron: undefined }

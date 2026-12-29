@@ -296,7 +296,7 @@ describe("Telegram Remote", () => {
   });
 
   it.each([
-    ["no_keyring", "No keyring found", "Install gnome-keyring or KWallet", "Check again"],
+    ["no_keyring", "No keyring can be reached", "turn on “Secret Service”", "Check again"],
     ["keyring_locked", "Your keyring is locked", "Your token is still there.", "Unlock"],
   ] as const)("says on Linux what helps: %s", async (kind, title, help, button) => {
     using services = fakeServices(FEATURES, {
@@ -313,7 +313,7 @@ describe("Telegram Remote", () => {
   });
 
   it.each([
-    ["no_keyring", "No keyring found", "Check again"],
+    ["no_keyring", "No keyring can be reached", "Check again"],
     ["keyring_locked", "Your keyring is locked", "Unlock"],
   ] as const)("says it in the setup too, where no token helps: %s", async (kind, title, button) => {
     using services = fakeServices(
