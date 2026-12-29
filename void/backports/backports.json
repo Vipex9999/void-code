@@ -3712,6 +3712,22 @@
         "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0258",
+      "pr": 60333,
+      "commit": "1b7ab4987537af62f431df44e71e596ac00a5fa9",
+      "kind": "fix",
+      "title": "fix(server): steering no longer backgrounds a command later calls in its batch wait on",
+      "why": "A message in between no longer moves a command to the background that Claude's next commands wait for.",
+      "needs": [
+        "0024"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
