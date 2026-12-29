@@ -228,7 +228,7 @@ export function buildBody({ commits, base, versions, date, points = [], run, lim
   ].join('\n')
   const tail = [
     '## So geht es weiter',
-    `Der Agent auf dem PC prüft die Vorschläge am Code von ${base} und schreibt die Auswahl ins Vault. Eingebaut wird erst nach deinem OK, veröffentlicht erst nach einem zweiten.${run ? ` Vollständige Liste (Datei \`t3-auswertung\`): ${run}` : ''}`,
+    `Der Agent auf dem PC prüft die Vorschläge am Code von ${base} und schreibt die Auswahl ins Vault. Eingebaut wird erst nach deinem OK, veröffentlicht nur geprüft.${run ? ` Vollständige Liste (Datei \`t3-auswertung\`): ${run}` : ''}`,
     '',
   ].join('\n')
 

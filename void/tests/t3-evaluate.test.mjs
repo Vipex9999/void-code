@@ -209,7 +209,7 @@ test('the issue: counts, the points to watch, sections in order, what fits befor
   assert.match(under(body, 'Übrige Fehlerbehebungen'), /<details>\n<summary>2, [\s\S]*a plain fix[\s\S]*stream transcripts[\s\S]*<\/details>/)
   assert.match(under(body, 'Codex'), /Nichts\./)
   assert.doesNotMatch(body, /iPad alone|something newer|who knows|readme|ours already/)
-  assert.match(body, /Eingebaut wird erst nach deinem OK, veröffentlicht erst nach einem zweiten\. Vollständige Liste \(Datei `t3-auswertung`\): https:\/\/example\.invalid\/run\/1/)
+  assert.match(body, /Eingebaut wird erst nach deinem OK, veröffentlicht nur geprüft\. Vollständige Liste \(Datei `t3-auswertung`\): https:\/\/example\.invalid\/run\/1/)
   assert.doesNotMatch(body, /pingdotgg\/t3code#|Empfehlung/)
   const quiet = buildBody({ commits: [], base: 'v0.1.16', versions: ['v0.1.17'], points: [points[1]] })
   assert.match(quiet, /Geprüft: v0\.1\.17, 0 Commits/)
