@@ -3542,6 +3542,25 @@
       "adapted": false,
       "testFiles": [],
       "tests": "none"
+    },
+    {
+      "id": "0247",
+      "pr": 65048,
+      "commit": "5eac913ebf95f74a121d495bb5a94abbcddd8f83",
+      "kind": "fix",
+      "title": "fix(web): leaving the page asks first while typed file text is not saved",
+      "why": "Text typed in the file editor is saved when the page is left, and the browser asks first while it is not.",
+      "needs": [
+        "0134",
+        "0135",
+        "0155",
+        "0201"
+      ],
+      "adapted": false,
+      "testFiles": [
+        "apps/web/src/components/files/fileSaveSessions.browser.test.tsx"
+      ],
+      "tests": "own"
     }
   ]
 }
