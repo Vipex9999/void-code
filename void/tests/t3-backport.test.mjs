@@ -9,7 +9,7 @@ import path from 'node:path'
 import { catalogs, emptyList, LANGUAGES, lines, run, smallT3, write } from './lib/small-t3.mjs'
 import { applyBackports } from '../apply-backports.mjs'
 import { check, drop, own, take, Unfinished } from '../../tools/t3-backport.mjs'
-import { kindOf, ourLines, pullRequest, splitPatch } from '../../tools/lib/t3-patch.mjs'
+import { kindOf, ourLines, phoneKind, pullRequest, splitPatch } from '../../tools/lib/t3-patch.mjs'
 
 // The tool's throwaway folders, in a folder of this run: another run of it, or the tool itself, has its own in the usual one.
 const temp = path.join(root, 'temp')
@@ -76,9 +76,13 @@ test('what is code, what is a test, what stays with T3 Code', () => {
     'apps/server/src/a.ts': 'code', 'apps/web/src/i18n/useGt.ts': 'code', 'pnpm-lock.yaml': 'code', 'patches/x.patch': 'code',
     'apps/server/src/a.test.ts': 'test', 'apps/server/src/story/a.story.ts': 'test', 'apps/web/src/b.browser.test.tsx': 'test',
     'apps/web/src/i18n/translations/de.json': 'text', 'apps/desktop/src/i18n/translations/pt-BR.json': 'text',
-    'apps/mobile/src/i18n/translations/de.json': 'never', 'apps/mobile-nitro/a.ts': 'never', 'packages/mobile-ui/a.ts': 'never', 'apps/marketing/a.astro': 'never',
+    'apps/mobile/src/a.ts': 'phone', 'apps/mobile/src/i18n/translations/de.json': 'phone', 'apps/mobile/README.md': 'never', 'apps/mobile-nitro/a.ts': 'never', 'packages/mobile-ui/a.ts': 'never', 'apps/marketing/a.astro': 'never',
     'infra/relay/a.ts': 'never', 'docs/a.ts': 'never', '.github/workflows/ci.yml': 'never', 'apps/server/README.md': 'never', 'apps/web/_gt/x.json': 'never',
   })) assert.equal(kindOf(file), kind, file)
+  for (const [file, kind] of Object.entries({
+    'apps/mobile/src/a.tsx': 'code', 'apps/mobile/src/a.android.tsx': 'code', 'apps/mobile/modules/x/android/src/X.kt': 'code', 'apps/mobile/src/a.test.ts': 'test',
+    'apps/mobile/src/i18n/translations/de.json': 'text', 'apps/mobile/src/a.ios.ts': 'ios', 'apps/mobile/modules/x/ios/X.swift': 'ios',
+  })) assert.equal(phoneKind(file), kind, file)
   assert.equal(pullRequest('revert(server): it (#61232, #61457) (#62672)'), 62672)
   assert.equal(pullRequest('fix: no number'), null)
 })
