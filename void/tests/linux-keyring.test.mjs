@@ -88,6 +88,42 @@ test('the service ends between the check and the writing: nothing stays in the k
   }
 })
 
+test('the service ends right after the writing: the value nobody was told of is taken back at the next question', async () => {
+  for (const old of [null, { old: true }]) {
+    for (const next of ['load', 'save', 'remove', 'other']) {
+      const pc = computer(), label = JSON.stringify([old, next])
+      if (old) await pc.keyring().save(old)
+      const { run } = pc
+      let searches = 0
+      pc.run = async (command, args) => {
+        // The first one is before the writing.
+        if (/SearchItems/.test(args.join(' ')) && searches++ === 1) pc.service = null
+        return run(command, args)
+      }
+      const keyring = pc.keyring()
+      await assert.rejects(keyring.save(TOKEN), code('no_keyring'), label)
+      pc.run = run
+      pc.service = 'running'
+      assert.equal(pc.kept.get(`${SERVICE}/demo`), JSON.stringify(TOKEN), `${label}: it is still there`)
+      if (next === 'load') assert.deepEqual([await keyring.load(), await keyring.load()], [old, old], label)
+      if (next === 'save') {
+        // This one goes wrong in the same way, and what comes back is the one from before both.
+        pc.onWrite = () => { pc.service = null }
+        await assert.rejects(keyring.save({ zwei: 2 }), code('no_keyring'), label)
+        pc.onWrite = null
+        pc.service = 'running'
+        assert.deepEqual(await keyring.load(), old, label)
+      }
+      if (next === 'remove') await keyring.remove()
+      if (next === 'other') {
+        // Stored by the app started once more: that counts.
+        await pc.keyring().save({ neu: true })
+        assert.deepEqual(await keyring.load(), { neu: true }, label)
+      } else assert.deepEqual(await pc.keyring().load(), next === 'remove' ? null : old, label)
+    }
+  }
+})
+
 test('a save that was given up and comes through after all is taken back, and the old value is there again', async () => {
   for (const old of [null, { old: true }]) {
     const pc = computer()
