@@ -1,12 +1,15 @@
 // Void Code: "New in Void Code", once after an update, and again from the page About Void Code. Offers the switch
 // of an extension only where it is new to this user; news about one the user already has stays plain news. Updates
-// that only bring a new T3 Code have no points of their own, so the window stays closed for them.
-import { useNavigate } from "@tanstack/react-router";
+// that only bring a new T3 Code have no points of their own, so the window stays closed for them. Someone who starts
+// Void Code for the first time sees the Welcome page instead (whatsNewTurn).
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT, useLocale } from "gt-react";
 import { GiftIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
+import { useClientSettings, useClientSettingsHydrationStatus } from "~/hooks/useSettings";
+import { useProjects } from "~/state/entities";
 import { extensionPagePath, hostText, type ExtensionView } from "../settings/void/extensions.logic";
 import { useExtensions } from "../settings/void/useExtensions";
 import { Button } from "../ui/button";
@@ -23,9 +26,12 @@ import { Switch } from "../ui/switch";
 import {
   fetchCurrentWhatsNew,
   fetchWhatsNew,
+  isFirstStart,
   markWhatsNewSeen,
+  noteFirstStart,
   OPEN_WHATS_NEW_EVENT,
   whatsNewExtensionIds,
+  whatsNewTurn,
   type WhatsNewEntry,
 } from "./voidWhatsNew";
 
@@ -36,9 +42,17 @@ const RETRY_MS = 5_000;
 export function VoidWhatsNew() {
   const [entries, setEntries] = useState<readonly WhatsNewEntry[] | null>(null);
 
+  const settingsReady = useClientSettingsHydrationStatus() === "ready";
+  const onboardingCompletedAt = useClientSettings((settings) => settings.onboardingCompletedAt);
+  const onWelcomePage = useLocation({ select: ({ pathname }) => /^\/welcome\/?$/.test(pathname) });
+  const projectCount = useProjects().length;
+  const turn = whatsNewTurn({ settingsReady, onboardingCompletedAt, onWelcomePage, projectCount });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks a local service outside React once
   useEffect(() => {
-    if (!isElectron) return;
+    if (!isElectron || turn === "wait") return;
+    if (turn === "first-start") noteFirstStart();
+    if (isFirstStart()) return;
     let cancelled = false;
     let timer: number | undefined;
     const ask = (attempt: number) => {
@@ -54,7 +68,16 @@ export function VoidWhatsNew() {
       );
     };
     ask(0);
-    // The page About Void Code shows the current points again on request.
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [turn]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the page About Void Code, which shows the current points again on request
+  useEffect(() => {
+    if (!isElectron) return;
+    let cancelled = false;
     const again = () => {
       fetchCurrentWhatsNew().then(
         (found) => {
@@ -66,7 +89,6 @@ export function VoidWhatsNew() {
     window.addEventListener(OPEN_WHATS_NEW_EVENT, again);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
       window.removeEventListener(OPEN_WHATS_NEW_EVENT, again);
     };
   }, []);

@@ -1,5 +1,37 @@
 {
-  "next": [],
+  "next": [
+    {
+      "extension": "skills",
+      "title": {
+        "en": "Discover skills",
+        "de": "Skills entdecken"
+      },
+      "text": {
+        "en": "Search over 600 skills from well-known makers in your own words and install one in two clicks, or paste a link from GitHub. Before that you see where it comes from, what is inside and what the check noticed. You find it under Settings → Agents → Skills & plugins → Discover.",
+        "de": "Suche mit eigenen Worten in über 600 Skills bekannter Hersteller und installiere einen mit zwei Klicks, oder füge einen Link von GitHub ein. Vorher siehst du, woher er kommt, was drinsteckt und was der Prüfung aufgefallen ist. Du findest es unter Einstellungen → Agenten → Skills & Plugins → Entdecken."
+      }
+    },
+    {
+      "title": {
+        "en": "First steps for newcomers",
+        "de": "Erste Schritte für Neue"
+      },
+      "text": {
+        "en": "Someone new now gets a welcome, a short list in the sidebar, tasks to try and a tour through the app. If you want to see it too, open it under Settings → System → About Void Code.",
+        "de": "Wer neu ist, bekommt jetzt eine Begrüßung, eine kurze Liste in der Seitenleiste, Aufgaben zum Ausprobieren und einen Rundgang durch die App. Wenn du es auch sehen willst, öffne es unter Einstellungen → System → Über Void Code."
+      }
+    },
+    {
+      "title": {
+        "en": "Starts on slow PCs too",
+        "de": "Startet auch auf langsamen PCs"
+      },
+      "text": {
+        "en": "When the PC was busy, Void Code could stay at its first picture and open a browser window instead. It now waits long enough.",
+        "de": "War der PC gerade ausgelastet, konnte Void Code beim Startbild hängen bleiben und stattdessen ein Browserfenster öffnen. Jetzt wartet es lange genug."
+      }
+    }
+  ],
   "released": [
     {
       "version": "0.1.16-void.11",
