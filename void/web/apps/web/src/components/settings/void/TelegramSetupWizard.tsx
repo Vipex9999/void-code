@@ -174,7 +174,8 @@ function BotStep({
   const gt = useGT();
   const state = telegram.state;
   const configured = Boolean(state?.configured && !state.secretsError);
-  const [replacing, setReplacing] = useState(kind === "token" || !configured);
+  // Without a bot the field stands there anyway; a keyring that opens meanwhile shows the bot it kept.
+  const [replacing, setReplacing] = useState(kind === "token");
   const [input, setInput] = useState("");
   const [check, setCheck] = useState<TokenCheck>({ kind: "idle" });
   const [showImport, setShowImport] = useState(kind === "import");
@@ -236,6 +237,20 @@ function BotStep({
 
   const ok = check.kind === "ok";
   const ready = configured && !replacing && check.kind !== "checking";
+  const waits = state?.connection?.state;
+  if (waits === "no_keyring" || waits === "keyring_locked")
+    return (
+      <>
+        <WizardPanel>
+          <KeyringNote telegram={telegram} locked={waits === "keyring_locked"} />
+        </WizardPanel>
+        <WizardFooter>
+          <Button variant="ghost" onClick={onLater}>
+            {gt`Later`}
+          </Button>
+        </WizardFooter>
+      </>
+    );
   const bot = ok
     ? check.bot
     : state?.bot
@@ -379,6 +394,43 @@ function BotStep({
         </Button>
       </WizardFooter>
     </>
+  );
+}
+
+/** On Linux the token lies in the keyring: as long as that is missing or locked, no token can be read or stored. */
+function KeyringNote({ telegram, locked }: { telegram: TelegramHandle; locked: boolean }) {
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/40 px-3 py-2 text-sm">
+      <div role="status" className="flex min-w-0 items-start gap-2">
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+        <div className="min-w-0 space-y-0.5">
+          <p className="font-medium">
+            {locked ? gt`Your keyring is locked` : gt`No keyring found`}
+          </p>
+          <p className="text-muted-foreground text-xs">
+            {locked
+              ? gt`Unlock it and Telegram Remote goes on. Your token is still there.`
+              : gt`Telegram Remote keeps your token only there. Install gnome-keyring or KWallet and sign in to your computer again.`}
+          </p>
+        </div>
+      </div>
+      <Button
+        size="sm"
+        variant="outline"
+        className="shrink-0"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await telegram.post("retry");
+          setBusy(false);
+        }}
+      >
+        {busy ? <Spinner size="xs" /> : null}
+        {locked ? gt`Unlock` : gt`Check again`}
+      </Button>
+    </div>
   );
 }
 

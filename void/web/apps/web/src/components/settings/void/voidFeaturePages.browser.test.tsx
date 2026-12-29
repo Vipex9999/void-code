@@ -312,6 +312,41 @@ describe("Telegram Remote", () => {
     await expect.poll(() => services.sent.map(({ path }) => path)).toContain("telegram/retry");
   });
 
+  it.each([
+    ["no_keyring", "No keyring found", "Check again"],
+    ["keyring_locked", "Your keyring is locked", "Unlock"],
+  ] as const)("says it in the setup too, where no token helps: %s", async (kind, title, button) => {
+    using services = fakeServices(
+      withChange("telegram", {
+        enabled: false,
+        ready: false,
+        checks: [
+          {
+            id: "token",
+            title: { en: "Your bot" },
+            detail: { en: title },
+            required: true,
+            state: "error",
+          },
+        ],
+      }),
+      {
+        ...TELEGRAM,
+        platform: "linux",
+        configured: false,
+        owner: null,
+        connection: { state: kind },
+      },
+    );
+    await using _screen = await open("telegram");
+    await expect.poll(() => document.querySelector("[data-void-open-setup]")).not.toBeNull();
+    document.querySelector<HTMLElement>("[data-void-open-setup]")!.click();
+    await expect.element(page.getByRole("dialog").getByText(title)).toBeVisible();
+    expect(page.getByPlaceholder("123456789:AAH…").query()).toBeNull();
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect.poll(() => services.sent.map(({ path }) => path)).toContain("telegram/retry");
+  });
+
   it("offers no Windows voice on Linux, and says when the window decides who is at the PC", async () => {
     using _services = fakeServices(FEATURES, {
       ...TELEGRAM,

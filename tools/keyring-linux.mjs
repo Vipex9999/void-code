@@ -120,6 +120,8 @@ async function start() {
       await window.shot(name)
       return await window.js('document.body.innerText') ?? ''
     },
+    shot: window.shot,
+    sees: name => window.js(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === ${JSON.stringify(name)} && b.getClientRects().length)`),
     click: name => window.js(`(b => { b?.click(); return Boolean(b) })([...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(name)} && b.getClientRects().length))`),
     async stop() {
       window.close()
@@ -187,14 +189,19 @@ try {
     })
     info(`the system asked ${count} times for the password`)
     check('a locked keyring is said', locked.connection?.state === 'keyring_locked', JSON.stringify(locked.connection))
-    const page = await app.page('/settings/telegram', 'telegram-locked.png')
-    check('and the page says what helps', page.includes('Dein Schlüsselbund ist gesperrt') && page.includes('Entsperren'))
-    check('its button is there', await app.click('Entsperren'))
+    const { result: page } = await cancelling(() => app.page('/settings/telegram', 'telegram-locked.png'))
+    check('and the page says what helps', page.includes('Dein Schlüsselbund ist gesperrt. Entsperre ihn'))
+    check('its setup opens', await app.click('Einrichten'))
+    check('and has the button', await until('the button', () => app.sees('Entsperren'), 20_000).catch(() => false))
+    await app.shot('telegram-locked-setup.png')
+    await app.click('Entsperren')
     check('and lets the system ask for the password', await until('the question', () => questions().length > 0, 20_000).catch(() => false))
     await wait(1000)
     spawnSync('xdotool', ['type', '--delay', '60', 'invented'], { stdio: 'ignore' })
     spawnSync('xdotool', ['key', 'Return'], { stdio: 'ignore' })
     const open = await until('Telegram Remote going on', async () => { const state = await telegram(); return state.configured && state.connection?.state !== 'keyring_locked' ? state : null }, 60_000).catch(telegram)
+    await wait(1500)
+    await app.shot('telegram-unlocked-setup.png')
     check('with the password it goes on, and nothing was lost', open.configured === true && open.connection?.state === 'not_paired', JSON.stringify(open.connection))
     const cloudOpen = await until('Cloud Sync going on', async () => { const state = await cloudState(); return state.connected && state.storage === 'ready' ? state : null }, 60_000).catch(cloudState)
     check('and so does Cloud Sync', cloudOpen.connected === true && cloudOpen.storage === 'ready', JSON.stringify(cloudOpen).slice(0, 300))
