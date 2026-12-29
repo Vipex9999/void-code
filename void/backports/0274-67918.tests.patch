@@ -1,0 +1,89 @@
+diff --git a/apps/server/src/vcs/GitVcsDriver.test.ts b/apps/server/src/vcs/GitVcsDriver.test.ts
+index e6a14ff09053e47c1acab321d72106fdd2a8b1c4..9259c1574589331503652b80e2c37b57a278fde2 100644
+--- a/apps/server/src/vcs/GitVcsDriver.test.ts
++++ b/apps/server/src/vcs/GitVcsDriver.test.ts
+@@ -1720,6 +1720,7 @@ it.effect.each(["never tracked before", "deleted before"] as const)(
+       const nested = path.join(cwd, "nested");
+       yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n*.log\n");
+       const deleted = path.join(cwd, "deleted.log");
++      const intended = path.join(cwd, "intended.log");
+       if (before === "never tracked before") {
+         // An older commit that untracked the file says nothing about the checkpoint.
+         yield* fs.writeFileString(path.join(cwd, ".env"), "OLD\n");
+@@ -1737,8 +1738,12 @@ it.effect.each(["never tracked before", "deleted before"] as const)(
+       yield* fs.makeDirectory(nested);
+       yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
+       yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
++      yield* fs.writeFileString(intended, "INTENDED\n");
++      // Later than every file written here.
++      yield* TestClock.setTime(2_000_000_000_000);
+       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
++      yield* git(["add", "-f", "-N", "intended.log"]);
+       if (before === "deleted before") yield* fs.writeFileString(deleted, "turn\n");
+       yield* git(["add", "-f", ".env", "added.txt"]);
+       if (before === "never tracked before") {
+@@ -1748,6 +1753,7 @@ it.effect.each(["never tracked before", "deleted before"] as const)(
+       }
+       assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+       assert.equal(yield* fs.readFileString(path.join(cwd, ".env")), "TOKEN\n");
++      assert.equal(yield* fs.readFileString(intended), "INTENDED\n");
+       assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
+       assert.isFalse(yield* fs.exists(deleted));
+       assert.deepStrictEqual(yield* fs.readDirectory(nested), [".env"]);
+@@ -1784,6 +1790,55 @@ it.effect.each([{ workspace: "." }, { workspace: "pkg" }] as const)(
+     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+ );
+ 
++it.effect("a restore leaves files as they are that the turn never touched", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const driver = yield* GitVcsDriver.makeVcsDriverShape();
++    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-restore-untouched-" });
++    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
++    const write = (file: string, contents: string) =>
++      fs.writeFileString(path.join(cwd, file), contents);
++    const read = (file: string) => fs.readFileString(path.join(cwd, file));
++    yield* git(["config", "core.eol", "lf"]);
++    // Same size and times as the file it replaces, like a copy on Windows: Git's stat check misses it.
++    yield* git(["config", "core.trustctime", "false"]);
++    const writeSameStat = Effect.fnUntraced(function* (contents: string) {
++      yield* write("same-stat.txt", contents);
++      yield* fs.utimes(path.join(cwd, "same-stat.txt"), 1_000_000_000, 1_000_000_000);
++    });
++    yield* write("edited-before.txt", "committed\n");
++    yield* write("endings.txt", "one\ntwo\n");
++    yield* git(["add", "-A"]);
++    yield* git(["commit", "-qm", "files"]);
++    yield* write(".gitattributes", "* text=auto\n");
++    // Git would write both with one kind of line ending.
++    const untouched = ["edited-before.txt", "added-before.txt"];
++    for (const file of untouched) yield* write(file, "one\r\ntwo\n");
++    yield* writeSameStat("mine\n");
++
++    // Later than every file written so far.
++    const capturedAt = 2_000_000_000_000;
++    yield* TestClock.setTime(capturedAt);
++    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
++    yield* write("file.txt", "turn\n");
++    yield* write("added.txt", "turn\n");
++    // Line-ending edits keep their blob, so only the file on disk shows them.
++    yield* write("endings.txt", "one\r\ntwo\r\n");
++    yield* fs.utimes(path.join(cwd, "endings.txt"), capturedAt / 1000, capturedAt / 1000);
++    yield* writeSameStat("turn\n");
++
++    assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
++
++    for (const file of untouched) assert.equal(yield* read(file), "one\r\ntwo\n", file);
++    assert.equal(yield* read("file.txt"), "unstaged\n");
++    assert.equal(yield* read("endings.txt"), "one\ntwo\n");
++    assert.equal(yield* read("same-stat.txt"), "mine\n");
++    assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
++    assert.equal((yield* git(["diff", "--cached", "--name-only"])).stdout, "");
++  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
++);
++
+ it.effect("changes nothing when the ignored files a restore must keep cannot be listed", () =>
+   Effect.gen(function* () {
+     const fs = yield* FileSystem.FileSystem;

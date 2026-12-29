@@ -3976,6 +3976,27 @@
         "apps/server/src/vcs/GitVcsDriver.test.ts"
       ],
       "tests": "adapted"
+    },
+    {
+      "id": "0274",
+      "pr": 67918,
+      "commit": "296f22ae5a06fc5ecd5fff0a0bd88dcd0d399d3e",
+      "kind": "fix",
+      "title": "fix(server): reverting files no longer changes files the turn never touched",
+      "why": "A rewind with files leaves the files alone that the turns did not touch, down to their line endings.",
+      "needs": [
+        "0041",
+        "0109",
+        "0269",
+        "0270",
+        "0271",
+        "0272"
+      ],
+      "adapted": true,
+      "testFiles": [
+        "apps/server/src/vcs/GitVcsDriver.test.ts"
+      ],
+      "tests": "adapted"
     }
   ]
 }
