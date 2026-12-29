@@ -180,7 +180,11 @@ test('release.yml: the fixes whose tests only Windows can run are tested there',
   const workflow = fs.readFileSync(path.join(import.meta.dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8')
   const job = /^  windows-fixes:\n[\s\S]*?(?=^  \S)/m.exec(workflow)[0]
   const tests = [...job.matchAll(/^ +only (\S+) '([^']+)'$/gm)].map(([, file, name]) => ({ file, name }))
-  assert.equal(tests.length, 3)
+  assert.equal(tests.length, 4)
+  // Whole files: the ones with the links between folders, and how the background service takes an update.
+  assert.match(job, /^ +whole src\/vcs\/checkpointFolderLinks\.test\.ts 14$/m)
+  assert.match(job, /numPassedTests === r\.numTotalTests/)
+  assert.match(job, /^ +vp test run src\/serviceLauncher\.test\.ts$/m)
   // -t with a name nobody has skips every test and ends with 0: the job counts the ones that ran itself.
   assert.match(job, /numPassedTests[\s\S]*process\.exit\(n === 1 \? 0 : 1\)/)
   const lines = loadBackports().patches.map(p => path.join(BACKPORTS, fileNames(p).tests)).filter(f => fs.existsSync(f)).map(f => fs.readFileSync(f, 'utf8'))

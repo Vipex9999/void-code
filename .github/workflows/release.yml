@@ -325,6 +325,16 @@ jobs:
           only src/process/windowsProcessEnvironment.test.ts 'through FFI without PowerShell'
           only src/terminal/Manager.test.ts 'via FFI without spawning PowerShell'
           only src/vcs/GitVcsDriver.test.ts 'holds a file named NUL'
+          # A whole file: every test in it has to pass, and none may skip itself here.
+          whole() {
+            rm -f ran.json
+            vp test run "$1" --reporter=default --reporter=json --outputFile.json=ran.json
+            node -e 'const r = JSON.parse(fs.readFileSync("ran.json", "utf8")); console.log(`${r.numPassedTests} of ${r.numTotalTests} passed: ${process.argv[1]}`); process.exit(r.numPassedTests >= Number(process.argv[2]) && r.numPassedTests === r.numTotalTests ? 0 : 1)' "$1" "$2"
+          }
+          whole src/vcs/checkpointFolderLinks.test.ts 14
+          only src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts 'names the folder links whose files a rewind left'
+          # How the background service takes an update, on the system that locks files in use.
+          vp test run src/serviceLauncher.test.ts
 
   build:
     name: Build installer
