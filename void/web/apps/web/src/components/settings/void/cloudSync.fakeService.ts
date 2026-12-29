@@ -32,6 +32,8 @@ export function fakeCloud(
     /** This PC has the key of it. */
     known: false,
     changed: false,
+    /** The keyring of a Linux computer does not answer when this PC is disconnected. */
+    keyringAway: false,
     fetch: IN_CLOUD,
     save: TO_SAVE,
     /** What the look noticed about other PCs. */
@@ -78,8 +80,8 @@ export function fakeCloud(
     },
     password: () => set({ passwordOpen: false }),
     disconnect: () => {
-      set({ connected: false, cloud: null });
-      return { passwordRemoved: null };
+      set({ connected: false, cloud: null, leftover: now.keyringAway });
+      return { passwordRemoved: null, accessRemoved: !now.keyringAway };
     },
     selection: (body) => {
       const chosen = body as { projects?: readonly (string | null)[] };

@@ -143,15 +143,15 @@ test('the password a login of a Nextcloud gave is taken back there when nobody u
   assert.deepEqual(taken, [])
   await join(access('second'))
   assert.deepEqual(taken, [{ address: 'https://cloud.example.test/', name: 'ada', password: 'first', localHttp: false }])
-  assert.deepEqual(await engine.disconnect(), { passwordRemoved: true })
+  assert.deepEqual(await engine.disconnect(), { passwordRemoved: true, accessRemoved: true })
   assert.equal(taken.at(-1).password, 'second')
   assert.equal(engine.status().connected, false)
   // Without a connection it is forgotten here all the same.
   await join(access('third'))
   answer = async () => { throw cloudError('offline', 'no connection') }
-  assert.deepEqual(await engine.disconnect(), { passwordRemoved: false })
+  assert.deepEqual(await engine.disconnect(), { passwordRemoved: false, accessRemoved: true })
   await join(w.way)
-  assert.deepEqual(await engine.disconnect(), { passwordRemoved: null })
+  assert.deepEqual(await engine.disconnect(), { passwordRemoved: null, accessRemoved: true })
   await engine.close()
 })
 

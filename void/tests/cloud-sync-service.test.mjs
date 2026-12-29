@@ -200,7 +200,7 @@ test('the way of a user: connect, save, fetch on the second PC, a conflict, the 
   await a.run('sync')
   assert.deepEqual((await a.get('report')).report.headline, 'Alles ist schon auf dem neuesten Stand.')
 
-  assert.deepEqual(await a.post('disconnect'), { ok: true, passwordRemoved: null })
+  assert.deepEqual(await a.post('disconnect'), { ok: true, passwordRemoved: null, accessRemoved: true })
   assert.equal((await a.get('state')).connected, false)
   assert.equal(fs.existsSync(path.join(laptop.dir, 'secrets.json')), false)
   assert.ok(Object.keys(laptop.titles()).length === 3, 'the threads stay')
@@ -586,7 +586,7 @@ test('the login of a Nextcloud: the browser, cancelling it, connecting, and taki
   assert.equal(fake.login.revoked, false)
   pc.say('thread:1', 'Hallo')
   await app.run('save')
-  assert.deepEqual(await app.post('disconnect'), { ok: true, passwordRemoved: true })
+  assert.deepEqual(await app.post('disconnect'), { ok: true, passwordRemoved: true, accessRemoved: true })
   assert.equal(fake.login.revoked, true)
 
   const said = [...app.seen, fs.readFileSync(LOG, 'utf8')].join('\n').replaceAll(url, '')
@@ -821,7 +821,7 @@ test('a test copy of the app only reaches a cloud that was made for the test', a
     return now.report && now
   })
   assert.equal(report.error.code, 'test_copy')
-  assert.deepEqual(await app.post('disconnect'), { ok: true, passwordRemoved: false })
+  assert.deepEqual(await app.post('disconnect'), { ok: true, passwordRemoved: false, accessRemoved: true })
 })
 
 test('without a usable port it stays off instead of taking the one of the real app', async () => {

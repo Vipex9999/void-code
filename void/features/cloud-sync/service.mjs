@@ -21,7 +21,7 @@
 //                         { kind: 'folder', folder }, { kind: 'webdav', address, name, password, localHttp? } or
 //                         { kind: 'nextcloud' } after the login. reset: this PC has the key and sets this password first
 //   POST password         { password }: another one for the cloud this PC is connected with
-//   POST disconnect       → { passwordRemoved }
+//   POST disconnect       → { passwordRemoved, accessRemoved }
 //   POST selection        { all: true } or { projects: [id, null for the threads without a project] }
 //   POST project          { id, folder: string|null, projectId? }
 //   POST preview          { kind: 'save'|'fetch' }, begins one
@@ -57,6 +57,8 @@ const MAX_BODY = 1024 * 1024
 const LOOK_MS = 1000
 /** So often a computer without a keyring is asked again while somebody looks at the page. */
 const STORAGE_MS = 5000
+/** How often a keyring is asked that may still have the access of a cloud this PC left. */
+const LEFTOVER_MS = 60_000
 /** So long an app password that nobody used is kept for the next try. */
 const LOGIN_KEPT_MS = 20 * 60_000
 const TAKE_BACK_MS = 15_000
@@ -110,7 +112,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
   let server = null, holdsPort = false
   let engine = null, bridge = null, engineError = null, timer = null
   let login = null, preview = null
-  let storage = null, storageAt = 0
+  let storage = null, storageAt = 0, leftoverTimer = null
   let language = null
   /** Counts what is switched, so that whatever still waits sees that it is late. */
   let round = 0
@@ -193,9 +195,17 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     begin({ ...open, tries })
   }
 
-  /** Whether the access can be kept here. Once it can, nobody has to ask again: what goes wrong then says so itself. */
+  /**
+   * Whether the access can be kept here. Once it can, nobody has to ask again: what goes wrong then says so itself. While
+   * a keyring may still have the access of a cloud this PC left, it is asked now and then, also without a window.
+   */
   function lookAtStorage() {
-    if (!engine || storage === 'ready' || Date.now() - storageAt < (deps.storageMs ?? STORAGE_MS)) return
+    clearTimeout(leftoverTimer)
+    if (engine?.status().leftover) {
+      leftoverTimer = setTimeout(lookAtStorage, deps.leftoverMs ?? LEFTOVER_MS)
+      leftoverTimer.unref()
+    } else if (storage === 'ready') return
+    if (!engine || Date.now() - storageAt < (deps.storageMs ?? STORAGE_MS)) return
     storageAt = Date.now()
     const mine = engine
     mine.storage().then(found => { if (engine === mine) storage = found }, () => {})
@@ -204,6 +214,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
   async function stopEngine() {
     const old = engine
     engine = null
+    clearTimeout(leftoverTimer)
     storage = null
     storageAt = 0
     preview = null
@@ -323,6 +334,7 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
       error: engineError && failure(engineError),
       connected: status?.connected ?? false,
       storage: storage ?? 'ready',
+      leftover: status?.leftover ?? false,
       cloud: status?.cloud ?? null,
       device: status?.device ? { name: status.device.name } : { name: os.hostname() },
       selection: status?.selection ?? { all: true },
@@ -371,9 +383,10 @@ export function createCloudSyncService({ dataDir, enabled, deps = {} }) {
     'POST disconnect': async () => {
       dropLogin()
       preview = null
-      const { passwordRemoved } = await ready().disconnect()
-      say('disconnected')
-      return { passwordRemoved }
+      const { passwordRemoved, accessRemoved } = await ready().disconnect()
+      say(accessRemoved ? 'disconnected' : 'disconnected, and the keyring did not answer')
+      lookAtStorage()
+      return { passwordRemoved, accessRemoved }
     },
     'POST selection': body => {
       ready().setSelection(body)

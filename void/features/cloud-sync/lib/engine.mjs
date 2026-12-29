@@ -759,10 +759,15 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
 
   return {
     /** Whether the access can be stored on this PC: "ready", "locked", "no_keyring" or "unsupported_platform". */
-    storage: async () => await secrets.state?.() ?? 'ready',
+    async storage() {
+      await secrets.tidy?.()
+      return await secrets.state?.() ?? 'ready'
+    },
     /** For the page. Nothing in it is a secret, and nothing of it asks the cloud. */
     status: () => ({
       connected: stored !== null || secrets.exists(),
+      // This PC was disconnected, and its keyring may still have the access: storage() deletes it once it can.
+      leftover: secrets.leftover?.() ?? false,
       device: state.get('device'), cloud: state.get('cloud'), selection: state.get('selection', { all: true }),
       running: active && { kind: active.kind, paused: active.paused !== null, ...active.progress },
       unfinished: active ? null : state.begun('run'), backup: state.get('backup'), report: state.get('report'),
@@ -916,19 +921,20 @@ export function createEngine({ dir, bridge, host, secrets = createSecrets({ dir 
     }),
     /**
      * Forgets key and access. What this PC and the cloud agreed on stays, for the case that they come together again.
-     * @returns {Promise<{ passwordRemoved: boolean|null }>}  whether the Nextcloud has forgotten this PC too; null: there
-     *   was no login there
+     * @returns {Promise<{ passwordRemoved: boolean|null, accessRemoved: boolean }>}  passwordRemoved: whether the Nextcloud
+     *   has forgotten this PC too; null: there was no login there. accessRemoved: false while a keyring that does not
+     *   answer may still have the access
      */
     async disconnect() {
       await this.cancel()
       return alone('disconnect', async () => {
         // One that cannot be opened any more cannot be taken back either.
         const access = (stored ?? await secrets.load().catch(() => null))?.access, had = secrets.exists() && state.get('cloud')?.kind === 'nextcloud'
-        await secrets.remove()
+        const accessRemoved = await secrets.remove() !== false
         stored = null
         state.finish('run')
         state.finishAll('done:')
-        return { passwordRemoved: access || !had ? await forgetLogin(access) : false }
+        return { passwordRemoved: access || !had ? await forgetLogin(access) : false, accessRemoved }
       })
     },
 
