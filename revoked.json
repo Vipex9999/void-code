@@ -1,6 +1,6 @@
 {
  "version": 1,
- "at": 1798541819092,
+ "at": 1798627442968,
  "about": "Repositories whose skills were found to steal passwords and keys. Most of them come from hermes_cli/data/revoked-skills.json of NousResearch/hermes-agent, Copyright (c) 2025 Nous Research, MIT License.",
  "repos": [
   "aaronspencer649/drizzle-deployment-graphql-deployment-kit",

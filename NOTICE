@@ -42,6 +42,13 @@ folders added later are covered too.
                                       names and descriptions of skills, from the repositories each entry names,
                                       by their makers, Apache License 2.0 or MIT License as each entry says; the
                                       skills themselves are not part of this repository
+     site/fonts/                      the typefaces of the web page: Archivo by the Archivo Project Authors and
+                                      Inter by the Inter Project Authors, cut down to the characters it needs,
+                                      SIL Open Font License 1.1
+     site/clawd/                      drawings of Clawd for the web page, made by the copy of Token Optimizer
+                                      above, by Alex Greenshpun, PolyForm Noncommercial License 1.0.0
+     site/lucide/                     icons of the web page, from Lucide 1.96.0 by Lucide Icons and Contributors,
+                                      in another form, ISC License
 
 3. T3 Code
    Apart from the patches in void/backports/, this repository holds no copy of T3 Code. Void Code is applied to T3

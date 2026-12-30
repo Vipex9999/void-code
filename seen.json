@@ -1373,7 +1373,9 @@
   "weight": {
    "tools": [],
    "notes": {}
-  }
+  },
+  "hash": "5f42264fae250336a3f0d8f2d67aab1dc1731fa64d9dafff080b07dc2d97fb68",
+  "at": 1798627442968
  },
  "google/skills/skills/cloud/cloud-operator": {
   "weight": {

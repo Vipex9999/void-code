@@ -1,10 +1,11 @@
-# Skills to discover, 2026-12-29
+# Skills to discover, 2026-12-30
 
 631 skills in the list.
 
-## Waits until (3)
+## Waits until (4)
 
 - `google/skills/skills/cloud/bigquery-migration-validator@6b30d2e09530`: 2027-01-05
+- `google/skills/skills/cloud/cloud-network-insights@5f42264fae25`: 2027-01-06
 - `google/skills/skills/cloud/google-cloud-solution-agentic-ai-data-science-workflow@9f65e9970296`: 2027-01-05
 - `google/skills/skills/cloud/google-cloud-solution-n-tier-serverless-web-app@6d07c38b8aad`: 2027-01-05
 
