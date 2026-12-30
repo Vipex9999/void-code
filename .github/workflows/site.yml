@@ -1,0 +1,51 @@
+name: Web page
+run-name: Puts the web page online
+
+# https://vipex9999.github.io/void-code: site/ built with version, downloads and news of the last release.
+# After a release the page is built again on its own. A push by the release's own token starts no workflow, therefore
+# "workflow_run". On the daily evaluation it runs along and puts the same page online once more.
+on:
+  push:
+    branches: [void]
+    paths:
+      - "site/**"
+      - "assets/social-preview.jpg"
+      - "void/web/apps/web/src/components/void/voidTokenBar.css"
+      - ".github/workflows/site.yml"
+  workflow_run:
+    workflows: ["Release and T3 Code evaluation"]
+    types: [completed]
+    branches: [void]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  site:
+    name: Build, test and publish
+    if: github.repository == 'Vipex9999/void-code' && github.ref == 'refs/heads/void' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # The branch as it is now: the release has just written its version into it.
+      - uses: actions/checkout@v6
+        with: { ref: void, persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24 }
+      - run: node --test void/tests/site.test.mjs
+      - run: node site/build.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: build/site }
+      - uses: actions/deploy-pages@v5
+        id: deploy

@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ROOT, loadFeatures, withSection } from '../../tools/readme-features.mjs'
 import { badges, DIR } from '../../tools/badges.mjs'
+import { scenes, withPage, DIR as SCENE_DIR } from '../../tools/readme-scenes.mjs'
 import { pictures, TILES, withTiles, DIR as TILE_DIR } from '../../tools/readme-tiles.mjs'
 
 const features = loadFeatures()
@@ -41,6 +42,12 @@ test('a part that is not finished yet shows up nowhere', () => {
 test('the README lists exactly these features', () => {
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
   assert.equal(withSection(readme, features), readme, 'README.md is behind: run node tools/readme-features.mjs')
+})
+
+test('the README says the same about the whole app as the web page', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
+  assert.equal(withPage(readme), readme, 'README.md is behind: run node tools/readme-scenes.mjs --text (without --text after a change of the windows)')
+  for (const { id, alt } of scenes()) assert.ok(alt && fs.existsSync(path.join(ROOT, SCENE_DIR, `scene-${id}.webp`)), id)
 })
 
 test('the README shows the tour of the app', () => {

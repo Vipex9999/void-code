@@ -1,0 +1,100 @@
+{
+ "en": {
+  "away": {
+   "text": "You are away · 2 threads are running\n🟠 Invoices as PDF · #M2\n🔵 Faster product search · #T5",
+   "buttons": []
+  },
+  "approval": {
+   "text": "🔐 <b>Invoices as PDF</b>\nMay I run this command?\n<pre>npm install pdf-lib</pre>\nReason: “Install the PDF library”\n\n🟠 Claude · Shop · #M2",
+   "buttons": [
+    [
+     {
+      "text": "✅ Allow once",
+      "style": "success"
+     },
+     {
+      "text": "⛔ Deny",
+      "style": "danger"
+     }
+    ],
+    [
+     {
+      "text": "💬 Deny + note"
+     },
+     {
+      "text": "■ Stop"
+     }
+    ]
+   ]
+  },
+  "approved": {
+   "text": "✓ <b>Invoices as PDF</b>\nAllowed · 22:19\n\n🟠 Claude · Shop · #M2",
+   "buttons": []
+  },
+  "done": {
+   "text": "✅ <b>Invoices as PDF</b>\nEvery order now has an invoice as a PDF, and all 52 tests pass.\n\n🟠 Claude · Shop · #M2",
+   "buttons": [],
+   "width": 1200,
+   "height": 480
+  },
+  "morning": {
+   "text": "🌅 Overnight: 3 done\n🔵 Faster product s… · 41 min · #T5\n🔵 Nightly dependenc… · 6 min · #N1\n🟠 Fix the failing build · 9 min · #C3",
+   "buttons": [
+    [
+     {
+      "text": "Overview"
+     }
+    ]
+   ]
+  }
+ },
+ "de": {
+  "away": {
+   "text": "Du bist weg · 2 Threads laufen\n🟠 Rechnungen als PDF · #M2\n🔵 Schnellere Produktsuche · #T5",
+   "buttons": []
+  },
+  "approval": {
+   "text": "🔐 <b>Rechnungen als PDF</b>\nDarf ich diesen Befehl ausführen?\n<pre>npm install pdf-lib</pre>\nGrund: „Die PDF-Bibliothek installieren“\n\n🟠 Claude · Shop · #M2",
+   "buttons": [
+    [
+     {
+      "text": "✅ Einmal erlauben",
+      "style": "success"
+     },
+     {
+      "text": "⛔ Ablehnen",
+      "style": "danger"
+     }
+    ],
+    [
+     {
+      "text": "💬 Ablehnen + Notiz"
+     },
+     {
+      "text": "■ Stopp"
+     }
+    ]
+   ]
+  },
+  "approved": {
+   "text": "✓ <b>Rechnungen als PDF</b>\nErlaubt · 22:19\n\n🟠 Claude · Shop · #M2",
+   "buttons": []
+  },
+  "done": {
+   "text": "✅ <b>Rechnungen als PDF</b>\nZu jeder Bestellung gibt es jetzt eine Rechnung als PDF, alle 52 Tests sind grün.\n\n🟠 Claude · Shop · #M2",
+   "buttons": [],
+   "width": 1200,
+   "height": 480
+  },
+  "morning": {
+   "text": "🌅 Über Nacht: 3 fertig\n🔵 Schnellere Produ… · 41 min · #T5\n🔵 Nächtliche Prüfun… · 6 min · #N1\n🟠 Roten Build repari… · 9 min · #C3",
+   "buttons": [
+    [
+     {
+      "text": "Übersicht"
+     }
+    ]
+   ]
+  }
+ }
+}

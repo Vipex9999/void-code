@@ -2,20 +2,23 @@
   <img src="assets/banner.webp" alt="Void Code by vpex@void, based on T3 Code 0.1.16, status unofficial" width="100%" />
 </p>
 
-<h3 align="center">Your coding agents, with the tools they were missing.</h3>
+<h1 align="center">You have the idea.<br />Your agents write the code.</h1>
 
 <p align="center">
-  Claude Code, Codex and more, side by side in one app.<br />
-  They use your desktop apps, reach you on your phone and show what they use.
+  Void Code is the desktop app for Claude Code, Codex, Antigravity, Cursor and all the others.<br />
+  Put them to work side by side, review what they build, and stay in charge. Even from your phone.
 </p>
 
 <p align="center">
   <a href="../../releases/latest"><img src="assets/badges/download.svg" alt="Download for Windows" height="52" /></a><br />
-  <sub>Also for <a href="#linux-beta">Linux (beta)</a></sub>
+  <sub>Free, for Windows. Also for <a href="#linux-beta">Linux (beta)</a></sub>
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> ·
+  <a href="https://vipex9999.github.io/void-code/">Web page</a> ·
+  <a href="#from-a-thought-to-a-merged-pull-request">What it is like</a> ·
+  <a href="#features">What Void Code adds</a> ·
+  <a href="#everything-it-can-do">Everything it can do</a> ·
   <a href="#install">Install</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="../../releases">What's new</a> ·
@@ -47,10 +50,54 @@
 > endorsed by, or maintained by T3 Tools, Inc. Please report problems with Void Code [here](../../issues), never to
 > the T3 Code team. Want the original? Get it at [t3.codes](https://t3.codes).
 
-## Features
+## From a thought to a merged pull request
 
-Void Code runs the coding agents you are signed in to, on your desktop and from your phone. What you do not need stays
-switched off.
+Use the agents you already have, with your own subscription or key. Each task gets a thread of its own, and if you like
+a Git worktree of its own, so ten of them can work at once without getting in each other's way. Everything you need to
+judge the result is in the same window: the plan, the diff, the running app, the pull request.
+
+<!-- scenes:start · made by tools/readme-scenes.mjs from the web page in site/, do not edit by hand -->
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/readme/scene-start.webp" alt="A new thread in Void Code: one task goes to Opus, GPT and Gemini at once, each with its own worktree" width="100%" />
+<h3>Put three agents on it</h3>
+<p>Not sure which model is best at this? Pick several and send once. Each gets a thread and a Git worktree of its own, so nobody writes into anybody’s files. You keep the version you like.</p>
+</td>
+<td width="50%" valign="top">
+<img src="assets/readme/scene-plan.webp" alt="An agent proposes a plan in four steps, and the answer changes one of them" width="100%" />
+<h3>Agree on the plan</h3>
+<p>In plan mode the agent reads first and tells you what it is going to do. Change what you don’t like, then let it build.</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/readme/scene-diff.webp" alt="The diff of a turn, with a comment on one of its lines" width="100%" />
+<h3>Say it on the line</h3>
+<p>Every turn has its own diff. Mark the lines that bother you and write why. Your comments collect in the message box, across as many files as you like, and go off together.</p>
+</td>
+<td width="50%" valign="top">
+<img src="assets/readme/scene-run.webp" alt="The running shop in the browser inside Void Code, one element of it picked, and the tests in the terminal" width="100%" />
+<h3>Look at it running</h3>
+<p>Browser, terminal and files sit beside the chat. Click the button that looks wrong and it lands in your message, with everything the agent needs to find it.</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/readme/scene-ship.webp" alt="A pull request in Void Code: every check is green after the agent fixed one, and it can be merged" width="100%" />
+<h3>Let it see the pull request through</h3>
+<p>The agent opens the pull request and keeps an eye on it. If a check fails or someone comments, it wakes up and takes care of it. You read, approve and merge without leaving the app.</p>
+</td>
+<td width="50%" valign="top">
+<img src="assets/readme/scene-night.webp" alt="The hours of a night beside a phone: at 22:19 a thread asks on Telegram whether it may run a command" width="100%" />
+<h3>Go to bed. It goes on.</h3>
+<p>Close the window and your agents keep working. Questions reach your phone on Telegram, tasks start on their own at night, and in the morning one message says what happened.</p>
+</td>
+</tr>
+</table>
+<!-- scenes:end -->
+
+<p align="center"><sub>These windows are redrawn after the app, with invented threads. On the <a href="https://vipex9999.github.io/void-code/">web page</a> you can click through them; the real app is right below.</sub></p>
 
 <p align="center">
   <picture>
@@ -59,6 +106,11 @@ switched off.
     <img src="assets/tour.webp" alt="A short tour of Void Code: a thread with the Token Optimizer bar, the settings with their search, skills and plugins on one page, the guided setup of Computer Use, a finished run on Telegram, and agents that keep working after the window is closed" width="100%" />
   </picture>
 </p>
+
+## Features
+
+Threads, reviews, the browser and much more come from T3 Code. This is what Void Code adds to it. What you do not need
+stays switched off.
 
 <!-- features:start · made by tools/readme-features.mjs from void/features/*/feature.json, do not edit by hand -->
 
@@ -162,6 +214,93 @@ The settings have seven areas instead of a long list, and a search that knows ev
 on walks you through what it needs. A golden dot at a tab says that it is on.
 
 <p align="center"><img src="assets/settings.webp" alt="The settings of Void Code with the areas General, Appearance, Chat, Agents, Projects & Git, Connections and System. Agents is open at Computer Use, which is switched on" width="100%" /></p>
+
+## Everything it can do
+
+<!-- everything:start · made by tools/readme-scenes.mjs from site/features.mjs, do not edit by hand -->
+
+<details>
+<summary><strong>Working with agents</strong>: all your agents in one app, one thread per task, change the agent mid-thread, subagents and 7 more</summary>
+
+- **All your agents in one app.** Claude Code, Codex, Antigravity, Cursor, OpenCode, Grok Build, Kiro, Pi, Muse Code, and any agent that speaks ACP.
+- **One thread per task.** Each can get its own Git worktree, so agents never write into each other’s files.
+- **One prompt, several models.** Send the same task to several models at once and keep the best result.
+- **Change the agent mid-thread.** Start with Claude, go on with Codex. The conversation comes along.
+- **Subagents.** An agent hands parts of its work to others, even of another maker, and you can look over their shoulder.
+- **Plans and questions.** Agents propose a plan or ask with options to click before they build.
+- **Step in while it works.** Queue the next message or steer the run that is going on.
+- **Go back.** Rewind a thread to an earlier message, with or without the files.
+- **Side chats.** Ask something in between without disturbing the thread.
+- **Threads without a project.** For a question, a script or an idea. It can become a project later.
+- **Take your conversations along.** Finds projects and conversations of Claude Code and other agents on your PC and imports them.
+
+</details>
+<details>
+<summary><strong>Code and review</strong>: diffs with comments, files, terminal, pull requests and 4 more</summary>
+
+- **Diffs with comments.** See what each turn changed, mark lines and send all comments in one message.
+- **Files.** Read and edit project files beside the chat, with previews for Markdown, tables and PDF.
+- **Terminal.** Several per thread, with the shell you like.
+- **Pull requests.** Open, review, comment on and merge them without leaving the app.
+- **An eye on the checks.** A thread can watch its pull request and wakes the agent when a check fails or someone comments.
+- **Issues.** Read issues and start a thread from one. Linear and Jira work too.
+- **Your Git host.** GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo and Gitea.
+- **Several repositories at once.** Treat a folder full of repositories as one project.
+
+</details>
+<details>
+<summary><strong>Seeing and doing</strong>: Computer Use, built-in browser, point at what you mean, Android and iPhone and 3 more</summary>
+
+- **Computer Use.** Agents work in the desktop apps you allow, with a real mouse and keyboard. Windows only for now.
+- **Built-in browser.** Your running site beside the chat. Agents open, click and check it themselves.
+- **Point at what you mean.** Click an element on the page or draw on it, and it lands in your message.
+- **Android and iPhone.** Emulators and real Android devices live in the app, iPhone simulators through a Mac.
+- **Show it any window.** Both Shift keys together attach the window in front to your message.
+- **Answers you can look at.** Agents answer with charts, diagrams and small interactive pages.
+- **Tools over MCP.** Connect MCP servers once and use them in your threads.
+
+</details>
+<details>
+<summary><strong>While you are away</strong>: Telegram Remote, voice messages, keeps running in the tray, scheduled tasks and 4 more</summary>
+
+- **Telegram Remote.** Questions, approvals and results reach your phone, and your answers go back into the thread.
+- **Voice messages.** Talk to your agent in the chat on Telegram; it can answer with its voice too.
+- **Keeps running in the tray.** Close the window and your agents go on working.
+- **Scheduled tasks.** Every morning, every Monday or once at three. The agent starts on its own.
+- **Webhooks.** A failed build or a new issue wakes an agent. Needs T3 Connect.
+- **Workflows (beta).** Chain agents, scripts and approvals into one process that survives a restart.
+- **Phone and browser.** Open your threads in a browser or in T3 Code’s phone app, at home or over T3 Connect or Tailscale.
+- **Guest links (beta).** Show someone a thread live. What they write waits for your OK.
+
+</details>
+<details>
+<summary><strong>Under control</strong>: four levels of trust, token bar, Token Optimizer, usage and costs and 3 more</summary>
+
+- **Four levels of trust.** From asking before every command to full access, set for each thread.
+- **Token bar.** Context, cache and usage limits on the edge of the message box, with a warning in time.
+- **Token Optimizer.** Saves tokens in Claude threads and keeps your work when a long thread is summarized. A bundled, adapted copy of Alex Greenshpun’s tool.
+- **Usage and costs.** What each agent used over days and weeks, and what it would have cost through the API.
+- **Quiet notifications.** If you like, only when a thread needs you.
+- **Passwords stay out of the chat.** When an agent needs a key, it asks on a private card.
+- **Tidy threads.** Pin, snooze, settle and archive threads, and search the archive.
+
+</details>
+<details>
+<summary><strong>Yours</strong>: Cloud Sync, skills & plugins on one page, discover over 600 skills, speak instead of typing and 5 more</summary>
+
+- **Cloud Sync.** Go on with your threads on another PC, encrypted through your own cloud. First version: it runs at the press of a button.
+- **Skills & plugins on one page.** See what your agents know, how often they use it, and switch off the rest.
+- **Discover over 600 skills.** Search in your own words, see what is inside, install in two clicks.
+- **Speak instead of typing.** Dictate into the message box; the speech model runs on your PC.
+- **Themes.** Light or dark, ready-made palettes, your own colours, fonts and a background picture.
+- **Your keys.** Change every shortcut.
+- **Settings you can search.** Seven areas and a search that knows everyday words.
+- **A start that takes you along.** Installs your first agent with you, then a tour and tasks to try.
+- **English and German.** Both looked after with the same care, every text of ours included.
+
+</details>
+
+<!-- everything:end -->
 
 ## Install
 
