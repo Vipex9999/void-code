@@ -70,6 +70,20 @@ test('the badges are pictures of this repository, and a release brings its own v
   assert.match(workflow, /node tools\/badges\.mjs\s+git add release\.json void\/whats-new\.json assets\/badges/)
 })
 
+test('after the first round the tiles take turns: one round for all, no two at the same time', () => {
+  const made = pictures()
+  const tiles = TILES.filter(t => !t.hidden)
+  const turns = tiles.map(({ id }) => {
+    const loops = [...made[`tile-${id}.svg`].matchAll(/-again (\d+)s ([\d.]+)s [^,}]*(?:\([^)]*\))? ?infinite/g)].map(m => [Number(m[1]), Number(m[2])])
+    assert.ok(loops.length > 0, `${id} does not repeat`)
+    assert.equal(new Set(loops.map(String)).size, 1, `${id}: its parts drift apart`)
+    return loops[0]
+  })
+  assert.equal(new Set(turns.map(([round]) => round)).size, 1, 'the tiles drift apart')
+  assert.equal(turns[0][0], tiles.length * (turns[1][1] - turns[0][1]))
+  assert.deepEqual(turns.map(([, start]) => start - turns[0][1]), tiles.map((_, i) => i * 4))
+})
+
 test('the tiles and symbols are up to date, and every extension has its own', () => {
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
   assert.equal(withTiles(readme), readme, 'the tiles are behind: run node tools/readme-tiles.mjs')

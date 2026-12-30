@@ -3,8 +3,9 @@
 //   node tools/readme-tiles.mjs            writes assets/readme/*.svg and the tiles in README.md
 //
 // A tile has two shapes: a card with a small drawing, and a flat row that <picture> takes on narrow screens. The
-// drawings move once, one after the other, then rest; with "reduce motion" they stand still from the start. GitHub
-// shows SVG as pictures, so there is no script and no font from elsewhere: texts leave room for wider system fonts.
+// drawings move once, one after the other; then they take turns for good, one every four seconds, while the others
+// rest. With "reduce motion" they stand still from the start. GitHub shows SVG as pictures, so there is no script, no
+// hover (a picture never hears of the pointer) and no font from elsewhere: texts leave room for wider system fonts.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,12 +35,38 @@ const window_ = (x, y, w, h, stroke = INK.line, more = '') => `<rect x="${x}" y=
 const bar = (x, y, w, colour = INK.line) => `<rect x="${x}" y="${y}" width="${w}" height="5" rx="2.5" fill="${colour}"/>`
 const arrow = '<path d="M0 0v15.5l4-3.6 2.7 6 2.8-1.2-2.7-5.9h5.4z" fill="#fff" stroke="#101013" stroke-width="1.2" stroke-linejoin="round"/>'
 
-/** Each drawing fills 270 × 96 above the words. `c` is the tile's colour, `d` when its turn comes, in seconds. */
+// The first round follows quickly, 0.4 s apart. The later ones begin when it is over, one tile every TURN seconds.
+// The tiles are separate pictures without a common clock: they keep their order because all have the same ROUND.
+const TURN = 4
+const REWIND = 0.5
+const PAUSE = 0.2
+const shown = () => TILES.filter(t => !t.hidden).length
+
+/** Moves the parts of the tile at `index`. A part is given as its class, when it starts within the drawing, how long it
+ *  takes, its easing, and its frames from 0 to 100 percent; the last frame is how it rests. The loop first brings
+ *  it back to its first frame, gently, then plays it again. */
+const mover = index => (part, after, take, ease, frames, times = 1) => {
+  const round = shown() * TURN
+  const percent = seconds => `${+(seconds / round * 100).toFixed(3)}%`
+  const start = REWIND + PAUSE + after
+  const rest = frames.at(-1)[1]
+  const again = [`0%{${rest};animation-timing-function:ease-in-out}`, `${percent(REWIND)}{${frames[0][1]}}`]
+  for (let n = 0; n < times; n++) {
+    // A repetition starts a moment after the end of the one before, so that it jumps back instead of gliding.
+    for (const [share, css] of frames) again.push(`${percent(start + (n + share / 100) * take + (n && !share ? 0.01 : 0))}{${css}}`)
+  }
+  again.push(`to{${rest}}`)
+  return `.${part}{animation:${part} ${take}s ${at(0.6 + index * 0.4 + after)}s ${ease} ${times} both,${part}-again ${round}s ${at(8 + index * TURN)}s ${ease} infinite}`
+    + `@keyframes ${part}{${frames.map(([share, css]) => `${share}%{${css}}`).join('')}}@keyframes ${part}-again{${again.join('')}}`
+}
+
+/** Each drawing fills 270 × 96 above the words. `c` is the tile's colour, `move` lets a part of it move. */
 export const TILES = [
   {
     id: 'computer-use', name: 'Computer Use', line: 'Agents work in your desktop apps', to: '#computer-use', icon: 'pointer', colour: 'gold',
-    draw: (c, d) => ({
-      css: `.p{animation:p 1.5s ${d}s cubic-bezier(.4,0,.2,1) both}@keyframes p{from{transform:translate(-86px,-34px)}}.r{animation:r .6s ${at(d + 1.5)}s ease-out both}@keyframes r{0%{opacity:0;transform:scale(.3)}40%{opacity:1}to{opacity:0;transform:scale(1.5)}}`,
+    draw: (c, move) => ({
+      css: move('p', 0, 1.5, 'cubic-bezier(.4,0,.2,1)', [[0, 'transform:translate(-86px,-34px)'], [100, 'transform:none']])
+        + move('r', 1.5, 0.6, 'ease-out', [[0, 'opacity:0;transform:scale(.3)'], [40, 'opacity:1;transform:scale(.78)'], [100, 'opacity:0;transform:scale(1.5)']]),
       art: window_(62, 18, 146, 70, c, ' stroke-width="1.8"') + `<circle cx="73" cy="28" r="2.4" fill="${c}"/><circle cx="81" cy="28" r="2.4" fill="${INK.dim}"/><circle cx="89" cy="28" r="2.4" fill="${INK.dim}"/>`
         + bar(74, 42, 88) + bar(74, 53, 62) + `<rect x="150" y="64" width="47" height="17" rx="5" fill="${c}"/>` + text(173.5, 76.3, 10, '#15130e', 'Save', `${middle} font-weight="600"`)
         + `<g transform="translate(184 74)"><circle class="r" r="13" fill="none" stroke="#fff" stroke-width="1.5" opacity="0"/><g class="p">${arrow}</g></g>`,
@@ -47,8 +74,10 @@ export const TILES = [
   },
   {
     id: 'telegram', name: 'Telegram Remote', line: 'Answer from your phone', to: '#telegram-remote', icon: 'send', colour: 'blue',
-    draw: (c, d) => ({
-      css: `.a{animation:a .4s ${at(d + 0.9)}s ease-out both}@keyframes a{from{fill:#2b2b33}}.b{animation:b .4s ${at(d + 0.9)}s ease-out both}@keyframes b{from{fill:#f4f4f6}}.t{animation:t 1.1s ${at(d + 0.3)}s ease-out both}@keyframes t{0%{opacity:0;transform:scale(1.5)}50%{opacity:.7;transform:scale(1)}to{opacity:0;transform:scale(1.2)}}`,
+    draw: (c, move) => ({
+      css: move('a', 0.9, 0.4, 'ease-out', [[0, 'fill:#2b2b33'], [100, `fill:${c}`]])
+        + move('b', 0.9, 0.4, 'ease-out', [[0, 'fill:#f4f4f6'], [100, 'fill:#0d1720']])
+        + move('t', 0.3, 1.1, 'ease-out', [[0, 'opacity:0;transform:scale(1.5)'], [50, 'opacity:.7;transform:scale(1)'], [100, 'opacity:0;transform:scale(1.2)']]),
       art: `<path d="M75 16h116a10 10 0 0 1 10 10v28a10 10 0 0 1-10 10H70l-9 5 4-9V26a10 10 0 0 1 10-10z" fill="${INK.panel}" stroke="${INK.line}"/>`
         + text(77, 34, 11, INK.bright, 'Run the tests?', ' font-weight="600"') + text(77, 50, 10, INK.quiet, 'Shop · Claude')
         + `<rect class="a" x="65" y="72" width="66" height="19" rx="6" fill="${c}"/>` + text(98, 85.3, 10, '#0d1720', 'Allow once', `${middle} font-weight="600" class="b"`)
@@ -58,10 +87,11 @@ export const TILES = [
   },
   {
     id: 'cloud-sync', name: 'Cloud Sync', line: 'Your threads on every PC', to: '#cloud-sync', icon: 'cloud', colour: 'teal',
-    draw: (c, d) => {
+    draw: (c, move) => {
       const pc = x => window_(x, 42, 78, 46) + `<circle cx="${x + 10}" cy="51" r="2" fill="${INK.dim}"/><circle cx="${x + 17}" cy="51" r="2" fill="${INK.dim}"/>` + bar(x + 10, 62, 46)
       return {
-        css: `.u{animation:u 1.8s ${d}s ease-in-out both}@keyframes u{0%{opacity:0;transform:translate(-70px,53px)}20%{opacity:1;transform:translate(-70px,53px)}50%{opacity:1;transform:none}80%{opacity:1;transform:translate(70px,53px)}to{opacity:0;transform:translate(70px,53px)}}.n{animation:n .4s ${at(d + 1.4)}s ease-out both}@keyframes n{from{opacity:0}}`,
+        css: move('u', 0, 1.8, 'ease-in-out', [[0, 'opacity:0;transform:translate(-70px,53px)'], [20, 'opacity:1;transform:translate(-70px,53px)'], [50, 'opacity:1;transform:none'], [80, 'opacity:1;transform:translate(70px,53px)'], [100, 'opacity:0;transform:translate(70px,53px)']])
+          + move('n', 1.4, 0.4, 'ease-out', [[0, 'opacity:0'], [100, 'opacity:1']]),
         art: `<path d="M65 38V31a7 7 0 0 1 7-7h34M164 24h34a7 7 0 0 1 7 7v7" fill="none" stroke="${INK.dim}" stroke-width="1.4" stroke-dasharray="3 4" stroke-linecap="round"/>`
           + pc(26) + pc(166) + bar(36, 74, 58, c) + `<g class="n">${bar(176, 74, 58, c)}</g>`
           + `<g fill="${INK.back}">${symbol('cloud', 111, 0, 48, c).replace('fill="none"', '').replace('stroke-width="2"', 'stroke-width="1"')}</g>`
@@ -72,30 +102,32 @@ export const TILES = [
   },
   {
     id: 'token-optimizer', name: 'Token Optimizer', line: 'See limits before you hit them', to: '#token-optimizer', icon: 'gauge', colour: 'coral',
-    draw: (c, d) => {
+    draw: (c, move) => {
       const ring = (x, share, value, label, i) => `<g transform="translate(${x} 41) rotate(-90)" fill="none" stroke-width="5"><circle r="19" stroke="#2b2b33"/><circle class="g${i}" r="19" stroke="${c}" stroke-linecap="round" pathLength="100" stroke-dasharray="${share} 100"/></g>`
         + text(x, 45, 11, INK.bright, value, `${middle} font-weight="600"`) + text(x, 78, 10.5, INK.quiet, label, middle)
       return {
-        css: [0, 1, 2].map(i => `.g${i}{animation:g 1s ${at(d + i * 0.18)}s ease-out both}`).join('') + '@keyframes g{from{stroke-dasharray:1 100}}',
+        css: [41, 38, 22].map((share, i) => move(`g${i}`, i * 0.18, 1, 'ease-out', [[0, 'stroke-dasharray:1 100'], [100, `stroke-dasharray:${share} 100`]])).join(''),
         art: ring(73, 41, '41%', 'Context', 0) + ring(135, 38, '38%', '5 hours', 1) + ring(197, 22, '22%', 'Week', 2),
       }
     },
   },
   {
     id: 'skills', name: 'Skills & plugins', line: 'All of them on one page', to: '#skills--plugins', icon: 'blocks', colour: 'violet',
-    draw: (c, d) => {
+    draw: (c, move) => {
       const row = (y, w, on, k = '') => bar(74, y + 4.5, w, on ? '#6a6a75' : INK.line)
         + `<rect${k && ' class="s"'} x="172" y="${y}" width="25" height="14" rx="7" fill="${on ? c : '#3a3a43'}"/><circle${k && ' class="k"'} cx="${on ? 190 : 179}" cy="${y + 7}" r="4.6" fill="${on ? '#15130e' : '#a5a5af'}"/>`
       return {
-        css: `.s{animation:s .35s ${at(d + 0.5)}s ease-out both}@keyframes s{from{fill:${c}}}.k{animation:k .35s ${at(d + 0.5)}s ease-out both}@keyframes k{from{fill:#15130e;transform:translateX(11px)}}`,
+        css: move('s', 0.5, 0.35, 'ease-out', [[0, `fill:${c}`], [100, 'fill:#3a3a43']])
+          + move('k', 0.5, 0.35, 'ease-out', [[0, 'fill:#15130e;transform:translateX(11px)'], [100, 'fill:#a5a5af;transform:none']]),
         art: window_(62, 14, 146, 76) + row(23, 74, true) + row(45, 52, false, 'k') + row(67, 64, true),
       }
     },
   },
   {
     id: 'keeps-working', name: 'Keeps working', line: 'Even with the window closed', to: '#small-things-that-add-up', icon: 'moon', colour: 'green',
-    draw: (c, d) => ({
-      css: `.w{animation:w .7s ${d}s ease-in both}@keyframes w{from{opacity:1;transform:none}to{opacity:0;transform:translate(58px,46px) scale(.12)}}.o{animation:o 1.4s ${at(d + 0.7)}s ease-out 2 both}@keyframes o{0%{opacity:.8;transform:scale(1)}to{opacity:0;transform:scale(3.2)}}`,
+    draw: (c, move) => ({
+      css: move('w', 0, 0.7, 'ease-in', [[0, 'opacity:1;transform:none'], [100, 'opacity:0;transform:translate(58px,46px) scale(.12)']])
+        + move('o', 0.7, 1.4, 'ease-out', [[0, 'opacity:.8;transform:scale(1)'], [100, 'opacity:0;transform:scale(3.2)']], 2),
       art: `<rect x="72" y="14" width="102" height="50" rx="7" fill="none" stroke="${INK.dim}" stroke-dasharray="4 4"/>`
         + `<g class="w" opacity="0" style="transform-origin:123px 39px">${window_(72, 14, 102, 50)}${bar(84, 32, 60, INK.dim)}${bar(84, 43, 40, INK.dim)}</g>`
         + `<rect x="46" y="72" width="178" height="20" rx="6" fill="${INK.panel}" stroke="${INK.line}"/>`
@@ -108,8 +140,8 @@ export const TILES = [
     id: 'settings', name: 'Easy to find', line: 'Settings that know everyday words', to: '#everything-where-you-look-for-it', icon: 'search', colour: 'teal',
     // Only its symbol, for the heading: with six tiles three, two or one stand side by side and none is left over.
     hidden: true,
-    draw: (c, d) => ({
-      css: `.f{animation:f .5s ${at(d + 0.4)}s ease-out both}@keyframes f{from{opacity:0;transform:translateY(-5px)}}`,
+    draw: (c, move) => ({
+      css: move('f', 0.4, 0.5, 'ease-out', [[0, 'opacity:0;transform:translateY(-5px)'], [100, 'opacity:1;transform:none']]),
       art: `<rect x="62" y="15" width="146" height="25" rx="7" fill="${INK.panel}" stroke="${c}" stroke-width="1.4"/>` + symbol('search', 71, 21, 13, c) + text(91, 31.6, 11, INK.bright, 'phone')
         + `<g class="f">${window_(62, 47, 146, 41)}${text(74, 64, 11, INK.bright, 'Telegram Remote', ' font-weight="600"')}${text(74, 79, 10, INK.quiet, 'Connections')}</g>`,
     }),
@@ -122,7 +154,7 @@ const box = (w, h) => `<rect x=".5" y=".5" width="${w - 1}" height="${h - 1}" rx
 
 export function tile({ name, line, icon, colour, draw }, index) {
   const c = COLOURS[colour][0]
-  const { css, art } = draw(c, +(0.6 + index * 0.4).toFixed(1))
+  const { css, art } = draw(c, mover(index))
   return svg(270, 156, `${name}: ${line}`, `<style>${css}${STILL}</style>\n${box(270, 156)}\n${art}\n`
     + `<path d="M.5 104h269" stroke="${INK.line}"/>\n${symbol(icon, 15, 113, 15, c)}${text(37, 125.5, 14, INK.bright, name, ' font-weight="600"')}${text(15, 144.5, 12, INK.quiet, line)}`)
 }
