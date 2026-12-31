@@ -1049,6 +1049,10 @@
    "notes": {}
   }
  },
+ "google/skills/skills/cloud/agent-platform-semantic-governance": {
+  "hash": "fae23b95dd13e85993b921c1f9f1406585a7caf823fcc6ed5dadbd7bead4a96c",
+  "at": 1798714400563
+ },
  "google/skills/skills/cloud/agent-platform-skill-registry": {
   "weight": {
    "tools": [],
@@ -1374,8 +1378,8 @@
    "tools": [],
    "notes": {}
   },
-  "hash": "5f42264fae250336a3f0d8f2d67aab1dc1731fa64d9dafff080b07dc2d97fb68",
-  "at": 1798627442968
+  "hash": "1a36a30a25a4c9855d5102811b4f6fff4cbfac64dc621a58c480e91595726ceb",
+  "at": 1798714400563
  },
  "google/skills/skills/cloud/cloud-operator": {
   "weight": {
@@ -1959,7 +1963,9 @@
   "weight": {
    "tools": [],
    "notes": {}
-  }
+  },
+  "hash": "c9573f20fe23d3d3d00cd7cc490e79ac04b8146812988c670bd94a186c10c445",
+  "at": 1798714400563
  },
  "google/skills/skills/cloud/google-cloud-recipe-auth": {
   "weight": {
@@ -2415,7 +2421,9 @@
     "fetch-and-run": 1,
     "needs-key": 3
    }
-  }
+  },
+  "hash": "a9ba536edae96f3a16631be37d8cc393207280bc52ea89a90b229876b5af3e8a",
+  "at": 1798714400563
  },
  "huggingface/skills/skills/hf-cloud-aws-context-discovery": {
   "weight": {

@@ -1,11 +1,17 @@
-# Skills to discover, 2026-12-30
+# Skills to discover, 2026-12-31
 
 631 skills in the list.
 
-## Waits until (4)
+## Has to be looked at (1)
 
+- `google/skills/skills/cloud/agent-platform-semantic-governance@fae23b95dd13`: runs-packages
+
+## Waits until (6)
+
+- `huggingface/skills/skills/hf-cli@a9ba536edae9`: 2027-01-07
 - `google/skills/skills/cloud/bigquery-migration-validator@6b30d2e09530`: 2027-01-05
-- `google/skills/skills/cloud/cloud-network-insights@5f42264fae25`: 2027-01-06
+- `google/skills/skills/cloud/cloud-network-insights@1a36a30a25a4`: 2027-01-07
+- `google/skills/skills/cloud/google-cloud-networking-observability@c9573f20fe23`: 2027-01-07
 - `google/skills/skills/cloud/google-cloud-solution-agentic-ai-data-science-workflow@9f65e9970296`: 2027-01-05
 - `google/skills/skills/cloud/google-cloud-solution-n-tier-serverless-web-app@6d07c38b8aad`: 2027-01-05
 
