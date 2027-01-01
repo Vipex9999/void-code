@@ -1,4 +1,4 @@
-# Skills to discover, 2026-12-31
+# Skills to discover, 2027-01-01
 
 631 skills in the list.
 
