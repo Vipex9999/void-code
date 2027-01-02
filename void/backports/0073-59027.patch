@@ -58,7 +58,7 @@ index 45abfe1011082a93a72e3a33ca0e6e74a7cb7e1a..ce308f433517300ecc86f47faeba7021
           # Ask user to close it manually
           ${if} $R1 > 1
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index 5c24766c5ff93279f8bdd7cadb4275e193bc5ba6..0d0402e689c7aab352e5d15ef9ef067a5a244ec4 100644
+index 6fa0c9eabd5e30e95742e066810e399d189a56b7..168030d96528f7da0ca84a72f1319d6bbbe5e95e 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
 @@ -454,7 +454,7 @@ patchedDependencies:

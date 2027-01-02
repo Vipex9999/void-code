@@ -1244,7 +1244,7 @@ index cff6f48f605c5905bbea35d9cf84faaa6bd75ea7..ad14ae4a123b25294a815a394fdddab3
 + 
 + /** @internal */
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index b4fda4e636be2a686e0538388d67444a672be1ea..25a09d8a70cc3877b9eaae7ec2653534c9fc512b 100644
+index 3e1d5c9cac97f33b0dd06f1d12b52863fa7b49ed..58510837ec7d8d772738ecf0c82511012a689864 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
 @@ -458,7 +458,7 @@ patchedDependencies:
@@ -1272,8 +1272,8 @@ index b4fda4e636be2a686e0538388d67444a672be1ea..25a09d8a70cc3877b9eaae7ec2653534
 -        version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 +        version: 4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea)
        electron:
-         specifier: 44.13.3
-         version: 44.13.3(supports-color@8.1.1)
+         specifier: 44.13.4
+         version: 44.13.4(supports-color@8.1.1)
 @@ -579,7 +579,7 @@ importers:
      devDependencies:
        '@effect/vitest':

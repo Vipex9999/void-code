@@ -44,7 +44,7 @@ index 0736c118d2ca25308d0d816324f4dba4f58f1ead..026ca877bd0bb89ed5d65c6308f2bbef
 +     return WindowsPtyAgent;
 + }());
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index e992bfb6a8d6097651f2ae6ec8942f568caf8298..5c24766c5ff93279f8bdd7cadb4275e193bc5ba6 100644
+index 63d0510c9e92bc09240ba188e4accc3035fdf664..6fa0c9eabd5e30e95742e066810e399d189a56b7 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
 @@ -474,7 +474,7 @@ patchedDependencies:

@@ -181,7 +181,7 @@ index ce308f433517300ecc86f47faeba70218f3af3a8..dc35e328bf5b964d046ed5503303bec6
  index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..3f603a3719be36ed3a9fb96bb2f3aacea54352ff 100644
  --- a/templates/nsis/installSection.nsh
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index 0d0402e689c7aab352e5d15ef9ef067a5a244ec4..efc83e2f735aa2c06e9e3fd4020ab861773600a6 100644
+index 168030d96528f7da0ca84a72f1319d6bbbe5e95e..4f476680fecf149c3b5a23e6d1ebf9886f9381db 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
 @@ -454,7 +454,7 @@ patchedDependencies:
