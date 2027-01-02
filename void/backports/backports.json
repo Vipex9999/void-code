@@ -7,7 +7,7 @@
   "watch": {
     "protocol": 2,
     "manifest": 1,
-    "electron": "44.13.3",
+    "electron": "44.13.4",
     "electronEnd": "2027-03-02",
     "node": "26.15.1",
     "previewBrowser": "159.0.8154.112"
@@ -18,8 +18,8 @@
       "pr": null,
       "commit": null,
       "kind": "own",
-      "title": "Electron 44.13.3",
-      "why": "The app runs on Electron 44.13.3 with the security fixes of Chromium and Node since 44.10.1.",
+      "title": "Electron 44.13.4",
+      "why": "The app runs on Electron 44.13.4 with the security fixes of Chromium and Node since 44.10.1.",
       "needs": [],
       "adapted": false,
       "testFiles": [],

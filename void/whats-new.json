@@ -10,6 +10,16 @@
         "en": "A new Claude thread starts at 100 in the token bar and is measured while Claude works, no longer only after your second message. For this, press \"Set up\" once for Token Optimizer in Settings.",
         "de": "Ein neuer Claude-Thread startet in der Token-Leiste bei 100 und wird schon gemessen, während Claude arbeitet, nicht mehr erst nach deiner zweiten Nachricht. Tippe dafür einmal in den Einstellungen bei Token Optimizer auf „Einrichten“."
       }
+    },
+    {
+      "title": {
+        "en": "Browser security updates",
+        "de": "Sicherheitsupdates für den Browser"
+      },
+      "text": {
+        "en": "Void Code runs on Electron 44.13.4 with the newest security fixes from Chromium, the browser inside the app.",
+        "de": "Void Code läuft auf Electron 44.13.4 mit den neuesten Sicherheitsfixes von Chromium, dem Browser in der App."
+      }
     }
   ],
   "released": [
